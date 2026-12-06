@@ -286,6 +286,10 @@ a viewer identity:
     (`send_close_reason_no_retry`), the host's connection window going away (closed with its X or
     Alt+F4, its process ended: `CmErr` through `cm_lost`; on Linux `CmWindowClosed`, also at a
     logout) and a close reason from the viewer (any but `kcp`) forget the ticket (`resume_forget`).
+    macOS, not verified on a Mac: the core sends `CmErr` on Windows only and the Tauri connection
+    window sends no `CmWindowClosed`, so if closing the window ends the `--cm` process there, the
+    session is not ended by it at all (it runs on without a window until the viewer ends it or it
+    drops); no end with a live ticket on that path, but the window is no way to end the session.
   - The resumed connection keeps the permissions the host user last set (`resume_set_perms`,
     `apply_resume_perms`).
   - A released (older) viewer that reloads its session window is asked again by a host with
