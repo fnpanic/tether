@@ -362,8 +362,9 @@ that runs only the organisation's signed agent and opens no port either.
   enrolled (`401 unknown device` against `401 signature does not match`); uuids are not secrets.
 - **Limits** (all before the signature check and the parser, so the cheap path stays cheap):
   64 KiB per post, one accepted post per uuid per 60 s, 10 correctly signed but refused posts per
-  uuid per minute, 60 failed signatures or unknown uuids per minute per IP (IPv6: per /64), 30 new
-  enrolments, refused tokens or unsigned enrolments per minute per IP. A forged post that names a device's uuid is not
+  uuid per minute, 60 failed signatures or unknown uuids per minute per IP (IPv6: per /64), 30
+  enrolment attempts of a new key per minute per IP (counted when they arrive, before hbbs is asked;
+  a refused one keeps no nonce). A forged post that names a device's uuid is not
   counted against that device. The relay paces devices with `next` (`STATUS_TARGET_RPS`) and
   `STATUS=off` turns every status route into `503` at once, before any body is read.
 - **Fail closed.** When `status/keys.jsonl` or `status/revoked.json` cannot be read (anything but

@@ -779,7 +779,7 @@ With any other token `tether_proof` is ignored.
 | `409` | `token already used` | a token issued for a Tether ID was used by another uuid (or by this one, whose pin was removed since) |
 | `409` | `uuid is enrolled with another key`, `tether_id is pinned to another value`, `tether_id is enrolled with another key` | an admin must remove the pin first (`DELETE /api/admin/status/<uuid>`), or the device does it itself |
 | `413` | `body too large` | |
-| `429` | `too many requests`, `Retry-After: 60` | more than 30 new enrolments, refused tokens or unsigned enrolments per minute from one IP (IPv6: per /64). The same uuid and key again is never counted. |
+| `429` | `too many requests`, `Retry-After: 60` | more than 30 enrolment attempts of a new key (a uuid not pinned to that key, accepted or refused) per minute from one IP (IPv6: per /64), each counted when it arrives (before hbbs is asked for a proof). The same uuid and key again is never counted. |
 | `503` | `status enrollment needs ADMIN_PUB_KEY` | the relay has no admin key |
 | `503` | `status reporting is off`, `status store unavailable` | see above |
 | `507` | `too many devices (STATUS_MAX_DEVICES)` | the cap is reached; pins that exist are not affected |
@@ -804,10 +804,14 @@ body, ts)`. The relay allows ±300 s of clock skew and refuses a nonce it saw in
 Device nonces are kept in memory only (not in `nonces.json`): `seq` must increase on every post,
 so a replay after a restart still fails unless it is newer than the last one the relay flushed.
 The map is bounded: a uuid's pinned key gets 20 correctly signed requests a minute on all device
-routes together, its enrolling again included (beyond: `429 too many requests`, `Retry-After: 60`,
-the nonce not kept; a new key's enrolment attempts count per IP instead, `ENROLL_PER_MIN`), and at
-most 100 000 device nonces are live (beyond: `503 too many signed requests, retry later`,
-`Retry-After: 60`).
+routes together, its enrolling again and its software list uploads included (beyond: `429 too many
+requests`, `Retry-After: 60`, the nonce not kept; a new key's enrolment attempts count per IP
+instead, `ENROLL_PER_MIN`, each counted when it arrives, before hbbs is asked, and its nonce is kept
+only once it is enrolled: a refused enrolment holds none, and its replay is refused again or
+changes nothing), and at most 100 000 device nonces are live. Beyond that, `503 too many signed
+requests, retry later` (`Retry-After: 60`) goes only to a uuid enrolled within the last hour or
+holding 16 live nonces: a device enrolled earlier keeps reporting while others fill the map (one
+reporting every minute holds about 10).
 
 Every answer, whatever its status, carries the HTTP `Date` header. An agent can keep
 `offset = Date − local time` and sign with `ts = local now + offset`; a post answered

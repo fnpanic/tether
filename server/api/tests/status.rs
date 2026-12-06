@@ -542,6 +542,93 @@ fn device_nonces_are_bounded() {
     assert_eq!((r.status, r.header("Retry-After")), (503, Some("60".into())), "{}", r.text());
 }
 
+/// At the nonce cap only uuids enrolled within the last hour, or holding 16 live nonces, are
+/// refused: a device enrolled long ago still reports while new ones fill the map.
+#[test]
+fn at_the_nonce_cap_an_established_device_still_reports() {
+    let (admin, dir) = (generate_key(), new_dir());
+    let (a, b) = (generate_key(), generate_key());
+    prep_device(&dir, "dev-0001", &a, now() - 7200, 5);
+    let s = spawn_env(dir, &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_DEVICE_NONCES_MAX", "10")]);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    assert_eq!(enroll(&s, &b, "dev-0002", None, &tok).status, 200);
+    for i in 0..9 {
+        assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 503, "full: a new device is refused");
+    let r = signed(&s, &a, "dev-0001", "POST", "/api/status", heartbeat("dev-0001", 6).as_bytes());
+    assert_eq!(r.status, 200, "{}", r.text());
+    for i in 1..16 {
+        assert_eq!(signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    let r = signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"");
+    assert_eq!(r.status, 503, "16 live nonces: refused too");
+}
+
+/// A new key's enrolment keeps no nonce until it succeeded: refused ones (an ID hbbs does not
+/// know) cannot fill the nonce map.
+#[test]
+fn refused_enrolments_keep_no_nonce() {
+    let (admin, tether) = (generate_key(), generate_key());
+    let (url, _) = hbbs_knowing(TID, &tether);
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("HBBS_PEER_URL", &url), ("TETHER_TEST_DEVICE_NONCES_MAX", "5")]);
+    let (g, _) = grant(&admin, None);
+    for i in 0..8 {
+        let k = generate_key();
+        let u = format!("dev-{i:04}");
+        let r = enroll_proof(&s, &k, &u, Some("987654321"), &g, Some(&proof(&tether, "987654321", &u, &k)));
+        assert_eq!(r.status, 409, "{}", r.text());
+    }
+    let (b, tok) = (generate_key(), status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0);
+    assert_eq!(enroll(&s, &b, "dev-0100", None, &tok).status, 200);
+    assert_eq!(signed(&s, &b, "dev-0100", "DELETE", "/api/status/sbom", b"").status, 204);
+}
+
+/// A new key's enrolment attempt counts per address (30 a minute) before hbbs is asked, so
+/// parallel attempts cannot all pass while the lookups run (also those refused because 4 lookups
+/// are running).
+#[test]
+fn parallel_enrolments_from_one_address_are_limited() {
+    let (admin, tether) = (generate_key(), generate_key());
+    let (url, hits) = stub_hbbs(|_| {
+        std::thread::sleep(Duration::from_millis(500));
+        http("404 Not Found", "not found\n")
+    });
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("HBBS_PEER_URL", &url)]);
+    let (g, _) = grant(&admin, None);
+    let attempt = |i: u32| {
+        let k = generate_key();
+        let u = format!("dev-{i:04}");
+        let r = enroll_proof(&s, &k, &u, Some(TID), &g, Some(&proof(&tether, TID, &u, &k)));
+        (r.status, r.text())
+    };
+    let mut got: Vec<(u16, String)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..40).map(|i| sc.spawn(move || attempt(i))).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    // The test server refuses some parallel connections `busy` before any route: more until 31
+    // reached the route.
+    for i in 40.. {
+        if got.iter().filter(|(_, t)| t != "busy").count() > 30 {
+            break;
+        }
+        got.push(attempt(i));
+    }
+    let passed = got.iter().filter(|(c, t)| *c == 409 || t == "tether proof unavailable").count();
+    assert_eq!(passed, 30, "{got:?}");
+    assert!(got.iter().any(|(c, _)| *c == 429) && hits.load(Ordering::SeqCst) <= 30, "{got:?}");
+}
+
+/// A software list's nonce counts per device like any device request (`SIGNED_PER_MIN`).
+#[test]
+fn a_software_list_counts_as_a_signed_request() {
+    let (s, _, k) = sbom_server(1, &[], |_| {});
+    for i in 0..20 {
+        assert_eq!(signed(&s, &k[0], "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    assert_eq!(sbom_put(&s, &k[0], "dev-0001", &sbom_doc(100, 'a')).status, 429);
+}
+
 /// The pins `keys.jsonl` holds, replayed.
 fn live_pins(dir: &Path) -> Vec<String> {
     let mut pins = std::collections::BTreeSet::new();

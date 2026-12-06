@@ -125,8 +125,11 @@ const REFUSED_PER_MIN: u32 = 10;
 /// Correctly signed requests per uuid and minute (every device route); beyond: `429`, the nonce
 /// not kept. A uuid holds at most about 200 of the device nonces (the replay window is 601 s).
 const SIGNED_PER_MIN: u32 = 20;
-/// Live device nonces at most: a map full of them refuses new device requests `503`, not grow.
+/// Live device nonces at most: a map full of them refuses the requests of uuids enrolled within the
+/// last hour or holding `DEVICE_NONCES_AT_CAP` live nonces `503`, so the map grows by at most that
+/// many per established device and those keep reporting (one reporting each minute holds about 10).
 const DEVICE_NONCES_MAX: usize = 100_000;
+const DEVICE_NONCES_AT_CAP: usize = 16;
 const HISTORY_DAYS: u64 = 90;
 /// Accepted software lists per uuid: one per this many seconds.
 const SBOM_INTERVAL: u64 = 3600;
@@ -850,6 +853,8 @@ pub struct Status {
     revoked: Arc<HashMap<String, u64>>,
     /// Device signature nonces, in memory only (a replay after a restart still needs a higher seq).
     nonces: HashMap<String, u64>,
+    /// When each live nonce of a uuid was kept (`DEVICE_NONCES_AT_CAP`).
+    nonces_of: HashMap<String, Vec<u64>>,
     /// Correctly signed requests per uuid (`SIGNED_PER_MIN`).
     signed_hits: HashMap<String, (u64, u32)>,
     fail_hits: HashMap<String, (u64, u32)>,
@@ -1102,6 +1107,26 @@ impl Status {
         next_secs(self.keys.len(), conf().rps)
     }
 
+    fn add_nonce(&mut self, uuid: &str, nonce: String, t: u64) {
+        self.nonces.insert(nonce, t);
+        self.nonces_of.entry(uuid.to_owned()).or_default().push(t);
+    }
+
+    /// A verified request of `uuid`'s pinned key: counted (`SIGNED_PER_MIN`, else `429`), then its
+    /// nonce kept while there is room (`DEVICE_NONCES_MAX`, else `503`).
+    fn keep_nonce(&mut self, uuid: &str, nonce: String, t: u64) -> Result<(), Resp> {
+        if !rate_ok(&mut self.signed_hits, uuid.to_owned(), t, SIGNED_PER_MIN) {
+            return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
+        }
+        let live = || self.nonces_of.get(uuid).map_or(0, |v| v.iter().filter(|s| t < **s + reqauth::NONCE_TTL_SECS).count());
+        let established = self.keys.get(uuid).is_some_and(|p| t >= p.enrolled + 3600);
+        if self.nonces.len() >= crate::test_or("DEVICE_NONCES_MAX", DEVICE_NONCES_MAX) && !(established && live() < DEVICE_NONCES_AT_CAP) {
+            return Err(text(503, "too many signed requests, retry later").with_header(hdr("Retry-After", "60")));
+        }
+        self.add_nonce(uuid, nonce, t);
+        Ok(())
+    }
+
     fn send(&self, job: Job) {
         if let Some(w) = &self.writer {
             let _ = w.send(job);
@@ -1306,12 +1331,13 @@ fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: Stri
     let tmp = {
         let mut a = lock(app);
         let s = &mut a.status;
-        let fresh = |s: &mut Status| if s.nonces.insert(nonce, t).is_some() { Err("replayed request".to_owned()) } else { Ok(()) };
+        let fresh = |s: &mut Status| if s.nonces.contains_key(&nonce) { Err("replayed request".to_owned()) } else { Ok(()) };
         if let Err(e) = verified.and_then(|()| fresh(s)) {
             // A forged list costs its sender one of its failures per minute, not the budget.
             rate_ok(&mut s.fail_hits, ip, t, u32::MAX);
             return Err(text(401, &e));
         }
+        s.keep_nonce(&uuid, nonce, t)?;
         // Only a verified list takes a budget slot: one still arriving with a forged signature
         // holds none.
         s.sbom_budget(now(), true)?;
@@ -1720,18 +1746,20 @@ impl App {
         let old = self.status.keys.get(&req.uuid).cloned();
         let ip = crate::rate_ip(rq);
         let counted = old.as_ref().is_none_or(|p| p.key != key);
-        if counted && self.status.enroll_hits.get(&ip).is_some_and(|h| t < h.0 + 60 && h.1 >= ENROLL_PER_MIN) {
+        // Every attempt counts at once: hbbs is asked after the lock is released, so parallel
+        // attempts must not all pass before the first is answered.
+        if counted && !rate_ok(&mut self.status.enroll_hits, ip.clone(), t, ENROLL_PER_MIN) {
             return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
         }
         // Every enrolment proves possession of the key it pins (verified after the token). Without a
         // header it is refused before the token is checked, counted as a refused token is.
         if header(rq, reqauth::HEADER).is_none() {
-            return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "enrolment needs the device's signature")));
+            return Err(text(401, "enrolment needs the device's signature"));
         }
         let tok = match st::verify_token(&req.token, &self.keys, t) {
             Ok(tok) if !self.status.revoked.contains_key(&tok.id) => tok,
-            Ok(_) => return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "token revoked"))),
-            Err(e) => return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, &format!("enrollment token: {e}")))),
+            Ok(_) => return Err(text(401, "token revoked")),
+            Err(e) => return Err(text(401, &format!("enrollment token: {e}"))),
         };
         if old.as_ref().is_some_and(|p| p.key != key) {
             return Err(text(409, "uuid is enrolled with another key"));
@@ -1741,10 +1769,13 @@ impl App {
         if uuid != req.uuid {
             return Err(text(401, "signature names another uuid"));
         }
-        // A new key's attempts count per IP (`ENROLL_PER_MIN`); the pinned key's per uuid.
-        self.device_verify_key(rq, &sig, Some(&key), !counted, "POST", url, body)?;
+        // A new key's attempts count per IP (`ENROLL_PER_MIN`); the pinned key's per uuid. A new
+        // key's nonce is kept only once it is enrolled (a replay of a refused one is harmless).
+        let nonce = self.device_verify_key(rq, &sig, Some(&key), !counted, "POST", url, body)?;
+        let nonce = counted.then_some((req.uuid.clone(), nonce));
         if !tok.tether_proof {
-            return self.enroll_pin(req, tok, key, ip, t, false);
+            let r = self.enroll_pin(req, tok, key, t, false);
+            return self.enrolled_nonce(r, nonce, t);
         }
         // A grant (a token with `tether_proof`): the ID is the one whose key, as hbbs holds it,
         // signed the proof. hbbs is asked after the lock is released (up to 2 s).
@@ -1765,10 +1796,12 @@ impl App {
                 let t = now();
                 let r = match pk.map(|pk| pk.map(|pk| st::verify_agent_link(&pk, &proof, &id, &req.uuid, &req.pubkey))) {
                     Err(()) => Err(text(503, "tether proof unavailable")),
-                    // Counted: lookups of random IDs must not load hbbs for free.
-                    Ok(None) => Err(a.enroll_refused(&req.uuid, &key, &ip, t, text(409, "tether id unknown to this relay"))),
-                    Ok(Some(Err(_))) => Err(a.enroll_refused(&req.uuid, &key, &ip, t, text(401, "tether proof does not match"))),
-                    Ok(Some(Ok(()))) => a.enroll_pin(req, tok, key, ip, t, true),
+                    Ok(None) => Err(text(409, "tether id unknown to this relay")),
+                    Ok(Some(Err(_))) => Err(text(401, "tether proof does not match")),
+                    Ok(Some(Ok(()))) => {
+                        let r = a.enroll_pin(req, tok, key, t, true);
+                        a.enrolled_nonce(r, nonce, t)
+                    }
                 };
                 (r, a.later.take())
             };
@@ -1779,10 +1812,11 @@ impl App {
         })
     }
 
-    /// A refused enrolment counts for its IP, unless it is the pinned key again.
-    fn enroll_refused(&mut self, uuid: &str, key: &str, ip: &str, t: u64, r: Resp) -> Resp {
-        if self.status.keys.get(uuid).is_none_or(|p| p.key != key) {
-            rate_ok(&mut self.status.enroll_hits, ip.to_owned(), t, u32::MAX);
+    /// A new key's enrolment that succeeded keeps its nonce (`uuid`, nonce) now; not counted at
+    /// the cap (the enrolments are counted per IP, the devices by STATUS_MAX_DEVICES).
+    fn enrolled_nonce(&mut self, r: Result<Resp, Resp>, nonce: Option<(String, String)>, t: u64) -> Result<Resp, Resp> {
+        if let (Ok(_), Some((uuid, n))) = (&r, nonce) {
+            self.status.add_nonce(&uuid, n, t);
         }
         r
     }
@@ -1791,11 +1825,11 @@ impl App {
     /// is verified) this runs after hbbs was asked, without the lock in between, so what was
     /// checked before is checked again: the token revoked or the uuid pinned to another key since
     /// (the ID taken and the device cap are checked here anyway).
-    fn enroll_pin(&mut self, req: st::EnrollRequest, tok: st::TokenPayload, key: String, ip: String, t: u64, proof: bool) -> Result<Resp, Resp> {
+    fn enroll_pin(&mut self, req: st::EnrollRequest, tok: st::TokenPayload, key: String, t: u64, proof: bool) -> Result<Resp, Resp> {
         let old = self.status.keys.get(&req.uuid).cloned();
         if proof {
             if self.status.revoked.contains_key(&tok.id) {
-                return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "token revoked")));
+                return Err(text(401, "token revoked"));
             }
             if old.as_ref().is_some_and(|p| p.key != key) {
                 return Err(text(409, "uuid is enrolled with another key"));
@@ -1909,9 +1943,6 @@ impl App {
             if first_use {
                 self.status.used.insert(tok.id, (req.uuid.clone(), tok.exp));
             }
-            if old.is_none() {
-                rate_ok(&mut self.status.enroll_hits, ip, t, u32::MAX);
-            }
             if let Some(i) = pin.tether_id {
                 self.status.by_tether.insert(i, req.uuid);
             }
@@ -1946,7 +1977,7 @@ impl App {
     /// Failure limit per IP, key lookup, signature (nonces in memory).
     fn device_verify(&mut self, rq: &Request, sig: &str, uuid: &str, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
         let key = self.status.keys.get(uuid).map(|p| p.key.clone());
-        self.device_verify_key(rq, sig, key.as_deref(), true, method, url, body)
+        self.device_verify_key(rq, sig, key.as_deref(), true, method, url, body).map(drop)
     }
 
     /// 429 while `ip` has had `FAIL_PER_MIN` failed device signatures within the minute.
@@ -1958,9 +1989,10 @@ impl App {
     }
 
     /// As [`Self::device_verify`], against `key` (base64) instead of the pin's; `pinned`: it is the
-    /// uuid's pinned key, whose requests count per uuid (`SIGNED_PER_MIN`).
+    /// uuid's pinned key, whose requests count per uuid (`SIGNED_PER_MIN`) and whose nonce is kept
+    /// now; otherwise (a new key's enrolment) the nonce is returned, not kept.
     #[allow(clippy::too_many_arguments)]
-    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, pinned: bool, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
+    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, pinned: bool, method: &str, url: &str, body: &[u8]) -> Result<String, Resp> {
         let ip = crate::rate_ip(rq);
         let t = now();
         self.fail_limit(&ip, t)?;
@@ -1981,15 +2013,10 @@ impl App {
             text(401, &e)
         })?;
         // Verified: the device's own requests, counted per uuid before its nonce is kept.
-        let uuid = reqauth::device_uuid(sig).unwrap_or_default().to_owned();
-        if pinned && !rate_ok(&mut self.status.signed_hits, uuid, t, SIGNED_PER_MIN) {
-            return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
+        if pinned {
+            self.status.keep_nonce(reqauth::device_uuid(sig).unwrap_or_default(), nonce.clone(), t)?;
         }
-        if self.status.nonces.len() >= crate::test_or("DEVICE_NONCES_MAX", DEVICE_NONCES_MAX) {
-            return Err(text(503, "too many signed requests, retry later").with_header(hdr("Retry-After", "60")));
-        }
-        self.status.nonces.insert(nonce, t);
-        Ok(())
+        Ok(nonce)
     }
 
     /// `POST /api/status`. Cheap checks first: size, header, accepted-post and refused-post
@@ -2709,6 +2736,10 @@ impl App {
     /// the writer thread's (`Job::Tick`).
     pub(crate) fn status_maintain(&mut self, t: u64) {
         self.status.nonces.retain(|_, seen| t < *seen + reqauth::NONCE_TTL_SECS);
+        self.status.nonces_of.retain(|_, v| {
+            v.retain(|seen| t < *seen + reqauth::NONCE_TTL_SECS);
+            !v.is_empty()
+        });
         self.status.fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.signed_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.enroll_hits.retain(|_, (start, _)| t < *start + 60);
