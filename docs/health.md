@@ -584,7 +584,9 @@ cost little and to give way:
   body is read), a missing or malformed header, a second post from the same uuid within 60 s,
   too many refused posts from that uuid (10 per minute) and too many failed signatures from the
   IP (60 per minute), all before any signature is verified and before the body is parsed. A forged
-  post that names a device's uuid does not use up that device's allowance.
+  post that names a device's uuid does not use up that device's allowance. After the signature,
+  a uuid's requests on all device routes count together (20 a minute, then `429`), and at most
+  100 000 device nonces are kept (then `503`), so one pinned key cannot grow memory.
 - **Heartbeats stay in memory.** Only full reports touch the disk, apart from a device's first
   claim (one `keys.jsonl` line, once per device).
 - **The summary is cached.** `GET /api/team/status` is built from a snapshot outside the state

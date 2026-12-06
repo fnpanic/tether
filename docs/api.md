@@ -790,6 +790,11 @@ it. Build it with `tether_trust::reqauth::sign_device_request(key, uuid, relay_b
 body, ts)`. The relay allows ±300 s of clock skew and refuses a nonce it saw in the last 601 s.
 Device nonces are kept in memory only (not in `nonces.json`): `seq` must increase on every post,
 so a replay after a restart still fails unless it is newer than the last one the relay flushed.
+The map is bounded: a uuid's pinned key gets 20 correctly signed requests a minute on all device
+routes together, its enrolling again included (beyond: `429 too many requests`, `Retry-After: 60`,
+the nonce not kept; a new key's enrolment attempts count per IP instead, `ENROLL_PER_MIN`), and at
+most 100 000 device nonces are live (beyond: `503 too many signed requests, retry later`,
+`Retry-After: 60`).
 
 Every answer, whatever its status, carries the HTTP `Date` header. An agent can keep
 `offset = Date − local time` and sign with `ts = local now + offset`; a post answered

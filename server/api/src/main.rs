@@ -650,7 +650,7 @@ const NONCE_FILE_MAX: u64 = 16 << 20;
 /// key holds at most about `KEY_PER_MIN` (120) x the replay window (601 s), about 1 200.
 const NONCES_PER_IP: usize = 10_000;
 
-/// `n`, or in test builds `TETHER_TEST_<name>` (`NONCES_MAX`, `NONCE_LOG_MAX`).
+/// `n`, or in test builds `TETHER_TEST_<name>` (`NONCES_MAX`, `NONCE_LOG_MAX`, `DEVICE_NONCES_MAX`).
 fn test_or(name: &str, n: usize) -> usize {
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
     if let Some(n) = std::env::var(format!("TETHER_TEST_{name}")).ok().and_then(|v| v.parse().ok()) {

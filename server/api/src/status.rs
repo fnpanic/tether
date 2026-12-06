@@ -122,6 +122,11 @@ const FAIL_PER_MIN: u32 = 60;
 const ENROLL_PER_MIN: u32 = 30;
 /// Correctly signed but refused posts (400/409) per uuid and minute.
 const REFUSED_PER_MIN: u32 = 10;
+/// Correctly signed requests per uuid and minute (every device route); beyond: `429`, the nonce
+/// not kept. A uuid holds at most about 200 of the device nonces (the replay window is 601 s).
+const SIGNED_PER_MIN: u32 = 20;
+/// Live device nonces at most: a map full of them refuses new device requests `503`, not grow.
+const DEVICE_NONCES_MAX: usize = 100_000;
 const HISTORY_DAYS: u64 = 90;
 /// Accepted software lists per uuid: one per this many seconds.
 const SBOM_INTERVAL: u64 = 3600;
@@ -845,6 +850,8 @@ pub struct Status {
     revoked: Arc<HashMap<String, u64>>,
     /// Device signature nonces, in memory only (a replay after a restart still needs a higher seq).
     nonces: HashMap<String, u64>,
+    /// Correctly signed requests per uuid (`SIGNED_PER_MIN`).
+    signed_hits: HashMap<String, (u64, u32)>,
     fail_hits: HashMap<String, (u64, u32)>,
     enroll_hits: HashMap<String, (u64, u32)>,
     refused_hits: HashMap<String, (u64, u32)>,
@@ -1718,7 +1725,8 @@ impl App {
         if uuid != req.uuid {
             return Err(text(401, "signature names another uuid"));
         }
-        self.device_verify_key(rq, &sig, Some(&key), "POST", url, body)?;
+        // A new key's attempts count per IP (`ENROLL_PER_MIN`); the pinned key's per uuid.
+        self.device_verify_key(rq, &sig, Some(&key), !counted, "POST", url, body)?;
         if !tok.tether_proof {
             return self.enroll_pin(req, tok, key, ip, t, false);
         }
@@ -1922,7 +1930,7 @@ impl App {
     /// Failure limit per IP, key lookup, signature (nonces in memory).
     fn device_verify(&mut self, rq: &Request, sig: &str, uuid: &str, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
         let key = self.status.keys.get(uuid).map(|p| p.key.clone());
-        self.device_verify_key(rq, sig, key.as_deref(), method, url, body)
+        self.device_verify_key(rq, sig, key.as_deref(), true, method, url, body)
     }
 
     /// 429 while `ip` has had `FAIL_PER_MIN` failed device signatures within the minute.
@@ -1933,8 +1941,10 @@ impl App {
         Ok(())
     }
 
-    /// As [`Self::device_verify`], against `key` (base64) instead of the pin's.
-    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
+    /// As [`Self::device_verify`], against `key` (base64) instead of the pin's; `pinned`: it is the
+    /// uuid's pinned key, whose requests count per uuid (`SIGNED_PER_MIN`).
+    #[allow(clippy::too_many_arguments)]
+    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, pinned: bool, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
         let ip = crate::rate_ip(rq);
         let t = now();
         self.fail_limit(&ip, t)?;
@@ -1942,15 +1952,28 @@ impl App {
             None => Err("unknown device".to_owned()),
             Some(Err(e)) => Err(e),
             Some(Ok(key)) => {
-                let nonces = &mut self.status.nonces;
-                let unused = |n: &str| !nonces.contains_key(n) && nonces.insert(n.to_owned(), t).is_none();
-                reqauth::verify_device_request(sig, &key, crate::sig_relay().hosts, method, url, &reqauth::body_digest(body), t, unused)
+                let (nonces, mut nonce) = (&self.status.nonces, String::new());
+                let unused = |n: &str| {
+                    nonce = n.to_owned();
+                    !nonces.contains_key(n)
+                };
+                reqauth::verify_device_request(sig, &key, crate::sig_relay().hosts, method, url, &reqauth::body_digest(body), t, unused).map(|()| nonce)
             }
         };
-        r.map_err(|e| {
+        let nonce = r.map_err(|e| {
             rate_ok(&mut self.status.fail_hits, ip, t, u32::MAX);
             text(401, &e)
-        })
+        })?;
+        // Verified: the device's own requests, counted per uuid before its nonce is kept.
+        let uuid = reqauth::device_uuid(sig).unwrap_or_default().to_owned();
+        if pinned && !rate_ok(&mut self.status.signed_hits, uuid, t, SIGNED_PER_MIN) {
+            return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
+        }
+        if self.status.nonces.len() >= crate::test_or("DEVICE_NONCES_MAX", DEVICE_NONCES_MAX) {
+            return Err(text(503, "too many signed requests, retry later").with_header(hdr("Retry-After", "60")));
+        }
+        self.status.nonces.insert(nonce, t);
+        Ok(())
     }
 
     /// `POST /api/status`. Cheap checks first: size, header, accepted-post and refused-post
@@ -2684,6 +2707,7 @@ impl App {
     pub(crate) fn status_maintain(&mut self, t: u64) {
         self.status.nonces.retain(|_, seen| t < *seen + reqauth::NONCE_TTL_SECS);
         self.status.fail_hits.retain(|_, (start, _)| t < *start + 60);
+        self.status.signed_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.enroll_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.refused_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.sbom_last.retain(|_, at| t < *at + SBOM_INTERVAL);

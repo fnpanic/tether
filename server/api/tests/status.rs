@@ -490,6 +490,33 @@ fn device_delete_is_not_replayable() {
     assert_eq!((r.status, r.text()), (401, "replayed request".into()));
 }
 
+/// The device nonce map is bounded: 20 requests signed by a uuid's pinned key a minute (then
+/// `429`, nothing kept), and a global maximum of live nonces (then `503`), so a pinned key cannot
+/// grow it.
+#[test]
+fn device_nonces_are_bounded() {
+    let admin = generate_key();
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_DEVICE_NONCES_MAX", "30")]);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    let (a, b) = (generate_key(), generate_key());
+    assert_eq!(enroll(&s, &a, "dev-0001", None, &tok).status, 200);
+    for i in 0..20 {
+        assert_eq!(signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    let r = signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"");
+    assert_eq!((r.status, r.header("Retry-After")), (429, Some("60".into())), "{}", r.text());
+    // The pinned key enrolling again counts too (a new key's enrolment counts per IP); another
+    // device is not affected.
+    assert_eq!(enroll(&s, &a, "dev-0001", None, &tok).status, 429);
+    assert_eq!(enroll(&s, &b, "dev-0002", None, &tok).status, 200);
+    for i in 0..8 {
+        assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    // 30 live nonces kept: the map is full.
+    let r = signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"");
+    assert_eq!((r.status, r.header("Retry-After")), (503, Some("60".into())), "{}", r.text());
+}
+
 /// The pins `keys.jsonl` holds, replayed.
 fn live_pins(dir: &Path) -> Vec<String> {
     let mut pins = std::collections::BTreeSet::new();
