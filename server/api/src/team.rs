@@ -275,6 +275,7 @@ struct Caller {
 }
 
 /// A person signed in at this relay calling an admin route (`App::manage_session`).
+#[derive(Clone)]
 pub(crate) struct ManageCaller {
     pub actor: Actor,
     /// Their Tether Manage roles now (sorted); may be empty.

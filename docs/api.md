@@ -272,7 +272,8 @@ checked against the admin keys as before.
 A session's request for a route its roles do not allow gets `403 your Tether Manage role does not
 allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked` and is
 recorded (as the route's own event, else `admin-refused` with the route). A release upload is
-verified with the session's key before the relay's lock and then refused the same way. A session
+verified with the session's key before the relay's lock and then refused the same way, also when
+the session ends (signs out, expires, is replaced) while the body is still arriving. A session
 never signs anything: what is live still changes only with an admin-signed publish.
 
 **Proposals** are drafts a person without the keys stores for a key holder: a policy (a `Bundle`),
