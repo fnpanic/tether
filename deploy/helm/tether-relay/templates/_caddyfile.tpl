@@ -9,15 +9,17 @@
   auto_https off
   # WebSocket sessions stay open while Caddy shuts down, up to the pod's grace period.
   grace_period 25s
-  {{- if $trusted }}
-  # proxy.trustedProxies: only from these is X-Forwarded-For believed (the load balancer in front).
-  # Strict: the client is the last address a trusted proxy added, not the first in the header
-  # (which the client writes itself).
   servers {
+    # Request heads at most 32 KB (Go's default: 1 MB), as in server/caddy/Caddyfile.
+    max_header_size 32KB
+    {{- if $trusted }}
+    # proxy.trustedProxies: only from these is X-Forwarded-For believed (the load balancer in front).
+    # Strict: the client is the last address a trusted proxy added, not the first in the header
+    # (which the client writes itself).
     trusted_proxies static {{ join " " $trusted }}
     trusted_proxies_strict
+    {{- end }}
   }
-  {{- end }}
 }
 (routes) {
   # Per-pod routing: both peers of a session must land on the same hbbr pod, a host's

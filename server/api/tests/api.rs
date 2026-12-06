@@ -514,6 +514,41 @@ fn releases() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/releases", b"").json().as_array().unwrap().len(), 1);
 }
 
+/// The request head is bounded (patched tiny_http, client.rs): a line over 8 KiB, more than 100
+/// headers or a head over 64 KiB is answered `431` and the connection closed, without reading
+/// further; heads within the limits are served as before.
+#[test]
+fn request_heads_are_bounded() {
+    let s = start("");
+    // Sends exactly `raw` (ending where the limit is crossed, so nothing is left unread) and
+    // returns the answer's status line.
+    let send = |raw: &[u8]| {
+        let mut c = TcpStream::connect(&s.addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c.write_all(raw).unwrap();
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).lines().next().unwrap_or("").to_owned()
+    };
+    let line = format!("GET /api/policy HTTP/1.1\r\nX-Pad: {}", "a".repeat((8 << 10) + 1 - "X-Pad: ".len()));
+    assert_eq!(send(line.as_bytes()), "HTTP/1.1 431 Request Header Fields Too Large", "one line over 8 KiB");
+    let many = format!("GET /api/policy HTTP/1.1\r\n{}", "A: b\r\n".repeat(101));
+    assert_eq!(send(many.as_bytes()), "HTTP/1.1 431 Request Header Fields Too Large", "101 headers");
+    let mut total = b"GET /api/policy HTTP/1.1\r\n".to_vec();
+    while total.len() <= 64 << 10 {
+        total.extend(format!("X-Pad: {}\r\n", "a".repeat(8000)).as_bytes());
+    }
+    total.truncate((64 << 10) + 1);
+    assert_eq!(total.last(), Some(&b'a'));
+    assert_eq!(send(&total), "HTTP/1.1 431 Request Header Fields Too Large", "a head over 64 KiB");
+    // Within the limits: answered as usual (no policy published: 404).
+    let pad = "a".repeat(8000);
+    assert_eq!(s.req("GET", "/api/policy", &[("X-Pad", &pad), ("X-Pad2", &pad[..4000])], b"").status, 404);
+    let hs: Vec<(String, String)> = (0..95).map(|i| (format!("X-H{i}"), "v".into())).collect();
+    let hs: Vec<(&str, &str)> = hs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(s.req("GET", "/api/policy", &hs, b"").status, 404);
+}
+
 #[test]
 fn size_limits() {
     let (s, k) = admin_server();

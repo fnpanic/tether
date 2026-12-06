@@ -1311,6 +1311,11 @@ The patched `tiny_http` (`server/api/patched/tiny_http`) gives every accepted co
 read timeout: a client that stalls in the request head or in a small body, and an idle kept-alive
 connection, are dropped after 30 s (the proxy reconnects). It also starts a thread for every
 connection of a burst at once and really sends `Connection: close` (upstream dropped that header).
+It bounds the request head, which upstream let grow without end before any worker limit applied:
+a line over 8 KiB, more than 100 headers or a head over 64 KiB is answered `431` and the
+connection closed. Caddy refuses heads over 32 KB before they reach tether-api (`max_header_size`
+in `server/caddy/Caddyfile` and both Helm Caddyfiles); nginx keeps its default
+`large_client_header_buffers 4 8k` (a line over 8 KiB: `414`/`400`).
 What remains: reached directly (not through the proxies), 32 clients that each stall a `POST` body
 can hold all workers for up to 30 s. Caddy reads the first 600 KiB of a body on `/api/*`, `/q/*`
 and the release-index route before it connects to tether-api, so a slow client waits in Caddy;

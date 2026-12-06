@@ -780,8 +780,11 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   `server/api/patched/tiny_http`, used to read the
   rest, and allocated the whole declared `Content-Length` to do so, so one request with a huge one
   ended the process). The patch also gives each accepted connection a 30 s read timeout (stalled
-  request heads, small bodies and idle keep-alive connections are dropped) and serves a burst of
-  connections at once. Reached directly (not through the proxies), 32 stalled POST bodies can
+  request heads, small bodies and idle keep-alive connections are dropped), serves a burst of
+  connections at once and bounds the request head (a line over 8 KiB, more than 100 headers or
+  over 64 KiB in all: `431`, closed; unbounded, a few dozen 1 MB headers had the process
+  killed at MemoryMax). Caddy refuses heads over 32 KB (`max_header_size`), nginx lines over
+  8 KiB. Reached directly (not through the proxies), 32 stalled POST bodies can
   still hold all workers for up to 30 s; Caddy buffers request bodies up to 600 KiB on `/api/*`,
   `/q/*` and the release-index route, and nginx buffers them except on the two upload routes.
   tether-api closes an idle connection after 30 s, and Caddy and nginx keep idle connections to
