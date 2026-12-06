@@ -299,8 +299,9 @@ admin adds the public key to the **team roster** in Tether Manage and publishes 
 ```json
 {"members":[{"name":"Anna Berger","key":"<std base64 of the 32-byte public key>","write":true,"audit":false}]}
 ```
-At most 500 members; `name` 1–64 characters, no control characters, no leading or trailing
-spaces; `key` a valid Ed25519 public key; keys unique; all four fields required. Both apps show a
+At most 500 members; `name` 1–64 characters, no control, format (such as bidi overrides,
+zero-width characters, the soft hyphen) or line/paragraph separator characters
+(`tether_trust::hidden_char`), no leading or trailing spaces; `key` a valid Ed25519 public key; keys unique; all four fields required. Both apps show a
 key as its **fingerprint**: `hex(sha256(raw 32-byte key))`, first 16 hex digits, uppercase, in
 groups of 4 (`630D-CD29-66C4-3366` for the key bytes `00 01 … 1f`;
 `tether_trust::team::fingerprint`).
@@ -350,7 +351,8 @@ The document (payload ≤ 256 KiB):
 `serial` at least 1 and above the relay's stored one; at most 2000 members (name and key as in the
 roster; no name, key or key id twice, no role twice: `400`); `oidc`, `roles`, `deny`, `oidc_only`
 optional. `config` is there exactly when `oidc` is, signed by an admin key too, and says the same
-`serial` and `oidc`. Every member entry must name `sbom`, `agent` and `customers` (`400 member <name>:
+`serial` and `oidc`. The `oidc` fields: 1–512 characters, no control, format or line separator
+characters. Every member entry must name `sbom`, `agent` and `customers` (`400 member <name>:
 <field> is required in a signed team document`): the plain roster's compatible defaults (`sbom` and
 `agent` true, `customers` `["*"]`) would give everything to an entry that forgot one, so they apply only
 to plain roster entries. `write`, `audit` and `service` default to false. Which parser answers is
@@ -371,7 +373,10 @@ with `manage` and any team permission: `400`). `roles` and `deny` apply to sign-
 (`409`) for as long as `team/team.json` exists, also after a restart; an unreadable `team.json`
 leaves nobody admitted (and plain rosters still refused) until a new document is published. The
 stored document is checked against the key it names at start, so it stays in force across an admin
-key rotation; new documents need a key in `ADMIN_PUB_KEY`.
+key rotation; new documents need a key in `ADMIN_PUB_KEY`. At start a stored document or plain
+roster is checked with the character rule it was accepted under: format and line separator
+characters (refused in uploads, allowed by earlier relays) do not stop one stored before from
+loading; control characters still do.
 
 **Permissions** (relay-enforced): `write` as before; `audit` as before; `sbom` the software lists
 (`403 this member may not read software lists`; without it the summary has no `sbom` fields);

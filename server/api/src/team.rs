@@ -360,7 +360,7 @@ impl Team {
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let roster: Roster = load_json(&data.join("team/roster.json"));
-                match roster.validate() {
+                match roster.validate_stored() {
                     Ok(keys) => t.set_roster(roster, keys),
                     Err(e) => eprintln!("warning: ignoring invalid team/roster.json: {e}"),
                 }
@@ -503,7 +503,7 @@ fn capped((start, n, more): &mut (u64, u32, u64), t: u64, limit: u32) -> Option<
 fn open_stored(raw: &[u8]) -> Result<(team::TeamDoc, Vec<VerifyingKey>), String> {
     let up: Upload = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
     let named = std::iter::once(&up.team).chain(&up.config).map(|s| tether_trust::key_from_b64(&s.key)).collect::<Result<Vec<_>, _>>()?;
-    team::open(raw, &named).map_err(|e| match e {
+    team::open_stored(raw, &named).map_err(|e| match e {
         OpenError::Bad(e) | OpenError::Untrusted(e) => e,
     })
 }
