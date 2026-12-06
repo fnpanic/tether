@@ -44,7 +44,15 @@ enum ReadError {
     /// the client sent an unrecognized `Expect` header
     ExpectationFailed(HTTPVersion),
     ReadIoError(IoError),
+    /// the request head is over `HEAD_MAX`, a line over `LINE_MAX` or more than `HEADERS_MAX` headers
+    HeadTooLarge,
 }
+
+/// Request-head limits (patch): without them the head of one request could grow without end,
+/// before the server's worker limit applies to it.
+const LINE_MAX: usize = 8 << 10;
+const HEADERS_MAX: usize = 100;
+const HEAD_MAX: usize = 64 << 10;
 
 impl ClientConnection {
     /// Creates a new `ClientConnection` that takes ownership of the `TcpStream`.
@@ -76,8 +84,9 @@ impl ClientConnection {
     /// Reads the next line from self.next_header_source.
     ///
     /// Reads until `CRLF` is reached. The next read will start
-    ///  at the first byte of the new line.
-    fn read_next_line(&mut self) -> IoResult<AsciiString> {
+    ///  at the first byte of the new line. `None`: the line is over `LINE_MAX` or the head over
+    ///  `left` more bytes.
+    fn read_next_line(&mut self, left: &mut usize) -> IoResult<Option<AsciiString>> {
         let mut buf = Vec::new();
         let mut prev_byte_was_cr = false;
 
@@ -89,12 +98,21 @@ impl ClientConnection {
                 None => return Err(IoError::new(ErrorKind::ConnectionAborted, "Unexpected EOF")),
             };
 
+            if *left == 0 {
+                return Ok(None);
+            }
+            *left -= 1;
+
             if byte == b'\n' && prev_byte_was_cr {
                 buf.pop(); // removing the '\r'
                 return AsciiString::from_ascii(buf)
+                    .map(Some)
                     .map_err(|_| IoError::new(ErrorKind::InvalidInput, "Header is not in ASCII"));
             }
 
+            if buf.len() >= LINE_MAX {
+                return Ok(None);
+            }
             prev_byte_was_cr = byte == b'\r';
 
             buf.push(byte);
@@ -104,10 +122,11 @@ impl ClientConnection {
     /// Reads a request from the stream.
     /// Blocks until the header has been read.
     fn read(&mut self) -> Result<Request, ReadError> {
+        let mut left = HEAD_MAX;
         let (method, path, version, headers) = {
             // reading the request line
             let (method, path, version) = {
-                let line = self.read_next_line().map_err(ReadError::ReadIoError)?;
+                let line = self.read_next_line(&mut left).map_err(ReadError::ReadIoError)?.ok_or(ReadError::HeadTooLarge)?;
 
                 parse_request_line(
                     line.as_str().trim(), // TODO: remove this conversion
@@ -118,11 +137,14 @@ impl ClientConnection {
             let headers = {
                 let mut headers = Vec::new();
                 loop {
-                    let line = self.read_next_line().map_err(ReadError::ReadIoError)?;
+                    let line = self.read_next_line(&mut left).map_err(ReadError::ReadIoError)?.ok_or(ReadError::HeadTooLarge)?;
 
                     if line.is_empty() {
                         break;
                     };
+                    if headers.len() == HEADERS_MAX {
+                        return Err(ReadError::HeadTooLarge);
+                    }
                     headers.push(match FromStr::from_str(line.as_str().trim()) {
                         // TODO: remove this conversion
                         Ok(h) => h,
@@ -218,6 +240,15 @@ impl Iterator for ClientConnection {
                     let response = Response::new_empty(StatusCode(417));
                     response.raw_print(writer, ver, &[], true, None).ok();
                     return None; // TODO: should be recoverable, but needs handling in case of body
+                }
+
+                Err(ReadError::HeadTooLarge) => {
+                    let writer = self.sink.next().unwrap();
+                    let response = Response::new_empty(StatusCode(431));
+                    response
+                        .raw_print(writer, HTTPVersion(1, 1), &[], false, None)
+                        .ok();
+                    return None; // the rest of the head is not read: closing
                 }
 
                 Err(ReadError::ReadIoError(_)) => return None,
