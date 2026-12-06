@@ -3464,19 +3464,37 @@ mod tests {
         assert_eq!(b, "überwachung i\u{307}x");
     }
 
-    fn hwm_kb() -> (u64, u64) {
-        let s = fs::read_to_string("/proc/self/status").unwrap();
-        let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)?.split_whitespace().next()?.parse().ok()).unwrap();
-        (f("VmRSS:"), f("VmHWM:"))
+    /// Counts the heap bytes live on each thread and their peak, so a test measures what its own
+    /// thread allocates, whatever other test threads, the harness or the allocator's arenas do to RSS.
+    struct PerThreadCount;
+    thread_local! {
+        static LIVE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; // (live, peak)
     }
+    unsafe impl std::alloc::GlobalAlloc for PerThreadCount {
+        unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); c.set((n + l.size(), p.max(n + l.size()))) });
+            std::alloc::System.alloc(l)
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, l: std::alloc::Layout) {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); c.set((n.saturating_sub(l.size()), p)) });
+            std::alloc::System.dealloc(ptr, l)
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); let m = n.saturating_sub(l.size()) + new; c.set((m, p.max(n + new))) }); // old and new may both be live during the copy
+            std::alloc::System.realloc(ptr, l, new)
+        }
+    }
+    #[global_allocator]
+    static COUNT: PerThreadCount = PerThreadCount;
 
     /// What a 512 KiB list adds to a PUT: the sidecar is written as the list is parsed (an 8 KiB
     /// buffer); serde_json's scratch holds one escaped string at most (the worst case: one string
-    /// of nearly the whole document). Peak RSS measured around the parse (run alone: other tests
-    /// in the process move it; `--test-threads=1`).
+    /// of nearly the whole document). Measured as the peak of the heap this thread allocates
+    /// during the call (PerThreadCount): process RSS also moves with other test threads, the
+    /// harness and allocator arenas, so it is unsound on a shared CI runner.
     #[test]
     fn a_sidecar_of_512_kib_adds_little_memory() {
-        let _alone = crate::teamaudit::RSS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _quiet = crate::teamaudit::RSS_TEST.lock().unwrap_or_else(|e| e.into_inner()); // its MiB of test documents would move the RSS tests' peaks
         let mut comps = Vec::new();
         let mut i = 0;
         while comps.iter().map(|c: &String| c.len() + 1).sum::<usize>() < (512 << 10) - 200 {
@@ -3491,15 +3509,14 @@ mod tests {
         for (what, doc) in [("realistic", &real), ("one long escaped string", &worst)] {
             assert!(doc.len() <= 512 << 10);
             let tmp = dir.join(what.replace(' ', "-"));
-            let _ = fs::write("/proc/self/clear_refs", "5"); // resets VmHWM to the current RSS
-            let (rss, _) = hwm_kb();
+            let live = LIVE.with(|c| { let (n, _) = c.get(); c.set((n, n)); n }); // peak reset to what is live now
             let t = std::time::Instant::now();
             write_sidecar(&tmp, doc.as_bytes(), 1_700_000_000).unwrap();
             let took = t.elapsed();
-            let (_, peak) = hwm_kb();
+            let added = (LIVE.with(|c| c.get().1) - live) >> 10;
             let size = fs::metadata(&tmp).unwrap().len();
-            eprintln!("sidecar of a {} KiB list ({what}): {size} bytes, {took:?}, peak RSS +{} KiB", doc.len() >> 10, peak.saturating_sub(rss));
-            assert!(peak.saturating_sub(rss) < 1024, "{what}: +{} KiB", peak.saturating_sub(rss));
+            eprintln!("sidecar of a {} KiB list ({what}): {size} bytes, {took:?}, peak heap +{added} KiB", doc.len() >> 10);
+            assert!(added < 1024, "{what}: +{added} KiB");
         }
         let _ = fs::remove_dir_all(&dir);
     }

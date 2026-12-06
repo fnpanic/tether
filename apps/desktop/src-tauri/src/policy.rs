@@ -789,6 +789,8 @@ mod tests {
     #[test]
     fn api_requests_do_not_follow_redirects() {
         use std::io::{Read as _, Write as _};
+        // TETHER_DEV_API is process-wide: removing it below while a sign-in test runs sends that test to the build's relays.
+        let _g = crate::oidc::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
