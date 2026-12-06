@@ -124,6 +124,15 @@ npx tauri build --bundles nsis --config "$(bash ../../scripts/instance-config.sh
 - **The user agent of its HTTP requests still says Tether** (`Tether/<version>`, and `Tether` for
   the proxy lookup). `--help` names the instance (`Usage: tether-north`,
   `tether-north://connect/<id>`).
+- **One health monitoring agent per PC, shared.** The agent's service, program folder and data are
+  machine-wide (`TetherMonitor`, `%ProgramFiles%\Tether Monitor`); only Tether's state about it is
+  per instance. Each instance sees the other's agent as installed by hand: a technician of either
+  organisation (policy `on-request` or `install`) can remove it, and the organisation whose agent
+  it was then records a removal on this computer and does not install it again by policy. Policy
+  `remove` of either removes an agent the other installed, as one installed by hand, unless that
+  agent took the place of one this instance installed: Tether compares the agent's identity with
+  the one it recorded at install, and such an agent is never enrolled, upgraded or removed by
+  policy by this instance ([health.md](health.md#what-tethers-service-does-by-itself)). Run the agent for one organisation per PC.
 - **macOS permissions** (Screen Recording, Accessibility) are granted per bundle identifier: each
   instance needs its own, as a new app does.
 - CI skips `scripts/smoke-macos.sh` for an instance build (it checks `Tether.app` only).

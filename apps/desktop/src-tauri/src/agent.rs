@@ -39,7 +39,7 @@ use tether_trust::{
 };
 
 pub use crate::agent_elevated::{Action, AgentAnswer};
-use crate::agent_elevated::{active, download_time, parse_identity, service_was_there, tidy, ALREADY_INSTALLED, INSTALLED_MEANWHILE, NOT_INSTALLED, STAGED_EXE};
+use crate::agent_elevated::{active, download_time, parse_identity, Identity, service_was_there, tidy, ALREADY_INSTALLED, INSTALLED_MEANWHILE, NOT_INSTALLED, STAGED_EXE};
 
 const STATE_FILE: &str = "health-agent.json";
 /// What Settings shows on this computer, readable by its users (the state folder is not): only
@@ -92,6 +92,12 @@ pub(crate) struct State {
     /// without Tether is the practice's removal too (a 0.1.x `uninstall` writes no `RemovedAt`).
     /// Cleared by Tether's own install or removal.
     pub hand_seen: u64,
+    /// `identity` of the agent Tether installed. Another one there is not Tether's (another
+    /// program, such as a second Tether on this PC, installed it): enrolment, upgrade and a removal
+    /// by policy leave it alone ([`Manager::still_ours`]). Empty: not known (installed by an older
+    /// Tether or while it stopped), recorded at the first check.
+    pub agent_uuid: String,
+    pub agent_pubkey: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -364,6 +370,7 @@ impl Manager<'_> {
         } else if svc {
             Self::succeeded(st, "installed", &p.by, "installed while Tether stopped".into(), now);
             st.ours = true;
+            (st.agent_uuid, st.agent_pubkey) = Default::default(); // recorded at the first check
             st.hold.clear();
         } else if now >= p.at + PENDING_MAX {
             Self::fail(st, "the install was interrupted (Tether stopped while it ran)".into(), now);
@@ -395,13 +402,15 @@ impl Manager<'_> {
         self.notice_removal(&mut st, svc, now);
         if now >= st.next_try && st.pending_install.is_none() {
             match self.p.mode.as_str() {
-                "remove" if svc => match self.remove() {
-                    Ok(l) => {
+                "remove" if svc => match self.still_ours(&mut st, now).and_then(|ours| if ours { self.remove().map(Some) } else { Ok(None) }) {
+                    Ok(Some(l)) => {
                         Self::succeeded(&mut st, "removed-by-tether", "policy", l, now);
                         st.ours = false;
                         st.hold.clear();
                         st.hand_seen = 0;
+                        (st.agent_uuid, st.agent_pubkey) = Default::default();
                     }
+                    Ok(None) => {}
                     Err(e) => Self::fail(&mut st, e, now),
                 },
                 "install" if !svc && st.hold.is_empty() => match self.install(&mut st, "policy", now, true) {
@@ -426,8 +435,9 @@ impl Manager<'_> {
             if grant_changed || (self.sys.not_enrolled() && now >= st.enrol_at + ENROL_EVERY) {
                 st.enrol_at = now;
                 let by = st.by.clone();
-                match self.enrol(now) {
-                    Ok(l) => {
+                match self.still_ours(st, now).and_then(|ours| if ours { self.enrol(now).map(Some) } else { Ok(None) }) {
+                    Ok(None) => {}
+                    Ok(Some(l)) => {
                         Self::succeeded(st, "installed", &by, l, now);
                         // Only once enrolled: a refusal (503, 429 in a fleet's burst) is tried again after the backoff.
                         if let Ok((_, id)) = self.grant(now) {
@@ -468,6 +478,11 @@ impl Manager<'_> {
         if !higher(&sup) || !higher(&worker) {
             st.detail = format!("below the minimum version, and the index offers no newer version than {}", sup.or(worker).unwrap_or_default());
             return;
+        }
+        match self.still_ours(st, now) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => return Self::fail(st, e, now),
         }
         let by = st.by.clone();
         child("upgrading the agent");
@@ -533,7 +548,7 @@ impl Manager<'_> {
     }
 
     /// `identity` of `exe`, the link statement signed, the line for `--from-tether -`.
-    fn from_tether_line(&self, exe: &Path, token: &str) -> Result<String, String> {
+    fn from_tether_line(&self, exe: &Path, token: &str) -> Result<(String, Identity), String> {
         let (id, seed) = self.sys.own_identity().ok_or("this computer has no Tether ID yet")?;
         if !status::valid_tether_id(&id) {
             return Err("this computer's Tether ID is not one a relay accepts".into());
@@ -544,7 +559,36 @@ impl Manager<'_> {
         }
         let i = parse_identity(&r.out)?;
         let proof = status::sign_agent_link(&seed, &id, &i.uuid, &i.pubkey);
-        Ok(serde_json::json!({ "token": token, "tether_id": id, "proof": proof, "channel": self.p.channel }).to_string())
+        Ok((serde_json::json!({ "token": token, "tether_id": id, "proof": proof, "channel": self.p.channel }).to_string(), i))
+    }
+
+    /// Before Tether acts on the installed agent by itself (`enrol`, `upgrade`, a removal by
+    /// policy): is it the agent Tether installed? Another identity: no longer Tether's, left
+    /// alone (only a technician's explicit removal still reaches it). An agent installed by hand
+    /// (none recorded, not Tether's) is not run: `remove` acts on it as before.
+    fn still_ours(&self, st: &mut State, now: u64) -> Result<bool, String> {
+        if st.agent_uuid.is_empty() && !st.ours {
+            return Ok(true);
+        }
+        let r = self.sys.run(&self.sys.installed_exe(), &["identity"], None, SHORT)?;
+        if r.code != 0 {
+            return Err(line_of(&r));
+        }
+        let i = parse_identity(&r.out)?;
+        if st.agent_uuid.is_empty() {
+            (st.agent_uuid, st.agent_pubkey) = (i.uuid, i.pubkey);
+            return Ok(true);
+        }
+        if i.uuid == st.agent_uuid && i.pubkey == st.agent_pubkey {
+            return Ok(true);
+        }
+        if st.ours {
+            log::warn!("health agent: the installed agent is not the one Tether installed (another program installed it): left alone");
+            st.ours = false;
+            st.detail = "the installed agent is not the one Tether installed".into();
+            Self::see(st, true, now);
+        }
+        Ok(false)
     }
 
     fn check_channel(&self) -> Result<(), String> {
@@ -560,8 +604,10 @@ impl Manager<'_> {
         let (token, grant_id) = self.grant(now)?;
         let Some(c) = self.candidate(now, rollout)? else { return Ok(()) };
         child("installing the agent");
+        let mut agent = None;
         let r = self.staged(&c, |exe| {
-            let line = self.from_tether_line(exe, &token)?;
+            let (line, i) = self.from_tether_line(exe, &token)?;
+            agent = Some(i);
             // Another installer (a user's Tether through its prompt) may have been quicker during the download.
             if self.sys.service_exists()? {
                 return Err(INSTALLED_MEANWHILE.to_owned());
@@ -590,6 +636,8 @@ impl Manager<'_> {
         st.version = c.version.clone();
         st.grant_id = grant_id;
         st.ours = true;
+        // The staged agent's identity is the installed one's (both read the agent's data folder).
+        (st.agent_uuid, st.agent_pubkey) = agent.map(|i| (i.uuid, i.pubkey)).unwrap_or_default();
         st.hold.clear();
         st.hand_seen = 0;
         st.enrol_at = now;
@@ -604,7 +652,7 @@ impl Manager<'_> {
         let (token, _) = self.grant(now)?;
         let exe = self.sys.installed_exe();
         child("enrolling the agent");
-        let line = self.from_tether_line(&exe, &token)?;
+        let (line, _) = self.from_tether_line(&exe, &token)?;
         let r = self.sys.run(&exe, &["enrol", "--from-tether", "-"], Some(&line), INSTALL_TIMEOUT)?;
         match r.code {
             0 => Ok(line_of(&r)),
@@ -723,6 +771,7 @@ impl Manager<'_> {
                     Self::succeeded(&mut st, "removed-by-tether", "session", l.clone(), now);
                     st.ours = false;
                     st.hand_seen = 0;
+                    (st.agent_uuid, st.agent_pubkey) = Default::default();
                     // A technician's removal sticks against an install by policy.
                     st.hold = "session".into();
                     l
@@ -1664,7 +1713,9 @@ mod tests {
             }
             w.tick(NOW).unwrap();
             assert_eq!(w.fake.runs.borrow()[0].0, AGENT_EXE);
-            assert_eq!(w.runs(), [args]);
+            // Tether's agent (identity not recorded yet, an older Tether installed it): checked first.
+            let checked = if state { vec![vec!["identity"]] } else { vec![] };
+            assert_eq!(w.runs(), [checked, vec![args]].concat());
             assert_eq!(w.fake.fetches.get(), 0);
             assert_eq!(w.state().unwrap().state, "removed-by-tether");
             // removed by policy: an install policy later installs again
@@ -1820,6 +1871,56 @@ mod tests {
         assert_eq!((enrols(), st.state.as_str(), st.grant_id.as_str()), (2, "installed", id2.as_str()));
         m.tick(NOW + 10 + 7200).unwrap();
         assert_eq!(enrols(), 2, "once the grant enrolled");
+    }
+
+    #[test]
+    fn an_agent_another_program_put_in_place_of_tethers_is_left_alone() {
+        // Another program (a second organisation's Tether on this PC) removed Tether's agent and
+        // installed its own between two policy checks: its identity differs.
+        let swap = |w: &World| {
+            let other = tether_trust::key_to_b64(&SigningKey::from_bytes(&[4; 32]).verifying_key());
+            *w.fake.identity.borrow_mut() = Some(format!("{{\"uuid\":\"agent-uuid-0002\",\"pubkey\":\"{other}\"}}
+"));
+        };
+        let acted = |w: &World, what: &str| w.runs().iter().filter(|r| r[0] == what).count();
+        // not enrolled with this Tether's grant and proof
+        let w = world("swapenrol", "install");
+        w.tick(NOW).unwrap();
+        swap(&w);
+        w.fake.not_enrolled.set(true);
+        w.tick(NOW + ENROL_EVERY).unwrap();
+        assert_eq!(acted(&w, "enrol"), 0, "{:?}", w.runs());
+        assert_eq!(w.m().status(NOW + ENROL_EVERY).state, "installed-by-hand");
+        w.tick(NOW + 3 * ENROL_EVERY).unwrap();
+        assert_eq!(acted(&w, "enrol"), 0, "{:?}", w.runs());
+        // a technician's explicit removal still reaches it
+        assert_eq!(w.m().request(Action::Remove, NOW + 3 * ENROL_EVERY).state, "removed-by-tether");
+        assert_eq!(acted(&w, "uninstall"), 1);
+        // not upgraded
+        let w = world("swapfloor", "install");
+        w.tick(NOW).unwrap();
+        *w.fake.versions.borrow_mut() = (Some("0.2.0".into()), Some("0.2.0".into()));
+        w.publish(Pub { minimum: "0.3.0", serial: 6, ..agent("0.3.0") });
+        w.tick(NOW + INDEX_EVERY).unwrap();
+        swap(&w);
+        w.tick(NOW + INDEX_EVERY + FLOOR_GRACE).unwrap();
+        assert_eq!(acted(&w, "upgrade"), 0, "{:?}", w.runs());
+        assert_eq!(w.m().status(NOW + INDEX_EVERY + FLOOR_GRACE).state, "installed-by-hand");
+        // not removed by policy
+        let w = world("swapremove", "install");
+        w.tick(NOW).unwrap();
+        swap(&w);
+        let m = Manager { sys: &w.fake, p: Inputs { mode: "remove".into(), ..w.p.clone() } };
+        m.tick(NOW + 10).unwrap();
+        m.tick(NOW + 20).unwrap();
+        assert_eq!(acted(&w, "uninstall"), 0, "{:?}", w.runs());
+        assert_eq!(m.request(Action::Remove, NOW + 30).state, "removed-by-tether");
+        // the agent Tether installed itself is still enrolled, upgraded and removed (see the tests above)
+        let w = world("sameagent", "install");
+        w.tick(NOW).unwrap();
+        w.fake.not_enrolled.set(true);
+        w.tick(NOW + ENROL_EVERY).unwrap();
+        assert_eq!(acted(&w, "enrol"), 1, "{:?}", w.runs());
     }
 
     #[test]

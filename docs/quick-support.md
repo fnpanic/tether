@@ -64,7 +64,7 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    accepted by click or by password), while the session runs and for up to 2 minutes after its
    connection ended. The returning connection keeps the permissions the customer last set, and
    the old connection, if it still runs, is closed: a session never runs on two connections.
-   **Disconnect** (or any other end by this computer) ends that at once, and so does the
+   **Disconnect** (or any other end by this computer, closing the connection window included) ends that at once, and so does the
    technician closing the session; after either, or after the 2 minutes, the technician needs a
    new Accept or the new password, and their window says why. A technician app released before
    this change reports a reloaded session window to the host as a closed session, so it is asked

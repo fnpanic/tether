@@ -195,7 +195,13 @@ What it never does:
   `HKLM\SOFTWARE\Tether Monitor`, or the service it installed is gone) or by a technician in a
   session, the policy never installs it again. Only a technician's install in a session clears that.
 - Touch an agent installed by hand (service present, no state of Tether's), except for `remove` and
-  a technician's **Remove…**.
+  a technician's **Remove…**. Tether records the `identity` (uuid and public key) of the agent it
+  installs, and runs `identity` again before it enrols, upgrades or removes by policy: an agent
+  with another identity was put there by another program (another organisation's Tether on the
+  same PC, [several-organisations.md](several-organisations.md#limits)) and is from then on
+  treated as installed by hand, except that `remove` leaves it alone too; a technician's
+  **Remove…** still reaches it. An agent installed by an older Tether has its identity recorded at
+  the first such check.
 - Change the agent's own switches: it passes only the channel at install.
 - Run any other program, pass a command line from the network, or run a file from a folder a user
   can write. Besides the verified download it runs only the installed agent in
