@@ -4,6 +4,11 @@
 	admin off
 	# Prometheus metrics of the HTTP server (requests, latency), read at 127.0.0.1:21125 below.
 	metrics
+	servers {
+		# Request heads at most 32 KB (Go's default: 1 MB); tether-api refuses a head over 64 KiB
+		# or a line over 8 KiB itself (431).
+		max_header_size 32KB
+	}
 }
 
 # Metrics for Prometheus, localhost only (docs/monitoring.md). The admin API (which would serve

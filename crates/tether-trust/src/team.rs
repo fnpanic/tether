@@ -60,20 +60,30 @@ impl Member {
 impl Roster {
     /// Checks the roster and returns the members' keys in order.
     pub fn validate(&self) -> Result<Vec<VerifyingKey>, String> {
+        self.check(crate::hidden_char)
+    }
+
+    /// As [`Self::validate`] for a roster a relay stored before names refused format and line
+    /// separator characters: only control characters are refused, so it still loads.
+    pub fn validate_stored(&self) -> Result<Vec<VerifyingKey>, String> {
+        self.check(char::is_control)
+    }
+
+    fn check(&self, bad: fn(char) -> bool) -> Result<Vec<VerifyingKey>, String> {
         if self.members.len() > ROSTER_MAX_MEMBERS {
             return Err(format!("at most {ROSTER_MAX_MEMBERS} members"));
         }
-        member_keys(self.members.iter().map(|m| (m.name.as_str(), m.key.as_str())))
+        member_keys(self.members.iter().map(|m| (m.name.as_str(), m.key.as_str())), bad)
     }
 }
 
-/// Names checked, keys parsed (each at most once), in order.
-fn member_keys<'a>(members: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Vec<VerifyingKey>, String> {
+/// Names checked (`bad`: characters refused), keys parsed (each at most once), in order.
+fn member_keys<'a>(members: impl Iterator<Item = (&'a str, &'a str)>, bad: fn(char) -> bool) -> Result<Vec<VerifyingKey>, String> {
     let mut keys: Vec<VerifyingKey> = Vec::new();
     for (name, key) in members {
         let n = name.chars().count();
-        if name.trim() != name || !(1..=64).contains(&n) || name.chars().any(char::is_control) {
-            return Err(format!("member name {name:?}: 1-64 characters, no control characters or surrounding spaces"));
+        if name.trim() != name || !(1..=64).contains(&n) || name.chars().any(bad) {
+            return Err(format!("member name {name:?}: 1-64 characters, no control, format or line separator characters, no surrounding spaces"));
         }
         let k = key_from_b64(key).map_err(|e| format!("member {name}: {e}"))?;
         // shortcut: O(n²) over at most 2000 keys (32-byte compares, a few ms), only when a document is accepted.
@@ -330,17 +340,22 @@ pub enum OpenError {
     Untrusted(String),
 }
 
-fn text_ok(what: &str, s: &str, max: usize) -> Result<(), String> {
-    if (1..=max).contains(&s.chars().count()) && !s.chars().any(char::is_control) {
+fn text_ok(what: &str, s: &str, max: usize, bad: fn(char) -> bool) -> Result<(), String> {
+    if (1..=max).contains(&s.chars().count()) && !s.chars().any(bad) {
         Ok(())
     } else {
-        Err(format!("{what}: 1-{max} characters, no control characters"))
+        Err(format!("{what}: 1-{max} characters, no control, format or line separator characters"))
     }
 }
 
 impl TeamDoc {
     /// Checks the document and returns the members' keys in order.
     pub fn validate(&self) -> Result<Vec<VerifyingKey>, String> {
+        self.check(crate::hidden_char)
+    }
+
+    /// `bad`: characters refused in names and sign-in settings.
+    fn check(&self, bad: fn(char) -> bool) -> Result<Vec<VerifyingKey>, String> {
         if self.serial == 0 {
             return Err("serial must be at least 1".into());
         }
@@ -352,7 +367,7 @@ impl TeamDoc {
         }
         if let Some(o) = &self.oidc {
             for (what, v) in [("oidc.issuer", &o.issuer), ("oidc.tenant", &o.tenant), ("oidc.audience", &o.audience), ("oidc.client_id", &o.client_id), ("oidc.scope", &o.scope)] {
-                text_ok(what, v, 512)?;
+                text_ok(what, v, 512, bad)?;
             }
         }
         for (name, g) in &self.roles {
@@ -374,7 +389,7 @@ impl TeamDoc {
                 return Err(format!("member name {:?} is listed twice", m.name));
             }
         }
-        let keys = member_keys(self.members.iter().map(|m| (m.name.as_str(), m.key.as_str())))?;
+        let keys = member_keys(self.members.iter().map(|m| (m.name.as_str(), m.key.as_str())), bad)?;
         // `kid` names one key: two keys with the same id would leave the second reachable only without it.
         let mut kids = HashSet::new();
         if let Some((m, k)) = self.members.iter().zip(&keys).find(|(_, k)| !kids.insert(key_id(k))) {
@@ -388,6 +403,17 @@ impl TeamDoc {
 /// present exactly when the document has `oidc`, and saying the same serial and `oidc`. Returns
 /// the document and its members' keys in order.
 pub fn open(raw: &[u8], trusted: &[VerifyingKey]) -> Result<(TeamDoc, Vec<VerifyingKey>), OpenError> {
+    open_with(raw, trusted, crate::hidden_char)
+}
+
+/// As [`open`] for the upload a relay stored when it accepted it: names and sign-in settings may
+/// hold format and line separator characters (refused in uploads since; control characters were
+/// refused already), so a document accepted before still loads after an update.
+pub fn open_stored(raw: &[u8], trusted: &[VerifyingKey]) -> Result<(TeamDoc, Vec<VerifyingKey>), OpenError> {
+    open_with(raw, trusted, char::is_control)
+}
+
+fn open_with(raw: &[u8], trusted: &[VerifyingKey], bad_char: fn(char) -> bool) -> Result<(TeamDoc, Vec<VerifyingKey>), OpenError> {
     let bad = |e: String| OpenError::Bad(e);
     if raw.len() > MAX_UPLOAD {
         return Err(bad(format!("a team document upload is at most {} KiB", MAX_UPLOAD >> 10)));
@@ -398,7 +424,7 @@ pub fn open(raw: &[u8], trusted: &[VerifyingKey]) -> Result<(TeamDoc, Vec<Verify
         return Err(bad(format!("a team document is at most {} KiB", MAX_DOC >> 10)));
     }
     let doc: TeamDoc = serde_json::from_slice(&payload).map_err(|e| bad(missing_member_field(&payload).unwrap_or_else(|| e.to_string())))?;
-    let keys = doc.validate().map_err(bad)?;
+    let keys = doc.check(bad_char).map_err(bad)?;
     match (&doc.oidc, &up.config) {
         (None, None) => {}
         (Some(o), Some(c)) => {
@@ -455,6 +481,14 @@ mod tests {
             vec![member("", a.clone())],
             vec![member(" Anna", a.clone())],
             vec![member("A\nB", a.clone())],
+            // Format characters (bidi override, isolate, zero-width, soft hyphen) and line/paragraph
+            // separators: a name that reorders or hides part of a review line.
+            vec![member("Anna\u{202e}", a.clone())],
+            vec![member("An\u{2066}na", a.clone())],
+            vec![member("An\u{200b}na", a.clone())],
+            vec![member("Anna\u{2028}x", a.clone())],
+            vec![member("Anna\u{2029}x", a.clone())],
+            vec![member("An\u{ad}na", a.clone())],
             vec![member(&"x".repeat(65), a.clone())],
             vec![member("Anna", "AAAA".into())],
             vec![member("Anna", "not base64".into())],
@@ -586,6 +620,12 @@ mod tests {
             (br#"{"serial":1,"members":[],"roles":{"R":{},"R":{"sbom":true}}}"#.to_vec(), "role twice"),
         ] {
             assert!(ok(bad).is_err(), "{why}");
+        }
+        // Sign-in settings with a format character or a line separator, which would show as the old value.
+        let with = |o: Oidc| TeamDoc { serial: 1, oidc: Some(o), roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: Vec::new() }.validate();
+        assert!(with(oidc()).is_ok());
+        for bad in [Oidc { tenant: "t\u{200b}".into(), ..oidc() }, Oidc { issuer: "https://login.example.com/\u{202e}t/v2.0".into(), ..oidc() }, Oidc { scope: "a\u{2028}b".into(), ..oidc() }, Oidc { client_id: "c\u{2066}".into(), ..oidc() }] {
+            assert!(with(bad.clone()).is_err(), "{bad:?}");
         }
         let many: Vec<serde_json::Value> = (0..=MAX_MEMBERS).map(|i| serde_json::json!({"name": format!("m{i}"), "key": key_to_b64(&generate_key().verifying_key()), "sbom": true, "agent": true, "customers": ["*"]})).collect();
         assert!(ok(doc_json(1, serde_json::json!(many[..MAX_MEMBERS]), serde_json::json!({}))).is_ok(), "2000 fit in 256 KiB");

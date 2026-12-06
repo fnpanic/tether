@@ -71,7 +71,10 @@ proxy:
     annotations: {}
     # Empty: the cluster default (Cluster), where the proxy sees a node's address instead of the
     # client's. Local (LoadBalancer/NodePort) keeps the client IP for the per-IP limits and the
-    # audit log; the load balancer must then health-check the nodes.
+    # audit log; the load balancer must then health-check the nodes. With Cluster (and no
+    # trustedProxies) every per-IP limit is shared by all clients behind a node: one client's
+    # failed requests (60 a minute) lock out every device's health reports and enrolment and
+    # every technician's member requests for the rest of that minute. Use Local, or trustedProxies.
     externalTrafficPolicy: ""
   # Address ranges of the load balancer or ingress in front, if it hides the client IP and
   # reports it in X-Forwarded-For, e.g. ["10.0.0.0/8"]. Empty: the connecting peer is the client.

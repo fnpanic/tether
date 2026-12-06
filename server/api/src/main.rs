@@ -232,17 +232,19 @@ enum Body {
     Mem(Vec<u8>),
     /// The large uploads (release, diagnostics), streamed to a temp file that is removed on drop
     /// unless the handler renamed it into place. `nonce`: of the admin signature already
-    /// verified over the file (release uploads), still to be checked for replay.
-    File { path: PathBuf, len: u64, nonce: Option<(String, usize)> },
-    /// A software list (`PUT /api/status/sbom`) and the second whose global budget slot it took;
-    /// the handler takes the buffer out (no copy under the state lock).
-    Sbom(Vec<u8>, u64),
+    /// verified over the file (release uploads), still to be checked for replay. `session`: the
+    /// sign-in session whose key verified it, taken before the body (a session that ends
+    /// meanwhile is still refused, never taken for the admin key at that index).
+    File { path: PathBuf, len: u64, nonce: Option<(String, usize)>, session: Option<(VerifyingKey, team::ManageCaller)> },
+    /// A software list (`PUT /api/status/sbom`); the handler takes the buffer out (no copy under
+    /// the state lock).
+    Sbom(Vec<u8>),
 }
 
 impl Body {
     fn bytes(&self, limit: u64) -> Result<&[u8], Resp> {
         match self {
-            Body::Mem(b) | Body::Sbom(b, _) if b.len() as u64 <= limit => Ok(b),
+            Body::Mem(b) | Body::Sbom(b) if b.len() as u64 <= limit => Ok(b),
             _ => Err(too_large()),
         }
     }
@@ -522,7 +524,7 @@ fn body_to_file(rq: &mut Request, data: &Path, limit: u64, mode: u32) -> Result<
         f.sync_all()?;
         Ok(n)
     })();
-    let body = Body::File { path: tmp, len: *r.as_ref().unwrap_or(&0), nonce: None };
+    let body = Body::File { path: tmp, len: *r.as_ref().unwrap_or(&0), nonce: None, session: None };
     match r {
         // A client gone before its Content-Length arrived: not an upload (a diagnostics ticket
         // would be used up by a truncated zip).
@@ -598,12 +600,12 @@ fn read_request_body(app: &Mutex<App>, rq: &mut Request, data: &Path) -> Result<
             if n as u64 > status::conf().sbom_max {
                 return Err(too_large());
             }
-            let slot = lock(app).sbom_precheck(rq)?;
+            lock(app).sbom_precheck(rq)?;
             // A body that does not arrive costs its sender a failure, not the budget.
             return match read_body(rq, n as u64) {
-                Ok(b) if b.len() == n => Ok(Body::Sbom(b, slot)),
+                Ok(b) if b.len() == n => Ok(Body::Sbom(b)),
                 r => {
-                    lock(app).sbom_unread(rq, slot);
+                    lock(app).sbom_unread(rq);
                     Err(r.err().unwrap_or_else(|| text(400, "request body incomplete")))
                 }
             };
@@ -616,8 +618,9 @@ fn read_request_body(app: &Mutex<App>, rq: &mut Request, data: &Path) -> Result<
     // The timestamp was current when the upload began (precheck); a slow upload may outlast the skew.
     let t = now();
     let mut body = body_to_file(rq, data, limit, mode)?;
-    if let (Some(keys), Body::File { path, nonce, .. }) = (keys, &mut body) {
+    if let (Some((keys, by)), Body::File { path, nonce, session, .. }) = (keys, &mut body) {
         *nonce = Some(with_mapped(path, |b| verify_sig(&keys, rq, "PUT", &url, b, t)).map_err(internal)??);
+        *session = by;
     }
     Ok(body)
 }
@@ -647,7 +650,7 @@ const NONCE_FILE_MAX: u64 = 16 << 20;
 /// key holds at most about `KEY_PER_MIN` (120) x the replay window (601 s), about 1 200.
 const NONCES_PER_IP: usize = 10_000;
 
-/// `n`, or in test builds `TETHER_TEST_<name>` (`NONCES_MAX`, `NONCE_LOG_MAX`).
+/// `n`, or in test builds `TETHER_TEST_<name>` (`NONCES_MAX`, `NONCE_LOG_MAX`, `DEVICE_NONCES_MAX`, `TEAM_READS_PER_HOUR`).
 fn test_or(name: &str, n: usize) -> usize {
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
     if let Some(n) = std::env::var(format!("TETHER_TEST_{name}")).ok().and_then(|v| v.parse().ok()) {
@@ -1245,8 +1248,9 @@ impl App {
 
     /// The checks a release upload must pass before its body is read (the signature covers the
     /// body, so it is verified after): the admin API is on, the path is valid, a signature with a
-    /// current timestamp is there. The trusted keys, for that verification.
-    fn release_precheck(&self, rq: &Request, path: &str) -> Result<Vec<VerifyingKey>, Resp> {
+    /// current timestamp is there. The trusted keys, for that verification, and the sign-in
+    /// session they are the key of (`None`: the admin keys).
+    fn release_precheck(&self, rq: &Request, path: &str) -> Result<(Vec<VerifyingKey>, Option<(VerifyingKey, team::ManageCaller)>), Resp> {
         if self.keys.is_empty() {
             return Err(admin_disabled());
         }
@@ -1257,8 +1261,11 @@ impl App {
             return Err(text(401, "request timestamp outside allowed clock skew"));
         }
         // A sign-in session's upload is verified with its key, then refused and recorded (`admin`),
-        // like every other admin route a session may not use.
-        Ok(self.release_session(rq).map_or_else(|| self.keys.clone(), |(k, _)| vec![k]))
+        // like every other admin route a session may not use, also if the session ends meanwhile.
+        Ok(match self.release_session(rq) {
+            Some((k, c)) => (vec![k], Some((k, c))),
+            None => (self.keys.clone(), None),
+        })
     }
 
     /// Index of the open diagnostics ticket `ticket`, or 404: body `ticket not open` when this
@@ -1506,13 +1513,13 @@ impl App {
             let dest = release_path(&self.data, rel)?;
             return match method {
                 "PUT" => {
-                    if let Body::File { nonce: Some((nonce, key)), .. } = body {
+                    if let Body::File { nonce: Some((nonce, key)), session, .. } = body {
                         // Verified with the session's key (release_precheck): a person never uploads.
-                        if let Some((k, c)) = self.release_session(rq) {
+                        if let Some((k, c)) = session {
                             let ip = rate_ip(rq);
-                            self.key_limit(tether_trust::key_to_b64(&k), now())?;
+                            self.key_limit(tether_trust::key_to_b64(k), now())?;
                             self.use_nonce(nonce.clone(), 0, Some(ip.as_str()))?;
-                            return Err(self.session_refused(rq, c, method, url, rest, &[]));
+                            return Err(self.session_refused(rq, c.clone(), method, url, rest, &[]));
                         }
                         self.audit_admin(rq, self.admin_actor(*key), method, url, rest, &[]);
                     }
@@ -1879,7 +1886,7 @@ impl App {
 
     /// The signature over the body was verified before the state lock (`read_request_body`).
     fn put_release(&mut self, body: &Body, dest: &Path) -> Result<Resp, Resp> {
-        let Body::File { path: tmp, len, nonce: Some((nonce, _)) } = body else { return Err(internal("release upload not verified")) };
+        let Body::File { path: tmp, len, nonce: Some((nonce, _)), session: None } = body else { return Err(internal("release upload not verified")) };
         // A replay that began while the timestamp was current may still be sending for as long
         // as a body may take (`Deadline`), so the nonce is kept that much longer, plus the skew.
         self.use_nonce(nonce.clone(), 60 + LIMIT_RELEASE / (64 << 10) + reqauth::MAX_SKEW_SECS, None)?;

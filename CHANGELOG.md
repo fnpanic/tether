@@ -7,6 +7,37 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### Security fixes (2026-12-06)
+
+From a security review (eight reviewers, every finding checked by an independent verifier, every fix
+re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac or behind a real Caddy.
+
+- **Release upload (high):** a person with any sign-in role could publish files under `/download/`
+  as the admin by signing out during the upload. The relay now remembers the session that verified
+  the upload and refuses it; the audit record names the person.
+- **Request heads:** the relay refuses a request head over 8 KiB per line, 100 headers or 64 KiB in
+  all (`431`); the Caddyfiles cap heads at 32 KB. Before, a few dozen large requests could push the
+  relay past its memory limit.
+- **Device nonces:** each device key gets 20 signed requests a minute; at most 100 000 device nonces
+  are kept, and at that bound only devices enrolled within the hour or holding many live nonces are
+  refused; a refused enrolment keeps no nonce and every new-key attempt counts against its address.
+- **Staff audit log:** after 600 audited events an hour per person, further events are folded into
+  counts (a write that changes something keeps its own record), so one person cannot push old days
+  out of the size-capped log.
+- **Software lists:** an upload takes a slot of the global budget only after its signature
+  verified; device uuids starting with `summary` are refused.
+- **Desktop:** switching "Transfer files" off ends running file transfers (also in TetherQS, and
+  the core refuses file actions and stops running reads while the permission is off); closing the
+  connection window ends the session for good (the resume ticket is forgotten) on Windows and
+  Linux, macOS unverified; Tether records the identity of the agent it installed and leaves an agent
+  another program put in its place alone.
+- **Tether Manage:** refuses to re-sign a release index or team document older than what this PC
+  last published, even when every relay serves the older one; Team activity shows only records the
+  chain check covered; format and line-separator characters are refused in names, sign-in settings
+  and policy text (documents stored before still load).
+- **Docs:** the Helm chart's `externalTrafficPolicy: Cluster` without `trustedProxies` turns every
+  per-IP limit into one limit for all clients.
+
 ### Device health (not in a numbered version yet)
 
 - **Health of supported machines in the host list.** A relay can now store health reports from a

@@ -886,6 +886,34 @@ mod with_the_mock {
         assert_eq!(s.publish(&admin, &doc2).status, 204);
         assert_eq!(s.signed(&auditor, true, "GET", "/api/admin/status", b"").status, 401, "session ended: no mapped role");
     }
+
+    /// A session's release upload is refused even when the session is gone before the body is in
+    /// (signed out, expired or replaced while it uploads): what verified the body decides, not a
+    /// second lookup; recorded with the person, nothing stored.
+    #[test]
+    fn a_release_upload_by_a_session_that_signs_out_meanwhile_is_refused() {
+        let m = mock();
+        let (s, admin) = relay(&m, json!([]), &[]);
+        let k = generate_key();
+        assert_eq!(s.sign_in(&k, &m.token("technician@tether.test", None).unwrap()).status, 200);
+        let path = "/api/admin/release/stable/customer/windows-x86_64/TetherQS-9.9.9.exe";
+        let body = vec![b'x'; 1 << 20];
+        let sig = format!("{} kid={}", reqauth::sign_request(&k, "PUT", path, &body, now()), team::key_id(&k.verifying_key()));
+        let mut c = TcpStream::connect(&s.addr).unwrap();
+        c.write_all(format!("PUT {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {}\r\n{}: {sig}\r\n\r\n", body.len(), reqauth::HEADER).as_bytes()).unwrap();
+        c.write_all(&body[..4096]).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(s.sign_out(&k).status, 204);
+        c.write_all(&body[4096..]).unwrap();
+        let mut raw = Vec::new();
+        let _ = c.read_to_end(&mut raw);
+        let head = String::from_utf8_lossy(&raw);
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+        assert!(!s.dir.join("download/stable/customer/windows-x86_64/TetherQS-9.9.9.exe").exists(), "nothing stored");
+        let up = s.records(&admin, "release-upload");
+        assert_eq!(up.len(), 1, "{up:?}");
+        assert_eq!((up[0]["result"].clone(), up[0]["actor"]["oid"].clone()), (json!(403), json!(oid(1))), "{up:?}");
+    }
 }
 
 /// A production build (no debug assertions, no `test-hooks`) never trusts a provider on http or on

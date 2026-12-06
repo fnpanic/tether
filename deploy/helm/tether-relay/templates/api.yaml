@@ -30,6 +30,7 @@ data:
       # Keep the proxy pods' X-Forwarded-For (the client) for tether-api's per-IP limits.
       servers {
         trusted_proxies static private_ranges
+        max_header_size 32KB
       }
     }
     :8081 {

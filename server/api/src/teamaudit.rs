@@ -152,9 +152,11 @@ impl Rec {
 /// Reads folded into one record per actor, event and hour (`summary`, `device-list`,
 /// `status-device-list`): the first read of an hour is recorded at once with `{"reads": n}` (the
 /// reads since the record before, this one included); reads after it are written by the hourly
-/// maintenance ([`Folded::due`]) or at a clean stop. Entries unseen for a day are dropped.
+/// maintenance ([`Folded::due`]) or at a clean stop. Entries unseen for a day are dropped. Member
+/// requests beyond the hour's quota whose answer is known at once (team.rs `team_route`) are
+/// folded per result too ([`Folded::answered`]).
 #[derive(Default)]
-pub struct Folded(std::collections::HashMap<(String, &'static str), Fold>);
+pub struct Folded(std::collections::HashMap<(String, &'static str, Option<u16>), Fold>);
 
 struct Fold {
     /// When the last record was written.
@@ -169,24 +171,29 @@ struct Fold {
 impl Folded {
     /// A read by `actor`: its record when one is due now (the first read of an hour).
     pub fn read(&mut self, event: &'static str, actor: Actor, ip: Option<String>, t: u64) -> Option<Rec> {
-        let f = self.0.entry((actor.key_fingerprint.clone(), event)).or_insert_with(|| Fold { at: 0, reads: 0, last: t, actor: actor.clone(), ip: None });
-        (f.reads, f.last, f.actor, f.ip) = (f.reads + 1, t, actor, ip);
-        (t >= f.at + 3600).then(|| Self::take(event, f, t))
+        self.answered(event, None, actor, ip, t)
     }
 
-    fn take(event: &'static str, f: &mut Fold, t: u64) -> Rec {
+    /// As [`Folded::read`], counted per `result` (the record says it).
+    pub fn answered(&mut self, event: &'static str, result: Option<u16>, actor: Actor, ip: Option<String>, t: u64) -> Option<Rec> {
+        let f = self.0.entry((actor.key_fingerprint.clone(), event, result)).or_insert_with(|| Fold { at: 0, reads: 0, last: t, actor: actor.clone(), ip: None });
+        (f.reads, f.last, f.actor, f.ip) = (f.reads + 1, t, actor, ip);
+        (t >= f.at + 3600).then(|| Self::take(event, result, f, t))
+    }
+
+    fn take(event: &'static str, result: Option<u16>, f: &mut Fold, t: u64) -> Rec {
         let n = std::mem::take(&mut f.reads);
         f.at = t;
-        Rec::new(event, Some(f.actor.clone()), f.ip.clone(), Target::default(), json!({"reads": n}))
+        Rec { result, ..Rec::new(event, Some(f.actor.clone()), f.ip.clone(), Target::default(), json!({"reads": n})) }
     }
 
     /// The records of reads not recorded for an hour (`all`: every pending one, at a stop); drops
     /// entries without reads unseen for a day.
     pub fn due(&mut self, t: u64, all: bool) -> Vec<Rec> {
         let mut out = Vec::new();
-        for ((_, event), f) in self.0.iter_mut() {
+        for ((_, event, result), f) in self.0.iter_mut() {
             if f.reads > 0 && (all || t >= f.at + 3600) {
-                out.push(Self::take(event, f, t));
+                out.push(Self::take(event, *result, f, t));
             }
         }
         self.0.retain(|_, f| f.reads > 0 || t < f.last + DAY);
