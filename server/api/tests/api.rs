@@ -1651,6 +1651,25 @@ fn a_flood_of_reads_is_folded_in_the_team_audit_log() {
     assert_eq!(reports.iter().filter(|r| r["actor"]["name"] == "Ben" && r["target"]["uuid"] == "dev-0009").count(), 1);
 }
 
+/// The quota covers every audited member request, writes too: refused unlinks (403 without
+/// `write`) beyond it are folded into counts per event and result, not one record each.
+#[test]
+fn a_flood_of_refused_writes_is_folded_in_the_team_audit_log() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("TETHER_TEST_TEAM_READS_PER_HOUR", "5")], |_| {});
+    let anna = generate_key();
+    members(&s, &k, &[("Anna", &anna)]);
+    for i in 0..8 {
+        let p = format!("/api/team/status/dev-{i:04}/link");
+        let sig = reqauth::sign_request(&anna, "DELETE", &p, b"", now());
+        assert_eq!(s.req("DELETE", &p, &[(reqauth::HEADER, &sig)], b"").status, 403);
+    }
+    let unlinks: Vec<serde_json::Value> = team_audit_records(&s, &k).into_iter().filter(|r| r["event"] == "unlink").collect();
+    assert_eq!(unlinks.len(), 6, "5 one by one, then one count: {unlinks:?}");
+    assert!(unlinks[..5].iter().all(|r| r["target"]["uuid"].is_string() && r["result"] == 403), "{unlinks:?}");
+    assert_eq!((unlinks[5]["detail"].clone(), unlinks[5]["result"].clone()), (serde_json::json!({"reads": 1}), serde_json::json!(403)), "{unlinks:?}");
+}
+
 #[test]
 fn every_admin_change_is_in_the_team_audit_log() {
     let (s, k) = admin_server();
