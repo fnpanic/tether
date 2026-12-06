@@ -2849,11 +2849,13 @@ async fn custom_delete(app: State<'_, App>, id: String) -> R<Vec<RelayResult>> {
 
 /// A relay's `GET /api/admin/team` answer as a team document: the signed upload opened with
 /// `keys` (the document and whether it is signed), or a plain roster as the first document it
-/// becomes (every entry keeps today's rights: `sbom`, `agent`, every customer; serial 0).
+/// becomes (every entry keeps today's rights: `sbom`, `agent`, every customer; serial 0). Opened
+/// as the relay opens its stored one (team::open_stored): a name accepted before format characters
+/// were refused still loads; drafts and uploads keep the strict rule (team_check, team_upload).
 fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
     let v: Value = serde_json::from_slice(raw).map_err(|_| "unexpected team document".to_owned())?;
     if v.get("team").is_some() {
-        let (doc, _) = tether_trust::team::open(raw, keys).map_err(|e| match e {
+        let (doc, _) = tether_trust::team::open_stored(raw, keys).map_err(|e| match e {
             tether_trust::team::OpenError::Untrusted(e) => format!("The relay's team document is not signed by this app's admin key ({e})."),
             tether_trust::team::OpenError::Bad(e) => format!("The relay's team document is not valid: {e}"),
         })?;
@@ -3243,6 +3245,13 @@ mod server_list_tests {
         let cfg: tether_trust::team::Config = serde_json::from_slice(&envelope::open_json(&serde_json::to_vec(&v["config"]).unwrap(), &[admin.verifying_key()]).unwrap()).unwrap();
         assert_eq!((cfg.serial, cfg.oidc), (4, doc.oidc.clone().unwrap()));
         assert!(team_doc_of(&up, &[tether_trust::generate_key().verifying_key()]).unwrap_err().contains("not signed by this app's admin key"));
+        // A document a relay stored before names refused format characters (soft hyphen) still
+        // loads; a draft with one is still refused.
+        let mut old = TeamDoc { oidc: None, ..doc.clone() };
+        old.members[0].name = "An\u{ad}na".into();
+        let stored = serde_json::to_vec(&tether_trust::team::Upload { team: envelope::sign(&serde_json::to_vec(&old).unwrap(), &admin), config: None }).unwrap();
+        assert_eq!(team_doc_of(&stored, &[admin.verifying_key()]).unwrap().0, old);
+        assert!(team_check(old.clone()).is_err() && team_upload(&old, &admin).is_err());
         // The relay's validation: oidc_only without oidc, a Manage role with a team permission.
         assert!(team_check(TeamDoc { oidc_only: true, oidc: None, ..doc.clone() }).is_err());
         let mut bad = doc.clone();
