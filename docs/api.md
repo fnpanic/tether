@@ -972,6 +972,10 @@ member scope, `q` and `v`: members of different customers never share an answer)
 Every request that passed the signature leaves one `search` record in the team audit log (above).
 
 A device uuid `software` is refused at enrolment (`400 bad uuid`): the search route has that path.
+So is a uuid starting with `summary` (any case): its `status/<uuid>.json` could be a scoped team
+summary's file (`summary-<16 hex>.json`). A pin with such a uuid from an earlier version is
+refused on the device routes (`401 malformed signature header`) and not shown to members (`404`);
+the admin removes it with `DELETE /api/admin/status/<uuid>`.
 
 The switch is `STATUS_SOFTWARE_SEARCH=on` (default off) and needs `STATUS_SBOM=on` and a signed
 team document in force **when tether-api starts** (the plain roster has no `sbom` permission and no

@@ -248,6 +248,31 @@ fn malformed_uuids_and_odd_tether_ids_never_reach_a_path() {
     assert_eq!((r.status, r.text()), (409, "tether_id is enrolled with another key".into()));
 }
 
+/// A uuid that could name a relay file in `status/` is refused: `summary-<16 hex>` is a scoped
+/// summary's `<uuid>.json` (any case, any `summary…` reserved); `software` is a team route. A pin
+/// with such a uuid from before is refused on the device routes and not served to members; the
+/// admin can still remove it.
+#[test]
+fn uuids_that_name_relay_files_are_refused() {
+    let dir = new_dir();
+    let (old, a) = ("summary-0123456789abcdef", generate_key());
+    prep_device(&dir, old, &a, now(), 1);
+    let admin = generate_key();
+    let s = start_in(dir, &admin);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    for bad in ["summary-0123456789abcdef", "Summary-fedcba9876543210", "summary0", "SUMMARYX-1", "software"] {
+        let r = enroll(&s, &generate_key(), bad, None, &tok);
+        assert_eq!((r.status, r.text()), (400, "bad uuid".into()), "{bad}");
+    }
+    let r = post(&s, &a, old, &heartbeat(old, 2));
+    assert_eq!((r.status, r.text()), (401, "malformed signature header".into()));
+    let m = member(&s, &admin);
+    assert_eq!(team_get(&s, &m, &format!("/api/team/status/{old}")).status, 404);
+    assert_eq!(s.admin(&admin, "DELETE", &format!("/api/admin/status/{old}"), b"").status, 204);
+    // Names that only look alike are fine.
+    assert_eq!(enroll(&s, &a, "summar-0123456789abcdef", None, &tok).status, 200);
+}
+
 #[test]
 fn reports_heartbeats_seq_and_history() {
     let (s, admin) = server();

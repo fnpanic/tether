@@ -1654,6 +1654,16 @@ fn stale_at(last_seen: u64, next: u64, t: u64) -> bool {
     t > last_seen + 3 * next
 }
 
+/// A uuid a device may use: `valid_uuid`, and no name the relay uses itself. Its files are
+/// `<uuid>.json`, `.history.jsonl`, `.sbom.json` and `.sw` in `status/`, beside the relay's
+/// `keys.jsonl`, `keys.json(.migrated)`, `seen.json`, `revoked.json` and the summaries
+/// `summary.json(.gz)`, `summary-<16 hex>.json(.gz)`: only a uuid starting with `summary` can
+/// collide (the others are shorter than 8 characters or have a dot), any case for a
+/// case-insensitive file system. `software` would be shadowed by `/api/team/status/software`.
+fn device_uuid_ok(u: &str) -> bool {
+    st::valid_uuid(u) && u != "software" && !u.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("summary"))
+}
+
 /// `status/<uuid>.json` or `.history.jsonl`; `uuid` passed `valid_uuid`.
 fn file(data: &Path, uuid: &str, ext: &str) -> std::path::PathBuf {
     data.join("status").join(format!("{uuid}.{ext}"))
@@ -1691,8 +1701,7 @@ impl App {
         }
         let t = now();
         let req: st::EnrollRequest = serde_json::from_slice(body).map_err(|e| text(400, &e.to_string()))?;
-        // `software` would be shadowed by the search route (`/api/team/status/software`).
-        if !st::valid_uuid(&req.uuid) || req.uuid == "software" {
+        if !device_uuid_ok(&req.uuid) {
             return Err(text(400, "bad uuid"));
         }
         tether_trust::key_from_b64(&req.pubkey).map_err(|_| text(400, "bad pubkey"))?;
@@ -1922,7 +1931,7 @@ impl App {
             return Err(text(401, "unsupported signature version"));
         }
         match reqauth::device_uuid(&sig) {
-            Some(u) if st::valid_uuid(u) => Ok((u.to_owned(), sig)),
+            Some(u) if device_uuid_ok(u) => Ok((u.to_owned(), sig)),
             _ => Err(text(401, "malformed signature header")),
         }
     }
@@ -2395,7 +2404,7 @@ impl App {
 
     /// The pin of `uuid` if `scope` sees its customer; else not found, as for an unknown uuid.
     fn scoped_pin(&self, uuid: &str, scope: &Permissions) -> Result<Pin, Resp> {
-        st::valid_uuid(uuid).then(|| self.status.keys.get(uuid)).flatten().filter(|p| scope.sees(p.customer.as_deref())).cloned().ok_or_else(not_found)
+        device_uuid_ok(uuid).then(|| self.status.keys.get(uuid)).flatten().filter(|p| scope.sees(p.customer.as_deref())).cloned().ok_or_else(not_found)
     }
 
     /// `POST /api/team/status/<uuid>/link` `{"tether_id"}` from a member with `write` (checked by
