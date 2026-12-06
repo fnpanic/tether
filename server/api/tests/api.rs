@@ -1624,6 +1624,33 @@ fn team_audit_records(s: &Srv, k: &SigningKey) -> Vec<serde_json::Value> {
     r.json()["records"].as_array().unwrap().clone()
 }
 
+/// One person's reads beyond the hour's quota (600, here 5) are folded into a count, as the
+/// summary's: a flood of reads cannot push older records out of the log. Another member is not
+/// affected.
+#[test]
+fn a_flood_of_reads_is_folded_in_the_team_audit_log() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("TETHER_TEST_TEAM_READS_PER_HOUR", "5")], |_| {});
+    let (anna, ben) = (generate_key(), generate_key());
+    members(&s, &k, &[("Anna", &anna), ("Ben", &ben)]);
+    let read = |m: &SigningKey, i: u32| {
+        let p = format!("/api/team/status/dev-{i:04}");
+        let sig = reqauth::sign_request(m, "GET", &p, b"", now());
+        s.req("GET", &p, &[(reqauth::HEADER, &sig)], b"").status
+    };
+    for i in 0..8 {
+        assert_eq!(read(&anna, i), 404);
+    }
+    assert_eq!(read(&ben, 9), 404);
+    let reports: Vec<serde_json::Value> = team_audit_records(&s, &k).into_iter().filter(|r| r["event"] == "report").collect();
+    let anna_fp = tether_trust::team::key_id(&anna.verifying_key());
+    let of_anna: Vec<&serde_json::Value> = reports.iter().filter(|r| r["actor"]["key_fingerprint"] == anna_fp.as_str()).collect();
+    assert_eq!(of_anna.len(), 6, "5 one by one, then one count: {of_anna:?}");
+    assert!(of_anna[..5].iter().all(|r| r["target"]["uuid"].is_string()), "{of_anna:?}");
+    assert_eq!(of_anna[5]["detail"], serde_json::json!({"reads": 1}), "{of_anna:?}");
+    assert_eq!(reports.iter().filter(|r| r["actor"]["name"] == "Ben" && r["target"]["uuid"] == "dev-0009").count(), 1);
+}
+
 #[test]
 fn every_admin_change_is_in_the_team_audit_log() {
     let (s, k) = admin_server();

@@ -551,6 +551,11 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
   and `me` and `tags`. The device lists are recorded like the summary: the heartbeat list
   (`GET /api/team/devices`, every Tether device with its ID, version and last contact) and the admin's
   pin list (`GET /api/admin/status/devices`, with host names).
+- Device reads (`report`, `software-list`, `search`, `session-audit-read`) are recorded one by one
+  for the first 600 of a person's hour (a signed-in person counted by `oid` over all their keys, a
+  key member by key); beyond, each key's reads of that event are folded like `summary`
+  (`{"reads":n}`, no `target`), so a flood of reads cannot push older records out of the log when
+  it reaches `TEAM_AUDIT_MAX_MB`.
 
 | Event | Route | `detail` |
 |---|---|---|

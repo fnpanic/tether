@@ -111,6 +111,10 @@ pub const LIMIT_ROSTER: u64 = 64 << 10;
 pub const LIMIT_TEAM: u64 = team::MAX_UPLOAD as u64;
 const LIMIT_TAGS: u64 = 512 << 10;
 const KEY_PER_MIN: u32 = 120;
+/// Device reads recorded one by one per person (or key) and hour (`report`, `software-list`,
+/// `search`, `session-audit-read`); beyond, folded into a count per key and hour
+/// (`teamaudit::Folded`), so a flood of reads cannot push older records out at TEAM_AUDIT_MAX_MB.
+const READS_PER_HOUR: u32 = 600;
 /// Failed member signatures per IP and minute: a failure without `kid` tries every member key.
 const FAIL_PER_MIN: u32 = 60;
 /// Sign-ins per member key and minute refused for their token: one key cannot be used to probe tokens,
@@ -310,8 +314,11 @@ pub struct Team {
     token_fail_hits: HashMap<String, (u64, u32)>,
     /// `POST /api/team/audit-event` per member key.
     posted_hits: HashMap<String, (u64, u32)>,
-    /// Summary and device-list reads, one record per actor and hour (also the admin's, main.rs).
+    /// Summary and device-list reads, one record per actor and hour (also the admin's, main.rs);
+    /// device reads beyond `READS_PER_HOUR`.
     pub(crate) reads: teamaudit::Folded,
+    /// Device reads per person (oid, else key fingerprint) and hour (`READS_PER_HOUR`).
+    read_hits: HashMap<String, (u64, u32)>,
     /// Sources refused by `FAIL_PER_MIN`: when their last `signature-limit` record was written.
     limit_noted: HashMap<String, u64>,
     /// `signature-limit` records relay-wide: (minute start, written in it, not written since the last one).
@@ -469,11 +476,22 @@ impl Team {
         self.doc.as_ref().is_some_and(|d| d.serial > 0)
     }
 
+    /// Whether `a`'s device read at `t` is within its hour's `READS_PER_HOUR` (counted).
+    fn read_quota(&mut self, a: &Actor, t: u64) -> bool {
+        let h = self.read_hits.entry(a.oid.clone().unwrap_or_else(|| a.key_fingerprint.clone())).or_insert((t, 0));
+        if t >= h.0 + 3600 {
+            *h = (t, 0);
+        }
+        h.1 += 1;
+        h.1 <= crate::test_or("TEAM_READS_PER_HOUR", READS_PER_HOUR as usize) as u32
+    }
+
     pub fn maintain(&mut self, t: u64) {
         self.key_hits.retain(|_, (start, _)| t < *start + 60);
         self.fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.token_fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.posted_hits.retain(|_, (start, _)| t < *start + 60);
+        self.read_hits.retain(|_, (start, _)| t < *start + 3600);
         self.limit_noted.retain(|_, at| t < *at + 60);
         // Kept while it carries records left out (one per person in the tenant at most).
         self.oid_refused.retain(|_, (start, _, more)| t < *start + 60 || *more > 0);
@@ -658,7 +676,11 @@ impl App {
         if let ("GET", r @ ("status" | "devices")) = (method, rest) {
             self.audit_pending = self.team.reads.read(if r == "status" { "summary" } else { "device-list" }, actor.clone(), Some(ip.clone()), t);
         } else if let Some((event, target, detail)) = self.audited(method, rest, url, body) {
-            self.audit_pending = Some(Rec::new(event, Some(actor.clone()), Some(ip.clone()), target, detail));
+            let read = matches!(event, "report" | "software-list" | "search" | "session-audit-read");
+            self.audit_pending = match read && !self.team.read_quota(&actor, t) {
+                true => self.team.reads.read(event, actor.clone(), Some(ip.clone()), t),
+                false => Some(Rec::new(event, Some(actor.clone()), Some(ip.clone()), target, detail)),
+            };
         }
         match (method, rest) {
             // What the member's desktop did on its own (an export, a session): recorded as it says.
