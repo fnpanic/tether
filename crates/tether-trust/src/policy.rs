@@ -217,7 +217,7 @@ fn check_value(f: &Feature, v: &str) -> Result<(), String> {
         (_, Kind::Bool) => v == "Y" || v == "N",
         (_, Kind::Choice) => f.choices.contains(&v),
         (_, Kind::Number) => v.parse::<u32>().is_ok(),
-        (_, Kind::Text) => v.len() <= 1024 && !v.chars().any(|c| c.is_control() && c != '\n'),
+        (_, Kind::Text) => v.len() <= 1024 && !v.chars().any(|c| crate::hidden_char(c) && c != '\n'),
     };
     if ok {
         Ok(())
@@ -790,6 +790,15 @@ mod tests {
         }
         for bad in ["Stable", "../x", "a b"] {
             assert!(!check("update.channel", bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn text_values_refuse_format_and_separator_characters() {
+        let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v).is_ok();
+        assert!(check("customer.welcome", "Hallo\nÄrger, 你好"), "a line break and any script stay allowed");
+        for bad in ["https://up.example.com/\u{202e}piz.exe", "a\u{2066}b\u{2069}", "a\u{200b}b", "a\u{2028}b", "a\u{2029}b", "a\u{feff}", "a\tb"] {
+            assert!(!check("recording.upload-target", bad), "{bad:?}");
         }
     }
 }

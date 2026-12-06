@@ -72,8 +72,8 @@ fn member_keys<'a>(members: impl Iterator<Item = (&'a str, &'a str)>) -> Result<
     let mut keys: Vec<VerifyingKey> = Vec::new();
     for (name, key) in members {
         let n = name.chars().count();
-        if name.trim() != name || !(1..=64).contains(&n) || name.chars().any(char::is_control) {
-            return Err(format!("member name {name:?}: 1-64 characters, no control characters or surrounding spaces"));
+        if name.trim() != name || !(1..=64).contains(&n) || name.chars().any(crate::hidden_char) {
+            return Err(format!("member name {name:?}: 1-64 characters, no control, format or line separator characters, no surrounding spaces"));
         }
         let k = key_from_b64(key).map_err(|e| format!("member {name}: {e}"))?;
         // shortcut: O(n²) over at most 2000 keys (32-byte compares, a few ms), only when a document is accepted.
@@ -331,10 +331,10 @@ pub enum OpenError {
 }
 
 fn text_ok(what: &str, s: &str, max: usize) -> Result<(), String> {
-    if (1..=max).contains(&s.chars().count()) && !s.chars().any(char::is_control) {
+    if (1..=max).contains(&s.chars().count()) && !s.chars().any(crate::hidden_char) {
         Ok(())
     } else {
-        Err(format!("{what}: 1-{max} characters, no control characters"))
+        Err(format!("{what}: 1-{max} characters, no control, format or line separator characters"))
     }
 }
 
@@ -455,6 +455,14 @@ mod tests {
             vec![member("", a.clone())],
             vec![member(" Anna", a.clone())],
             vec![member("A\nB", a.clone())],
+            // Format characters (bidi override, isolate, zero-width, soft hyphen) and line/paragraph
+            // separators: a name that reorders or hides part of a review line.
+            vec![member("Anna\u{202e}", a.clone())],
+            vec![member("An\u{2066}na", a.clone())],
+            vec![member("An\u{200b}na", a.clone())],
+            vec![member("Anna\u{2028}x", a.clone())],
+            vec![member("Anna\u{2029}x", a.clone())],
+            vec![member("An\u{ad}na", a.clone())],
             vec![member(&"x".repeat(65), a.clone())],
             vec![member("Anna", "AAAA".into())],
             vec![member("Anna", "not base64".into())],
@@ -586,6 +594,12 @@ mod tests {
             (br#"{"serial":1,"members":[],"roles":{"R":{},"R":{"sbom":true}}}"#.to_vec(), "role twice"),
         ] {
             assert!(ok(bad).is_err(), "{why}");
+        }
+        // Sign-in settings with a format character or a line separator, which would show as the old value.
+        let with = |o: Oidc| TeamDoc { serial: 1, oidc: Some(o), roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: Vec::new() }.validate();
+        assert!(with(oidc()).is_ok());
+        for bad in [Oidc { tenant: "t\u{200b}".into(), ..oidc() }, Oidc { issuer: "https://login.example.com/\u{202e}t/v2.0".into(), ..oidc() }, Oidc { scope: "a\u{2028}b".into(), ..oidc() }, Oidc { client_id: "c\u{2066}".into(), ..oidc() }] {
+            assert!(with(bad.clone()).is_err(), "{bad:?}");
         }
         let many: Vec<serde_json::Value> = (0..=MAX_MEMBERS).map(|i| serde_json::json!({"name": format!("m{i}"), "key": key_to_b64(&generate_key().verifying_key()), "sbom": true, "agent": true, "customers": ["*"]})).collect();
         assert!(ok(doc_json(1, serde_json::json!(many[..MAX_MEMBERS]), serde_json::json!({}))).is_ok(), "2000 fit in 256 KiB");

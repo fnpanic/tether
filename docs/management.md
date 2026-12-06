@@ -171,6 +171,7 @@ Keys, settings, the policy draft and local copies of published policies live in
 | `settings.json` | Relay list (default `https://tether-desk.duckdns.org`), download page texts |
 | `policy/draft.json` | The policy being edited |
 | `policy/published/<serial>.json` | Every policy this PC published |
+| `team/published/<serial>.json` | Every team document this PC published: the newest is the floor below which a relay's document counts as rolled back (see [Team](#team)) |
 | `releases/<channel>.serial`, `releases/<channel>.live` | Per channel: the last release index serial this PC signed, and the last one a relay accepted from this PC (see "A relay that may hold a newer index" under [Keys](#keys)) |
 | `custom/<id>.json` | Custom apps created on this PC: profile (logo, colour, settings), token, expiry |
 | `health-grants.json` | Journal of the enrolment grants made on this PC ([Health monitoring agent](#health-monitoring-agent)): id, label, layer, customer, creation, expiry, state and the relays it was revoked on; never the grant itself. A damaged journal stops grant actions and publishing with a message (it is not read as empty) |
@@ -260,17 +261,28 @@ later publishes reach it again.
 **A relay that may hold a newer index.** Manage remembers per channel the serial of the last
 release index a relay accepted from this PC (`releases/<channel>.live`). The check starts with the
 first successful publish after updating Tether Manage: until that file exists nothing is refused.
-When the newest index it can read is older than that, and a relay did
-not answer or was left out, that relay may still hold the newer index: a new index built on the
-older one would drop its releases and halts. Publish, Resume, Everyone now and re-sign are then
-refused: "Not published: a relay that did not answer or was left out may hold a newer release index
-(serial N; the newest one read has serial M). Building on the older one would drop its releases and
-halts. Do this again when that relay answers; if it is gone for good, take it out of the server list
-under Status and relays. Halt still works." With every relay of the list read, the publish goes ahead on the newest index found.
+When the newest index it can read is older than that, a new index built on the older one would
+sign its releases and settings again at a new serial, which devices accept, and drop the newer
+one's releases and halts. Publish, Resume, Everyone now and re-sign are then refused:
+- a relay did not answer or was left out (it may still hold the newer index): "Not published: a
+  relay that did not answer or was left out may hold a newer release index (serial N; the newest
+  one read has serial M). Building on the older one would drop its releases and halts. Do this
+  again when that relay answers; if it is gone for good, take it out of the server list under
+  Status and relays. Halt still works."
+- every relay of the list answered with the older index (a relay lost its index or was restored
+  from a backup, or whoever controls the relays replays an index signed earlier): "Not published:
+  every relay serves an older release index (serial M) than the one this PC published (serial
+  N): …". Put the newest index back on the relays (`download/<channel>/releases.json` from a
+  backup of a relay's data folder). If it is lost for good, delete `releases/<channel>.live` in
+  Tether Manage's data folder, publish, and check every rollout and halt under Rollouts.
+
 **Halt is never refused:** the halted index goes to the relays that answer, and the result of each
 relay that did not answer adds "It may hold a newer release index (serial N; the halt was built on
 the newest one read, serial M) in which this release is not halted. Halt it again when this relay
-answers, and check that no release is missing under Rollouts."
+answers, and check that no release is missing under Rollouts." When every relay answered with an
+older index, the result has a row **Release index** saying so ("… The halt went out, built on the
+older one: check under Rollouts that no release is missing and that every earlier halt is still in
+place.").
 The re-sign at unlock leaves such a channel out and still re-signs the other channels.
 
 ### Server key
@@ -617,7 +629,20 @@ relays, as is the Sessions export.
 Tether Manage keeps the newest record it checked (`team-audit-heads.json` in its data folder: the
 hash and the time, nothing else) and at the next read checks, over the exact bytes the relay sent,
 that every record since then follows the one before it, up to the relay's current head. Only a
-checked chain moves the stored head. What its warnings mean:
+checked chain moves the stored head.
+
+**Only checked records are shown.** Each relay is read once, unfiltered, from an hour before the
+period (or before the stored head's time, if that is earlier); the filters are applied in Tether
+Manage to those very lines. Shown and exported are only the records that chain to the stored head:
+back from the stored record itself (each record's hash is the `prev` of the next, so a record
+changed, removed or inserted before the stored head breaks the chain there and nothing at or before
+the break is shown), and on from it as far as the check found the log continuing (after a break
+nothing is shown, as it is not known which side was changed). At the first read, with no stored
+head, the chain back from the newest record read. Records of the period that are left out are
+counted: "<relay>: N records of this period are not shown: they do not chain to the point this PC
+checked, so they may have been changed, removed or inserted." With more matching records than the
+limit (2000) the newest are shown. A long period reads more pages: if the record after the stored
+head is not among them, use **Read further back**. What the warnings mean:
 
 | Warning | Meaning | What to do |
 | --- | --- | --- |
@@ -685,7 +710,10 @@ document it refuses plain rosters (`409`), also after a restart. A relay without
 
 The review before publishing lists the changes in words, security-relevant ones first, and needs a
 tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals](#proposals)). The
-serial is one above the highest live one. The result is shown per relay as for everything else:
+review, and the policy review, shows values without format characters (direction marks and
+overrides, zero-width) and line separators; names, the sign-in settings and policy text values
+that contain them are refused anyway (by Tether Manage and the relays), so a value cannot read as
+another one. The serial is one above the highest live one and above this PC's own newest. The result is shown per relay as for everything else:
 "Each relay only knows the document it was given: a relay that does not get this one keeps the old
 entries and roles." A removed key entry, and a person on the deny list, is locked out at once on
 every relay that got the document; a relay that missed the publish still lets them in, so publish
@@ -710,7 +738,14 @@ passphrase.
 Restoring a backup of a relay's data folder (`team/` in `/var/lib/tether-api`): an older
 `team.json` is in force again after the restart, and its serial becomes the floor (a document with a
 serial between the restored one and the newest is accepted again), so publish the current document
-afterwards. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
+afterwards from the PC that published it last. That PC keeps every team document it published
+(`team/published/`): when every relay serves an older serial than its newest, **Team** loads this
+PC's copy instead of the relays' and says so ("The relays serve team document serial M but this PC
+published serial N: a relay lost its document or was rolled back to an older one … Below is this
+PC's copy of serial N; sign and publish it to put it back."), changes and proposals are reviewed
+against that copy, and **Sign and publish…** is offered without a change. A publish takes a serial
+above both the relays' and this PC's newest. Another PC sees only the restored document: publish
+from the one that published last, or compare the members and deny list with what they should be. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
 plain roster back, and plain rosters are accepted again until the next signed document.
 
 ## Releases

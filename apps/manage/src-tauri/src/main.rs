@@ -199,8 +199,9 @@ impl App {
         let worker = s["cdn"]["worker"].as_str().unwrap_or(cdn::DEFAULT_WORKER).to_owned();
         Some((cdn::Creds { account_id: c.account_id, token: c.token, worker }, s["cdn"]["base"].as_str().unwrap_or(cdn::DEFAULT_BASE).to_owned()))
     }
-    fn published(&self) -> BTreeMap<u64, PathBuf> {
-        fs::read_dir(self.path("policy/published"))
+    /// This PC's published copies in `dir` (`policy/published`, `team/published`) by serial.
+    fn published(&self, dir: &str) -> BTreeMap<u64, PathBuf> {
+        fs::read_dir(self.path(dir))
             .into_iter()
             .flatten()
             .flatten()
@@ -846,7 +847,7 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>) -> R<Valu
     let vk = key.verifying_key();
     let (servers, left) = app.chosen(&skip)?;
     let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, std::slice::from_ref(&vk)))).await;
-    b.serial = next_serial(docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| b.serial)).chain(app.published().into_keys()), "policy")?;
+    b.serial = next_serial(docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
     b.issued_at = api::now();
     let payload = serde_json::to_vec(&b).unwrap();
     let doc = serde_json::to_vec(&envelope::sign(&payload, &key)).unwrap();
@@ -1063,7 +1064,7 @@ async fn revoke_and_note(app: &App, served: Vec<(String, Option<std::collections
 #[tauri::command]
 async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
     let server = app.call_json("GET", "/api/admin/policy-history", None).await?;
-    let local = app.published();
+    let local = app.published("policy/published");
     let mut rows: BTreeMap<u64, Value> = BTreeMap::new();
     for h in server.as_array().into_iter().flatten() {
         if let Some(s) = h["serial"].as_u64() {
@@ -1083,7 +1084,7 @@ async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
 /// (verified against this app's admin key, so a tampered server copy is never republished).
 #[tauri::command]
 async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
-    if let Some(p) = app.published().remove(&serial) {
+    if let Some(p) = app.published("policy/published").remove(&serial) {
         return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
     }
     let doc = app.call("GET", &format!("/api/admin/policy-history/{serial}"), Vec::new(), "application/json").await?;
@@ -1715,6 +1716,10 @@ async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[
         let warn = if unread.contains_key(&sv) { stale.as_str() } else { "" };
         out.insert(sv, Err(not_reachable(&e) + warn));
     }
+    // A halt on an older base that every relay served: no relay to say it at, so a row of its own.
+    if all_read && !stale.is_empty() {
+        out.insert("Release index".into(), Err(stale.clone()));
+    }
     if can_cancel && api::cancelled() {
         return Err(api::CANCELLED.into());
     }
@@ -1761,17 +1766,24 @@ enum Stale {
 }
 
 /// The next index is built on the newest one read (`base`, serial 0 = none). When this PC already
-/// got a newer one (`sent`) onto a relay and not every relay was read, that relay may still hold
-/// it: building on the older base would silently drop its releases and halts, so it is refused.
-/// With every relay read there is nothing newer left to build on. A halt is the safety action
-/// and always goes to the relays that answer.
+/// got a newer one (`sent`) onto a relay, building on the older base would sign its releases and
+/// settings again at a new serial and drop the newer one's releases and halts, so it is refused:
+/// either a relay that did not answer or was left out still holds the newer index, or every relay
+/// read lost it or was rolled back (restored from a backup, or replaying an older signed index).
+/// A halt is the safety action and always goes to the relays that answer, with a warning.
 fn stale_base(base: u64, sent: u64, all_read: bool, halt: bool) -> Stale {
+    if base >= sent {
+        return Stale::No;
+    }
     let read = if base == 0 { "none".to_owned() } else { format!("serial {base}") };
-    match (base < sent && !all_read, halt) {
-        (false, _) => Stale::No,
-        (true, true) => Stale::Warn(format!(" It may hold a newer release index (serial {sent}; the halt was built on the newest one read, {read}) in which this release is not halted. Halt it again when this relay answers, and check that no release is missing under Rollouts.")),
-        (true, false) => Stale::Refuse(format!(
+    match (all_read, halt) {
+        (false, true) => Stale::Warn(format!(" It may hold a newer release index (serial {sent}; the halt was built on the newest one read, {read}) in which this release is not halted. Halt it again when this relay answers, and check that no release is missing under Rollouts.")),
+        (true, true) => Stale::Warn(format!("The relays serve an older release index ({read}) than the one this PC published (serial {sent}): a relay lost or was rolled back to an older index. The halt went out, built on the older one: check under Rollouts that no release is missing and that every earlier halt is still in place.")),
+        (false, false) => Stale::Refuse(format!(
             "Not published: a relay that did not answer or was left out may hold a newer release index (serial {sent}; the newest one read has {read}). Building on the older one would drop its releases and halts. Do this again when that relay answers; if it is gone for good, take it out of the server list under Status and relays. Halt still works."
+        )),
+        (true, false) => Stale::Refuse(format!(
+            "Not published: every relay serves an older release index ({read}) than the one this PC published (serial {sent}): a relay lost its index or was rolled back to an older one (restored from a backup, or replaying an index signed earlier). Building on it would sign its releases again past what devices have, and lift the halts of serial {sent}. Put the newest index back on the relays (download/<channel>/releases.json from a backup); if it is lost for good, delete releases/<channel>.live in Tether Manage's data folder and check every rollout under Rollouts after the next publish. Halt still works."
         )),
     }
 }
@@ -2854,9 +2866,16 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
 
 /// The team document of every relay (`GET /api/admin/team`): the newest one (a plain roster is
 /// shown as the first document it would become), the hash of what each relay serves (what a
-/// proposal is based on), the relays whose document differs and those that failed.
+/// proposal is based on), the relays whose document differs and those that failed. When this PC
+/// published a higher serial than any relay serves (`team/published/`: a relay lost its document
+/// or was rolled back), this PC's copy is the base instead, with `rolled_back` saying so: edits
+/// and proposals are then reviewed against it, and publishing puts it back.
 #[tauri::command]
 async fn team_load(app: State<'_, App>) -> R<Value> {
+    load_team(&app).await
+}
+
+async fn load_team(app: &App) -> R<Value> {
     let keys = app.verify_keys();
     let servers = app.servers();
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/team", Vec::new(), "application/json"))).await;
@@ -2868,9 +2887,17 @@ async fn team_load(app: State<'_, App>) -> R<Value> {
         }
     }
     let best = docs.iter().max_by_key(|(_, d, _, _)| d.serial).ok_or_else(|| failed.join("; "))?;
-    let differ: Vec<&String> = docs.iter().filter(|(_, d, _, _)| d != &best.1).map(|(sv, ..)| sv).collect();
     let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h)| (sv, h)).collect();
-    Ok(json!({ "doc": best.1, "signed": best.2, "differ": differ, "failed": failed, "live": hashes }))
+    let (base, signed, rolled_back) = match app.published("team/published").pop_last().filter(|(f, _)| *f > best.1.serial) {
+        Some((floor, p)) => {
+            let mine: TeamDoc = fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{}: not readable; repair it or move it away", p.display()))?;
+            let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back.", best.1.serial);
+            (mine, true, Some(why))
+        }
+        None => (best.1.clone(), best.2, None),
+    };
+    let differ: Vec<&String> = docs.iter().filter(|(_, d, _, _)| d != &base).map(|(sv, ..)| sv).collect();
+    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "failed": failed, "live": hashes, "rolled_back": rolled_back }))
 }
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
@@ -2895,15 +2922,18 @@ async fn publish_team(app: &App, doc: TeamDoc, skip: Option<Vec<String>>) -> R<V
     let keys = [admin.verifying_key()];
     let servers = app.servers();
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/team", Vec::new(), "application/json"))).await;
-    let live = got.iter().filter_map(|r| r.as_ref().ok().and_then(|b| team_doc_of(b, &keys).ok())).map(|(d, _)| d.serial).max().unwrap_or(0);
-    // A proposal's serial is not taken: a huge one would leave no serial above it.
-    let doc = TeamDoc { serial: live.checked_add(1).ok_or("The relays' team document is at the highest serial.")?, ..doc };
+    let live = got.iter().filter_map(|r| r.as_ref().ok().and_then(|b| team_doc_of(b, &keys).ok())).map(|(d, _)| d.serial);
+    // A proposal's serial is not taken: a huge one would leave no serial above it. Above this PC's
+    // own published ones too: a relay rolled back to an older document must not set the serial.
+    let doc = TeamDoc { serial: next_serial(live.chain(app.published("team/published").into_keys()), "team document")?, ..doc };
     let up = team_upload(&doc, &admin)?;
     let (to, left) = app.chosen(&skip)?;
     let mut out = app.fan_out_to(&to, "PUT", "/api/admin/team", up, "application/json").await;
     match none_ok(&out) {
         Some(e) => Err(e),
         None => {
+            // This PC's floor and copy (load_team): a relay serving an older one was rolled back.
+            app.write(&format!("team/published/{}.json", doc.serial), &serde_json::to_vec(&doc).map_err(err)?)?;
             out.extend(left);
             Ok(json!({ "serial": doc.serial, "relays": out }))
         }
@@ -3247,7 +3277,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_base_is_refused_only_while_a_relay_was_not_read() {
+    fn an_older_base_than_this_pc_published_is_refused_and_a_halt_only_warns() {
         // The relay with serial 9 (a Halt) is silent or left out; the newest one read is 8.
         let Stale::Refuse(e) = stale_base(8, 9, false, false) else { panic!("not refused") };
         assert!(e.contains("serial 9") && e.contains("serial 8"), "{e}");
@@ -3256,8 +3286,13 @@ mod tests {
         for (base, sent) in [(0, 0), (9, 9), (10, 9)] {
             assert_eq!(stale_base(base, sent, false, false), Stale::No);
         }
-        // Every relay answered: nothing newer is left anywhere (e.g. a relay was reinstalled).
-        assert_eq!(stale_base(8, 9, true, false), Stale::No);
+        // Every relay answered with the older index (restored, or replaying one signed earlier):
+        // re-signing it at serial 10 would lift serial 9's halt on every device.
+        let Stale::Refuse(e) = stale_base(8, 9, true, false) else { panic!("a rolled-back index was built on") };
+        assert!(e.contains("serial 9") && e.contains("serial 8") && e.contains("rolled back"), "{e}");
+        assert!(matches!(stale_base(0, 9, true, false), Stale::Refuse(_)), "every relay lost its index");
+        let Stale::Warn(w) = stale_base(8, 9, true, true) else { panic!("a halt was refused") };
+        assert!(w.contains("rolled back") && w.contains("serial 9"), "{w}");
         // A halt is never refused: it goes out with a warning for the relays that did not answer.
         let Stale::Warn(w) = stale_base(8, 9, false, true) else { panic!("a halt was refused") };
         assert!(w.contains("serial 9") && w.contains("Halt it again"), "{w}");
@@ -3680,6 +3715,40 @@ mod tests {
         assert_eq!(tether_trust::reqauth::header_kid(&put.2), None);
         let dels: Vec<Option<&str>> = seen.iter().filter(|r| r.0 == "DELETE").map(|r| tether_trust::reqauth::header_kid(&r.2)).collect();
         assert_eq!(dels, [Some(tether_trust::team::key_id(&signin::SESSION_KEY.verifying_key()).as_str()), None]);
+    }
+
+    /// The team document's floor on this PC (M1-1): after the relay was rolled back to an older
+    /// document it signed, Manage neither reuses a serial nor builds on the older document: it
+    /// loads this PC's copy, says why, and publishes above this PC's serial.
+    #[test]
+    fn a_rolled_back_team_document_is_not_built_on() {
+        let served: std::sync::Arc<Mutex<Vec<u8>>> = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
+        let s = served.clone();
+        let (a, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
+            ("GET", "/api/admin/team") => (200, s.lock().unwrap().clone()),
+            ("PUT", "/api/admin/team") => {
+                *s.lock().unwrap() = body.to_vec();
+                (204, Vec::new())
+            }
+            _ => (404, b"not found".to_vec()),
+        });
+        let app = with_relays("team-floor", &[&a]);
+        let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
+        let anna = member("Anna", &app.admin_key().unwrap().verifying_key());
+        let doc = |members: Vec<TeamMember>| TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members };
+        let publish = |d: TeamDoc| tauri::async_runtime::block_on(publish_team(&app, d, None)).unwrap()["serial"].as_u64().unwrap();
+        assert_eq!(publish(doc(vec![anna.clone()])), 1);
+        let first = served.lock().unwrap().clone();
+        // Anna removed at serial 2; then the relay is restored from a backup holding serial 1.
+        assert_eq!(publish(doc(Vec::new())), 2);
+        *served.lock().unwrap() = first;
+        let l = tauri::async_runtime::block_on(load_team(&app)).unwrap();
+        assert_eq!(l["doc"]["members"], json!([]), "this PC's copy of serial 2, not the relay's serial 1 with Anna");
+        assert!(l["rolled_back"].as_str().unwrap().contains("serial 1 but this PC published serial 2"), "{l}");
+        assert_eq!(l["differ"], json!([a]));
+        assert_eq!(publish(doc(Vec::new())), 3, "above this PC's serial, not one above the relay's");
+        let l = tauri::async_runtime::block_on(load_team(&app)).unwrap();
+        assert_eq!((l["rolled_back"].clone(), l["doc"]["serial"].clone()), (Value::Null, json!(3)));
     }
 
     /// While signed in without KeyHolder (roles as the relays state them now), the vault signs

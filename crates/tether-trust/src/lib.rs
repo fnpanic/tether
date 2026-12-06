@@ -26,6 +26,14 @@ pub use ed25519_dalek::{SigningKey, VerifyingKey};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 
+/// A character that is not shown as itself: control characters, format characters (Unicode Cf:
+/// bidi overrides and isolates, zero-width, soft hyphen) and line/paragraph separators (Zl, Zp).
+/// Text that a person reviews before it is signed (team names, sign-in settings, policy text)
+/// refuses them, so a value cannot read as another one. Cf as of Unicode 15.1.
+pub fn hidden_char(c: char) -> bool {
+    c.is_control() || matches!(c as u32, 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f)
+}
+
 /// Base64 (standard, padded) of a public key: the form used in env vars and documents.
 pub fn key_to_b64(k: &VerifyingKey) -> String {
     B64.encode(k.as_bytes())

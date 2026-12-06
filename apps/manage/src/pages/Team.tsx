@@ -4,6 +4,7 @@ import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp, type Proposal } from "../App";
 import { host, inTauri, invoke, when, type RelayResult } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
+import { visible } from "../lib/activity";
 import { emptyOidc, grantText, lockedOut, sameDoc, standardRoles, teamChanges, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet } from "../components/publish";
@@ -17,6 +18,8 @@ interface Loaded {
   /** Relays whose document is not the newest one. */
   differ: string[];
   failed: string[];
+  /** This PC published a higher serial than any relay serves: `doc` is this PC's copy (team_load). */
+  rolled_back?: string | null;
 }
 
 /** Fingerprints of the given keys, computed as they appear. */
@@ -41,7 +44,7 @@ function TeamChangeList({ changes }: { changes: TeamChange[] }) {
     <ul className="flex flex-col gap-1 text-caption">
       {changes.map((c, i) => (
         <li key={i} className={c.risk ? "rounded-md border border-warn/60 px-2 py-1 text-warn" : ""}>
-          {c.risk && <Badge tone="warn">security</Badge>} {mono(c.text)}
+          {c.risk && <Badge tone="warn">security</Badge>} {mono(visible(c.text))}
         </li>
       ))}
     </ul>
@@ -175,7 +178,7 @@ export function Team() {
     if (draft) invoke("team_check", { doc: draft }).then(() => setProblem(null), (e) => setProblem(e.message));
   }, [draft]);
 
-  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed));
+  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed || loaded.rolled_back));
   const changed = useRef(false);
   changed.current = !!draft && (!loaded || dirty);
   useEffect(() => () => void (changed.current || setDraft(null)), []);
@@ -187,7 +190,7 @@ export function Team() {
   const edit = (f: (d: TeamDoc) => TeamDoc) => draft && setDraft(f(draft));
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
-  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...teamChanges(loaded.signed ? loaded.doc : null, draft)] : [];
+  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...teamChanges(loaded.signed ? loaded.doc : null, draft)] : [];
   const mustTick = changes.some((c) => c.confirm);
   const [ticked, setTicked] = useState(false);
   const out = draft ? lockedOut(draft) : [];
@@ -237,6 +240,7 @@ export function Team() {
       {loaded && !loaded.signed && (
         <p className="mb-3 text-caption text-warn">The relays still use a plain roster. Below is the first team document it becomes (every entry keeps today's rights); signing and publishing it switches the relays to signed documents for good.</p>
       )}
+      {loaded?.rolled_back && <p className="mb-3 select-text text-caption text-warn">{loaded.rolled_back}</p>}
       {loaded?.differ.map((s) => (
         <p key={s} className="text-caption text-warn">
           {host(s)} serves an older team document. Publish to bring every relay to the one below.

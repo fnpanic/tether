@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { api, host, invoke, target, type Change, type RelayResult } from "../lib/ipc";
 import { Badge, Button, ErrorText, Modal, StatusDot } from "./ui";
+import { visible } from "../lib/activity";
 
 export function RelayResults({ results, ok = describe }: { results: RelayResult[]; ok?: (r: RelayResult) => string }) {
   return (
@@ -58,12 +59,12 @@ export function ChangeList({ changes, empty = "No changes." }: { changes: Change
           {c.label ? (
             <>
               <span className="min-w-0 flex-1">{c.label}</span>
-              <span className="select-text font-mono text-muted line-through">{c.from}</span>
+              <span className="select-text font-mono text-muted line-through">{visible(c.from ?? "")}</span>
               <span className="text-muted">→</span>
-              <span className="select-text font-mono font-semibold">{c.to}</span>
+              <span className="select-text font-mono font-semibold">{visible(c.to ?? "")}</span>
             </>
           ) : (
-            <span className="min-w-0 flex-1">{c.text.replace(`${c.scope} `, "").replace(/^./, (x) => x.toUpperCase())}</span>
+            <span className="min-w-0 flex-1">{visible(c.text).replace(`${c.scope} `, "").replace(/^./, (x) => x.toUpperCase())}</span>
           )}
         </li>
       ))}
