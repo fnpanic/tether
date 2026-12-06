@@ -236,15 +236,15 @@ enum Body {
     /// sign-in session whose key verified it, taken before the body (a session that ends
     /// meanwhile is still refused, never taken for the admin key at that index).
     File { path: PathBuf, len: u64, nonce: Option<(String, usize)>, session: Option<(VerifyingKey, team::ManageCaller)> },
-    /// A software list (`PUT /api/status/sbom`) and the second whose global budget slot it took;
-    /// the handler takes the buffer out (no copy under the state lock).
-    Sbom(Vec<u8>, u64),
+    /// A software list (`PUT /api/status/sbom`); the handler takes the buffer out (no copy under
+    /// the state lock).
+    Sbom(Vec<u8>),
 }
 
 impl Body {
     fn bytes(&self, limit: u64) -> Result<&[u8], Resp> {
         match self {
-            Body::Mem(b) | Body::Sbom(b, _) if b.len() as u64 <= limit => Ok(b),
+            Body::Mem(b) | Body::Sbom(b) if b.len() as u64 <= limit => Ok(b),
             _ => Err(too_large()),
         }
     }
@@ -600,12 +600,12 @@ fn read_request_body(app: &Mutex<App>, rq: &mut Request, data: &Path) -> Result<
             if n as u64 > status::conf().sbom_max {
                 return Err(too_large());
             }
-            let slot = lock(app).sbom_precheck(rq)?;
+            lock(app).sbom_precheck(rq)?;
             // A body that does not arrive costs its sender a failure, not the budget.
             return match read_body(rq, n as u64) {
-                Ok(b) if b.len() == n => Ok(Body::Sbom(b, slot)),
+                Ok(b) if b.len() == n => Ok(Body::Sbom(b)),
                 r => {
-                    lock(app).sbom_unread(rq, slot);
+                    lock(app).sbom_unread(rq);
                     Err(r.err().unwrap_or_else(|| text(400, "request body incomplete")))
                 }
             };

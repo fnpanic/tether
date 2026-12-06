@@ -2143,6 +2143,31 @@ fn sbom_budget_is_not_held_by_requests_without_the_key() {
     assert_eq!(from(&k[1], "dev-0002", "192.0.2.2").status, 204, "the victim's hour is untouched");
 }
 
+/// A forged upload naming a pinned uuid whose body is still arriving holds no budget slot: the
+/// budget is taken only once a list's signature verified, so a genuine upload in the same second
+/// gets through.
+#[test]
+fn sbom_budget_is_not_held_by_a_forged_upload_in_flight() {
+    let (s, _admin, k) = sbom_server(2, &[("STATUS_SBOM_RPS", "1")], |_| {});
+    let doc = sbom_doc(5000, 'p'); // over tiny_http's own 1 KiB read: the request is handled before its body
+    // At the start of a second, so both prechecks fall into it.
+    while SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_millis() > 100 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sig = reqauth::sign_device_request(&generate_key(), "dev-0001", RELAY, "PUT", PUT_SBOM, &doc, now());
+    let mut held = TcpStream::connect(&s.addr).unwrap();
+    held.write_all(format!("PUT {PUT_SBOM} HTTP/1.1\r\nHost: t\r\nContent-Length: {}\r\nX-Forwarded-For: 203.0.113.5\r\n{}: {sig}\r\n\r\n", doc.len(), reqauth::HEADER).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let sig = reqauth::sign_device_request(&k[1], "dev-0002", RELAY, "PUT", PUT_SBOM, &doc, now());
+    let r = s.req("PUT", PUT_SBOM, &[(reqauth::HEADER, &sig), ("X-Forwarded-For", "192.0.2.2")], &doc);
+    assert_eq!((r.status, r.text()), (204, String::new()), "the genuine upload");
+    // The forged body arrives: refused, the address has its failure.
+    held.write_all(&doc).unwrap();
+    let mut raw = Vec::new();
+    let _ = held.read_to_end(&mut raw);
+    assert!(String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 401"), "{}", String::from_utf8_lossy(&raw));
+}
+
 #[test]
 fn sbom_put_needs_a_content_length() {
     let (s, _admin, k) = sbom_server(1, &[], |_| {});

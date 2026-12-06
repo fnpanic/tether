@@ -511,21 +511,20 @@ It is off by default; while off, its three routes answer `404`. `STATUS=off` win
   at most `STATUS_SBOM_MAX_KB` (`413`), a locked store, all before the body is read; the header,
   the per-IP limit of 60 failed requests a minute and the key lookup (a uuid that is not enrolled
   here is `401` and counts as a failure for the IP); one accepted upload per uuid per hour; a
-  global budget `STATUS_SBOM_RPS` (default 2 per second, all devices); only then the body, read for
-  exactly the declared bytes; then the signature and the JSON-object check. The hash, the
+  global budget `STATUS_SBOM_RPS` (default 2 per second, all devices) checked for a free slot; only
+  then the body, read for exactly the declared bytes; then the signature, the budget slot taken,
+  and the JSON-object check. The hash, the
   signature check and the write happen outside the state lock. No file is written for a refused
   request.
-- **Who can use up the global budget.** A request takes a slot only after it passed the header,
-  the IP's limit, the key lookup and the device's hour, and a head without a body no longer holds
-  one: a body that does not arrive or a signature that is refused gives the slot back and counts
-  as a failure for the sender's IP. A device with a valid key can use its one upload per hour,
+- **Who can use up the global budget.** A request takes a slot only after its signature verified
+  (before that it is only checked that one is free): a head without a body, a body that does not
+  arrive and a forged signature hold none, also while the body is still arriving, and count as a
+  failure for the sender's IP. A device with a valid key can use its one upload per hour,
   and one that is refused after a valid signature (`400 not a JSON object`, `507 sbom store full`)
   uses that hour too, so one device key cannot keep the budget used up with refused uploads.
-  Someone who only knows the uuid of an enrolled device (uuids are not secrets) can take a slot
-  for as long as their request takes to be refused, 60 times a minute from one IP, after which that
-  IP gets `429 too many failed requests` before it reaches the budget. What remains: many source
-  addresses, each sending 60 heads a minute for enrolled uuids, together could delay real
-  uploads with `429 busy` (the device retries with backoff); and a holder of an enrolment token
+  Someone who only knows the uuid of an enrolled device (uuids are not secrets) cannot take a
+  slot; 60 refused attempts a minute from one IP get that IP `429 too many failed requests`. What
+  remains: a holder of an enrolment token
   can enrol many devices and use the budget with real uploads of their own (revoke the token and
   remove its devices). Nothing else on the relay is affected.
 - **The per-IP counter is shared.** The 60 failed requests a minute per address (IPv6: per /64)

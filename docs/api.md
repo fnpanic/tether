@@ -879,12 +879,13 @@ a nonce and the SHA-256 of the body). Order of work, cheapest first:
 3. a locked status store (`503`);
 4. the header (`401`), the per-IP failure limit (`429 too many failed requests`) and the key lookup
    (`401 unknown device`, counted as a failure for the IP);
-5. one accepted upload per uuid per hour (`429 upload too frequent`), then the global budget
-   (`STATUS_SBOM_RPS`, default 2 per second, all devices; `429 busy`);
+5. one accepted upload per uuid per hour (`429 upload too frequent`), then that the global budget
+   (`STATUS_SBOM_RPS`, default 2 per second, all devices) has a slot left this second (`429 busy`);
 6. the body, read for exactly the declared bytes (`400 request body incomplete` or
-   `400 could not read body`; either counts as a failure for the IP and gives the budget slot back);
-7. the signature (`401`; a refused request gives its budget slot back and counts as a failure for
-   the IP), then the check that the body is a JSON object (`400`; it uses the device's hour);
+   `400 could not read body`; either counts as a failure for the IP);
+7. the signature (`401`; counts as a failure for the IP), then a slot of the global budget is
+   taken (`429 busy` when it is used up meanwhile), then the check that the body is a JSON object
+   (`400`; it uses the device's hour);
 8. the hour again (a second upload from the same device in the meantime), the total cap (`507`; it
    uses the device's hour), the write; `204`.
 
@@ -898,10 +899,10 @@ The hash, the signature and the write happen outside the state lock.
 |---|---|---|
 | `204` | | stored (replaces the device's earlier list) |
 | `400` | `not a JSON object` | the body is not one JSON object (an array, a string, text, trailing data, empty). The signature was valid, so this uses the device's hour: its next `PUT` within the hour is `429 upload too frequent`, a replay of the same request too |
-| `400` | `request body incomplete`, `could not read body` | fewer bytes arrived than `Content-Length` declared, or the read failed. Counts as a failure for the sender's IP (60 a minute lead to `429 too many failed requests`) and gives the budget slot back. A body declared up to 1 KiB that is cut short may get no answer at all |
+| `400` | `request body incomplete`, `could not read body` | fewer bytes arrived than `Content-Length` declared, or the read failed. Counts as a failure for the sender's IP (60 a minute lead to `429 too many failed requests`); it took no budget slot. A body declared up to 1 KiB that is cut short may get no answer at all |
 | `401` | `missing signature`, `unsupported signature version`, `malformed signature header` | the header; answered before the body is read, not counted as a failure for the IP |
 | `401` | `unknown device` | not enrolled here; answered before the body is read, counted as a failure for the IP |
-| `401` | `signature does not match`, `request timestamp outside allowed clock skew`, `request signed for another relay`, `replayed request`, `this relay does not know its own host name …` | answered after the body was read; counted as a failure for the IP, and the budget slot goes back |
+| `401` | `signature does not match`, `request timestamp outside allowed clock skew`, `request signed for another relay`, `replayed request`, `this relay does not know its own host name …` | answered after the body was read; counted as a failure for the IP; it took no budget slot |
 | `401` | `unknown device` (after the body) | the device was removed (its pin released or deleted) while its upload was read or written; nothing is stored |
 | `404` | `not found` | `STATUS_SBOM` is not `on` |
 | `411` | `length required` | no `Content-Length` (a chunked body is refused) |

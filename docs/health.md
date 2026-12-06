@@ -480,12 +480,13 @@ assume it is CycloneDX or that it is shallow. The file is written and synced to
 (`413`), a locked status store (`503`), the header, the per-IP limit on failed requests
 (`429 too many failed requests`), the key lookup (`401 unknown device`), one accepted upload per
 device per hour (`429 upload too frequent`, `Retry-After` is the time left), the global budget
-(`429 busy`), then the body, then the signature and the JSON-object check. Everything before the
-body is cheap and happens before the global budget is touched, so a request for a device that is
-not enrolled here never uses it.
+(`429 busy` when this second's slots are used), then the body, then the signature; only a list
+whose signature verified takes a slot of the budget, then the JSON-object check. Everything before
+the body is cheap, and a request for a device that is not enrolled here or with a forged signature
+never uses the budget, also while its body is still arriving.
 
 - A request refused for its signature, or whose body did not arrive (`400 request body
-  incomplete`, `400 could not read body`), gives its slot in the budget back and counts as a failed
+  incomplete`, `400 could not read body`), takes no slot in the budget and counts as a failed
   request for its IP. It does not use up the device's hour.
 - A request with a valid signature that is refused for the device's own fault, `400 not a JSON
   object` or `507 sbom store full`, uses the device's hour: its next upload within the hour,

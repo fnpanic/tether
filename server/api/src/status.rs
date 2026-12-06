@@ -1215,13 +1215,18 @@ impl Status {
         }
     }
 
-    /// Gives back a global budget slot taken in second `slot` (a refused signature), if that
-    /// second's count is still running.
-    fn sbom_slot_back(&mut self, slot: u64) {
+    /// The global budget (`STATUS_SBOM_RPS` lists a second): `take` a slot of second `t`, or only
+    /// check that one is free. `429 busy` when none is.
+    fn sbom_budget(&mut self, t: u64, take: bool) -> Result<(), Resp> {
         let (sec, n) = &mut self.sbom_budget;
-        if *sec == slot {
-            *n = n.saturating_sub(1);
+        if *sec != t {
+            (*sec, *n) = (t, 0);
         }
+        if *n >= conf().sbom_rps {
+            return Err(text(429, "busy").with_header(hdr("Retry-After", "60")));
+        }
+        *n += u64::from(take);
+        Ok(())
     }
 
     /// Puts or drops `uuid`'s software-list record, keeping the totals in step.
@@ -1286,7 +1291,7 @@ fn sbom_full() -> Resp {
 /// lock the nonce, failure count, the hour, the cap and the claim of the write; the file written
 /// and synced; under the lock again the rename and the record.
 #[allow(clippy::too_many_arguments)]
-fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: String, url: String, raw: Vec<u8>, t: u64, slot: u64) -> Result<Resp, Resp> {
+fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: String, url: String, raw: Vec<u8>, t: u64) -> Result<Resp, Resp> {
     let digest = reqauth::body_digest(&raw);
     let mut nonce = String::new();
     let verified = tether_trust::key_from_b64(&key).and_then(|k| {
@@ -1304,10 +1309,12 @@ fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: Stri
         let fresh = |s: &mut Status| if s.nonces.insert(nonce, t).is_some() { Err("replayed request".to_owned()) } else { Ok(()) };
         if let Err(e) = verified.and_then(|()| fresh(s)) {
             // A forged list costs its sender one of its failures per minute, not the budget.
-            s.sbom_slot_back(slot);
             rate_ok(&mut s.fail_hits, ip, t, u32::MAX);
             return Err(text(401, &e));
         }
+        // Only a verified list takes a budget slot: one still arriving with a forged signature
+        // holds none.
+        s.sbom_budget(now(), true)?;
         // Refused after a valid signature: the device's fault, so it uses the device's hour (its
         // slot stays used): one device cannot keep the global budget busy. A relay-side failure
         // (disk full, a write error) uses nothing of the device's.
@@ -2174,9 +2181,9 @@ impl App {
 
     /// `PUT /api/status/sbom` before its body is read (its size is checked before this): the
     /// per-IP failure limit, the pin (an unknown uuid counts as a failure), the device's hour,
-    /// then the global budget. Returns the second whose budget slot it took: a refused signature
-    /// gives it back. Nothing here is counted for the device.
-    pub(crate) fn sbom_precheck(&mut self, rq: &Request) -> Result<u64, Resp> {
+    /// then that the global budget has a slot left this second (taken once the signature verified,
+    /// [`sbom_store`]). Nothing here is counted for the device.
+    pub(crate) fn sbom_precheck(&mut self, rq: &Request) -> Result<(), Resp> {
         self.sbom_open()?;
         let (uuid, _) = Self::device_header(rq)?;
         let (ip, t) = (crate::rate_ip(rq), now());
@@ -2186,21 +2193,12 @@ impl App {
             return Err(text(401, "unknown device"));
         }
         self.status.sbom_hour(&uuid, t)?;
-        let (sec, n) = &mut self.status.sbom_budget;
-        if *sec != t {
-            (*sec, *n) = (t, 0);
-        }
-        if *n >= conf().sbom_rps {
-            return Err(text(429, "busy").with_header(hdr("Retry-After", "60")));
-        }
-        *n += 1;
-        Ok(t)
+        self.status.sbom_budget(t, false)
     }
 
-    /// A software list whose body did not arrive (a short body, a read error): its budget slot
-    /// goes back and the sender's IP has one failure more, as for a refused signature.
-    pub(crate) fn sbom_unread(&mut self, rq: &Request, slot: u64) {
-        self.status.sbom_slot_back(slot);
+    /// A software list whose body did not arrive (a short body, a read error): the sender's IP
+    /// has one failure more, as for a refused signature.
+    pub(crate) fn sbom_unread(&mut self, rq: &Request) {
         rate_ok(&mut self.status.fail_hits, crate::rate_ip(rq), now(), u32::MAX);
     }
 
@@ -2208,22 +2206,18 @@ impl App {
     /// not copied), the rest after the lock is released ([`sbom_store`]).
     pub(crate) fn status_sbom_put(&mut self, rq: &Request, body: &mut Body, url: &str) -> Result<Resp, Resp> {
         self.sbom_open()?;
-        let Body::Sbom(raw, slot) = body else { return Err(crate::internal("software list not read")) };
-        let (raw, slot) = (std::mem::take(raw), *slot);
+        let Body::Sbom(raw) = body else { return Err(crate::internal("software list not read")) };
+        let raw = std::mem::take(raw);
         let (uuid, sig) = Self::device_header(rq)?;
         let (ip, t) = (crate::rate_ip(rq), now());
-        if let Err(e) = self.fail_limit(&ip, t) {
-            self.status.sbom_slot_back(slot); // the limit tripped since the precheck
-            return Err(e);
-        }
+        self.fail_limit(&ip, t)?;
         let Some(key) = self.status.keys.get(&uuid).map(|p| p.key.clone()) else {
             // Removed since the precheck.
-            self.status.sbom_slot_back(slot);
             rate_ok(&mut self.status.fail_hits, ip, t, u32::MAX);
             return Err(text(401, "unknown device"));
         };
         let url = url.to_owned();
-        self.defer(move |app| sbom_store(app, uuid, sig, key, ip, url, raw, t, slot))
+        self.defer(move |app| sbom_store(app, uuid, sig, key, ip, url, raw, t))
     }
 
     /// `DELETE /api/status/sbom`: 204 also when there is none, and also with `STATUS_SBOM` off (a
