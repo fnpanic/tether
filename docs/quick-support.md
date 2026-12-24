@@ -54,7 +54,9 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    no second card. The host admits it because it carries the accepted session's key and its
    random 128-bit companion secret (sent only inside the encrypted logins), and only while that
    session's **Transfer files** switch is on; switching Files off or Disconnect ends it. With
-   Files off, a new file transfer is a normal request again.
+   Files off, a new file transfer asks for Accept again, also when the technician has a password.
+   Files copied while **Use clipboard** or **Transfer files** is off are not offered later: copy
+   them again after switching it on.
    **Chat** (tab next to Permissions on the card): each message from the technician restores the
    window if it is minimized, switches to the Chat tab, shows a short notice and flashes the
    taskbar button (TetherQS does not take the focus). The customer can reply there.

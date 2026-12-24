@@ -292,7 +292,9 @@ a viewer identity:
     this change.
 - **File-transfer companion:** a file-transfer connection with the same session key and
   `companion_secret` as a running authorised remote session whose file permission is on is
-  admitted the same way (`is_file_transfer_of_authed_session`, `companion_register`).
+  admitted the same way (`is_file_transfer_of_authed_session`, `companion_register`). With that
+  permission off it needs Accept, whatever password it brings; a host that takes passwords only
+  refuses it (`is_file_transfer_of_session_with_files_off`).
 - **Trusted-device token:** after a correct permanent password, a valid token skips 2FA
   (`src/server/connection/trusted_devices.rs:9-35`).
 - **Recent session (upstream):** within 30 s of the last activity of an authenticated session with

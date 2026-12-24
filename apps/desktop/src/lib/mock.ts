@@ -35,6 +35,22 @@ function rgbaFrame(w: number, h: number): ArrayBuffer {
   return buf;
 }
 
+/** `?wts=1`: a host with two Windows sessions. As the real one, it shows nothing until the viewer
+ *  chose, and ends the connection when that is not the session it runs in, to start again there. */
+const wts = { sid: 1, args: {} as Record<string, unknown> };
+function wtsLogin() {
+  const names: [number, string][] = [[1, "Console: anna"], [3, "RDP: ben"]];
+  const sessions = names.map(([sid, name]) => ({ sid, name: sid === wts.sid ? `${name} (running)` : name }));
+  emit("session", "peer_info", { hostname: "TERMINAL-01", username: "anna", platform: "Windows", displays: [{ x: 0, y: 0, width: 2560, height: 1440 }], current_display: 0 });
+  // The core answers for the viewer when the host already runs in the chosen session.
+  if (wts.args.chosen === wts.sid) wtsShow();
+  else emit("session", "windows_sessions", { sessions, current: wts.sid });
+}
+function wtsShow() {
+  if (wts.args.conn === "file-transfer") emit("session", "folder_files", { id: 0, path: `C:\\Users\\sid${wts.sid}`, is_local: false, only_count: false, entries: [{ name: "Desktop", type: 0, size: 0, modified: 1761900000 }] });
+  else (wts.args.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180));
+}
+
 export const mock = {
   async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     const a = args ?? {};
@@ -75,7 +91,23 @@ export const mock = {
       case "open_session":
         window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}`, "_blank");
         return "mock" as T;
+      case "session_reconnect":
+        if (new URLSearchParams(location.search).has("wts")) setTimeout(wtsLogin, 50);
+        return undefined as T;
+      case "session_select_windows_session":
+        wts.args.chosen = a.sid;
+        if (a.sid === wts.sid) wtsShow();
+        else {
+          wts.sid = a.sid as number;
+          setTimeout(() => emit("session", "msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true }), 50);
+        }
+        return undefined as T;
       case "session_start":
+        if (new URLSearchParams(globalThis.location?.search).has("wts")) {
+          wts.args = { ...a };
+          setTimeout(wtsLogin, 100);
+          return undefined as T;
+        }
         const who = state.peers.find((p) => p.id === a.peer) ?? (a.peer ? (await fleet()).peers.find((p) => p.id === a.peer) : undefined) ?? { hostname: String(a.peer ?? ""), username: "", platform: "Windows" };
         // `?main=1`: the host's main monitor is its second one.
         setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);

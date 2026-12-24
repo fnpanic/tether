@@ -368,6 +368,12 @@ fn session_switch_display(key: String, display: i32) -> R<()> {
     with_session(&key, |s| s.switch_display(display))
 }
 
+/// The answer to `windows_sessions`: which Windows session of the host to show.
+#[tauri::command]
+fn session_select_windows_session(key: String, sid: u32) -> R<()> {
+    with_session(&key, |s| s.send_selected_session_id(sid.to_string()))
+}
+
 #[tauri::command]
 fn session_refresh(key: String, display: i32) -> R<()> {
     with_session(&key, |s| s.refresh_video(display))
@@ -697,6 +703,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_lock_screen,
         session_elevate,
         session_switch_display,
+        session_select_windows_session,
         session_refresh,
         session_quality,
         session_fps,

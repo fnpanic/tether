@@ -229,7 +229,8 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
 pub fn file_off_closes(clients: &[Value], id: i32) -> Vec<i32> {
     let Some(c) = clients.iter().find(|c| c["id"] == id) else { return vec![] };
     if c["is_file_transfer"] == true {
-        return vec![id];
+        // One still waiting is left to Accept or Dismiss.
+        return if c["authorized"] == true { vec![id] } else { vec![] };
     }
     let ft = |x: &&Value| x["is_file_transfer"] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
     clients.iter().filter(ft).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
@@ -355,6 +356,7 @@ mod tests {
         assert_eq!(file_off_closes(&c, 1), [2]);
         // On a file transfer's own card: that one.
         assert_eq!(file_off_closes(&c, 4), [4]);
+        assert!(file_off_closes(&c, 3).is_empty());
         assert!(file_off_closes(&c, 9).is_empty());
     }
 }
@@ -377,5 +379,47 @@ mod rgba_tests {
         assert!(admit_rgba(None, t));
         assert!(!admit_rgba(Some(t), t + Duration::from_millis(200)));
         assert!(admit_rgba(Some(t), t + RGBA_ACK_TIMEOUT));
+    }
+}
+
+#[cfg(test)]
+mod windows_session_tests {
+    use super::*;
+    use base::message_proto::{PeerInfo, WindowsSession, WindowsSessions};
+    use librustdesk::ui::{InvokeUiSession, TauriHandler};
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<(String, Value)>>);
+    impl UiSink for Events {
+        fn session_event(&self, _: &str, name: &str, payload: Value) {
+            self.0.lock().unwrap().push((name.to_owned(), payload));
+        }
+        fn video(&self, _: &str, _: Vec<u8>) {}
+        fn cm_event(&self, _: &str, _: Value) {}
+    }
+
+    #[test]
+    fn the_session_question_names_the_sessions_and_the_current_one() {
+        let events = Arc::new(Events::default());
+        librustdesk::ui::set_sink(events.clone());
+        let session = |sid, name: &str| WindowsSession { sid, name: name.to_owned(), ..Default::default() };
+        let sessions = vec![session(1, "Console: anna"), session(3, "RDP: ben (running)")];
+        let pi = PeerInfo {
+            windows_sessions: Some(WindowsSessions { sessions: sessions.clone(), current_sid: 3, ..Default::default() }).into(),
+            ..Default::default()
+        };
+        // The order of the core's `handle_peer_info`.
+        let ui = TauriHandler::default();
+        ui.set_peer_info(&pi);
+        ui.set_multiple_windows_session(sessions);
+        let (name, payload) = events.0.lock().unwrap().pop().unwrap();
+        assert_eq!(name, "windows_sessions");
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "sessions": [{ "sid": 1, "name": "Console: anna" }, { "sid": 3, "name": "RDP: ben (running)" }],
+                "current": 3,
+            })
+        );
     }
 }

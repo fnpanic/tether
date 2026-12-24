@@ -4169,7 +4169,7 @@ index a88e33a..ac994de 100644
 +    }
 +}
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 4b2eec8..ca4ce9a 100644
+index 4b2eec8..086e26f 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -194,6 +194,10 @@ lazy_static::lazy_static! {
@@ -4446,7 +4446,7 @@ index 4b2eec8..ca4ce9a 100644
          self.session_last_recv_time = SESSIONS
              .lock()
              .unwrap()
-@@ -2212,6 +2319,9 @@ impl Connection {
+@@ -2212,9 +2319,13 @@ impl Connection {
                      dir
                  );
              }
@@ -4455,8 +4455,13 @@ index 4b2eec8..ca4ce9a 100644
 +            let is_allowed_dir = is_allowed_dir && !super::own_ui_guard::is_protected_path(&dir);
              let dir = if is_allowed_dir { &dir } else { "" };
              if !wait_session_id_confirm {
-                 self.read_dir(dir, show_hidden);
-@@ -2233,9 +2343,49 @@ impl Connection {
+-                self.read_dir(dir, show_hidden);
++                let dir = dir.to_owned();
++                self.read_first_dir(&dir, show_hidden).await;
+             } else {
+                 self.delayed_read_dir = Some((dir.to_owned(), show_hidden));
+             }
+@@ -2233,9 +2344,49 @@ impl Connection {
                  self.try_sub_monitor_services();
              }
          }
@@ -4506,7 +4511,7 @@ index 4b2eec8..ca4ce9a 100644
      fn try_sub_camera_displays(&mut self) {
          if let Some(s) = self.server.upgrade() {
              let mut s = s.write().unwrap();
-@@ -2365,7 +2515,8 @@ impl Connection {
+@@ -2365,7 +2516,8 @@ impl Connection {
          self.file && self.enable_file_transfer
      }
  
@@ -4516,7 +4521,28 @@ index 4b2eec8..ca4ce9a 100644
      fn can_sub_file_clipboard_service(&self) -> bool {
          self.clipboard_enabled()
              && self.file_transfer_enabled()
-@@ -2890,6 +3041,11 @@ impl Connection {
+@@ -2864,7 +3016,8 @@ impl Connection {
+             tokio::spawn(async move {
+                 #[cfg(windows)]
+                 let tx_from_cm_clone = p.tx_from_cm.clone();
+-                if let Err(err) = start_ipc(p.rx_to_cm, p.tx_from_cm).await {
++                let mut connected = false;
++                if let Err(err) = start_ipc(p.rx_to_cm, p.tx_from_cm, &mut connected).await {
+                     log::warn!("ipc to connection manager exit: {}", err);
+                     // https://github.com/rustdesk/rustdesk-server-pro/discussions/382#discussioncomment-10525725, cm may start failed
+                     #[cfg(windows)]
+@@ -2872,7 +3025,9 @@ impl Connection {
+                         && !err.to_string().contains(crate::platform::EXPLORER_EXE)
+                         && !crate::hbbs_http::sync::is_pro()
+                     {
+-                        allow_err!(tx_from_cm_clone.send(Data::CmErr(err.to_string())));
++                        // Tether: see `cm_lost`.
++                        let never = if connected { "" } else { CM_NOT_REACHED };
++                        allow_err!(tx_from_cm_clone.send(Data::CmErr(format!("{never}{err}"))));
+                     }
+                 }
+             });
+@@ -2890,6 +3045,11 @@ impl Connection {
              // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
              if let Some(misc::Union::CloseReason(s)) = &misc.union {
                  log::info!("receive close reason: {}", s);
@@ -4528,7 +4554,7 @@ index 4b2eec8..ca4ce9a 100644
                  self.on_close("Peer close", true).await;
                  raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                  return false;
-@@ -2970,6 +3126,11 @@ impl Connection {
+@@ -2970,6 +3130,11 @@ impl Connection {
                          sleep(1.).await;
                          return false;
                      }
@@ -4540,7 +4566,7 @@ index 4b2eec8..ca4ce9a 100644
                      let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
                      self.port_forward_address = addr;
                  }
-@@ -3040,7 +3201,21 @@ impl Connection {
+@@ -3040,7 +3205,30 @@ impl Connection {
                  crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                      && is_logon();
  
@@ -4553,17 +4579,26 @@ index 4b2eec8..ca4ce9a 100644
 +            if self.file_transfer.is_none() {
 +                companion_register(self.inner.id(), &lr.companion_secret, self.file);
 +            }
++            // Tether: with "Transfer files" off in that session it needs an Accept, whatever
++            // password comes with it (the client reuses the session's own).
++            let files_off = self.is_file_transfer_of_session_with_files_off();
 +            if self.is_file_transfer_of_authed_session() || resume.is_some() {
 +                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
 +                if !self.send_logon_response_and_keep_alive().await {
 +                    return false;
 +                }
 +                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
-+            } else if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
++            } else if files_off && password::approve_mode() == ApproveMode::Password {
++                // Nobody is asked on this computer, so there is no Accept to wait for.
++                self.send_login_error(FILES_OFF_REFUSED).await;
++                sleep(1.).await;
++                return false;
++            } else if files_off
++                || (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                  || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
              {
                  #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -3198,6 +3373,10 @@ impl Connection {
+@@ -3198,6 +3386,10 @@ impl Connection {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -4574,7 +4609,7 @@ index 4b2eec8..ca4ce9a 100644
                      #[cfg(any(target_os = "android", target_os = "ios"))]
                      if let Err(e) = call_main_service_pointer_input("mouse", me.mask, me.x, me.y) {
                          log::debug!("call_main_service_pointer_input fail:{}", e);
-@@ -3334,6 +3513,11 @@ impl Connection {
+@@ -3334,6 +3526,11 @@ impl Connection {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -4586,7 +4621,7 @@ index 4b2eec8..ca4ce9a 100644
                      if self.peer_keyboard_enabled() {
                          if is_enter(&me) {
                              CLICK_TIME.store(get_time(), Ordering::SeqCst);
-@@ -3446,10 +3630,12 @@ impl Connection {
+@@ -3446,10 +3643,16 @@ impl Connection {
                                  .collect::<Vec<(String, i64)>>(),
                              json!({}),
                          );
@@ -4600,10 +4635,14 @@ index 4b2eec8..ca4ce9a 100644
 +                        if let Some(msg) = refused_file_data(&clip) {
 +                            self.send(msg).await;
 +                        }
++                    } else if matches!(clip.union, Some(cliprdr::Union::FormatList(_))) && !self.clipboard_enabled() {
++                        // Tether: "Use clipboard" off holds for the peer's copied files too. Its
++                        // answers still pass: a paste under way here waits for them.
++                        log::debug!("Ignore the peer's copied files: the clipboard is switched off");
                      } else if let Some(clip) = msg_2_clip(clip) {
                          #[cfg(target_os = "windows")]
                          {
-@@ -3522,6 +3708,13 @@ impl Connection {
+@@ -3522,6 +3725,16 @@ impl Connection {
                              }
                          }
                      }
@@ -4612,12 +4651,15 @@ index 4b2eec8..ca4ce9a 100644
 +                    #[cfg(feature = "tauri")]
 +                    if handle_fa && self.file_transfer.is_some() && !self.file {
 +                        log::warn!("File action refused: file transfer is switched off");
++                        if let Some((id, file_num)) = file_action_job(&fa) {
++                            self.send(fs::new_error(id, FILES_OFF_REFUSED, file_num)).await;
++                        }
 +                        return true;
 +                    }
                      if handle_fa {
                          if self.delayed_read_dir.is_some() {
                              if let Some(file_action::Union::ReadDir(rd)) = fa.union {
-@@ -3635,6 +3828,67 @@ impl Connection {
+@@ -3635,6 +3848,67 @@ impl Connection {
                                  }
                              }
                          }
@@ -4685,7 +4727,7 @@ index 4b2eec8..ca4ce9a 100644
                          match fa.union {
                              Some(file_action::Union::ReadEmptyDirs(rd)) => {
                                  self.read_empty_dirs(&rd.path, rd.include_hidden);
-@@ -3865,6 +4119,12 @@ impl Connection {
+@@ -3865,6 +4139,12 @@ impl Connection {
                          }
                      }
                  }
@@ -4698,7 +4740,7 @@ index 4b2eec8..ca4ce9a 100644
                  Some(message::Union::FileResponse(fr)) => match fr.union {
                      Some(file_response::Union::Block(block)) => {
                          self.send_fs(ipc::FS::WriteBlock {
-@@ -3983,7 +4243,7 @@ impl Connection {
+@@ -3983,7 +4263,7 @@ impl Connection {
                          _ => {}
                      },
                      Some(misc::Union::AudioFormat(format)) => {
@@ -4707,7 +4749,7 @@ index 4b2eec8..ca4ce9a 100644
                              // Drop the audio sender previously.
                              drop(std::mem::replace(&mut self.audio_sender, None));
                              self.audio_sender = Some(start_audio_thread());
-@@ -4028,10 +4288,21 @@ impl Connection {
+@@ -4028,10 +4308,21 @@ impl Connection {
                          .lock()
                          .unwrap()
                          .user_auto_adjust_fps(self.inner.id(), fps),
@@ -4733,7 +4775,16 @@ index 4b2eec8..ca4ce9a 100644
                      #[cfg(windows)]
                      Some(misc::Union::SelectedSid(sid)) => {
                          if let Some(current_process_sid) =
-@@ -4084,7 +4355,7 @@ impl Connection {
+@@ -4052,7 +4343,7 @@ impl Connection {
+                             }
+                             if self.file_transfer.is_some() {
+                                 if let Some((dir, show_hidden)) = self.delayed_read_dir.take() {
+-                                    self.read_dir(&dir, show_hidden);
++                                    self.read_first_dir(&dir, show_hidden).await;
+                                 }
+                             } else if self.view_camera {
+                                 self.try_sub_camera_displays();
+@@ -4084,7 +4375,7 @@ impl Connection {
                      _ => {}
                  },
                  Some(message::Union::AudioFrame(frame)) => {
@@ -4742,7 +4793,7 @@ index 4b2eec8..ca4ce9a 100644
                          if let Some(sender) = &self.audio_sender {
                              allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
                          } else {
-@@ -4110,6 +4381,18 @@ impl Connection {
+@@ -4110,6 +4401,18 @@ impl Connection {
                      // TODO: Maybe we can do a voice call from cm directly.
                  }
                  Some(message::Union::ScreenshotRequest(request)) => {
@@ -4761,7 +4812,7 @@ index 4b2eec8..ca4ce9a 100644
                      if let Some(tx) = self.inner.tx.clone() {
                          crate::video_service::set_take_screenshot(
                              self.video_source(),
-@@ -4689,6 +4972,10 @@ impl Connection {
+@@ -4689,6 +4992,10 @@ impl Connection {
          let mut err;
          if !self.keyboard {
              err = "No permission".to_string();
@@ -4772,7 +4823,7 @@ index 4b2eec8..ca4ce9a 100644
          } else {
              err = "No need to elevate".to_string();
              if !crate::platform::is_installed() && !portable_client::running() {
-@@ -5306,6 +5593,7 @@ impl Connection {
+@@ -5306,6 +5613,7 @@ impl Connection {
              return;
          }
          self.closed = true;
@@ -4780,7 +4831,7 @@ index 4b2eec8..ca4ce9a 100644
          // If voice A,B -> C, and A,B has voice call
          // B disconnects, C will reset the voice call input.
          //
-@@ -5354,6 +5642,10 @@ impl Connection {
+@@ -5354,6 +5662,10 @@ impl Connection {
          msg_out.set_misc(misc);
          self.send(msg_out).await;
          raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
@@ -4791,7 +4842,25 @@ index 4b2eec8..ca4ce9a 100644
      }
  
      async fn handle_read_job_init_result(
-@@ -5811,6 +6103,90 @@ impl Connection {
+@@ -5577,6 +5889,17 @@ impl Connection {
+         });
+     }
+ 
++    /// The listing the client gets right after login.
++    async fn read_first_dir(&mut self, dir: &str, include_hidden: bool) {
++        // Tether: accepted with "Transfer files" already switched off.
++        #[cfg(feature = "tauri")]
++        if !self.file {
++            self.send(fs::new_error(0, FILES_OFF_REFUSED, -1)).await;
++            return;
++        }
++        self.read_dir(dir, include_hidden);
++    }
++
+     fn read_dir(&mut self, dir: &str, include_hidden: bool) {
+         let dir = dir.to_string();
+         self.send_fs(ipc::FS::ReadDir {
+@@ -5811,6 +6134,103 @@ impl Connection {
          }
      }
  
@@ -4815,6 +4884,19 @@ index 4b2eec8..ca4ce9a 100644
 +        remotes.iter().any(|id| {
 +            companions.get(id).map_or(false, |(s, file)| *file && same_secret(s, secret))
 +        })
++    }
++
++    /// A file transfer connection of a remote session (running, or one that may still resume) whose
++    /// file permission the host user switched off. By the session key alone: a client that leaves
++    /// the companion secret out is asked too.
++    fn is_file_transfer_of_session_with_files_off(&self) -> bool {
++        let alive = ALIVE_CONNS.lock().unwrap().clone();
++        self.file_transfer.is_some()
++            && RESUME_TICKETS
++                .lock()
++                .unwrap()
++                .get(&self.session_key())
++                .map_or(false, |t| t.valid(alive.contains(&t.conn_id)) && !t.perms[3])
 +    }
 +
 +    /// A remote connection from the client that was let into this session (same session key and
@@ -4882,7 +4964,23 @@ index 4b2eec8..ca4ce9a 100644
      fn is_authed_remote_conn(&self) -> bool {
          if let Some(id) = self.authed_conn_id.as_ref() {
              return id.conn_type() == AuthConnType::Remote;
-@@ -7231,7 +7607,14 @@ mod test {
+@@ -6407,6 +6827,7 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
+ async fn start_ipc(
+     mut rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
+     tx_from_cm: mpsc::UnboundedSender<ipc::Data>,
++    connected: &mut bool,
+ ) -> ResultType<()> {
+     use hbb_common::anyhow::anyhow;
+ 
+@@ -6469,6 +6890,7 @@ async fn start_ipc(
+     }
+ 
+     let mut stream = stream.ok_or(anyhow!("none stream"))?;
++    *connected = true;
+     loop {
+         tokio::select! {
+             res = stream.next() => {
+@@ -7231,7 +7653,14 @@ mod test {
  
      // The registry is process-global and the harness runs tests in parallel threads, so every
      // test that admits connections holds this first; a poisoned lock is still a lock.
@@ -4898,7 +4996,7 @@ index 4b2eec8..ca4ce9a 100644
  
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-@@ -7901,3 +8284,477 @@ mod test {
+@@ -7901,3 +8330,630 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
@@ -4954,14 +5052,14 @@ index 4b2eec8..ca4ce9a 100644
 +
 +/// Returns the connection of this session that still runs: the caller closes it.
 +fn resume_register(key: SessionKey, conn_id: i32, secret: &[u8], perms: ResumePerms) -> Option<i32> {
-+    let alive = ALIVE_CONNS.lock().unwrap().clone();
 +    let mut m = RESUME_TICKETS.lock().unwrap();
++    // Read under the lock, or the ticket of a connection opened in between would be dropped.
++    let alive = ALIVE_CONNS.lock().unwrap().clone();
 +    m.retain(|_, t| t.valid(alive.contains(&t.conn_id)));
-+    if secret.len() < 16 {
-+        return None;
-+    }
++    // Also without a proper secret: such a ticket admits nobody, but it keeps the permissions
++    // (`is_file_transfer_of_session_with_files_off`).
 +    m.insert(key, ResumeTicket { secret: secret.to_vec(), conn_id, ended: None, perms })
-+        .filter(|old| old.ended.is_none() && old.conn_id != conn_id && same_secret(&old.secret, secret))
++        .filter(|old| secret.len() >= 16 && old.ended.is_none() && old.conn_id != conn_id && same_secret(&old.secret, secret))
 +        .map(|old| old.conn_id)
 +}
 +
@@ -4977,15 +5075,42 @@ index 4b2eec8..ca4ce9a 100644
 +    RESUME_TICKETS.lock().unwrap().retain(|_, t| t.conn_id != conn_id);
 +}
 +
++/// Starts the `CmErr` of a connection manager that could not be started or connected to.
++const CM_NOT_REACHED: &str = "not reached: ";
++
++/// The client's reconnect does not repeat a login refused with "not allowed".
++const FILES_OFF_REFUSED: &str = "File transfer is not allowed: it is switched off for this session on the other computer";
++
++/// Job id and file number the client knows a file action by (a listing has no job: 0).
++#[cfg(feature = "tauri")]
++fn file_action_job(fa: &FileAction) -> Option<(i32, i32)> {
++    use file_action::Union::*;
++    Some(match fa.union.as_ref()? {
++        ReadDir(_) => (0, -1),
++        AllFiles(f) => (f.id, -1),
++        Send(s) => (s.id, 0),
++        Receive(r) => (r.id, 0),
++        SendConfirm(c) => (c.id, c.file_num),
++        Create(c) => (c.id, 0),
++        Rename(r) => (r.id, 0),
++        RemoveDir(d) => (d.id, 0),
++        RemoveFile(f) => (f.id, f.file_num),
++        _ => return None,
++    })
++}
++
 +/// Tether: the connection manager went away (`CmErr`; on Windows its window was closed or its
 +/// process ended). True: the session ends, and as an end on purpose (like Disconnect) it does not
-+/// come back by its resume ticket or its previous one-time password.
++/// come back by its resume ticket or its previous one-time password. A connection manager that was
++/// never reached (`CM_NOT_REACHED`) is a failure, not a person closing its window: both stay.
 +fn cm_lost(conn_id: i32, key: SessionKey, e: &str) -> bool {
 +    if e == "expected" {
 +        return false;
 +    }
-+    resume_forget(conn_id);
-+    raii::AuthedConnID::check_remove_session(conn_id, key);
++    if !e.starts_with(CM_NOT_REACHED) {
++        resume_forget(conn_id);
++        raii::AuthedConnID::check_remove_session(conn_id, key);
++    }
 +    true
 +}
 +
@@ -5043,6 +5168,10 @@ index 4b2eec8..ca4ce9a 100644
 +        raii::AuthedConnID::update_or_insert_session(key(3), Some("one-time".to_owned()), None);
 +        assert!(!cm_lost(id, key(3), "expected"));
 +        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(3)));
++        // A connection manager that could not be started closed no window.
++        assert!(cm_lost(id, key(3), &format!("{CM_NOT_REACHED}Failed to connect to connection manager")));
++        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(3)));
++        assert!(SESSIONS.lock().unwrap().contains_key(&key(3)));
 +        assert!(cm_lost(id, key(3), "ipc reset by the peer"));
 +        resume_ended(id); // on_close
 +        assert!(!RESUME_TICKETS.lock().unwrap().contains_key(&key(3)), "the window's Close ends it like Disconnect");
@@ -5144,6 +5273,7 @@ index 4b2eec8..ca4ce9a 100644
 +    }
 +
 +    struct Host {
++        pipe: parity_tokio_ipc::Incoming,
 +        viewer: Stream,
 +        cm: ipc::ConnectionTmpl<parity_tokio_ipc::Connection>,
 +        /// Subscribers of the clipboard and of the cursor service.
@@ -5152,7 +5282,7 @@ index 4b2eec8..ca4ce9a 100644
 +        _server: super::super::ServerPtr,
 +    }
 +
-+    async fn viewer_of(meta: super::super::ConnectionMeta) -> (Stream, Arc<Mutex<HashSet<i32>>>, Arc<Mutex<HashSet<i32>>>, super::super::ServerPtr) {
++    async fn viewer_of(meta: super::super::ConnectionMeta) -> (Stream, Arc<Mutex<HashSet<i32>>>, Arc<Mutex<HashSet<i32>>>, super::super::ServerPtr, Hash) {
 +        let server = super::super::new_for_test();
 +        let (clipboard, cursor) = (Arc::default(), Arc::default());
 +        {
@@ -5167,11 +5297,13 @@ index 4b2eec8..ca4ce9a 100644
 +        let (accepted, addr) = listener.accept().await.unwrap();
 +        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
 +        // From after the identity handshake, which has tests of its own.
-+        let id = server.write().unwrap().get_new_id();
++        // One counter for all, as one real server has: each test server starts at the same id.
++        static NEXT_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(500_000);
++        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
 +        let unauthorized = admit_unauthorized(id, addr.ip()).unwrap();
 +        tokio::spawn(Connection::start(addr, served, id, Arc::downgrade(&server), meta, unauthorized));
-+        assert!(matches!(next(&mut viewer).await.union, Some(message::Union::Hash(_))));
-+        (viewer, clipboard, cursor, server)
++        let Some(message::Union::Hash(hash)) = next(&mut viewer).await.union else { panic!("no hash") };
++        (viewer, clipboard, cursor, server, hash)
 +    }
 +
 +    async fn next(viewer: &mut Stream) -> Message {
@@ -5198,6 +5330,10 @@ index 4b2eec8..ca4ce9a 100644
 +
 +    /// A viewer whose request waits for Accept.
 +    async fn asking(scope: Option<login_request::Union>) -> Host {
++        asking_with(login(scope)).await
++    }
++
++    async fn asking_with(login: Message) -> Host {
 +        // The previous test's pipe goes with its runtime, a moment later.
 +        let mut pipe = loop {
 +            match ipc::new_listener("_cm").await {
@@ -5205,10 +5341,10 @@ index 4b2eec8..ca4ce9a 100644
 +                Err(_) => sleep(0.1).await,
 +            }
 +        };
-+        let (mut viewer, clipboard, cursor, _server) = viewer_of(Default::default()).await;
-+        viewer.send(&login(scope)).await.unwrap();
++        let (mut viewer, clipboard, cursor, _server, _) = viewer_of(Default::default()).await;
++        viewer.send(&login).await.unwrap();
 +        let cm = hbb_common::timeout(10_000, pipe.next()).await.unwrap().unwrap().unwrap();
-+        let mut h = Host { viewer, cm: ipc::Connection::new(cm), clipboard, cursor, _server };
++        let mut h = Host { pipe, viewer, cm: ipc::Connection::new(cm), clipboard, cursor, _server };
 +        h.cm_until(|d| matches!(d, ipc::Data::Login { .. })).await;
 +        h
 +    }
@@ -5242,8 +5378,123 @@ index 4b2eec8..ca4ce9a 100644
 +            self.viewer_until(|u| matches!(u, message::Union::Misc(m) if m.has_chat_message())).await;
 +        }
 +
++        /// The host's answer to a file transfer opened from this session, with the host's current
++        /// one-time password: an error, or None when it was let in.
++        async fn file_transfer_answer(&mut self, id: u64, secret: &[u8]) -> Option<String> {
++            let (mut viewer, .., hash) = viewer_of(Default::default()).await;
++            let digest = |a: &[u8], b: &str| Sha256::new().chain_update(a).chain_update(b).finalize();
++            let h1 = digest(password::temporary_password().as_bytes(), &hash.salt);
++            let mut m = in_session(id, file_transfer(), secret);
++            m.mut_login_request().password = digest(&h1, &hash.challenge).to_vec().into();
++            viewer.send(&m).await.unwrap();
++            let _cm = hbb_common::timeout(10_000, self.pipe.next()).await.unwrap().unwrap().unwrap();
++            loop {
++                if let Some(message::Union::LoginResponse(r)) = next(&mut viewer).await.union {
++                    return (!r.has_peer_info()).then(|| r.error().to_owned());
++                }
++            }
++        }
++
 +        fn subscribed(&self) -> (bool, bool) {
 +            (!self.clipboard.lock().unwrap().is_empty(), !self.cursor.lock().unwrap().is_empty())
++        }
++    }
++
++    const SECRET: [u8; 16] = [5; 16];
++
++    fn in_session(id: u64, scope: Option<login_request::Union>, secret: &[u8]) -> Message {
++        let mut m = login(scope);
++        m.mut_login_request().session_id = id;
++        m.mut_login_request().companion_secret = secret.to_vec().into();
++        m
++    }
++
++    fn approve_mode(mode: &str) {
++        OVERWRITE_SETTINGS.write().unwrap().insert(keys::OPTION_APPROVE_MODE.to_owned(), mode.to_owned());
++    }
++
++    #[tokio::test]
++    async fn with_files_off_a_password_does_not_bring_file_transfer_back() {
++        let _settings = Settings::new();
++        for (id, session_secret) in [(75, &SECRET[..]), (76, &[])] {
++            approve_mode("click");
++            let mut h = asking_with(in_session(id, None, session_secret)).await;
++            h.accept().await;
++            h.switch(&[("file", false)]).await;
++            approve_mode("both");
++            for secret in [&SECRET[..], &[]] {
++                let answer = h.file_transfer_answer(id, secret).await;
++                assert_eq!(answer.as_deref(), Some(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS), "{id} {secret:?}");
++            }
++            // Nobody can accept: refused.
++            approve_mode("password");
++            assert_eq!(h.file_transfer_answer(id, &SECRET).await.as_deref(), Some(FILES_OFF_REFUSED));
++            h.switch(&[("file", true)]).await;
++            assert_eq!(h.file_transfer_answer(id, &SECRET).await, None, "on again");
++        }
++    }
++
++    #[tokio::test]
++    async fn closing_the_connection_window_forgets_the_session() {
++        let _settings = Settings::new();
++        let mut h = asking_with(in_session(77, None, &SECRET)).await;
++        h.accept().await;
++        let known = || RESUME_TICKETS.lock().unwrap().keys().any(|k| k.session_id == 77);
++        assert!(known());
++        let Host { cm, mut viewer, .. } = h;
++        drop(cm);
++        while let Some(Ok(_)) = viewer.next_timeout(10_000).await {}
++        assert!(!known());
++    }
++
++    #[tokio::test]
++    async fn a_file_transfer_accepted_with_files_off_gets_answers_but_no_files() {
++        let _settings = Settings::new();
++        let mut h = asking(file_transfer()).await;
++        h.switch(&[("file", false)]).await;
++        h.accept().await;
++        let mut create = FileAction::new();
++        create.set_create(FileDirCreate { id: 5, path: "x".to_owned(), ..Default::default() });
++        let mut m = Message::new();
++        m.set_file_action(create);
++        h.viewer.send(&m).await.unwrap();
++        for id in [0, 5] {
++            match h.viewer_until(|u| matches!(u, message::Union::FileResponse(_))).await {
++                message::Union::FileResponse(r) => assert!(r.has_error() && r.error().id == id, "{r:?}"),
++                _ => unreachable!(),
++            }
++        }
++        while let Ok(Some(d)) = h.cm.next_timeout(200).await {
++            assert!(!matches!(d, ipc::Data::FS(_)), "{d:?}");
++        }
++    }
++
++    #[tokio::test]
++    async fn the_peers_copied_files_are_ignored_while_the_clipboard_is_off() {
++        let _settings = Settings::new();
++        let mut h = asking(None).await;
++        h.accept().await;
++        let clip = |f: &dyn Fn(&mut Cliprdr)| {
++            let (mut m, mut c) = (Message::new(), Cliprdr::new());
++            f(&mut c);
++            m.set_cliprdr(c);
++            m
++        };
++        let list = clip(&|c| c.set_format_list(Default::default()));
++        // The answer to a paste under way on this computer still arrives.
++        let answer = clip(&|c| c.set_format_data_response(Default::default()));
++        for on in [false, true] {
++            h.switch(&[("clipboard", on)]).await;
++            h.viewer.send(&list).await.unwrap();
++            h.viewer.send(&answer).await.unwrap();
++            let offered = std::cell::Cell::new(false);
++            h.cm_until(|d| {
++                use clipboard::ClipboardFile::*;
++                offered.set(offered.get() || matches!(d, ipc::Data::ClipboardFile(FormatList { .. })));
++                matches!(d, ipc::Data::ClipboardFile(FormatDataResponse { .. }))
++            })
++            .await;
++            assert_eq!(offered.get(), on);
 +        }
 +    }
 +
@@ -8110,10 +8361,10 @@ index 0000000..8911df8
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..25a4fa0
+index 0000000..03437ce
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,477 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -8134,9 +8385,10 @@ index 0000000..25a4fa0
 +
 +use crate::{
 +    client::{Interface, QualityStatus},
-+    ui_session_interface::{InvokeUiSession, Session},
++    ui_session_interface::Session,
 +};
 +
++pub use crate::ui_session_interface::InvokeUiSession;
 +pub use remote::TauriHandler;
 +pub type TauriSession = Session<TauriHandler>;
 +
@@ -8592,14 +8844,14 @@ index 0000000..25a4fa0
 +}
 diff --git a/src/tauri_ui/remote.rs b/src/tauri_ui/remote.rs
 new file mode 100644
-index 0000000..1d50cc0
+index 0000000..63f5e3c
 --- /dev/null
 +++ b/src/tauri_ui/remote.rs
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,445 @@
 +use std::{
 +    collections::HashMap,
 +    sync::{
-+        atomic::{AtomicU8, AtomicUsize},
++        atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering},
 +        Arc, Mutex, RwLock,
 +    },
 +};
@@ -8622,6 +8874,8 @@ index 0000000..1d50cc0
 +    pub passthrough: Arc<AtomicU8>,
 +    /// Passthrough frames never reach the core's video threads, so they are recorded here.
 +    rec: Arc<Mutex<PassthroughRecording>>,
++    /// From peer info: the Windows session the host's process runs in.
++    windows_sid: Arc<AtomicU32>,
 +}
 +
 +#[derive(Default)]
@@ -8785,6 +9039,7 @@ index 0000000..1d50cc0
 +    }
 +
 +    fn set_peer_info(&self, pi: &PeerInfo) {
++        self.windows_sid.store(pi.windows_sessions.current_sid, Ordering::Relaxed);
 +        self.rec.lock().unwrap().sizes = display_sizes(&pi.displays);
 +        self.emit(
 +            "peer_info",
@@ -8974,7 +9229,8 @@ index 0000000..1d50cc0
 +            .iter()
 +            .map(|s| json!({ "sid": s.sid, "name": s.name }))
 +            .collect();
-+        self.emit("windows_sessions", json!({ "sessions": list }));
++        let current = self.windows_sid.load(Ordering::Relaxed);
++        self.emit("windows_sessions", json!({ "sessions": list, "current": current }));
 +    }
 +
 +    fn set_current_display(&self, disp_idx: i32) {
@@ -8995,6 +9251,21 @@ index 0000000..1d50cc0
 +    fn handle_screenshot_resp(&self, _sid: String, _msg: String) {}
 +
 +    fn handle_terminal_response(&self, _response: TerminalResponse) {}
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_reconnect_starts_with_everything_allowed() {
++        // Nothing listens there; only the state set before connecting counts.
++        let s = new_session("reconnect-test", "127.0.0.1:1", "", "default", false);
++        let flags = [&s.server_keyboard_enabled, &s.server_file_transfer_enabled, &s.server_clipboard_enabled];
++        flags.iter().for_each(|f| *f.write().unwrap() = false);
++        s.reconnect(false);
++        assert!(flags.iter().all(|f| *f.read().unwrap()));
++    }
 +}
 +
 +/// Used by `client/file_trait.rs` on non-flutter builds.
@@ -9051,3 +9322,23 @@ index 64e1370..60651cb 100644
                                  Data::SwitchPermission { name, enabled } => {
                                      // Keep this branch scoped to privacy mode rollback.
                                      // Other CM permission toggles are updated optimistically by the UI itself.
+diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
+index d9146f2..5773018 100644
+--- a/src/ui_session_interface.rs
++++ b/src/ui_session_interface.rs
+@@ -1337,6 +1337,15 @@ impl<T: InvokeUiSession> Session<T> {
+             lc.peer_relay = true;
+         }
+         self.lc.write().unwrap().peer_info = None;
++        // Tether: a new connection starts with everything allowed; the host announces what is off
++        // before its login response, also on a resume, and nothing when all is on again.
++        for allowed in [
++            &self.server_keyboard_enabled,
++            &self.server_file_transfer_enabled,
++            &self.server_clipboard_enabled,
++        ] {
++            *allowed.write().unwrap() = true;
++        }
+         self.reconnect_count.fetch_add(1, Ordering::SeqCst);
+         let mut lock = self.thread.lock().unwrap();
+         // No need to join the previous thread, because it will exit automatically.

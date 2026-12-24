@@ -65,12 +65,67 @@ async function monitors(browser, name) {
   await p.close();
 }
 
+/** A host with two Windows sessions (mock `?wts=1`): the viewer asks, for a session and for a file transfer. */
+async function windowsSessions(browser, name) {
+  for (const conn of ["default", "file-transfer"]) {
+    const tag = (s) => `[${name}] Windows sessions, ${conn}: ${s}`;
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    const open = async () => {
+      await p.goto("about:blank");
+      await p.goto(`http://localhost:${PORT}/?wts=1#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+    };
+    const dialog = p.getByRole("dialog", { name: "Choose a Windows session" });
+    const chosen = () => p.evaluate(() => window.__mockCalls.filter((c) => c.cmd === "session_select_windows_session").map((c) => c.args.sid));
+    const shows = (sid) =>
+      conn === "default"
+        ? until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000)
+        : until(() => p.getByText(`sid${sid}`).first().isVisible(), 5000);
+    const wts = (fn, arg) => p.evaluate(fn, arg);
+    const current = dialog.getByRole("button", { name: /^Console\s*anna\s*Current$/ });
+    const other = dialog.getByRole("button", { name: /^Remote Desktop\s*ben$/ });
+
+    await open();
+    check(tag("the dialog names both and marks the current one"), await until(async () => (await current.isVisible()) && (await other.isVisible()), 5000));
+    check(tag("the current one has the focus"), await until(() => current.evaluate((b) => b === document.activeElement), 1000));
+    await p.keyboard.press("Enter");
+    check(tag("Enter shows the current session"), (await shows(1)) && !(await dialog.isVisible()) && String(await chosen()) === "1", String(await chosen()));
+
+    await open();
+    await until(() => other.isVisible(), 5000);
+    await p.keyboard.press("Tab");
+    await p.keyboard.press("Enter");
+    check(tag("Tab, Enter: the host restarts in the other session, which then shows, asked once"), (await shows(3)) && !(await dialog.isVisible()) && String(await chosen()) === "3", String(await chosen()));
+
+    if (conn === "default") {
+      // Later the host's process runs in the console session again (service restarted): chosen again without a question.
+      const emit = (event, payload) => wts(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+      const peer = { hostname: "TERMINAL-01", platform: "Windows", displays: [{ x: 0, y: 0, width: 2560, height: 1440 }], current_display: 0 };
+      await emit("peer_info", peer);
+      await emit("windows_sessions", { sessions: [{ sid: 1, name: "Console: anna (running)" }, { sid: 3, name: "RDP: ben" }], current: 1 });
+      await sleep(200);
+      check(tag("a later reconnect uses the earlier choice"), String(await chosen()) === "3,3" && !(await dialog.isVisible()), String(await chosen()));
+      await emit("peer_info", peer);
+      await emit("windows_sessions", { sessions: [{ sid: 1, name: "Console: anna (running)" }, { sid: 4, name: "RDP: carl" }], current: 1 });
+      check(tag("that session is gone: asks again"), await until(() => dialog.isVisible(), 2000));
+    }
+
+    await open();
+    await until(() => dialog.isVisible(), 5000);
+    await p.keyboard.press("Escape");
+    // Outside Tauri closeWindow goes back to the home view.
+    check(tag("Escape cancels: the window closes, nothing chosen"), await until(async () => !p.url().includes("/session/"), 5000));
+    await p.close();
+  }
+}
+
 const vite = spawn(process.execPath, [resolve(ROOT, "node_modules/vite/bin/vite.js"), "--port", String(PORT), "--strictPort"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
 const ready = new Promise((ok) => vite.stdout.on("data", (d) => String(d).includes("Local") && ok()));
 
 async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
+  await windowsSessions(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));
   await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571`, { timeout: 120000 }); // first Vite transform is slow on a busy PC

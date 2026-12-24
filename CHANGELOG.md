@@ -17,10 +17,13 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   refused and only AES-GCM is offered.
 - Clipboard: requests from the other side are answered only for copied files, and only while file
   transfer is allowed. A refused paste ends at once. With **Use clipboard** or **Transfer files** off,
-  a computer no longer offers its copied files.
+  a computer no longer offers its copied files. With **Use clipboard** off it also ignores files copied
+  on the other side.
 - A host ignores permissions that arrive through a server or relay: only its own settings and policy
-  count. Switches changed before Accept send nothing to the caller.
-- Switching **Transfer files** off ends running transfers, in Tether and TetherQS.
+  count. Switches changed before Accept share no clipboard or cursor data.
+- Switching **Transfer files** off ends running transfers, in Tether and TetherQS. A new file transfer
+  from that session then needs Accept, also when the technician logged in with a password; a computer
+  that allows only passwords refuses it.
 - Closing the connection window on Windows ends the session for good: a reconnect needs Accept or a
   valid password.
 - Windows: Tether, TetherQS and Tether Manage load system libraries from the Windows system folder
@@ -30,6 +33,12 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   limited.
 
 #### Fixed
+- Copy and paste works again after a reconnect to a computer that had switched it off before.
+- File transfer shows an error when the other computer has switched it off, instead of an empty list.
+- Windows: a connection window that could not be started no longer blocks an automatic reconnect.
+- Tether: switching **Transfer files** off on a request that still waits no longer declines it.
+- Windows computers with somebody signed in over Remote Desktop: Tether asks which Windows session to
+  show, also for file transfer. Before, there was never a picture.
 - After a reconnect the session returns to the monitor you were watching. Computers whose main
   monitor is not the first one show a picture at once.
 - A halted release no longer blocks older versions through its own minimum version; the minimum
