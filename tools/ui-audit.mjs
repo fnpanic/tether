@@ -122,10 +122,12 @@ const APPS = {
       ["gate-unlock", "manage", "/", { noUnlock: true }],
       ["gate-error", "manage", "/", { noUnlock: true, act: async (p) => { await p.locator("input[type=password]").first().fill("wrong"); await p.locator("input[type=password]").first().press("Enter"); await p.getByRole("alert").waitFor(); } }],
       ...["Status and relays", "Policy", "Devices", "Sessions", "Team", "Releases", "Download page", "Custom apps", "Diagnostics", "Keys"].map((n) => [`page-${n.split(" ")[0].toLowerCase()}`, "manage", "/", { page: n }]),
+      ["page-team-activity", "manage", "/", { page: "Team activity" }],
+      ["team-activity-rewritten", "manage", "/?rewritten", { page: "Team activity" }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
-      ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add technician") }],
+      ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
       ["diag-created", "manage", "/", { page: "Diagnostics", act: async (p) => { const t = p.locator("main input, main textarea").first(); await t.fill(LONG); await btn(p, "Create ticket"); } }],
       ["diag-open", "manage", "/", { page: "Diagnostics", act: (p) => p.getByRole("button", { name: /^Open the upload/ }).first().click({ timeout: 4000 }) }],
@@ -136,7 +138,8 @@ const APPS = {
       // Publishing in progress (mock progress events): the progress is the sheet's content, the review form is gone, nothing cut at the edge of its scroll area, Cancel in view.
       ["releases-publishing", "manage", "/?uploading", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: 4000 }); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Sign and publish ·/ }).click({ timeout: 4000 }); await d.getByRole("progressbar").first().waitFor({ timeout: 4000 }); }, expect: publishing }],
       ["cleanup-silent", "manage", "/?silent", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /Clean up old releases/ }).click({ timeout: 4000 }); await p.getByText("Nothing can be deleted while a relay does not answer.").waitFor({ timeout: 4000 }); } }],
-      ["download-review", "manage", "/", { page: "Download page", act: (p) => p.getByRole("button", { name: /review|publish/i }).first().click({ timeout: 4000 }) }],
+      ["download-review", "manage", "/", { page: "Download page", act: async (p) => { await p.getByRole("button", { name: "Publish…", exact: true }).last().click({ timeout: 4000 }); await p.getByRole("dialog", { name: "Publish the download page" }).waitFor({ timeout: 4000 }); } }],
+      ["signed-in", "manage", "/?signin=policy-editor", { noUnlock: true }],
     ],
   },
 };
@@ -251,6 +254,14 @@ function audit() {
   return out;
 }
 
+// Found and not fixed yet: [app, scenarios, start of the finding]. Reported, but they do not fail the run.
+const KNOWN = [
+  ["manage", /^(page-)?team-activity/, "hscroll: Time Relay Person"], // the table is wider than its card
+  ["manage", /^gate-error$/, "clipped: Sign in"], // at 1366x768, 150 %
+  ["manage", /policy/, "placeholder-cut: Customer reference for the grant"],
+  ["desktop", /^hosts-tag-rules$/, "placeholder-cut: Rule tag"], // by a pixel or two
+];
+
 // ---- run
 const cfg = APPS[app];
 const cwd = `${CLONE}/apps/${cfg.dir}`;
@@ -259,6 +270,7 @@ const vite = spawn(process.execPath, [`${cwd}/node_modules/vite/bin/vite.js`, "-
 await new Promise((ok, fail) => { vite.stdout.on("data", (d) => String(d).includes("Local") && ok()); setTimeout(() => fail(new Error("vite timeout")), 60000); });
 const browser = await chromium.launch({ channel: "msedge" });
 const findings = [];
+let total = 0;
 try {
   for (const [name, set, path, o = {}] of cfg.scenarios) {
     if (filter && !new RegExp(filter).test(name)) continue;
@@ -274,13 +286,15 @@ try {
         let note = "";
         try {
           await p.goto(`http://localhost:${cfg.port}${path}`, { timeout: 120000 });
+          await p.locator("#root > *").first().waitFor({ state: "attached", timeout: 60000 }); // the first load compiles the app
           await sleep(app === "desktop" && set === "adv" ? 2500 : 900);
           if (app === "manage" && !o.noUnlock) {
             await p.locator("input[type=password]").first().fill("x");
             await p.locator("input[type=password]").first().press("Enter");
             await sleep(500);
           }
-          if (o.page) { await p.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: new RegExp(`^${o.page}`) }).click(); await sleep(700); }
+          if (o.page) { await p.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: new RegExp(`^${o.page}( ?\\d+)?$`) }).click(); await sleep(700); }
+          if (o.emit) await p.waitForFunction(() => window.__listeners?.cm !== undefined, null, { timeout: 60000 });
           if (o.emit) for (const ev of o.emit) { await p.evaluate((ev) => window.__cbs[window.__listeners.cm]({ event: "cm", id: 1, payload: ev }), ev); await sleep(200); }
           if (o.act) await o.act(p);
           await sleep(600);
@@ -291,7 +305,13 @@ try {
         if (o.expect) issues.push(...(await p.evaluate(o.expect).catch((e) => [["audit-error", String(e)]])));
         findings.push({ name, size: sz, theme, file, note, errs, issues });
         const bad = issues.filter((i) => i[0] !== "ellipsis");
-        console.log(`${name} ${sz} ${theme}: ${bad.length} issues${note ? " | " + note : ""}${errs.length ? " | pageerror " + errs[0] : ""}`);
+        // A state that was not reached was not checked.
+        if (note) bad.push(["act", note]);
+        for (const e of errs) bad.push(["pageerror", e]);
+        const lines = bad.map((i) => i.join(": ")).map((t) => [t, KNOWN.some(([a, re, start]) => a === app && re.test(name) && t.startsWith(start))]);
+        const count = lines.filter(([, known]) => !known).length;
+        total += count;
+        console.log(`${name} ${sz} ${theme}: ${count} issues${lines.map(([t, known]) => `\n    ${known ? "known: " : ""}${t}`).join("")}`);
         await ctx.close();
     }));
   }
@@ -300,3 +320,6 @@ try {
   await browser.close();
   vite.kill();
 }
+if (!findings.length) throw new Error("no scenario matches");
+console.log(`${findings.length} combinations, ${total} issues`);
+if (total) process.exitCode = 1;

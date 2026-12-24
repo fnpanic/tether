@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Official monitoring releases for scripts/test-monitoring.sh, each unpacked in its own dir under
 # TOOLS (default ~/mon-tools) and checked against the release's checksums. Linux x86_64.
+#   scripts/fetch-monitoring-tools.sh [tools-dir] [prometheus]    ("prometheus": only that one, with promtool)
 set -euo pipefail
 T="${1:-$HOME/mon-tools}"
 mkdir -p "$T"
@@ -14,6 +15,7 @@ prom() { # name version
 }
 # Same versions as deploy/monitoring/install.sh.
 prom prometheus 3.13.5
+[ "${2:-}" != prometheus ] || exit 0
 prom alertmanager 0.34.2
 prom node_exporter 1.12.1
 prom blackbox_exporter 0.29.1

@@ -1,0 +1,73 @@
+# Checks on GitHub
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `checks` | every pull request, pushes to `main` and `release/**`, by hand | everything below, then the job **checks** that sums it up |
+| `desktop` | inside `checks`, or by hand (a fork builds its own apps with it) | Tether and TetherQS: Rust tests on Windows and macOS, Windows setup, macOS bundles, macOS smoke test |
+| `server` | inside `checks`, or by hand | relay build and tests, the relay against the last release, SCTP and TURN crates, tools, Helm chart, alert rules, Docker image |
+| `scheduled` | Mondays; first of the month; by hand | known advisories in the locked dependencies; what moved upstream. Not required |
+| `macos-smoke` | by hand | the smoke test again on the Mac apps of an earlier run |
+
+## The required check
+
+`checks` is the one check to require on `main`. It always runs, so it never leaves a pull request
+waiting, and it passes only when every job passed. A job may be skipped for one reason: none of the
+files it reads changed (`scripts/ci-checks.mjs`, `AREAS`). A pull request that only changes docs runs
+no builds (`docs/policy.md` and `docs/examples/` are read by tests and do run some). A file no rule
+knows (a workflow, `scripts/`, a new folder) runs everything.
+
+Pushes to `main` and `release/**` run everything, whatever they change, and none cancels another:
+a green branch head was tested as a whole. `[skip ci]` in the commit message saves a push of docs its run.
+
+GitHub gives pull requests from forks no secrets. Their apps are built with test values
+(`relay.example.com` and keys nobody holds, in `desktop.yml`): enough for the checks, of no use as
+apps. Every other run without the four values fails in the build.
+
+When a job starts to read files of another folder, add that folder to its area. A new job goes into
+the `needs` of `checks`; `scripts/ci-checks.test.mjs` fails when it is missing there.
+
+`[skip ci]` in the last commit of a pull request also skips `checks`, and the pull request then waits
+for a check that never comes: push a commit without it.
+
+## The same checks on a PC
+
+| Check | Command |
+| --- | --- |
+| User interfaces | `npx tsc --noEmit && npm test` in `apps/desktop`, `apps/quick`, `apps/manage` |
+| Browser tests | `npx playwright-core install chromium-headless-shell webkit && npm run test:ui` in `apps/desktop` (needs `npm ci` in `apps/quick` too) |
+| Layout | `node tools/ui-audit.mjs <desktop\|quick\|manage> <label>` ([ui-audit.md](ui-audit.md)) |
+| SCTP and TURN | `cargo test --locked --lib` in `crates/webrtc-sctp` and `server/patched/turn` |
+| Chart and alert rules | `scripts/test-deploy-files.sh` (needs `helm` and `promtool`) |
+| Relay | `scripts/build-relay.sh <dir>`, then `scripts/test-relay.sh <dir>` (Linux) |
+| Relay against the last release | then `scripts/test-version-skew.sh <dir> <dir for the old build>` (Linux) |
+| Dependencies | `node scripts/dep-audit.mjs` (needs `cargo-audit`) |
+| Upstream | `scripts/check-upstream.sh` (needs `jq`) |
+
+`test:ui` also measures the host search: the slowest keystroke must stay under 16 ms on a PC. With `CI`
+set, as on GitHub, the median must stay under 100 ms, since a shared runner pauses at random.
+
+The SCTP tests that count time run on a paused clock (`#[tokio::test(start_paused = true)]`): it moves
+only while every task waits, so a slow machine changes nothing. A loop in such a test must sleep, or
+time stands still.
+
+## New against the last release
+
+`scripts/test-version-skew.sh` builds the last release from its tag (`OLD_TAG`, raised with each
+release) and runs both ways: the released version's own relay tests against the new `tether-api` and
+the new tests against the released one (policy, server keys, heartbeat, releases, custom apps,
+diagnostics, audit, team list, tags), and the relay failover with released peers on the new
+`hbbs`/`hbbr` and the reverse. A test that no longer holds because something changed on purpose is
+listed in the script with the reason. The apps themselves are not run against an old relay there.
+
+## Dependencies
+
+`scripts/dep-audit.mjs` fails when an advisory is not in `scripts/dep-audit-known.txt`. Update the
+crate; if that is not possible, or the code is not used, write the list anew with `--update`. The run
+names entries that are gone.
+
+## Actions and secrets
+
+Actions are pinned to a commit, with the version in a comment. Look up a new one with
+`git ls-remote --tags https://github.com/<owner>/<action>`. The workflows use four values as secrets
+(`TETHER_SERVER` and the three public keys, [getting-started.md](getting-started.md)); no signing key is used.
+Releases are built and signed elsewhere ([code-signing.md](code-signing.md)).

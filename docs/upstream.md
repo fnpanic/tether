@@ -23,6 +23,9 @@ On top of 1.5.3 the patch carries three upstream changes that are not in the tag
 
 Drop each of them from the patch when a later pin contains it.
 
+`scripts/check-upstream.sh` lists newer releases and the last month's commits; the workflow `scheduled`
+runs it on the first of every month and fails while a newer release exists ([ci.md](ci.md)).
+
 ## Moving the pin
 
 Do it in a separate worktree with its own `vendor/`, so a running build or uncommitted vendor work

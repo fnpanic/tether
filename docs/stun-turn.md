@@ -176,4 +176,5 @@ ignore `PunchHole.turn_server` (field 1001); new clients against an old hbbs get
   `set_no_congestion_control_rto_min` (both called from `webrtc.rs`); patched into the apps and
   the core with `[patch."https://github.com/rustdesk-org/webrtc"]`.
 - `apps/desktop/src/lib/route.ts`: badge **Relay (UDP)** for a TURN session.
-- `tools/turn-bench`: the benchmark above (`netem-bench.sh`, WSL as root) and `turn-check.py`.
+- `tools/turn-bench`: the benchmark above (`netem-bench.sh`, WSL as root) and `turn-check.py`. It builds
+  against the relay's own TURN crate and counters and the fork's SCTP.

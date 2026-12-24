@@ -1,20 +1,21 @@
+# Tether and TetherQS for Windows and macOS: Rust tests, bundles, macOS smoke test. Runs as a part of
+# checks.yml (the user interface tests are there), or by hand, e.g. in a fork to build its own apps.
 name: desktop
 on:
-  # Docs-only changes don't build (macOS minutes count 10x on the free plan).
-  push: { branches: [main, "release/**"], paths-ignore: ["docs/**", "**.md"] }
-  pull_request: { paths-ignore: ["docs/**", "**.md"] }
+  workflow_call:
   workflow_dispatch:
 
 env:
-  TETHER_SERVER: ${{ secrets.TETHER_SERVER }}
-  TETHER_PUB_KEY: ${{ secrets.TETHER_PUB_KEY }}
-  TETHER_ADMIN_PUB_KEY: ${{ secrets.TETHER_ADMIN_PUB_KEY }}
-  TETHER_UPDATER_PUB_KEY: ${{ secrets.TETHER_UPDATER_PUB_KEY }}
+  # GitHub gives a pull request from a fork no secrets: it builds with test values (keys nobody holds).
+  # Any other run without them fails in the build, so no usable app gets these.
+  TETHER_SERVER: ${{ secrets.TETHER_SERVER || github.event_name == 'pull_request' && 'relay.example.com' || '' }}
+  TETHER_PUB_KEY: ${{ secrets.TETHER_PUB_KEY || github.event_name == 'pull_request' && '19Tl/dTf8Rmm21TyzO6wGK10aE6Ul/Tm6+4fvMEXw0k=' || '' }}
+  TETHER_ADMIN_PUB_KEY: ${{ secrets.TETHER_ADMIN_PUB_KEY || github.event_name == 'pull_request' && 'nZhuQpfPgWfIjkraUkD2bI+emtPradQQilX/zpFMM+o=' || '' }}
+  TETHER_UPDATER_PUB_KEY: ${{ secrets.TETHER_UPDATER_PUB_KEY || github.event_name == 'pull_request' && 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFQUMxODYyMjgwQkZEODYKUldTRy9Rc29ZaGlzTGpLdlBlS3M4S29DajFUK29RMGNSVm0zM280ekI1V2t2bnRsYk8ySnN2MTMK' || '' }}
   # Optional repository variable: build Tether-<i>, installable beside the default app (build.rs).
   TETHER_INSTANCE: ${{ vars.TETHER_INSTANCE }}
-  # Only whether the signing secrets exist (for `if:`); the secrets themselves go to the signing steps alone.
+  # Only whether the secret exists (for `if:`); the secret itself goes to the signing step alone.
   HAVE_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-  HAVE_WINDOWS_P12: ${{ secrets.WINDOWS_SIGNING_P12 != '' }}
 
 permissions:
   contents: read
@@ -30,10 +31,9 @@ jobs:
           - { os: windows-2022, target: x86_64-pc-windows-msvc, triplet: x64-windows-static }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "${{ matrix.target }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update; rustup target add ${{ matrix.target }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
       - name: Installer hooks name no app literally (instance builds)
         shell: bash
@@ -42,22 +42,31 @@ jobs:
         shell: bash
         run: bash scripts/bootstrap.sh
       - name: vcpkg
-        uses: lukka/run-vcpkg@v11
+        uses: lukka/run-vcpkg@c44e6faf1a63061f4191a7cca2814d3873963165 # v11.7
         with: { vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d }
+      # The built libraries as vcpkg's own archives; one that no longer fits is built again.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-archives
+          key: vcpkg-${{ matrix.triplet }}-${{ hashFiles('vendor/rustdesk/vcpkg.json', 'vendor/rustdesk/res/vcpkg/**') }}
+          restore-keys: vcpkg-${{ matrix.triplet }}-
       - name: Native deps
         shell: bash
-        env: { VCPKG_DEFAULT_HOST_TRIPLET: "${{ matrix.triplet }}" }
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.triplet }}
+          # Replaces the x-gha cache run-vcpkg asks for, which vcpkg has dropped.
+          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-archives,readwrite
         run: |
           cd vendor/rustdesk
           "$VCPKG_ROOT/vcpkg" install --triplet ${{ matrix.triplet }} --x-install-root="$VCPKG_ROOT/installed"
-      - uses: Swatinem/rust-cache@v2
+      # After bootstrap.sh: it reads the manifests in vendor/. Saved for later runs from main and the release
+      # branches only: a pull request's copy could be used by nobody else, and saving takes minutes.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             apps/desktop/src-tauri
             apps/quick/src-tauri
-      - name: UI checks
-        working-directory: apps/desktop
-        run: npm ci && npx tsc --noEmit && npx vitest run
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Rust tests
         working-directory: apps/desktop/src-tauri
         shell: bash
@@ -70,6 +79,7 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         run: |
+          npm ci
           config=$(bash ../../scripts/instance-config.sh "$TETHER_INSTANCE")
           npx tauri build --target ${{ matrix.target }} --bundles nsis ${config:+--config "$config"}
           # The release index takes only Tether_<v>_x64-setup.exe, for an instance build too.
@@ -77,27 +87,7 @@ jobs:
             cd src-tauri/target/${{ matrix.target }}/release/bundle/nsis
             for f in "Tether-${TETHER_INSTANCE}_"*_x64-setup.exe; do mv "$f" "Tether_${f#"Tether-${TETHER_INSTANCE}_"}"; done
           fi
-      # Free self-signed Authenticode (scripts/make-windows-cert.ps1), mirroring the macOS cert.
-      # Gives a stable publisher identity and full trust on fleets that deploy the .cer (GPO/Intune);
-      # inert without the secret. Superseded by the SignPath step below once that is approved.
-      - name: Sign (self-signed)
-        if: env.HAVE_WINDOWS_P12 == 'true' && github.event_name != 'pull_request'
-        shell: pwsh
-        env:
-          P12: ${{ secrets.WINDOWS_SIGNING_P12 }}
-          P12_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
-        run: |
-          $dir = "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis"
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cs.pfx", [Convert]::FromBase64String($env:P12))
-          $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new("$env:RUNNER_TEMP\cs.pfx", $env:P12_PASSWORD)
-          Get-ChildItem "$dir/*.exe" | ForEach-Object {
-            $r = Set-AuthenticodeSignature -FilePath $_.FullName -Certificate $c -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-            # UnknownError = signed, but this machine does not trust the self-signed root (docs/code-signing.md).
-            if ($r.Status -notin 'Valid', 'UnknownError' -or $r.SignerCertificate.Thumbprint -ne $c.Thumbprint) { throw "signing $($_.Name): $($r.Status) $($r.StatusMessage)" }
-            "signed $($_.Name)"
-          }
-          Remove-Item "$env:RUNNER_TEMP\cs.pfx" -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: upload
         with:
           name: tether-${{ matrix.target }}
@@ -106,7 +96,7 @@ jobs:
       # project is accepted and the secret SIGNPATH_API_TOKEN and the repo variables exist.
       - name: Sign (SignPath)
         if: env.HAVE_SIGNPATH == 'true' && github.event_name != 'pull_request'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -115,86 +105,58 @@ jobs:
           github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
           output-artifact-directory: signed
       - if: hashFiles('signed/**') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tether-${{ matrix.target }}-signed
           path: signed/
 
-  # Tether Manage: its own tests only (no vendor sources, no bundle; it is built on the maintainer's PC).
-  manage:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: apps/manage/package-lock.json }
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: apps/manage/src-tauri }
-      - name: UI tests
-        working-directory: apps/manage
-        run: npm ci && npm test
-      - name: Rust tests
-        working-directory: apps/manage/src-tauri
-        run: cargo test
-
-  # Unsigned universal build (Apple silicon + Intel), the same script as on a developer Mac.
+  # Ad-hoc signed universal build (Apple silicon + Intel), the same script as on a developer Mac.
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
-      - uses: Swatinem/rust-cache@v2
+      # Before the caches: both keys are made from files in vendor/.
+      - name: Fetch pinned sources and apply patches
+        run: bash scripts/bootstrap.sh
+      # vcpkg's default archive folder.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-osx-${{ hashFiles('vendor/rustdesk/vcpkg.json', 'vendor/rustdesk/res/vcpkg/**', 'scripts/build-macos.sh') }}
+          restore-keys: vcpkg-osx-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             apps/desktop/src-tauri
             apps/quick/src-tauri
-      # Stable signature: macOS keeps Screen Recording / Accessibility across updates only when every
-      # build is signed with the same certificate (ad-hoc signatures differ per build). A free
-      # self-signed code-signing certificate is enough (docs/macos.md); Gatekeeper still needs
-      # "Open Anyway" once, as without it.
-      - name: Import the code-signing certificate
-        shell: bash
-        env:
-          P12: ${{ secrets.MACOS_SIGNING_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
-        run: |
-          if [ -z "$P12" ]; then echo "no MACOS_SIGNING_P12 secret: ad-hoc signing"; exit 0; fi
-          kc="$RUNNER_TEMP/sign.keychain-db"; kp=$(openssl rand -hex 16)
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cs.p12"
-          security create-keychain -p "$kp" "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p "$kp" "$kc"
-          security import "$RUNNER_TEMP/cs.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$kp" "$kc" >/dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          openssl pkcs12 -in "$RUNNER_TEMP/cs.p12" -passin env:P12_PASSWORD -nokeys -legacy -out "$RUNNER_TEMP/cs.pem" 2>/dev/null || openssl pkcs12 -in "$RUNNER_TEMP/cs.p12" -passin env:P12_PASSWORD -nokeys -out "$RUNNER_TEMP/cs.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cs.pem"
-          rm -f "$RUNNER_TEMP/cs.p12"
-          security find-identity -v -p codesigning "$kc"
-          echo "APPLE_SIGNING_IDENTITY=Tether Code Signing" >> "$GITHUB_ENV"
-          echo "EXPECT_SIGNED=1" >> "$GITHUB_ENV"
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build
-        shell: bash
-        env:
-          # Optional: an Apple Developer ID identity (secret) instead of the certificate above.
-          APPLE_SIGNING_IDENTITY_DEVID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: |
-          if [ -n "$APPLE_SIGNING_IDENTITY_DEVID" ]; then export APPLE_SIGNING_IDENTITY="$APPLE_SIGNING_IDENTITY_DEVID"; fi
-          bash scripts/build-macos.sh
-      - uses: actions/upload-artifact@v4
+        run: bash scripts/build-macos.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tether-macos-universal
           path: dist/macos/*
       - name: Smoke test (window shown, no admin prompt)
         # It checks Tether.app; an instance build ships Tether-<i>.app.
         if: env.TETHER_INSTANCE == ''
-        shell: bash
         run: bash scripts/smoke-macos.sh dist/macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: tether-macos-smoke
           path: dist/smoke/*
+      # With the native libraries the build left in .tools/.
+      - name: Rust tests
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          CARGO_PROFILE_DEV_DEBUG: "0" # disk space
+        run: |
+          VCPKG_ROOT="$PWD/.tools/vcpkg" LIBCLANG_PATH="$(brew --prefix llvm)/lib" PATH="$PWD/.tools/bin:$PATH"
+          export VCPKG_ROOT LIBCLANG_PATH PATH
+          for app in desktop quick; do
+            echo "== $app"
+            (cd "apps/$app/src-tauri" && cargo test --target aarch64-apple-darwin)
+          done

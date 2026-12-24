@@ -913,5 +913,5 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
   and of the elevating administrator and the service's copy; other users' profiles on the PC keep
   theirs.
 - macOS builds must be signed and notarized, and Windows builds code-signed, before distribution.
-  Unsigned binaries cannot be authenticated by users. Signing keys go into CI secrets, never into
-  the repo.
+  Unsigned binaries cannot be authenticated by users. Signing keys stay with the machines that build
+  the releases: never in the repo, and not in CI, whose workflows use none and pin every action to a commit.

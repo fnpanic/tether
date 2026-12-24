@@ -60,7 +60,8 @@ In `dist/macos/` (the script prints the paths at the end):
 The bundles themselves are in `apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/`
 and `apps/quick/src-tauri/target/universal-apple-darwin/release/bundle/macos/`.
 
-CI (`.github/workflows/desktop.yml`, job `macos`) runs the same script and uploads `dist/macos/*`.
+CI (`.github/workflows/desktop.yml`, job `macos`) runs the same script, uploads `dist/macos/*` and runs
+the Rust tests of both apps on Apple silicon ([ci.md](ci.md)).
 
 ## First start (Gatekeeper)
 
@@ -113,16 +114,15 @@ Settings and add the apps again).
 
 **Stable signature (from 0.5.3, free):** the Mac build runner signs both release apps with one
 self-signed code-signing certificate (`Tether Code Signing`, SHA-1 `BCF53642…FB33`, see
-[code-signing.md](code-signing.md#status-the-two-certificates)). CI does the same only when the
-repository secrets `MACOS_SIGNING_P12` (base64 of that .p12) and `MACOS_SIGNING_PASSWORD` exist;
-its builds are not released. The designated requirement then names that certificate
+[code-signing.md](code-signing.md#status-the-two-certificates)). CI signs ad-hoc; its builds are not
+released. The designated requirement then names that certificate
 instead of one build's hash, so the permissions survive updates (one last re-grant when moving from
 an ad-hoc build). Gatekeeper still needs **Open Anyway** once (no Apple notarization), as before.
-The smoke test prints each app's signature and fails when the certificate was expected but not
-used. Without the secrets CI signs ad-hoc as before. The key lives only on the admin's PC
+The smoke test prints each app's signature and, with `EXPECT_SIGNED=1`, fails when it is not made with
+a certificate. The key lives only on the admin's PC
 (`C:\vms\macsign`, sent per job to the build runner) and in the admin's own backup, not in the
 repository; the public certificate is `certs/tether-codesign-macos.cer`. Renewing it means one more
-re-grant on every Mac. A Developer ID identity (`APPLE_SIGNING_IDENTITY` secret) takes precedence.
+re-grant on every Mac. A Developer ID identity in `APPLE_SIGNING_IDENTITY` takes its place.
 
 What the apps do about it (0.5.4):
 

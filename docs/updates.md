@@ -294,6 +294,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    API dashboard's Releases row (generation, hints, index fetches, update states, downloads by
    version).
 7. Republish the **Download page** so its links point to the new files.
+8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and empty its list of skipped
+   tests: from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
 versions.

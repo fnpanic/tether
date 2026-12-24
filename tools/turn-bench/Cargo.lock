@@ -2760,6 +2760,25 @@ checksum = "8ea5119cdb4c55b55d432abb513a0429384878c15dde60cc77b1c99de1a95a6a"
 [[package]]
 name = "stun"
 version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7dbc2bab375524093c143dc362a03fb6a1fb79e938391cdb21665688f88a088a"
+dependencies = [
+ "base64 0.22.1",
+ "crc",
+ "lazy_static",
+ "md-5",
+ "rand 0.8.8",
+ "ring",
+ "subtle",
+ "thiserror 1.0.69",
+ "tokio",
+ "url",
+ "webrtc-util",
+]
+
+[[package]]
+name = "stun"
+version = "0.8.0"
 source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "base64 0.22.1",
@@ -3137,6 +3156,25 @@ dependencies = [
 [[package]]
 name = "turn"
 version = "0.10.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "log",
+ "md-5",
+ "portable-atomic",
+ "rand 0.8.8",
+ "ring",
+ "stun 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "webrtc-util",
+]
+
+[[package]]
+name = "turn"
+version = "0.10.0"
 source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "async-trait",
@@ -3147,7 +3185,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.8.8",
  "ring",
- "stun",
+ "stun 0.8.0 (git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f)",
  "thiserror 1.0.69",
  "tokio",
  "tokio-util",
@@ -3167,7 +3205,7 @@ dependencies = [
  "socket2 0.5.10",
  "sodiumoxide",
  "tokio",
- "turn",
+ "turn 0.10.0",
  "webrtc-util",
 ]
 
@@ -3430,11 +3468,11 @@ dependencies = [
  "serde_json",
  "sha2",
  "smol_str",
- "stun",
+ "stun 0.8.0 (git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f)",
  "thiserror 1.0.69",
  "time",
  "tokio",
- "turn",
+ "turn 0.10.0 (git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f)",
  "url",
  "waitgroup",
  "webrtc-data",
@@ -3511,10 +3549,10 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
- "stun",
+ "stun 0.8.0 (git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f)",
  "thiserror 1.0.69",
  "tokio",
- "turn",
+ "turn 0.10.0 (git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f)",
  "url",
  "uuid",
  "waitgroup",
