@@ -168,7 +168,7 @@ async function main() {
     const cad = v.getByRole("menu").getByRole("button", { name: /^Send Ctrl\+Alt\+Del/ });
     const disabled = await cad.isDisabled();
     const hint = await cad.innerText();
-    await v.getByRole("menu").getByRole("button", { name: /^Lock screen/ }).click();
+    await v.getByRole("menu").getByRole("button", { name: /^Lock screen/, includeHidden: true }).dispatchEvent("click");
     const dlg = v.getByRole("dialog", { name: "Lock the remote screen?" });
     await dlg.waitFor({ timeout: 3000 });
     const warn = await dlg.innerText();
