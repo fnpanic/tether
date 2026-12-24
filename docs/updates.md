@@ -103,7 +103,7 @@ Set when publishing in Tether Manage › Releases (decision D4):
 | `update.enabled` | `Y` | Check and install updates. `N`: the app does not install updates itself; the organisation deploys them. Both apps still read the release index, so a release's minimum version keeps blocking sessions; `mandatory` and `forced` then do not apply, and nothing is offered or downloaded. |
 | `update.channel` | `stable` | Channel folder to read |
 | `update.check-hours` | `6` | Fallback poll interval (minimum 1 hour, +0–20 % jitter) |
-| `update.minimum-version` | – | Versions below it cannot be used for sessions |
+| `update.minimum-version` | – | Versions below it cannot be used for sessions. Tether Manage warns before publishing when no release of the channel reaches it |
 | `update.force` | `N` | Install *required* updates automatically |
 | `update.restart-seconds` | `60` | Countdown before a forced update installs and restarts (runs only while no session is open) |
 | `update.rollout` | `default` | `early`, `default` or `late` in staged rollouts (a device below a release's minimum version gets that release at once, see above) |
@@ -298,7 +298,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    tests: from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
-versions.
+versions. Tether Manage asks for a tick first, unless the published one is halted. A version that
+is published cannot be published again with other bytes: raise the version.
 
 ## Staged rollout with a `test` channel
 

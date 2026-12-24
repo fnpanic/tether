@@ -4,12 +4,12 @@ import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
 import { api, host, invoke, midnight, type Device, type RelayResult } from "../lib/ipc";
 import { liveCount, liveLine } from "../lib/live";
-import { ChangeList, PublishSheet, RelayResults } from "./publish";
+import { ChangeList, PublishSheet, RelayResults, useLiveChanged } from "./publish";
 import { ProposeSheet, removeProposal } from "./proposals";
 import { Badge, Button, IconButton, Modal, StatusDot } from "./ui";
 
 export function PolicyBar() {
-  const { live, liveError, changes, dirty, invalid, publish, go, reloadLive, can, draft } = useApp();
+  const { live, liveError, changes, split, dirty, invalid, publish, go, reloadLive, can, draft, draftReady, draftError } = useApp();
   const [synced, setSynced] = useState<RelayResult[] | null>(null);
   const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,8 +32,8 @@ export function PolicyBar() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline bg-parchment/60 px-8 py-2.5 text-caption" role="status" aria-label="Policy state">
       <span className="flex items-center gap-2">
-        <StatusDot tone={invalid ? "danger" : dirty ? "warn" : "ok"} />
-        <span className="font-semibold">{invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>
+        <StatusDot tone={!draftReady ? (draftError ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
+        <span className="font-semibold">{!draftReady ? (draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>
       </span>
       <span className="h-4 w-px bg-hairline" aria-hidden />
       <span className="flex items-center gap-2">
@@ -49,8 +49,13 @@ export function PolicyBar() {
           <Badge tone="warn">{h} not in the relay list</Badge>
         </button>
       ))}
+      {split.map((s) => (
+        <span key={s.server} title="Two key holders published at the same time. Review and publish: that brings every relay to one policy.">
+          <Badge tone="warn">{host(s.server)} serves another policy with the same serial</Badge>
+        </span>
+      ))}
       <span className="ml-auto" />
-      {behind && can("sign") && (
+      {behind && !split.length && can("sign") && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={sync}>
           {busy ? "Updating…" : `Bring ${of - on} relay${of - on === 1 ? "" : "s"} up to date`}
         </Button>
@@ -62,7 +67,7 @@ export function PolicyBar() {
         Review
       </Button>
       {can("sign") ? (
-        <Button size="sm" variant="primary" disabled={!dirty || !!invalid} onClick={publish} title={invalid ?? undefined}>
+        <Button size="sm" variant="primary" disabled={(!dirty && !split.length) || !!invalid} onClick={publish} title={invalid ?? undefined}>
           Publish…
         </Button>
       ) : can("propose-policy") ? (
@@ -96,14 +101,29 @@ export function PolicyBar() {
 }
 
 export function PolicyPublish({ onClose }: { onClose: () => void }) {
-  const { draft, setDraft, changes, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
+  const { draft, setDraft, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
   const [serial, setSerial] = useState<number | null>(null);
   const missing = live?.unconfigured ?? [];
-  const mustTick = changes.some((c) => c.confirm);
+  const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
   const [ticked, setTicked] = useState(false);
+  // null: the check is still running.
+  const [minimum, setMinimum] = useState<string[] | null>(null);
+  const compared = JSON.stringify(comparedWith);
+  const { notice } = useLiveChanged("policy", comparedWith[0]?.serial, compared);
+  // Another key holder may have published since the last check.
+  useEffect(() => void reloadLive(), []);
+  // A tick covers only the changes it was set for.
+  useEffect(() => setTicked(false), [compared]);
+  useEffect(() => {
+    invoke<string[]>("policy_minimum_check", { bundle: draft }).then(setMinimum, (e) => setMinimum([`Could not check the minimum version: ${e.message}`]));
+  }, [draft]);
 
   const run = async (skip: string[]) => {
-    const r = await api.publish(draft, skip);
+    const r = await api.publish(draft, skip, comparedWith).catch(async (e) => {
+      setTicked(false);
+      await reloadLive();
+      throw e;
+    });
     setSerial(r.serial);
     // A reviewed proposal is published now: it leaves the relays' list.
     if (reviewing?.kind === "policy" && r.relays.some((x) => x.ok)) {
@@ -119,12 +139,19 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
     <PublishSheet
       title="Publish policy"
       action="Publish"
-      blocked={mustTick && !ticked}
+      blocked={(mustTick && !ticked) || !!notice || !minimum}
       run={run}
       onClose={onClose}
       after={() => serial != null && <Adoption serial={serial} />}
       warning={
-        missing.length > 0 && (
+        <>
+        {!minimum && <p className="mb-2 text-caption text-muted">Checking the minimum version…</p>}
+        {minimum?.map((m) => (
+          <p key={m} className="mb-2 text-caption text-warn">
+            {m}
+          </p>
+        ))}
+        {missing.length > 0 && (
           <div className="rounded-xl border border-warn/60 p-3 text-caption">
             <p className="font-semibold text-warn">
               {missing.length === 1 ? `${missing[0]} is a relay of this policy but not in Tether Manage's relay list.` : `${missing.join(", ")} are relays of this policy but not in Tether Manage's relay list.`}
@@ -143,17 +170,25 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
               Open Status and relays
             </Button>
           </div>
-        )
+        )}
+        </>
       }
     >
+      {notice}
       <p className="mb-2 text-caption text-muted">
-        {changes.length} change{changes.length === 1 ? "" : "s"} compared with the live policy{live?.serial != null ? ` (serial ${live.serial})` : ""}:
+        {changes.length} change{changes.length === 1 ? "" : "s"} compared with the live policy{comparedWith.length ? ` (serial ${comparedWith[0].serial})` : ""}:
       </p>
       <ChangeList changes={changes} />
+      {split.map((s) => (
+        <div key={s.server} className="mt-4">
+          <p className="mb-2 text-caption text-warn">{host(s.server)} serves another policy with the same serial (two key holders published at the same time). Publishing replaces it. Compared with that one:</p>
+          <ChangeList changes={s.changes} />
+        </div>
+      ))}
       {mustTick && (
         <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
           <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-          I checked the relay servers above: the devices of this policy connect through them.
+          I checked the relay servers and the minimum version above: devices connect through these servers, and versions below the minimum cannot start or accept sessions.
         </label>
       )}
     </PublishSheet>

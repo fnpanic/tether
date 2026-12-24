@@ -19,15 +19,15 @@ pub struct Change {
     pub text: String,
     /// Security-relevant ([`risky`]): listed first and shown as a warning in the review.
     pub risk: bool,
-    /// Changes where devices connect: the review needs an explicit tick before signing.
+    /// Changes where devices connect or which versions still work: the review needs an explicit tick before signing.
     pub confirm: bool,
 }
 
 /// Features whose change a reviewer must not miss: where devices connect and take policy and
-/// updates from, how sessions are approved and secured, the agent and its enrolment grant,
-/// tunnels, elevation, recording uploads.
+/// updates from, the version below which no session works, how sessions are approved and secured,
+/// the agent and its enrolment grant, tunnels, elevation, recording uploads.
 fn risky(id: &str) -> (bool, bool) {
-    let confirm = matches!(id, "servers.list" | "settings.server");
+    let confirm = matches!(id, "servers.list" | "settings.server" | "update.minimum-version");
     let risk = confirm
         || id.starts_with("security.")
         || id.starts_with("health.")
@@ -203,6 +203,24 @@ pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> 
     by.into_values().collect()
 }
 
+/// Where the bundle sets a minimum version: `(scope, profile, minimum, update channel)` as a device
+/// of each profile and group gets them. A group that changes neither is left out.
+pub fn minimums(b: &Bundle) -> Vec<(String, String, String, String)> {
+    const PROBE: &str = "-";
+    let of = |b: &Bundle, profile: &str| {
+        let e = policy::resolve(Some(b), profile, PROBE, None);
+        (e.get("update.minimum-version").trim().to_owned(), e.get("update.channel").to_owned())
+    };
+    let profiles = [policy::PROFILE_TECHNICIAN, policy::PROFILE_CUSTOMER].map(|p| (profile_scope(p), p.to_owned(), of(b, p)));
+    let groups = b.groups.iter().filter_map(|(name, g)| {
+        let mut one = b.clone();
+        one.assignments.insert(PROBE.into(), name.clone());
+        let got = of(&one, &g.profile);
+        (got != of(b, &g.profile)).then(|| (format!("Group {name}"), g.profile.clone(), got))
+    });
+    profiles.into_iter().chain(groups).filter(|(_, _, (min, _))| !min.is_empty()).map(|(s, p, (min, ch))| (s, p, min, ch)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +229,20 @@ mod tests {
 
     fn rule(state: State, v: Option<&str>) -> Rule {
         Rule { state, value: v.map(Into::into) }
+    }
+
+    #[test]
+    fn minimum_versions_per_layer_need_a_tick() {
+        assert_eq!(risky("update.minimum-version"), (true, true));
+        let min = |v: &str| ("update.minimum-version".to_owned(), rule(State::Locked, Some(v)));
+        let mut b = Bundle::default();
+        assert!(minimums(&b).is_empty());
+        b.profiles.insert("technician".into(), [min("0.7.0")].into());
+        b.groups.insert("test".into(), Group { profile: "technician".into(), overrides: [("update.channel".to_owned(), rule(State::Locked, Some("test")))].into() });
+        b.groups.insert("same".into(), Group { profile: "technician".into(), overrides: Layer::new() });
+        b.groups.insert("quick".into(), Group { profile: "customer".into(), overrides: [min("0.8.0")].into() });
+        let row = |s: &str, p: &str, m: &str, c: &str| (s.to_owned(), p.to_owned(), m.to_owned(), c.to_owned());
+        assert_eq!(minimums(&b), [row("Technician profile", "technician", "0.7.0", "stable"), row("Group quick", "customer", "0.8.0", "stable"), row("Group test", "technician", "0.7.0", "test")]);
     }
 
     #[test]

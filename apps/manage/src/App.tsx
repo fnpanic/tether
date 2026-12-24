@@ -25,6 +25,12 @@ interface Ctx {
   reload: () => Promise<void>;
   draft: Bundle;
   setDraft: (b: Bundle) => void;
+  /** False until the draft is loaded: `draft` is then an empty placeholder nobody may edit or publish. */
+  draftReady: boolean;
+  /** Why the draft could not be loaded. */
+  draftError: string | null;
+  /** Start over from the live policy, or (`empty`) with nothing. */
+  resetDraft: (empty?: boolean) => void;
   /** What the relays serve now; null while loading or when unreachable. */
   live: Live | null;
   /** Why the last live check failed (the relays' answers stay in `live`). */
@@ -32,6 +38,10 @@ interface Ctx {
   reloadLive: () => Promise<void>;
   /** Draft compared with the live policy. */
   changes: Change[];
+  /** Draft compared with each other policy the relays serve with the same serial (Live.split). */
+  split: { server: string; changes: Change[] }[];
+  /** The live policies `changes` and `split` were compared with; the first is the one of `changes`. */
+  comparedWith: Bundle[];
   dirty: boolean;
   /** Why the draft cannot be published, if it cannot. */
   invalid: string | null;
@@ -85,9 +95,12 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [page, setPage] = useState<PageId>("home");
   const [draft, setDraftState] = useState<Bundle>(emptyBundle());
+  const [draftReady, setDraftReady] = useState(false);
+  // An object: a retry that fails the same way arms the next one.
+  const [draftError, setDraftError] = useState<{ message: string } | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
-  const [changes, setChanges] = useState<Change[]>([]);
+  const [{ changes, split, comparedWith }, setCompared] = useState<Pick<Ctx, "changes" | "split" | "comparedWith">>({ changes: [], split: [], comparedWith: [] });
   const [invalid, setInvalid] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [teamDraft, setTeamDraft] = useState<TeamDoc | null>(null);
@@ -113,19 +126,31 @@ export function App() {
     );
   }, []);
 
-  useEffect(() => {
-    if (!usable) return;
-    invoke<Bundle>("policy_draft").then(
+  // Only the newest load counts, as for the live check.
+  const draftSeq = useRef(0);
+  const loadDraft = (fromLive = false) => {
+    const n = ++draftSeq.current;
+    invoke<Bundle>("policy_draft", { live: fromLive }).then(
       (b) => {
+        if (n !== draftSeq.current) return;
         setDraftState(b);
+        setDraftReady(true);
+        setDraftError(null);
+        if (fromLive) saveDraft(b);
         // Grants are renewed while the keys are unlocked (docs/management.md).
         if (can(acc, "sign")) invoke<GrantsInfo>("grants_info", { bundle: b }).then((g) => {
           const due = toRenew(g);
           if (due.length) show(`Health monitoring: renew the enrolment grant of ${due.map(([k]) => k.replace(/^profile:(.*)$/, "the $1 profile").replace(/^group:/, "group ")).join(", ")} on the Policy page, then publish.`);
         }, () => {});
       },
-      (e) => show(e.message),
+      (e) => void (n === draftSeq.current && setDraftError({ message: e.message })),
     );
+  };
+  useEffect(() => {
+    if (!usable) return;
+    setDraftReady(false);
+    setDraftError(null);
+    loadDraft();
     reloadLive();
   }, [usable, state?.unlocked, state?.signin.signed_in, state?.settings.server]);
 
@@ -138,16 +163,41 @@ export function App() {
     const t = setTimeout(reloadLive, 30_000);
     return () => clearTimeout(t);
   }, [retry, checks]);
+  useEffect(() => {
+    if (!usable || !draftError) return;
+    const t = setTimeout(loadDraft, 30_000);
+    return () => clearTimeout(t);
+  }, [usable, draftError]);
 
   useEffect(() => {
-    if (!usable) return;
-    invoke<Change[]>("policy_diff", { from: live?.bundle ?? null, to: draft }).then(setChanges, () => setChanges([]));
+    if (!usable || !draftReady) return;
+    const [base, others] = [live?.bundle ?? null, live?.split ?? []];
+    let current = true;
+    const diff = (from: Bundle | null) => invoke<Change[]>("policy_diff", { from, to: draft });
+    Promise.all([base, ...others.map((o) => o.doc)].map(diff)).then(
+      ([changes, ...rest]) => void (current && setCompared({ changes, split: others.map((o, i) => ({ server: o.server, changes: rest[i] })), comparedWith: base ? [base, ...others.map((o) => o.doc)] : [] })),
+      () => void (current && setCompared({ changes: [], split: [], comparedWith: [] })),
+    );
     invoke("policy_check", { bundle: draft }).then(() => setInvalid(null), (e) => setInvalid(e.message));
-  }, [draft, live, usable]);
+    return () => void (current = false);
+  }, [draft, draftReady, live, usable]);
 
   const setDraft = (b: Bundle) => {
+    if (!draftReady) return;
     setDraftState(b);
+    saveDraft(b);
+  };
+  const saveDraft = (b: Bundle) => {
     invoke("policy_save_draft", { bundle: b }).catch((e) => show(`Could not save the draft: ${e.message}`));
+  };
+
+  const resetDraft = (empty = false) => {
+    if (!empty) return loadDraft(true);
+    draftSeq.current++;
+    setDraftState(emptyBundle());
+    setDraftReady(true);
+    setDraftError(null);
+    saveDraft(emptyBundle());
   };
 
   if (!state) return null;
@@ -175,11 +225,16 @@ export function App() {
     reload,
     draft,
     setDraft,
+    draftReady,
+    draftError: draftError?.message ?? null,
+    resetDraft,
     live,
     liveError,
     reloadLive,
     changes,
-    dirty: changes.length > 0,
+    split: draftReady ? split : [],
+    comparedWith,
+    dirty: draftReady && changes.length > 0,
     invalid,
     // Without signing rights the policy page proposes (policy editors) or only shows.
     publish: () => (can(acc, "sign") ? setPublishing(true) : setPage("policy")),
