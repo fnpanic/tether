@@ -80,7 +80,8 @@ jobs:
           $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new("$env:RUNNER_TEMP\cs.pfx", $env:P12_PASSWORD)
           Get-ChildItem "$dir/*.exe" | ForEach-Object {
             $r = Set-AuthenticodeSignature -FilePath $_.FullName -Certificate $c -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-            if ($r.Status -ne 'Valid') { throw "signing $($_.Name): $($r.Status) $($r.StatusMessage)" }
+            # UnknownError = signed, but this machine does not trust the self-signed root (docs/code-signing.md).
+            if ($r.Status -notin 'Valid', 'UnknownError' -or $r.SignerCertificate.Thumbprint -ne $c.Thumbprint) { throw "signing $($_.Name): $($r.Status) $($r.StatusMessage)" }
             "signed $($_.Name)"
           }
           Remove-Item "$env:RUNNER_TEMP\cs.pfx" -Force

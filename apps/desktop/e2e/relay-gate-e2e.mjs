@@ -17,6 +17,7 @@ import { chromium } from "playwright-core";
 
 const { values: opt } = parseArgs({ options: { exe: { type: "string" }, metrics: { type: "string" }, mb: { type: "string", default: "64" }, restart: { type: "string" } } });
 if (!opt.exe || !opt.metrics) throw new Error("--exe and --metrics are required");
+opt.exe = resolve(opt.exe); // backslashes: the clean-up compares it with the process path
 const HIDDEN = resolve(import.meta.dirname, "hidden-run.ps1");
 const PW = "Gate-" + randomBytes(6).toString("hex") + "!";
 const work = mkdtempSync(join(tmpdir(), "relay-gate-"));
