@@ -357,6 +357,19 @@ index 625f45d..aee79a2 100644
 +# Tether: our copy of the fork's SCTP (crates/webrtc-sctp, RACK loss detection, 40 ms RTO floor).
 +[patch."https://github.com/rustdesk-org/webrtc"]
 +webrtc-sctp = { path = "../../crates/webrtc-sctp" }
+diff --git a/build.rs b/build.rs
+index 30e486a..2483c9c 100644
+--- a/build.rs
++++ b/build.rs
+@@ -102,6 +102,8 @@ fn main() {
+         #[cfg(target_os = "macos")]
+         build_mac();
+         println!("cargo:rustc-link-lib=framework=ApplicationServices");
++        println!("cargo:rustc-link-lib=framework=CoreMedia");
++        println!("cargo:rustc-link-lib=framework=CoreVideo");
+     }
+     if target_os == "android" {
+         build_android_ifaddrs();
 diff --git a/libs/base/protos/message.proto b/libs/base/protos/message.proto
 index 5f920bc..fea502d 100644
 --- a/libs/base/protos/message.proto
@@ -1318,6 +1331,21 @@ index 1670020..e4c4e99 100644
 +        assert!(overload_q_max(20, 56) > 56 && overload_q_max(20, 56) < 63);
 +    }
 +}
+diff --git a/libs/scrap/src/common/quartz.rs b/libs/scrap/src/common/quartz.rs
+index b6a63e8..2a4830d 100644
+--- a/libs/scrap/src/common/quartz.rs
++++ b/libs/scrap/src/common/quartz.rs
+@@ -63,6 +63,10 @@ impl crate::TraitCapturer for Capturer {
+                         }))
+                     }
+ 
++                    None if self.inner.failed() => {
++                        Err(io::Error::new(io::ErrorKind::Other, "screen capture stopped"))
++                    }
++
+                     None => Err(io::ErrorKind::WouldBlock.into()),
+                 }
+             }
 diff --git a/libs/scrap/src/common/vpxcodec.rs b/libs/scrap/src/common/vpxcodec.rs
 index d7413cd..2a8c36b 100644
 --- a/libs/scrap/src/common/vpxcodec.rs
@@ -1587,6 +1615,120 @@ index 0000000..56a1f29
 +        let _ = self.pool.Close();
 +    }
 +}
+diff --git a/libs/scrap/src/quartz/capturer.rs b/libs/scrap/src/quartz/capturer.rs
+index cf442c2..0987a6f 100644
+--- a/libs/scrap/src/quartz/capturer.rs
++++ b/libs/scrap/src/quartz/capturer.rs
+@@ -9,7 +9,53 @@ use super::display::Display;
+ use super::ffi::*;
+ use super::frame::Frame;
+ 
++/// A running ScreenCaptureKit stream and the handler it calls.
++struct ScreenStream<F> {
++    stream: *mut c_void,
++    handler: *mut F,
++}
++
++extern "C" fn on_surface<F: Fn(Frame) + 'static>(handler: *mut c_void, surface: IOSurfaceRef) {
++    unsafe { (*(handler as *const F))(Frame::new(surface)) }
++}
++
++impl<F: Fn(Frame) + 'static> ScreenStream<F> {
++    /// Gives the handler back when ScreenCaptureKit cannot capture this display.
++    fn new(display: Display, width: usize, height: usize, cursor: bool, handler: F) -> Result<Self, F> {
++        let handler = Box::into_raw(Box::new(handler));
++        unsafe {
++            let ctx = handler as *mut c_void;
++            let stream = TetherScStart(display.id(), width, height, cursor, on_surface::<F>, ctx);
++            if stream.is_null() {
++                return Err(*Box::from_raw(handler));
++            }
++            Ok(Self { stream, handler })
++        }
++    }
++}
++
++trait Running {
++    fn failed(&self) -> bool;
++}
++
++impl<F> Running for ScreenStream<F> {
++    fn failed(&self) -> bool {
++        unsafe { TetherScFailed(self.stream) }
++    }
++}
++
++impl<F> Drop for ScreenStream<F> {
++    fn drop(&mut self) {
++        unsafe {
++            TetherScStop(self.stream); // no call of the handler after this
++            drop(Box::from_raw(self.handler));
++        }
++    }
++}
++
+ pub struct Capturer {
++    /// Set: ScreenCaptureKit captures, and `stream` and `queue` are null.
++    screen: Option<Box<dyn Running>>,
+     stream: CGDisplayStreamRef,
+     queue: DispatchQueue,
+ 
+@@ -30,6 +76,25 @@ impl Capturer {
+         handler: F,
+     ) -> Result<Capturer, CGError> {
+         let stopped = Arc::new(Mutex::new(false));
++        // shortcut: after a failed start CGDisplayStream stays until the next capturer, and may show
++        // the pointer; retry ScreenCaptureKit from here if that turns out to happen.
++        let handler = match ScreenStream::new(display, width, height, config.cursor, handler) {
++            Ok(screen) => {
++                hbb_common::log::info!("Capture with ScreenCaptureKit");
++                return Ok(Capturer {
++                    screen: Some(Box::new(screen)),
++                    stream: ptr::null_mut(),
++                    queue: ptr::null_mut(),
++                    width,
++                    height,
++                    format,
++                    display,
++                    stopped,
++                });
++            }
++            Err(handler) => handler,
++        };
++        hbb_common::log::info!("Capture with CGDisplayStream");
+         let cloned_stopped = stopped.clone();
+         let handler: FrameAvailableHandler = ConcreteBlock::new(move |status, _, surface, _| {
+             use self::CGDisplayStreamFrameStatus::*;
+@@ -68,6 +133,7 @@ impl Capturer {
+ 
+         match unsafe { CGDisplayStreamStart(stream) } {
+             CGError::Success => Ok(Capturer {
++                screen: None,
+                 stream,
+                 queue,
+                 width,
+@@ -80,6 +146,11 @@ impl Capturer {
+         }
+     }
+ 
++    /// ScreenCaptureKit ended the capture by itself: a new capturer is needed.
++    pub fn failed(&self) -> bool {
++        self.screen.as_ref().map_or(false, |s| s.failed())
++    }
++
+     pub fn width(&self) -> usize {
+         self.width
+     }
+@@ -96,6 +167,9 @@ impl Capturer {
+ 
+ impl Drop for Capturer {
+     fn drop(&mut self) {
++        if self.screen.is_some() {
++            return;
++        }
+         unsafe {
+             let _ = CGDisplayStreamStop(self.stream);
+             loop {
 diff --git a/libs/scrap/src/quartz/config.rs b/libs/scrap/src/quartz/config.rs
 index d5f992f..97b447f 100644
 --- a/libs/scrap/src/quartz/config.rs
@@ -1723,7 +1865,7 @@ index 137d648..cf71fab 100644
 +    }
 +}
 diff --git a/libs/scrap/src/quartz/ffi.rs b/libs/scrap/src/quartz/ffi.rs
-index c55bc8c..b7d8185 100644
+index c55bc8c..5d0a1f7 100644
 --- a/libs/scrap/src/quartz/ffi.rs
 +++ b/libs/scrap/src/quartz/ffi.rs
 @@ -162,6 +162,9 @@ extern "C" {
@@ -1736,6 +1878,25 @@ index c55bc8c..b7d8185 100644
  
      pub fn CGDisplayStreamCreateWithDispatchQueue(
          display: u32,
+@@ -195,6 +198,18 @@ extern "C" {
+     pub fn CGDisplayBounds(display: u32) -> CGRect;
+     pub fn BackingScaleFactor(display: u32) -> f32;
+ 
++    // ScreenCaptureKit, src/platform/macos.mm. Null: not available for this display.
++    pub fn TetherScStart(
++        display: u32,
++        width: usize,
++        height: usize,
++        cursor: bool,
++        on_frame: extern "C" fn(*mut c_void, IOSurfaceRef),
++        ctx: *mut c_void,
++    ) -> *mut c_void;
++    pub fn TetherScFailed(stream: *mut c_void) -> bool;
++    pub fn TetherScStop(stream: *mut c_void);
++
+     // IOSurface
+ 
+     pub fn IOSurfaceGetAllocSize(buffer: IOSurfaceRef) -> usize;
 diff --git a/src/client.rs b/src/client.rs
 index ea71ca4..83b102a 100644
 --- a/src/client.rs
@@ -3534,6 +3695,149 @@ index f6e48a1..600a09e 100644
  pub(crate) mod update_metadata;
  pub(crate) mod update_hash;
  #[cfg(target_os = "macos")]
+diff --git a/src/platform/macos.mm b/src/platform/macos.mm
+index ae5a3f0..4baac0b 100644
+--- a/src/platform/macos.mm
++++ b/src/platform/macos.mm
+@@ -5,6 +5,9 @@
+ #include <Security/AuthorizationTags.h>
+ 
+ #include <CoreGraphics/CoreGraphics.h>
++#import <ScreenCaptureKit/ScreenCaptureKit.h>
++#include <dlfcn.h>
++#include <atomic>
+ #include <vector>
+ #include <map>
+ #include <set>
+@@ -925,3 +928,128 @@ extern "C" bool MacSetPrivacyMode(bool on) {
+         return TurnOffPrivacyModeInternal();
+     }
+ }
++
++// Tether: screen capture through ScreenCaptureKit. Since macOS 26 CGDisplayStream can draw the
++// pointer into the picture although it is told not to; viewers then saw it trail their own.
++// The framework is loaded at run time: the app still starts on macOS 11, which has none.
++// Not `@available`: its helper is in clang's runtime, which Rust does not link.
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wunguarded-availability-new"
++typedef void (*TetherScFrame)(void *ctx, IOSurfaceRef surface);
++
++@interface TetherScreenStream : NSObject <SCStreamOutput, SCStreamDelegate> {
++  @public
++    SCStream *stream;
++    dispatch_queue_t queue;
++    NSString *statusKey;
++    TetherScFrame onFrame; // only touched on `queue` once the stream runs
++    void *ctx;
++    std::atomic<bool> failed;
++}
++@end
++
++@implementation TetherScreenStream
++- (void)stream:(SCStream *)s didOutputSampleBuffer:(CMSampleBufferRef)buf ofType:(SCStreamOutputType)type {
++    if (type != SCStreamOutputTypeScreen || !onFrame || !CMSampleBufferIsValid(buf)) return;
++    NSArray *info = (NSArray *)CMSampleBufferGetSampleAttachmentsArray(buf, false);
++    if ([[[info firstObject] objectForKey:statusKey] integerValue] != SCFrameStatusComplete) return;
++    CVImageBufferRef image = CMSampleBufferGetImageBuffer(buf);
++    IOSurfaceRef surface = image ? CVPixelBufferGetIOSurface(image) : NULL;
++    if (surface) onFrame(ctx, surface);
++}
++- (void)stream:(SCStream *)s didStopWithError:(NSError *)error {
++    NSLog(@"screen capture stopped: %@", error);
++    // Stopped by the person at the Mac in the menu bar: it stays stopped.
++    if (error.code != SCStreamErrorUserStopped) failed = true;
++}
++- (void)dealloc {
++    [stream release];
++    [statusKey release];
++    if (queue) dispatch_release(queue);
++    [super dealloc];
++}
++@end
++
++static bool TetherScWait(dispatch_semaphore_t done, int seconds) {
++    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC)) == 0;
++}
++
++// Ends the capture; `onFrame` is not called any more once this returns.
++extern "C" void TetherScStop(void *handle) {
++    @autoreleasepool {
++        TetherScreenStream *t = (TetherScreenStream *)handle;
++        dispatch_sync(t->queue, ^{ t->onFrame = NULL; });
++        dispatch_semaphore_t done = dispatch_semaphore_create(0);
++        [t->stream stopCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(done); }];
++        // Without an answer the stream may still call its delegate: keep both rather than crash.
++        if (TetherScWait(done, 3)) [t release];
++        dispatch_release(done);
++    }
++}
++
++extern "C" bool TetherScFailed(void *handle) {
++    return ((TetherScreenStream *)handle)->failed;
++}
++
++// NULL when ScreenCaptureKit cannot capture this display: the caller uses CGDisplayStream.
++extern "C" void *TetherScStart(uint32_t display, size_t width, size_t height, bool cursor,
++                               TetherScFrame onFrame, void *ctx) {
++    @autoreleasepool {
++        if (majorVersion() < 15 || !CGPreflightScreenCaptureAccess()) return NULL;
++        void *lib = dlopen("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", RTLD_LAZY);
++        NSString **statusKey = lib ? (NSString **)dlsym(lib, "SCStreamFrameInfoStatus") : NULL;
++        Class Content = NSClassFromString(@"SCShareableContent");
++        Class Filter = NSClassFromString(@"SCContentFilter");
++        Class Configuration = NSClassFromString(@"SCStreamConfiguration");
++        Class Stream = NSClassFromString(@"SCStream");
++        if (!statusKey || !Content || !Filter || !Configuration || !Stream) return NULL;
++
++        dispatch_semaphore_t listed = dispatch_semaphore_create(0);
++        NSMutableArray *found = [NSMutableArray array];
++        [Content getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
++            for (SCDisplay *d in content.displays)
++                if (d.displayID == display) [found addObject:d];
++            if (error) NSLog(@"screen capture: %@", error);
++            dispatch_semaphore_signal(listed);
++        }];
++        bool answered = TetherScWait(listed, 5);
++        dispatch_release(listed);
++        if (!answered || found.count == 0) return NULL;
++
++        SCContentFilter *filter = [[[Filter alloc] initWithDisplay:found[0] excludingWindows:@[]] autorelease];
++        SCStreamConfiguration *c = [[[Configuration alloc] init] autorelease];
++        c.width = width;
++        c.height = height;
++        c.pixelFormat = kCVPixelFormatType_32BGRA;
++        c.colorSpaceName = kCGColorSpaceSRGB; // as in scrap's quartz/config.rs
++        c.minimumFrameInterval = kCMTimeZero;
++        c.queueDepth = 6; // scrap holds up to two frames
++        c.showsCursor = cursor;
++
++        TetherScreenStream *t = [[TetherScreenStream alloc] init];
++        t->statusKey = [*statusKey copy];
++        t->onFrame = onFrame;
++        t->ctx = ctx;
++        t->queue = dispatch_queue_create("tether.screen", DISPATCH_QUEUE_SERIAL);
++        t->stream = [[Stream alloc] initWithFilter:filter configuration:c delegate:t];
++        NSError *error = nil;
++        if (![t->stream addStreamOutput:t type:SCStreamOutputTypeScreen sampleHandlerQueue:t->queue error:&error]) {
++            NSLog(@"screen capture: %@", error);
++            [t release];
++            return NULL;
++        }
++        dispatch_semaphore_t started = dispatch_semaphore_create(0);
++        NSMutableArray *errors = [NSMutableArray array];
++        [t->stream startCaptureWithCompletionHandler:^(NSError *e) {
++            if (e) [errors addObject:e];
++            dispatch_semaphore_signal(started);
++        }];
++        answered = TetherScWait(started, 5);
++        dispatch_release(started);
++        if (answered && errors.count == 0) return t;
++        NSLog(@"screen capture did not start: %@", answered ? errors[0] : @"no answer");
++        TetherScStop(t);
++    }
++    return NULL;
++}
++#pragma clang diagnostic pop
 diff --git a/src/platform/macos.rs b/src/platform/macos.rs
 index d321d12..0c58305 100644
 --- a/src/platform/macos.rs
