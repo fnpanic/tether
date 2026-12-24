@@ -216,6 +216,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       settings: { server: servers.join(", "), release_folder: "C:/install/remote-support/dist", page_title: "Remote support", page_intro: "Download Tether to get help from our support team." },
       servers,
       data_dir: "C:\\Users\\you\\AppData\\Roaming\\Tether-Manage",
+      source: "https://github.com/fnpanic/tether",
     }),
     keys_unlock: () => (a.passphrase === "wrong" ? (() => { throw new Error("Wrong passphrase, or the key file is damaged."); })() : (unlocked = true)),
     serverkeys_live: () => ({ relays: skLive(), rotation: skRotation }),

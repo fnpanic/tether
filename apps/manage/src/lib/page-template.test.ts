@@ -23,6 +23,7 @@ const data = (over: Partial<PageData> = {}): PageData => ({
   relays: ["relay1.example", "relay2.example"],
   cdn: "dl.example.workers.dev",
   now: 1_793_786_400,
+  source: "https://git.example/tether/tree/abc123",
   releases: {
     "technician/windows-x86_64": rel("Tether_0.5.24_x64-setup.exe", { cdn_url: "https://dl.example.workers.dev/stable/technician/windows-x86_64/Tether_0.5.24_x64-setup.exe" }),
     "technician/darwin-universal": rel("Tether_0.5.24_universal.dmg"),
@@ -180,9 +181,9 @@ test("Standard (the default) is today's generator, unchanged", async () => {
 });
 
 test("Custom reads the stored template and the signed release data", async () => {
-  const answers: Record<string, unknown> = { page_template_read: "<p>{{tether.relay}} {{tether.technician.windows.version}}</p>", page_data: data().releases };
+  const answers: Record<string, unknown> = { page_template_read: "<p>{{tether.relay}} {{tether.technician.windows.version}} <a href=\"{{tether.source}}\">source</a></p>", page_data: data().releases, state: { source: data().source } };
   const inv = async <T,>(cmd: string) => answers[cmd] as T;
   const f = await buildPage({ page_design: "custom", page_template: "1-x.html" }, ["https://relay1.example/", "https://relay2.example"], inv);
-  assert.equal(f.html, "<p>relay1.example 0.5.24</p>");
+  assert.equal(f.html, '<p>relay1.example 0.5.24 <a href="https://git.example/tether/tree/abc123">source</a></p>');
   await assert.rejects(buildPage({ page_design: "custom" }, [], inv), /Choose a template/);
 });

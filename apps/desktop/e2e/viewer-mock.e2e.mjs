@@ -29,11 +29,48 @@ async function until(fn, timeout = 10000, every = 50) {
   return false;
 }
 
+/** The picture follows the monitor of each connection's peer_info; after a reconnect, the one watched before. */
+async function monitors(browser, name) {
+  const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await p.addInitScript(() => (window.__mockCalls = []));
+  await p.goto(`http://localhost:${PORT}/?main=1#/session/mock?peer=184392571`, { timeout: 120000 });
+  const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+  const connect = (current_display, count = 2) =>
+    emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }].slice(0, count), current_display });
+  /** Whether a picture the host sends for `display` is drawn. */
+  const draws = async (display) => {
+    const before = (await calls("session_frame_drawn")).length;
+    await p.evaluate((display) => {
+      const buf = new ArrayBuffer(16 + 32 * 18 * 4);
+      const v = new DataView(buf);
+      v.setUint8(0, 1); // PKT_RGBA
+      v.setUint8(3, display);
+      v.setUint32(4, 32, true);
+      v.setUint32(8, 18, true);
+      window.__mockCalls.find((c) => c.cmd === "session_start").args.video.onmessage(buf);
+    }, display);
+    return until(async () => (await calls("session_frame_drawn")).length > before, 1000);
+  };
+  await until(async () => (await calls("session_start")).length > 0);
+  await sleep(1000); // the mock's peer_info (600 ms) and picture (700 ms, for display 0) went by
+  check(`[${name}] first login on display 1: its picture is drawn`, await draws(1));
+  check(`[${name}] first login: no monitor switch asked for`, (await calls("session_switch_display")).length === 0);
+  await connect(0);
+  let sw = await calls("session_switch_display");
+  check(`[${name}] reconnect: back to the monitor watched before`, sw.length === 1 && sw[0].display === 1 && (await draws(1)), JSON.stringify(sw));
+  await connect(0, 1);
+  sw = await calls("session_switch_display");
+  check(`[${name}] reconnect with that monitor gone: the main one is shown`, sw.length === 1 && (await draws(0)), JSON.stringify(sw));
+  await p.close();
+}
+
 const vite = spawn(process.execPath, [resolve(ROOT, "node_modules/vite/bin/vite.js"), "--port", String(PORT), "--strictPort"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
 const ready = new Promise((ok) => vite.stdout.on("data", (d) => String(d).includes("Local") && ok()));
 
 async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
+  await monitors(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));
   await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571`, { timeout: 120000 }); // first Vite transform is slow on a busy PC

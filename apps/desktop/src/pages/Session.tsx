@@ -231,6 +231,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   useEffect(() => {
     let alive = true;
     let watch = WATCH0;
+    let greeted = false; // this window had a peer_info: the next one is a reconnect
     const pipe = new VideoPipeline(canvasRef.current!, {
       onFail: (codec, d) => {
         watch = watchNative(watch, performance.now());
@@ -276,7 +277,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
           invoke("session_apply_fluxrt", { key });
           if (p.displays?.length) {
-            const i = Math.min(p.current_display ?? 0, p.displays.length - 1);
+            const current = Math.min(p.current_display ?? 0, p.displays.length - 1);
+            // Reconnected: the host starts with its main monitor again; back to the one watched before.
+            const i = greeted && pipe.display < p.displays.length ? pipe.display : current;
+            greeted = true;
+            if (i !== current) act(invoke("session_switch_display", { key, display: i }));
+            // Only when it differs: it asks for a key frame, which restarts the host's video service (~1 s).
+            if (i !== pipe.display) pipe.setDisplay(i);
             setDisplayIdx(i);
             setDisplay(p.displays[i]);
           }

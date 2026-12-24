@@ -86,7 +86,10 @@ Set when publishing in Tether Manage › Releases (decision D4):
   keep it; recovery is a newer release (versions never go down). **Everyone now** restarts the
   ramp at 100 %.
 - A mandatory release blocks sessions only on devices its rollout reached; minimum versions always
-  block.
+  block, with one exception: a halted release's own minimum version blocks nobody, because there is
+  nothing to install. To keep old versions out while a release is halted, set the policy
+  `update.minimum-version`; it still blocks. Apps before 0.6.4 enforce the halted release's
+  minimum version too, until Resume or a newer release.
 - A device below a release's minimum version or below the policy's `update.minimum-version` is
   blocked until it updates, so the release is offered to it at once, whatever its bucket and also
   with `update.rollout = late`, in both apps (`must_update` in
@@ -114,7 +117,7 @@ and policy.
 | --- | --- | --- | --- |
 | Optional | Release without flags | Card "Update available" with **Install and restart** / **Later** | Allowed |
 | Mandatory | Release `mandatory` | Modal "Update required", no Later | New sessions blocked until installed (once the rollout reached the device) |
-| Minimum version | Release `minimumVersion` or policy `update.minimum-version` | As mandatory. If no newer version is published: "Your organisation requires a newer version … none is available yet." | Blocked, even with `update.enabled = N` |
+| Minimum version | Release `minimumVersion` or policy `update.minimum-version` | As mandatory. If no newer version is published: "Your organisation requires a newer version … none is available yet." | Blocked, even with `update.enabled = N`; a halted release's `minimumVersion` does not count |
 | Forced | Release `forced`, or a required update with policy `update.force = Y` | "Tether will update", countdown of `update.restart-seconds`, then install and restart. **While a session runs**: "Will update after this session"; the countdown starts when it ends (decision D7) | Blocked only if also required |
 
 A running session is never ended by an update decision: blocking applies to new sessions, and a
@@ -273,7 +276,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    before publishing, check that `dist/` holds every file of the new version (Windows setup,
    TetherQS exe, Mac dmg, `.app.tar.gz`, TetherQS zip); "Publish the latest builds" takes the
    highest version per app and platform it finds.
-2. Build with the four release variables (`TETHER_SERVER`, `TETHER_PUB_KEY`,
+2. Commit and push first, and build from that clean commit (`git status --short` shows nothing):
+   the source link in the apps names the commit. Build with the four release variables (`TETHER_SERVER`, `TETHER_PUB_KEY`,
    `TETHER_ADMIN_PUB_KEY`, `TETHER_UPDATER_PUB_KEY`), see [deployment.md](deployment.md):
    technician `npx tauri build --bundles nsis` → `Tether_<version>_x64-setup.exe`; TetherQS
    `npx tauri build` → `TetherQS.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →

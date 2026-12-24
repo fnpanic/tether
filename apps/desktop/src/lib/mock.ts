@@ -20,7 +20,8 @@ let fleetCache: Promise<import("./mock-fleet").Fleet> | null = null;
 const fleet = () => (fleetCache ??= import("./mock-fleet").then((m) => m.fleet()));
 const team = { rev: 0, doc: null as unknown, by: "", at: 0 };
 
-function emit(event: string, name: string, payload: unknown) {
+/** Exported for the UI tests (viewer-mock.e2e.mjs). */
+export function emit(event: string, name: string, payload: unknown) {
   for (const cb of listeners[event] ?? []) cb({ name, payload });
 }
 
@@ -41,7 +42,7 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: 1, key_confirmed: true, installed: false, version: "0.1.0" } as T;
+        return { id: "731204986", password: state.password, status: 1, key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
       case "refresh_password":
         state.password = Math.random().toString(36).slice(2, 8);
         return undefined as T;
@@ -76,7 +77,8 @@ export const mock = {
         return "mock" as T;
       case "session_start":
         const who = state.peers.find((p) => p.id === a.peer) ?? (a.peer ? (await fleet()).peers.find((p) => p.id === a.peer) : undefined) ?? { hostname: String(a.peer ?? ""), username: "", platform: "Windows" };
-        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: 0 }), 600);
+        // `?main=1`: the host's main monitor is its second one.
+        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.
         setTimeout(() => (a.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180)), 700);

@@ -220,7 +220,7 @@ reached this device:
   running version make the update **required**: the backend closes incoming connections and the
   Accept button is disabled until it is installed. A device below a minimum version (the
   release's or the policy's) is offered the release whatever its place in the staged rollout or
-  `update.rollout = late`; a halted release is never offered.
+  `update.rollout = late`; a halted release is never offered, and its `minimumVersion` does not count.
 - `forced` (or a required update with policy `update.force`) installs automatically after
   `update.restart-seconds`, counted only while no session runs; otherwise the customer clicks
   **Update**. TetherQS never replaces its exe while a session runs: a forced update waits for the

@@ -27,7 +27,22 @@ pub const ORG: &str = "app.tether";
 #[cfg(target_os = "macos")]
 pub const MAIN_GUI_ENV: &str = "TETHER_MAIN_GUI";
 
+/// Windows: libraries loaded later by name also come from System32 only, not from the folder of the
+/// exe or the current one (those it is linked to: apps/build_common.rs). The core does the same,
+/// but later and in release builds only.
+#[cfg(windows)]
+fn system_dlls_only() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    system_dlls_only();
     // Release builds abort on panic (0xc0000409, no message anywhere): log it first.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

@@ -63,6 +63,8 @@ pub struct Status {
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
     installed: bool,
     version: String,
+    /// Where the source code of this build is.
+    source: &'static str,
 }
 
 #[tauri::command]
@@ -75,6 +77,7 @@ fn status() -> Status {
         key_confirmed: s.key_confirmed,
         installed: api::is_service_installed(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        source: env!("TETHER_SOURCE_LINK"),
     }
 }
 
@@ -577,6 +580,10 @@ fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
     cm::switch_permission(id, name.clone(), enabled);
     if let Some(s) = sink::get() {
         s.cm_set_field(id, &name, enabled);
+        // A running file transfer does not check the switch: Files off ends it (as in TetherQS).
+        if name == "file" && !enabled {
+            sink::file_off_closes(&s.cm_clients(), id).into_iter().for_each(cm::close);
+        }
     }
     Ok(())
 }
@@ -634,6 +641,11 @@ async fn diag_test() -> Value {
 #[tauri::command]
 fn diag_verbose(on: bool) -> R<u64> {
     crate::diag::set_verbose(on)
+}
+
+#[tauri::command]
+fn source_open() -> R<()> {
+    crate::diag::open_source()
 }
 
 #[tauri::command]
@@ -722,6 +734,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         diag_test,
         diag_verbose,
         diag_open_logs,
+        source_open,
         diag_export,
         diag_upload,
         // --- reconnect/recording ---

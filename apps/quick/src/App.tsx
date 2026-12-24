@@ -2,6 +2,7 @@
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
+import { filesOffCloses } from "./perms";
 import { api, type Client, type Diagnostics, formatId, type Probe, inTauri, onCm, type State } from "./ipc";
 
 type Consent = { conn_id: number; peer_name: string; text: string };
@@ -301,7 +302,7 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
             onChange={(v) => {
               [c, ...also].forEach((x) => api.permission(x.id, p.name, v).catch((e) => onError(String(e))));
               // A running file transfer does not check the switch: Files off ends it.
-              if (p.name === "file" && !v) also.forEach((x) => api.close(x.id));
+              if (p.name === "file" && !v) filesOffCloses(c, also).forEach((x) => api.close(x.id));
             }}
           />
         </div>
@@ -651,6 +652,21 @@ function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customA
       </Card>
       {upload && <SendDiagnostics />}
       <p className="mt-4 text-footnote text-muted">Admin prompts (UAC) are only visible to your technician after you allow admin access.</p>
+      {d && (
+        <p className="mt-2 break-words text-footnote text-muted">
+          Free software under the GNU Affero General Public License v3.{" "}
+          <a
+            href={d.source}
+            className="break-all text-accent"
+            onClick={(e) => {
+              e.preventDefault();
+              api.openSource().catch(() => {});
+            }}
+          >
+            Source code: {d.source}
+          </a>
+        </p>
+      )}
     </div>
   );
 }

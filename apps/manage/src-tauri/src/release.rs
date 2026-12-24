@@ -297,10 +297,10 @@ pub fn entry(channel: &str, dir: &str, name: &str, data: &[u8], signature: &str,
 }
 
 /// The next index: `base` (the highest verified one on the relays) with `change` applied, a new
-/// serial, issued now, valid for 30 days (D3).
-pub fn next_index(base: Option<Index>, channel: &str, serial: u64, now: u64, change: impl FnOnce(&mut BTreeMap<String, Entry>)) -> Result<Index, String> {
+/// serial, issued now, valid for 30 days (D3). A `change` that fails gives no index to sign.
+pub fn next_index(base: Option<Index>, channel: &str, serial: u64, now: u64, change: impl FnOnce(&mut BTreeMap<String, Entry>) -> Result<(), String>) -> Result<Index, String> {
     let mut releases = base.map(|b| b.releases).unwrap_or_default();
-    change(&mut releases);
+    change(&mut releases)?;
     let ix = Index { kind: rel::INDEX_TYPE.into(), channel: channel.into(), serial, issued: now, expires: now + rel::EXPIRY_SECS, releases };
     ix.validate()?;
     Ok(ix)
@@ -369,6 +369,9 @@ b.style.display="inline-block";
 b.addEventListener("click",function(){var done=function(){var t=b.textContent;b.textContent="Copied";setTimeout(function(){b.textContent=t},1500)};
 if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(cmd).then(done,done)}else{done()}})})(btns[k])}
 })();"#;
+
+/// The source code of the release (build.rs): Tether Manage and the apps are built together.
+pub const SOURCE: &str = env!("TETHER_SOURCE_LINK");
 
 /// Self-contained page in the DESIGN.md look: no external resources, light and dark. One section
 /// per OS; the inline script shows the visitor's and marks it, the switch shows the other.
@@ -446,10 +449,12 @@ h2{{font-size:28px;line-height:1.14;letter-spacing:-.01em;font-weight:600;margin
 .os .grid{{margin-top:24px}}
 {os_css}
 footer{{margin-top:80px;font-size:12px;color:var(--muted)}}
+footer a{{color:inherit}}
 </style></head>
-<body><main><h1>{title}</h1>{intro}<nav class="switch" aria-label="Operating system">{switch}</nav>{body}<footer>Downloads are signed and served over HTTPS.</footer></main><script>{SCRIPT}</script></body></html>
+<body><main><h1>{title}</h1>{intro}<nav class="switch" aria-label="Operating system">{switch}</nav>{body}<footer>Downloads are signed and served over HTTPS. Free software (AGPL-3.0): <a href="{source}">source code</a>.</footer></main><script>{SCRIPT}</script></body></html>
 "#,
-        title = esc(title)
+        title = esc(title),
+        source = esc(SOURCE)
     )
 }
 
@@ -530,7 +535,10 @@ mod tests {
     fn page_escapes_input() {
         let html = download_page("<b>", "a\n\nb", &sections(None));
         assert!(html.contains("<title>&lt;b&gt;</title>") && html.contains("<p>a</p><p>b</p>") && html.contains("a&quot;b.exe"));
-        // Self-contained: no external scripts, styles or fonts.
+        // The source link, else self-contained: no external scripts, styles or fonts.
+        let source = format!("<a href=\"{SOURCE}\">source code</a>");
+        assert!(html.contains(&source) && SOURCE.starts_with("https://"));
+        let html = html.replace(&source, "");
         assert!(!html.contains("http://") && !html.contains("https://") && !html.contains(" src=") && !html.contains("<link"));
     }
 
@@ -575,8 +583,10 @@ mod tests {
         assert_eq!(win.matches("class=\"copy\"").count(), 2);
         assert!(win.contains("data-exe=\"/w.exe\"") && win.contains("<code class=\"cmd\">"));
         assert!(!html[html.find("id=\"macos\"").unwrap()..].contains("class=\"copy\""));
-        // The command is assembled in the browser from this relay's origin: no absolute URL baked in,
-        // and it fetches with Invoke-WebRequest (no Mark of the Web) rather than a browser download.
+        // The command is assembled in the browser from this relay's origin: no absolute URL baked in
+        // (the footer's source link aside), and it fetches with Invoke-WebRequest (no Mark of the Web)
+        // rather than a browser download.
+        let html = html.replace(SOURCE, "");
         assert!(!html.contains("https://") && !html.contains("http://"));
         // PowerShell-native command (no `powershell -Command` wrapper, so it also works pasted into PowerShell).
         assert!(html.contains("location.origin+rel") && html.contains("iwr '") && html.contains("env:TEMP"));
@@ -702,11 +712,11 @@ mod tests {
     fn next_index_keeps_other_entries() {
         let a = entry("stable", "technician/windows-x86_64", "Tether_1.0.0_x64-setup.exe", b"a", "S", None, None, &manifest("1.0.0"), false, rollout("now", 0).unwrap());
         let b = entry("stable", "customer/darwin-universal", "TetherQS-1.0.0-universal.zip", b"b", "S", None, None, &manifest("1.0.0"), false, rollout("now", 0).unwrap());
-        let first = next_index(None, "stable", 1, 1000, |r| { r.insert(index_key("technician", WINDOWS), a.clone()); }).unwrap();
-        let second = next_index(Some(first), "stable", 2, 2000, |r| { r.insert(index_key("customer", MAC), b.clone()); }).unwrap();
+        let first = next_index(None, "stable", 1, 1000, |r| { r.insert(index_key("technician", WINDOWS), a.clone()); Ok(()) }).unwrap();
+        let second = next_index(Some(first), "stable", 2, 2000, |r| { r.insert(index_key("customer", MAC), b.clone()); Ok(()) }).unwrap();
         assert_eq!(second.releases.len(), 2);
         assert_eq!((second.serial, second.issued, second.expires), (2, 2000, 2000 + 30 * 86_400));
-        assert!(next_index(None, "Bad", 1, 0, |_| {}).is_err());
+        assert!(next_index(None, "Bad", 1, 0, |_| Ok(())).is_err());
     }
 
     #[test]

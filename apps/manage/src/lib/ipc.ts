@@ -72,6 +72,8 @@ export interface AppState {
   /** The relay list parsed from settings.server (first = reads). */
   servers: string[];
   data_dir: string;
+  /** Where the source code of this build is. */
+  source: string;
 }
 /** Outcome of one operation on one relay. */
 export interface RelayResult {

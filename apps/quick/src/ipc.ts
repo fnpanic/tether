@@ -56,6 +56,8 @@ export interface State {
 
 export interface Diagnostics {
   version: string;
+  /** Where the source code of this build is. */
+  source: string;
   id: string;
   servers: string[];
   proxy: string;
@@ -86,6 +88,7 @@ export const api = {
   installUpdate: () => invoke("update_install"),
   diagnostics: () => invoke<Diagnostics>("diagnostics"),
   diagnosticsProbe: (server: string) => invoke<Probe>("diagnostics_probe", { server }),
+  openSource: () => invoke("source_open"),
   /** Upload the diagnostics bundle for a support ticket code; rejects with the message to show. */
   diagUpload: (ticket: string) => invoke("diag_upload", { ticket }),
 };

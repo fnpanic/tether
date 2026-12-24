@@ -142,7 +142,7 @@ export function Team() {
         <Button onClick={() => setAdding(true)} disabled={!draft}>
           <Plus size={16} /> Add technician
         </Button>
-        <Button variant="primary" disabled={!dirty} onClick={() => setPublishing(true)}>
+        <Button variant="primary" disabled={!dirty && !loaded?.differ.length} onClick={() => setPublishing(true)}>
           Publish…
         </Button>
       </PageHeader>
@@ -216,6 +216,9 @@ export function Team() {
           <ul className="flex flex-col gap-1 text-caption">
             {changes(loaded.roster, draft).map((c, i) => (
               <li key={i}>{c}</li>
+            ))}
+            {loaded.differ.map((s) => (
+              <li key={s}>{host(s)}: its different roster is replaced by this one</li>
             ))}
           </ul>
         </PublishSheet>

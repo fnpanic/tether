@@ -33,6 +33,8 @@ export interface PageData {
   cdn: string | null;
   /** Unix seconds of this publish. */
   now: number;
+  /** Where the source code of this build is (`state`). */
+  source: string;
   /** `page_data`: `kind/platform` → release. */
   releases: Record<string, Rel>;
   custom: CustomApp[];
@@ -64,6 +66,7 @@ export function reference(custom: { id: string; name: string }[] = []): { name: 
     { name: "{{tether.intro}}", desc: "Introduction text (plain text)" },
     { name: "{{tether.relay}}", desc: "Host of the first relay" },
     { name: "{{tether.published}}", desc: "Date of this publish, YYYY-MM-DD" },
+    { name: "{{tether.source}}", desc: "Link to the source code of this release (AGPL: offer it on the page)" },
   ];
   for (const [app, label] of Object.entries(APPS))
     for (const os of Object.keys(OSES)) {
@@ -108,12 +111,13 @@ export function table(d: PageData): { blocks: Set<string>; sections: Set<string>
   /** Sections that are shown (`{{#…}}`), and all section names. */
   const blocks = new Set<string>();
   const sections = new Set<string>();
-  const known = new Set<string>(["tether.title", "tether.intro", "tether.relay", "tether.published"]);
+  const known = new Set<string>(["tether.title", "tether.intro", "tether.relay", "tether.published", "tether.source"]);
   const values = new Map<string, Val>([
     ["tether.title", { v: d.title }],
     ["tether.intro", { v: d.intro }],
     ["tether.relay", { v: d.relays[0] ?? "" }],
     ["tether.published", { v: day(d.now) }],
+    ["tether.source", { v: d.source, url: true }],
   ]);
   for (const app of Object.keys(APPS))
     for (const [os, platform] of Object.entries(OSES)) {
@@ -333,10 +337,11 @@ export async function buildPage(s: PageSettings, servers: string[], invoke: Invo
   if (!s.page_template) throw new Error("Choose a template file for the custom design, or switch to Standard.");
   const tpl = await invoke<string>("page_template_read", { file: s.page_template });
   const releases = await invoke<Record<string, Rel>>("page_data", { skip });
+  const { source } = await invoke<{ source: string }>("state");
   const custom = /tether\.custom\./.test(tpl) ? await invoke<CustomApp[]>("custom_list", { skip }) : [];
   const host = (u: string) => u.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   const cdn = s.cdn?.enabled && s.cdn.base ? host(s.cdn.base) : null;
-  return fill(tpl, { title, intro, relays: servers.map(host), cdn, now, releases, custom }, { allowExternal: s.page_allow_external });
+  return fill(tpl, { title, intro, relays: servers.map(host), cdn, now, source, releases, custom }, { allowExternal: s.page_allow_external });
 }
 
 /** `buildPage`, throwing when the template has errors. */

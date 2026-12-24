@@ -59,4 +59,5 @@ if [ $JOB = diagupload ]; then
 fi
 python "$(w "$R/tools/macbuild/macbuild.py")" submit --user tether --work "$(w "$W/work")" \
   --secret "$(w "$KEYS")=keys.env" --secret "$(w "$SIGN/cs.p12")=cs.p12" --secret "$(w "$SIGN/p12.pass")=p12.pass" \
+  --env TETHER_SOURCE_COMMIT="$(git -C "$R" rev-parse HEAD)" ${TETHER_SOURCE_URL:+--env TETHER_SOURCE_URL="$TETHER_SOURCE_URL"} \
   --env TETHER_SWAP=$SWAP --env TETHER_DIAG_CHECK=${TETHER_DIAG_CHECK:-0} --env MAC_ARCH=${MAC_ARCH:-arm64} --timeout 14400 --artifact 'out/*' "${EXTRA[@]}" -- bash build.sh

@@ -283,7 +283,8 @@ a viewer identity:
   - When the new connection is authorised, a connection of the same session that still runs is
     closed ("resumed on a newer connection", `resume_register`): a session never runs on two.
   - Not after either side ended the session on purpose: Disconnect on the host
-    (`send_close_reason_no_retry`) and a close reason from the viewer (any but `kcp`) forget the
+    (`send_close_reason_no_retry`), the host's connection window closed (`cm_lost`; Windows) and a
+    close reason from the viewer (any but `kcp`) forget the
     ticket (`resume_forget`).
   - The resumed connection keeps the permissions the host user last set (`resume_set_perms`,
     `apply_resume_perms`).

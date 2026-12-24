@@ -1,3 +1,5 @@
+include!("../../build_common.rs");
+
 fn main() {
     // A release build without a pinned server and keys would fall back to upstream defaults, accept
     // no policy and install no updates: refuse to produce one.
@@ -12,6 +14,8 @@ fn main() {
             }
         }
     }
+    system_dlls_only();
+    source_link();
     link_clang_rt();
     tauri_build::build()
 }

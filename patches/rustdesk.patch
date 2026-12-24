@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 56cbcae..8a38700 100644
+index 56cbcae..41bf7d7 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -2088,9 +2088,8 @@ checksum = "f578e8e2c440e7297e008bb5486a3a8a194775224bbc23729b0dbdfaeebf162e"
@@ -53,6 +53,15 @@ index 56cbcae..8a38700 100644
  [[package]]
  name = "dlopen_derive"
  version = "0.1.4"
+@@ -4121,7 +4108,7 @@ dependencies = [
+ [[package]]
+ name = "interceptor"
+ version = "0.14.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "async-trait",
+  "bytes",
 @@ -4945,21 +4932,20 @@ dependencies = [
  
  [[package]]
@@ -79,6 +88,24 @@ index 56cbcae..8a38700 100644
  dependencies = [
   "anyhow",
   "bitflags 1.3.2",
+@@ -6995,7 +6981,7 @@ dependencies = [
+ [[package]]
+ name = "rtcp"
+ version = "0.13.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "bytes",
+  "thiserror 1.0.61",
+@@ -7005,7 +6991,7 @@ dependencies = [
+ [[package]]
+ name = "rtp"
+ version = "0.13.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "bytes",
+  "memchr",
 @@ -7436,6 +7422,7 @@ dependencies = [
   "tracing",
   "webm",
@@ -87,6 +114,87 @@ index 56cbcae..8a38700 100644
   "zbus",
  ]
  
+@@ -7455,7 +7442,7 @@ dependencies = [
+ [[package]]
+ name = "sdp"
+ version = "0.8.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "rand 0.8.5",
+  "substring",
+@@ -8027,7 +8014,7 @@ dependencies = [
+ [[package]]
+ name = "stun"
+ version = "0.8.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "base64 0.22.1",
+  "crc",
+@@ -8911,7 +8898,7 @@ dependencies = [
+ [[package]]
+ name = "turn"
+ version = "0.10.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "async-trait",
+  "base64 0.22.1",
+@@ -9568,7 +9555,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc"
+ version = "0.13.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "arc-swap",
+  "async-trait",
+@@ -9611,7 +9598,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-data"
+ version = "0.11.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "bytes",
+  "log",
+@@ -9625,7 +9612,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-dtls"
+ version = "0.12.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "aes",
+  "aes-gcm",
+@@ -9661,7 +9648,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-ice"
+ version = "0.13.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "arc-swap",
+  "async-trait",
+@@ -9686,7 +9673,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-mdns"
+ version = "0.9.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "log",
+  "socket2 0.5.10",
+@@ -9698,7 +9685,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-media"
+ version = "0.10.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "byteorder",
+  "bytes",
 @@ -9710,7 +9697,6 @@ dependencies = [
  [[package]]
  name = "webrtc-sctp"
@@ -95,6 +203,24 @@ index 56cbcae..8a38700 100644
  dependencies = [
   "arc-swap",
   "async-trait",
+@@ -9727,7 +9713,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-srtp"
+ version = "0.15.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "aead",
+  "aes",
+@@ -9749,7 +9735,7 @@ dependencies = [
+ [[package]]
+ name = "webrtc-util"
+ version = "0.11.0"
+-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
+ dependencies = [
+  "async-trait",
+  "bitflags 1.3.2",
 @@ -9862,19 +9848,6 @@ version = "0.4.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
@@ -188,9 +314,9 @@ index 56cbcae..8a38700 100644
 +[[patch.unused]]
 +name = "webrtc-sctp"
 +version = "0.12.0"
-+source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
++source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 diff --git a/Cargo.toml b/Cargo.toml
-index 625f45d..333ff22 100644
+index 625f45d..aee79a2 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -26,6 +26,7 @@ use_samplerate = ["samplerate", "libsamplerate-sys"]
@@ -210,6 +336,19 @@ index 625f45d..333ff22 100644
  wol-rs = "1.0"
  flutter_rust_bridge = { version = "=1.80", features = ["uuid"], optional = true}
  errno = "0.3"
+@@ -254,9 +255,9 @@ tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "e
+ # Pinned by rev, not branch: a fork branch can be rewritten out from under the lockfile.
+ # webrtc: SettingEngine cannot reach the ICE agent's max_binding_requests, which decides how
+ # long the answerer keeps checking a pair that has not answered yet.
+-webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
+-webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
+-webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
++webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
++webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
++webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+ 
+ [package.metadata.winres]
+ LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
 @@ -300,3 +301,7 @@ debug = 1
  # enum check aborts on them (release builds never had the check).
  [profile.dev.package.sciter-rs]
@@ -384,7 +523,7 @@ index dbd9917..cbd4d66 100644
              .as_ref()
              .map(|tx| tx.send("".to_string()).ok());
 diff --git a/libs/clipboard/src/platform/windows.rs b/libs/clipboard/src/platform/windows.rs
-index 20c516d..b9767f5 100644
+index 20c516d..d475aa3 100644
 --- a/libs/clipboard/src/platform/windows.rs
 +++ b/libs/clipboard/src/platform/windows.rs
 @@ -29,7 +29,8 @@ const CHANNEL_RC_NO_MEMORY: u32 = 12;
@@ -397,11 +536,111 @@ index 20c516d..b9767f5 100644
  pub type __vcrt_bool = bool;
  pub type wchar_t = ::std::os::raw::c_ushort;
  
+@@ -1392,6 +1393,35 @@ mod tests {
+         }
+     }
+ 
++    // By error code and with a format nobody has on the clipboard, so that the clipboard of the PC
++    // running the test is neither read nor changed.
++    #[test]
++    fn serves_only_the_file_list_and_takes_only_requested_data() {
++        const CF_PRIVATELAST: i32 = 0x2FF;
++        const ERROR_ACCESS_DENIED: u32 = 5;
++        const ERROR_INVALID_DATA: u32 = 13;
++        extern "system" {
++            fn RegisterClipboardFormatA(name: *const std::os::raw::c_char) -> u32;
++        }
++        let file_list =
++            unsafe { RegisterClipboardFormatA(b"FileGroupDescriptorW\0".as_ptr() as _) } as i32;
++        // Not dropped: a drop before the clipboard thread has its window waits for that thread forever.
++        let mut context =
++            std::mem::ManuallyDrop::new(create_cliprdr_context(true, false, 1).unwrap());
++        assert_eq!(
++            server_format_data_request(&mut context, 1, CF_PRIVATELAST),
++            ERROR_ACCESS_DENIED
++        );
++        assert_ne!(
++            server_format_data_request(&mut context, 1, file_list),
++            ERROR_ACCESS_DENIED
++        );
++        assert_eq!(
++            server_format_data_response(&mut context, 1, 1, vec![0; 4]),
++            ERROR_INVALID_DATA
++        );
++    }
++
+     #[test]
+     fn rejects_non_terminated_file_descriptor_name() {
+         let wide_name = [WCHAR::from(b'a'); FILE_NAME_CODE_UNITS];
 diff --git a/libs/clipboard/src/windows/wf_cliprdr.c b/libs/clipboard/src/windows/wf_cliprdr.c
-index 1e3bcbb..233139a 100644
+index 1e3bcbb..e46dc22 100644
 --- a/libs/clipboard/src/windows/wf_cliprdr.c
 +++ b/libs/clipboard/src/windows/wf_cliprdr.c
-@@ -2750,14 +2750,15 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
+@@ -443,6 +443,10 @@ struct wf_clipboard
+ 	HANDLE thread;
+ 	HANDLE formatDataRespEvent;
+ 	BOOL formatDataRespReceived;
++	/* Only the pending request may publish hmem; the STA owns it after the response. */
++	SRWLOCK format_data_lock;
++	BOOL format_data_pending;
++	UINT32 format_data_conn_id;
+ 
+ 	LPDATAOBJECT data_obj;
+ 	HANDLE data_obj_mutex;
+@@ -2045,12 +2049,22 @@ static UINT cliprdr_send_data_request(UINT32 connID, wfClipboard *clipboard, UIN
+ 	if (!clipboard || !clipboard->context || !clipboard->context->ClientFormatDataRequest)
+ 		return ERROR_INTERNAL_ERROR;
+ 
++	AcquireSRWLockExclusive(&clipboard->format_data_lock);
++	if (clipboard->format_data_pending || clipboard->hmem)
++	{
++		ReleaseSRWLockExclusive(&clipboard->format_data_lock);
++		return ERROR_BUSY;
++	}
+ 	rc = try_reset_event(clipboard->formatDataRespEvent);
+ 	if (rc != ERROR_SUCCESS)
+ 	{
++		ReleaseSRWLockExclusive(&clipboard->format_data_lock);
+ 		return rc;
+ 	}
+ 	clipboard->formatDataRespReceived = FALSE;
++	clipboard->format_data_conn_id = connID;
++	clipboard->format_data_pending = TRUE;
++	ReleaseSRWLockExclusive(&clipboard->format_data_lock);
+ 
+ 	remoteFormatId = get_remote_format_id(clipboard, formatId);
+ 
+@@ -2058,12 +2072,26 @@ static UINT cliprdr_send_data_request(UINT32 connID, wfClipboard *clipboard, UIN
+ 	formatDataRequest.requestedFormatId = remoteFormatId;
+ 	clipboard->requestedFormatId = formatId;
+ 	rc = clipboard->context->ClientFormatDataRequest(clipboard->context, &formatDataRequest);
+-	if (rc != ERROR_SUCCESS)
++	if (rc == ERROR_SUCCESS)
+ 	{
+-		return rc;
++		rc = wait_response_event(connID, clipboard, clipboard->formatDataRespEvent,
++			&clipboard->formatDataRespReceived, &clipboard->hmem);
+ 	}
+ 
+-	return wait_response_event(connID, clipboard, clipboard->formatDataRespEvent, &clipboard->formatDataRespReceived, &clipboard->hmem);
++	AcquireSRWLockExclusive(&clipboard->format_data_lock);
++	clipboard->format_data_pending = FALSE;
++	if (rc != ERROR_SUCCESS)
++	{
++		if (clipboard->hmem && GlobalFree(clipboard->hmem))
++			rc = ERROR_INTERNAL_ERROR;
++		else
++		{
++			clipboard->hmem = NULL;
++			clipboard->hmem_data_len = 0;
++		}
++	}
++	ReleaseSRWLockExclusive(&clipboard->format_data_lock);
++	return rc;
+ }
+ 
+ static UINT cliprdr_send_request_filecontents(wfClipboard *clipboard, UINT32 connID, UINT32 streamId,
+@@ -2750,14 +2778,15 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
  		return NULL;
  	}
  
@@ -421,7 +660,7 @@ index 1e3bcbb..233139a 100644
  	}
  
  	if (!GetFileTime(hFile, NULL, NULL, &fd->ftLastWriteTime))
-@@ -2765,7 +2766,34 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
+@@ -2765,7 +2794,34 @@ static FILEDESCRIPTORW *wf_cliprdr_get_file_descriptor(WCHAR *file_name, size_t
  		fd->dwFlags &= ~FD_WRITESTIME;
  	}
  
@@ -457,7 +696,7 @@ index 1e3bcbb..233139a 100644
  	if ((wcslen(file_name + pathLen) + 1) > sizeof(fd->cFileName) / sizeof(fd->cFileName[0]))
  	{
  		// The file name is too long, which is not a normal case.
-@@ -2843,8 +2871,12 @@ static BOOL wf_cliprdr_add_to_file_arrays(wfClipboard *clipboard, WCHAR *full_fi
+@@ -2843,8 +2899,12 @@ static BOOL wf_cliprdr_add_to_file_arrays(wfClipboard *clipboard, WCHAR *full_fi
  		return FALSE;
  	}
  
@@ -471,6 +710,62 @@ index 1e3bcbb..233139a 100644
  		clipboard->first_file_index = clipboard->nFiles;
  	}
  
+@@ -3303,6 +3363,7 @@ wf_cliprdr_server_format_data_request(CliprdrClientContext *context,
+ 	char *globlemem = NULL;
+ 	HANDLE hClipdata = NULL;
+ 	UINT32 requestedFormatId;
++	UINT32 fileDescriptorFormatId;
+ 	CLIPRDR_FORMAT_DATA_RESPONSE response;
+ 	wfClipboard *clipboard;
+ 
+@@ -3320,8 +3381,14 @@ wf_cliprdr_server_format_data_request(CliprdrClientContext *context,
+ 	}
+ 
+ 	requestedFormatId = formatDataRequest->requestedFormatId;
++	fileDescriptorFormatId = RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW);
++	if (!requestedFormatId || (!context->EnableOthers && requestedFormatId != fileDescriptorFormatId))
++	{
++		rc = ERROR_ACCESS_DENIED;
++		goto exit;
++	}
+ 
+-	if (requestedFormatId == RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW))
++	if (requestedFormatId == fileDescriptorFormatId)
+ 	{
+ 		size_t len;
+ 		size_t i;
+@@ -3593,6 +3660,14 @@ wf_cliprdr_server_format_data_response(CliprdrClientContext *context,
+ 			rc = ERROR_INTERNAL_ERROR;
+ 			break;
+ 		}
++		AcquireSRWLockExclusive(&clipboard->format_data_lock);
++		if (!clipboard->format_data_pending ||
++			clipboard->format_data_conn_id != formatDataResponse->connID)
++		{
++			ReleaseSRWLockExclusive(&clipboard->format_data_lock);
++			return ERROR_INVALID_DATA;
++		}
++		clipboard->format_data_pending = FALSE;
+ 		clipboard->hmem = NULL;
+ 		clipboard->hmem_data_len = 0;
+ 
+@@ -3649,6 +3724,7 @@ wf_cliprdr_server_format_data_response(CliprdrClientContext *context,
+ 		clipboard->formatDataRespReceived = TRUE;
+ 		rc = ERROR_INTERNAL_ERROR;
+ 	}
++	ReleaseSRWLockExclusive(&clipboard->format_data_lock);
+ 	return rc;
+ }
+ 
+@@ -4086,6 +4162,8 @@ BOOL wf_cliprdr_init(wfClipboard *clipboard, CliprdrClientContext *cliprdr)
+ 	clipboard->data_obj = NULL;
+ 	clipboard->copied = FALSE;
+ 	InitializeSRWLock(&clipboard->format_map_lock);
++	InitializeSRWLock(&clipboard->format_data_lock);
++	clipboard->format_data_pending = FALSE;
+ 
+ 	if (clipboard->hUser32)
+ 	{
 diff --git a/libs/enigo/src/macos/hid_post.rs b/libs/enigo/src/macos/hid_post.rs
 new file mode 100644
 index 0000000..bce2920
@@ -2393,7 +2688,7 @@ index ea71ca4..fad142a 100644
 +    }
 +}
 diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
-index 1b197a8..65d0ea5 100644
+index 1b197a8..77a6aaa 100644
 --- a/src/client/io_loop.rs
 +++ b/src/client/io_loop.rs
 @@ -14,6 +14,9 @@ use crate::{
@@ -2503,6 +2798,115 @@ index 1b197a8..65d0ea5 100644
                      let display = vf.display as usize;
                      if !self.video_threads.contains_key(&display) {
                          self.new_video_thread(display);
+@@ -1858,7 +1912,9 @@ impl<T: InvokeUiSession> Remote<T> {
+                 Some(message::Union::Clipboard(cb)) => {
+                     let clipboard_allowed = {
+                         let lc = self.handler.lc.read().unwrap();
+-                        !lc.disable_clipboard.v && !lc.view_only.v
++                        !lc.disable_clipboard.v
++                            && !lc.view_only.v
++                            && lc.conn_type == ConnType::DEFAULT_CONN
+                     };
+                     if clipboard_allowed {
+                         #[cfg(all(
+@@ -1896,7 +1952,9 @@ impl<T: InvokeUiSession> Remote<T> {
+                 Some(message::Union::MultiClipboards(_mcb)) => {
+                     let clipboard_allowed = {
+                         let lc = self.handler.lc.read().unwrap();
+-                        !lc.disable_clipboard.v && !lc.view_only.v
++                        !lc.disable_clipboard.v
++                            && !lc.view_only.v
++                            && lc.conn_type == ConnType::DEFAULT_CONN
+                     };
+                     if clipboard_allowed {
+                         #[cfg(all(
+@@ -2805,6 +2863,20 @@ impl<T: InvokeUiSession> Remote<T> {
+             log::debug!("Discarding incoming file clipboard message before login");
+             return;
+         }
++        // As upstream #17407: only in a remote desktop session, and data requests only while this
++        // side offers its files (`handle_local_clipboard_msg`). Tether: a refusal is answered.
++        if self.handler.lc.read().unwrap().conn_type != ConnType::DEFAULT_CONN {
++            return;
++        }
++        if crate::clipboard_file::is_file_data_request(&clip) {
++            let server_allows = *self.handler.server_file_transfer_enabled.read().unwrap();
++            if !offers_clipboard_files(&self.handler.lc.read().unwrap(), server_allows) {
++                if let Some(msg) = crate::clipboard_file::refused_file_data(&clip) {
++                    allow_err!(_peer.send(&msg).await);
++                }
++                return;
++            }
++        }
+         log::debug!("handling cliprdr msg from server peer");
+         #[cfg(feature = "flutter")]
+         if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
+@@ -3151,6 +3223,32 @@ struct VideoThread {
+     fps_control: FpsControl,
+ }
+ 
++/// Whether this side offers its clipboard files to the host (`handle_local_clipboard_msg`), so also
++/// whether it serves the host's requests for them.
++#[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
++fn offers_clipboard_files(lc: &PeerConfig, server_allows: bool) -> bool {
++    !lc.view_only.v && lc.enable_file_copy_paste.v && server_allows
++}
++
++#[cfg(test)]
++#[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
++mod file_clipboard_tests {
++    use super::*;
++
++    #[test]
++    fn clipboard_files_are_served_only_while_they_are_offered() {
++        let mut lc = PeerConfig::default();
++        lc.enable_file_copy_paste.v = true;
++        assert!(offers_clipboard_files(&lc, true));
++        assert!(!offers_clipboard_files(&lc, false), "file permission off");
++        lc.view_only.v = true;
++        assert!(!offers_clipboard_files(&lc, true), "view only");
++        lc.view_only.v = false;
++        lc.enable_file_copy_paste.v = false;
++        assert!(!offers_clipboard_files(&lc, true), "file copy off");
++    }
++}
++
+ impl Drop for VideoThread {
+     fn drop(&mut self) {
+         // since channels are buffered, messages sent before the disconnect will still be properly received.
+diff --git a/src/clipboard_file.rs b/src/clipboard_file.rs
+index 6ec0818..fc3ca33 100644
+--- a/src/clipboard_file.rs
++++ b/src/clipboard_file.rs
+@@ -231,6 +231,28 @@ pub fn is_file_data_request(msg: &Cliprdr) -> bool {
+     )
+ }
+ 
++/// Tether: the failure reply to a data request this side does not serve; without one the peer's
++/// paste hangs until its timeout.
++pub fn refused_file_data(msg: &Cliprdr) -> Option<Message> {
++    const CB_RESPONSE_FAIL: i32 = 2;
++    match &msg.union {
++        Some(cliprdr::Union::FormatDataRequest(_)) => {
++            Some(clip_2_msg(ClipboardFile::FormatDataResponse {
++                msg_flags: CB_RESPONSE_FAIL,
++                format_data: vec![],
++            }))
++        }
++        Some(cliprdr::Union::FileContentsRequest(r)) => {
++            Some(clip_2_msg(ClipboardFile::FileContentsResponse {
++                msg_flags: CB_RESPONSE_FAIL,
++                stream_id: r.stream_id,
++                requested_data: vec![],
++            }))
++        }
++        _ => None,
++    }
++}
++
+ #[cfg(feature = "unix-file-copy-paste")]
+ pub mod unix_file_clip {
+     use super::*;
 diff --git a/src/common.rs b/src/common.rs
 index 4bc5bc2..ae0b4a4 100644
 --- a/src/common.rs
@@ -3106,7 +3510,7 @@ index acf86ab..52d5fce 100644
    set sh4 to "cp -rf " & prefs2_toml & " /var/root/Library/Preferences/com.carriez.RustDesk/;"
  
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index a09783d..77ac236 100644
+index a09783d..42d2870 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
 @@ -2172,6 +2172,11 @@ pub fn prepare_custom_client_update() -> ResultType<bool> {
@@ -3130,7 +3534,85 @@ index a09783d..77ac236 100644
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
-@@ -4893,6 +4898,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
+@@ -4432,7 +4437,7 @@ pub fn try_set_window_foreground(window: HWND) {
+ }
+ 
+ pub mod reg_display_settings {
+-    use hbb_common::ResultType;
++    use hbb_common::{bail, ResultType};
+     use serde_derive::{Deserialize, Serialize};
+     use std::collections::HashMap;
+     use winreg::{enums::*, RegValue};
+@@ -4496,6 +4501,7 @@ pub mod reg_display_settings {
+     }
+ 
+     pub fn restore_reg_connectivity(reg_recovery: RegRecovery, force: bool) -> ResultType<()> {
++        connectivity_subkey(&reg_recovery)?;
+         let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+         let reg_item = hklm.open_subkey_with_flags(&reg_recovery.path, KEY_READ | KEY_WRITE)?;
+         if !force {
+@@ -4537,6 +4543,60 @@ pub mod reg_display_settings {
+             _ => RegType::REG_NONE,
+         }
+     }
++
++    fn connectivity_subkey(recovery: &RegRecovery) -> ResultType<&str> {
++        let prefix = format!("{}\\{}\\", REG_GRAPHICS_DRIVERS_PATH, REG_CONNECTIVITY_PATH);
++        let Some(subkey) = recovery.path.strip_prefix(&prefix) else {
++            bail!("Invalid display connectivity recovery target");
++        };
++        if recovery.key != "Recent"
++            || subkey.is_empty()
++            || matches!(subkey, "." | "..")
++            || subkey.chars().any(|c| matches!(c, '\\' | '/' | '\0'))
++        {
++            bail!("Invalid display connectivity recovery target");
++        }
++        Ok(subkey)
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        use winreg::types::ToRegValue;
++
++        #[test]
++        fn registry_recovery_rejects_external_targets_before_access() {
++            for force in [false, true] {
++                let recovery = RegRecovery {
++                    path: format!("SOFTWARE\\RustDesk\\{}", uuid::Uuid::new_v4()),
++                    key: "Recent".to_owned(),
++                    old: (vec![0x22; 4], RegType::REG_DWORD as isize),
++                    new: (vec![0x11; 4], RegType::REG_DWORD as isize),
++                };
++                let error = restore_reg_connectivity(recovery, force).unwrap_err();
++                assert_eq!(
++                    error.to_string(),
++                    "Invalid display connectivity recovery target"
++                );
++            }
++        }
++
++        #[test]
++        fn registry_recovery_accepts_display_changes() {
++            let connectivity = |value: &str| {
++                HashMap::from([(
++                    "monitor".to_owned(),
++                    HashMap::from([("Recent".to_owned(), value.to_reg_value())]),
++                )])
++            };
++            let recovery = diff_recent_connectivity(
++                connectivity("before"),
++                connectivity("after-layout-change"),
++            )
++            .unwrap();
++            assert_eq!(connectivity_subkey(&recovery).unwrap(), "monitor");
++        }
++    }
+ }
+ 
+ pub fn get_printer_names() -> ResultType<Vec<String>> {
+@@ -4893,6 +4953,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
  mod tests {
      use super::*;
  
@@ -3538,7 +4020,7 @@ index 7e7ea5f..2a28996 100644
 +    Config::set_option("tether-release-hint".to_owned(), value);
 +}
 diff --git a/src/server.rs b/src/server.rs
-index a88e33a..6cadca4 100644
+index a88e33a..ac994de 100644
 --- a/src/server.rs
 +++ b/src/server.rs
 @@ -71,6 +71,8 @@ pub mod input_service {
@@ -3550,7 +4032,19 @@ index a88e33a..6cadca4 100644
  mod login_failure_check;
  pub(crate) mod port_forward_mux;
  pub mod display_service;
-@@ -259,10 +261,36 @@ pub async fn create_tcp_connection(
+@@ -120,6 +122,11 @@ pub struct Server {
+ pub type ServerPtr = Arc<RwLock<Server>>;
+ pub type ServerPtrWeak = Weak<RwLock<Server>>;
+ 
++/// Tether: held by the tests that run a whole incoming connection or replace the device's settings
++/// (a connection writes a missing salt or key pair into them).
++#[cfg(test)]
++pub static SETTINGS_TESTS: Mutex<()> = Mutex::new(());
++
+ #[cfg(test)]
+ pub fn new_for_test() -> ServerPtr {
+     Arc::new(RwLock::new(Server {
+@@ -259,10 +266,36 @@ pub async fn create_tcp_connection(
      Ok(())
  }
  
@@ -3587,7 +4081,7 @@ index a88e33a..6cadca4 100644
      if secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES {
          let mut sk_ = [0u8; sign::SECRETKEYBYTES];
          sk_[..].copy_from_slice(&sk);
-@@ -314,13 +342,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
+@@ -314,13 +347,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                                  &pk.asymmetric_value,
                                  &our_sk_b,
                              )?;
@@ -3602,7 +4096,7 @@ index a88e33a..6cadca4 100644
                              stream.set_negotiated_key(
                                  key,
                                  false,
-@@ -334,11 +356,15 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
+@@ -334,11 +361,15 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                          } else if pk.asymmetric_value.is_empty() {
                              Config::set_key_confirmed(false);
                              log::info!("Force to update pk");
@@ -3618,7 +4112,7 @@ index a88e33a..6cadca4 100644
                      }
                  } else {
                      bail!("Handshake failed: invalid message format");
-@@ -407,11 +433,26 @@ async fn create_relay_connection_(
+@@ -407,11 +438,26 @@ async fn create_relay_connection_(
      // The proxy's address family does not constrain the relay target.
      let relay_server = crate::check_port(relay_server, RELAY_PORT);
      let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
@@ -3650,7 +4144,7 @@ index a88e33a..6cadca4 100644
      let mut msg_out = RendezvousMessage::new();
      let licence_key = crate::get_key(true).await;
      msg_out.set_request_relay(RequestRelay {
-@@ -1059,3 +1100,23 @@ mod windows_gui_startup_tests {
+@@ -1059,3 +1105,23 @@ mod windows_gui_startup_tests {
          );
      }
  }
@@ -3675,7 +4169,7 @@ index a88e33a..6cadca4 100644
 +    }
 +}
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 4b2eec8..52d1149 100644
+index 4b2eec8..ca4ce9a 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -194,6 +194,10 @@ lazy_static::lazy_static! {
@@ -3707,7 +4201,21 @@ index 4b2eec8..52d1149 100644
      block_input: bool,
      privacy_mode: bool,
      control_permissions: Option<ControlPermissions>,
-@@ -598,6 +606,8 @@ impl Connection {
+@@ -532,6 +540,13 @@ impl Connection {
+         meta: super::ConnectionMeta,
+         unauthorized: UnauthorizedID,
+     ) {
++        // Tether: only this computer's own options and policy decide what a session may do. Tether's
++        // servers send neither field, so what arrives through a server or relay is dropped.
++        #[cfg(feature = "tauri")]
++        let meta = {
++            drop(meta);
++            super::ConnectionMeta::default()
++        };
+         let super::ConnectionMeta {
+             control_permissions,
+             controlled_context,
+@@ -598,6 +613,8 @@ impl Connection {
              file: Self::permission(keys::OPTION_ENABLE_FILE_TRANSFER, &control_permissions),
              restart: Self::permission(keys::OPTION_ENABLE_REMOTE_RESTART, &control_permissions),
              recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
@@ -3716,7 +4224,7 @@ index 4b2eec8..52d1149 100644
              block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
              privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
              control_permissions,
-@@ -663,6 +673,11 @@ impl Connection {
+@@ -663,6 +680,11 @@ impl Connection {
              conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
              conn_audit_two_factor: ConnAuditTwoFactor::None,
          };
@@ -3728,15 +4236,74 @@ index 4b2eec8..52d1149 100644
          let addr = hbb_common::try_into_v4(addr);
          if !conn.on_open(addr).await {
              conn.closed = true;
-@@ -847,6 +862,7 @@ impl Connection {
+@@ -779,11 +801,13 @@ impl Connection {
+                         ipc::Data::CmWindowClosed => {
+                             conn.chat_unanswered = false; // seen
+                             conn.file_transferred = false; //seen
++                            // Tether: the retry asks again (Accept or password), as without a resume ticket.
++                            resume_forget(conn.inner.id());
+                             conn.on_close("connection manager window closed", true).await;
+                             break;
+                         }
+                         ipc::Data::CmErr(e) => {
+-                            if e != "expected" {
++                            if cm_lost(conn.inner.id(), conn.session_key(), &e) {
+                                 // cm closed before connection
+                                 conn.on_close(&format!("connection manager error: {}", e), false).await;
+                                 break;
+@@ -802,10 +826,15 @@ impl Connection {
+                         }
+                         ipc::Data::SwitchPermission{name, enabled} => {
+                             log::info!("Change permission {} -> {}", name, enabled);
++                            // Android broadcasts these to every connection; only remote sessions use them.
++                            if (&name == "keyboard" || &name == "clipboard") && !conn.is_remote() {
++                                continue;
++                            }
+                             if &name == "keyboard" {
+                                 conn.keyboard = enabled;
+                                 conn.send_permission(Permission::Keyboard, enabled).await;
+-                                if let Some(s) = conn.server.upgrade() {
++                                // Until authorized, only record the value; try_sub_monitor_services subscribes from it.
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::NAME,
+                                         conn.inner.clone(), conn.can_sub_clipboard_service());
+@@ -822,7 +851,7 @@ impl Connection {
+                             } else if &name == "clipboard" {
+                                 conn.clipboard = enabled;
+                                 conn.send_permission(Permission::Clipboard, enabled).await;
+-                                if let Some(s) = conn.server.upgrade() {
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::NAME,
+                                         conn.inner.clone(), conn.can_sub_clipboard_service());
+@@ -847,13 +876,24 @@ impl Connection {
                                  }
                              } else if &name == "file" {
                                  conn.file = enabled;
 +                                companion_set_file(conn.inner.id(), enabled);
++                                // Tether: switched off, a running transfer stops at once: no more
++                                // blocks are read and sent (incoming ones are refused below).
++                                #[cfg(feature = "tauri")]
++                                if !enabled && conn.file_transfer.is_some() {
++                                    conn.read_jobs.clear();
++                                    let conn_id = conn.inner.id();
++                                    for id in std::mem::take(&mut conn.cm_read_job_ids) {
++                                        conn.send_fs(ipc::FS::CancelRead { id, conn_id });
++                                    }
++                                }
                                  conn.send_permission(Permission::File, enabled).await;
                                  #[cfg(feature = "unix-file-copy-paste")]
                                  if !enabled {
-@@ -864,6 +880,7 @@ impl Connection {
+                                     conn.try_empty_file_clipboard();
+                                 }
+                                 #[cfg(feature = "unix-file-copy-paste")]
+-                                if let Some(s) = conn.server.upgrade() {
++                                if let Some(s) = conn.server.upgrade().filter(|_| conn.authorized) {
+                                     s.write().unwrap().subscribe(
+                                         super::clipboard_service::FILE_NAME,
+                                         conn.inner.clone(),
+@@ -864,6 +904,7 @@ impl Connection {
                                  conn.restart = enabled;
                                  conn.send_permission(Permission::Restart, enabled).await;
                              } else if &name == "recording" {
@@ -3744,7 +4311,7 @@ index 4b2eec8..52d1149 100644
                                  conn.recording = enabled;
                                  conn.send_permission(Permission::Recording, enabled).await;
                              } else if &name == "block_input" {
-@@ -910,6 +927,7 @@ impl Connection {
+@@ -910,6 +951,7 @@ impl Connection {
                                  conn.privacy_mode = enabled;
                                  conn.send_permission(Permission::PrivacyMode, enabled).await;
                              }
@@ -3752,7 +4319,17 @@ index 4b2eec8..52d1149 100644
                          }
                          ipc::Data::RawMessage(bytes) => {
                              allow_err!(conn.stream.send_raw(bytes).await);
-@@ -1079,7 +1097,10 @@ impl Connection {
+@@ -936,6 +978,9 @@ impl Connection {
+                                         json!({}),
+                                     );
+                                 }
++                                // Tether: no offer of files whose data requests are refused.
++                                clipboard::ClipboardFile::FormatList { .. }
++                                    if !conn.can_sub_file_clipboard_service() => {}
+                                 _ => {
+                                     allow_err!(conn.stream.send(&clip_2_msg(clip)).await);
+                                 }
+@@ -1079,7 +1124,10 @@ impl Connection {
                  Some((instant, value)) = rx_video.recv() => {
                      if !conn.video_ack_required {
                          if let Some(message::Union::VideoFrame(vf)) = &value.union {
@@ -3764,7 +4341,7 @@ index 4b2eec8..52d1149 100644
                          }
                      }
                      if let Err(err) = conn.stream.send(&value as &Message).await {
-@@ -1158,6 +1179,11 @@ impl Connection {
+@@ -1158,6 +1206,11 @@ impl Connection {
                              conn.on_close("privacy mode", false).await;
                              break;
                          }
@@ -3776,7 +4353,7 @@ index 4b2eec8..52d1149 100644
                          #[cfg(all(target_os = "windows", feature = "flutter"))]
                          ipc::Data::PrinterData(data) => {
                              if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
-@@ -1260,10 +1286,31 @@ impl Connection {
+@@ -1260,10 +1313,31 @@ impl Connection {
          }
          #[cfg(target_os = "macos")]
          reset_input_ondisconn();
@@ -3808,7 +4385,7 @@ index 4b2eec8..52d1149 100644
                          handle_mouse(
                              &mouse_input.msg,
                              mouse_input.conn_id,
-@@ -1274,6 +1321,9 @@ impl Connection {
+@@ -1274,6 +1348,9 @@ impl Connection {
                          );
                      }
                      MessageInput::Key((mut msg, press)) => {
@@ -3818,7 +4395,7 @@ index 4b2eec8..52d1149 100644
                          // Set the press state to false, use `down` only in `handle_key()`.
                          msg.press = false;
                          if press {
-@@ -1508,6 +1558,17 @@ impl Connection {
+@@ -1508,6 +1585,17 @@ impl Connection {
          if !self.check_whitelist(&addr).await {
              return false;
          }
@@ -3836,7 +4413,7 @@ index 4b2eec8..52d1149 100644
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          if crate::is_server() && Config::get_option("allow-only-conn-window-open") == "Y" {
              if !crate::check_process("", !crate::platform::is_root()) {
-@@ -1783,6 +1844,12 @@ impl Connection {
+@@ -1783,6 +1871,12 @@ impl Connection {
          }
      }
  
@@ -3849,7 +4426,7 @@ index 4b2eec8..52d1149 100644
      pub(super) fn normalize_port_forward_target(pf: &mut PortForward) -> (String, bool) {
          let mut is_rdp = false;
          if pf.host == "RDP" && pf.port == 0 {
-@@ -1932,6 +1999,19 @@ impl Connection {
+@@ -1932,6 +2026,19 @@ impl Connection {
              self.tx_from_authed.clone(),
              self.lr.clone(),
          ));
@@ -3869,7 +4446,7 @@ index 4b2eec8..52d1149 100644
          self.session_last_recv_time = SESSIONS
              .lock()
              .unwrap()
-@@ -2212,6 +2292,9 @@ impl Connection {
+@@ -2212,6 +2319,9 @@ impl Connection {
                      dir
                  );
              }
@@ -3879,7 +4456,7 @@ index 4b2eec8..52d1149 100644
              let dir = if is_allowed_dir { &dir } else { "" };
              if !wait_session_id_confirm {
                  self.read_dir(dir, show_hidden);
-@@ -2233,9 +2316,49 @@ impl Connection {
+@@ -2233,9 +2343,49 @@ impl Connection {
                  self.try_sub_monitor_services();
              }
          }
@@ -3929,7 +4506,17 @@ index 4b2eec8..52d1149 100644
      fn try_sub_camera_displays(&mut self) {
          if let Some(s) = self.server.upgrade() {
              let mut s = s.write().unwrap();
-@@ -2890,6 +3013,11 @@ impl Connection {
+@@ -2365,7 +2515,8 @@ impl Connection {
+         self.file && self.enable_file_transfer
+     }
+ 
+-    #[cfg(feature = "unix-file-copy-paste")]
++    // Tether: on Windows too, for the peer's data requests.
++    #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
+     fn can_sub_file_clipboard_service(&self) -> bool {
+         self.clipboard_enabled()
+             && self.file_transfer_enabled()
+@@ -2890,6 +3041,11 @@ impl Connection {
              // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
              if let Some(misc::Union::CloseReason(s)) = &misc.union {
                  log::info!("receive close reason: {}", s);
@@ -3941,7 +4528,7 @@ index 4b2eec8..52d1149 100644
                  self.on_close("Peer close", true).await;
                  raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                  return false;
-@@ -2970,6 +3098,11 @@ impl Connection {
+@@ -2970,6 +3126,11 @@ impl Connection {
                          sleep(1.).await;
                          return false;
                      }
@@ -3953,7 +4540,7 @@ index 4b2eec8..52d1149 100644
                      let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
                      self.port_forward_address = addr;
                  }
-@@ -3040,7 +3173,21 @@ impl Connection {
+@@ -3040,7 +3201,21 @@ impl Connection {
                  crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                      && is_logon();
  
@@ -3976,7 +4563,7 @@ index 4b2eec8..52d1149 100644
                  || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
              {
                  #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -3198,6 +3345,10 @@ impl Connection {
+@@ -3198,6 +3373,10 @@ impl Connection {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -3987,7 +4574,7 @@ index 4b2eec8..52d1149 100644
                      #[cfg(any(target_os = "android", target_os = "ios"))]
                      if let Err(e) = call_main_service_pointer_input("mouse", me.mask, me.x, me.y) {
                          log::debug!("call_main_service_pointer_input fail:{}", e);
-@@ -3334,6 +3485,11 @@ impl Connection {
+@@ -3334,6 +3513,11 @@ impl Connection {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -3999,7 +4586,38 @@ index 4b2eec8..52d1149 100644
                      if self.peer_keyboard_enabled() {
                          if is_enter(&me) {
                              CLICK_TIME.store(get_time(), Ordering::SeqCst);
-@@ -3635,6 +3791,67 @@ impl Connection {
+@@ -3446,10 +3630,12 @@ impl Connection {
+                                 .collect::<Vec<(String, i64)>>(),
+                             json!({}),
+                         );
+-                    } else if is_file_data_request(&clip)
+-                        && crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER) == "Y"
+-                    {
+-                        // One-way file transfer: never serve this side's clipboard files to the peer.
++                    } else if is_file_data_request(&clip) && !self.can_sub_file_clipboard_service() {
++                        // Tether: this side's clipboard files are served only under the condition
++                        // they are offered under: both switches on, not one-way file transfer.
++                        if let Some(msg) = refused_file_data(&clip) {
++                            self.send(msg).await;
++                        }
+                     } else if let Some(clip) = msg_2_clip(clip) {
+                         #[cfg(target_os = "windows")]
+                         {
+@@ -3522,6 +3708,13 @@ impl Connection {
+                             }
+                         }
+                     }
++                    // Tether: the person's "Transfer files" switch holds for a running file
++                    // transfer too (the apps also close it), not only at login.
++                    #[cfg(feature = "tauri")]
++                    if handle_fa && self.file_transfer.is_some() && !self.file {
++                        log::warn!("File action refused: file transfer is switched off");
++                        return true;
++                    }
+                     if handle_fa {
+                         if self.delayed_read_dir.is_some() {
+                             if let Some(file_action::Union::ReadDir(rd)) = fa.union {
+@@ -3635,6 +3828,67 @@ impl Connection {
                                  }
                              }
                          }
@@ -4067,7 +4685,29 @@ index 4b2eec8..52d1149 100644
                          match fa.union {
                              Some(file_action::Union::ReadEmptyDirs(rd)) => {
                                  self.read_empty_dirs(&rd.path, rd.include_hidden);
-@@ -4028,10 +4245,21 @@ impl Connection {
+@@ -3865,6 +4119,12 @@ impl Connection {
+                         }
+                     }
+                 }
++                // Tether: as file actions, no incoming file data while the switch is off (a
++                // transfer started before it does not finish after it).
++                #[cfg(feature = "tauri")]
++                Some(message::Union::FileResponse(_)) if self.file_transfer.is_some() && !self.file => {
++                    log::warn!("File data refused: file transfer is switched off");
++                }
+                 Some(message::Union::FileResponse(fr)) => match fr.union {
+                     Some(file_response::Union::Block(block)) => {
+                         self.send_fs(ipc::FS::WriteBlock {
+@@ -3983,7 +4243,7 @@ impl Connection {
+                         _ => {}
+                     },
+                     Some(misc::Union::AudioFormat(format)) => {
+-                        if !self.disable_audio {
++                        if !self.disable_audio && self.voice_calling {
+                             // Drop the audio sender previously.
+                             drop(std::mem::replace(&mut self.audio_sender, None));
+                             self.audio_sender = Some(start_audio_thread());
+@@ -4028,10 +4288,21 @@ impl Connection {
                          .lock()
                          .unwrap()
                          .user_auto_adjust_fps(self.inner.id(), fps),
@@ -4093,7 +4733,35 @@ index 4b2eec8..52d1149 100644
                      #[cfg(windows)]
                      Some(misc::Union::SelectedSid(sid)) => {
                          if let Some(current_process_sid) =
-@@ -4689,6 +4917,10 @@ impl Connection {
+@@ -4084,7 +4355,7 @@ impl Connection {
+                     _ => {}
+                 },
+                 Some(message::Union::AudioFrame(frame)) => {
+-                    if !self.disable_audio {
++                    if !self.disable_audio && self.voice_calling {
+                         if let Some(sender) = &self.audio_sender {
+                             allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
+                         } else {
+@@ -4110,6 +4381,18 @@ impl Connection {
+                     // TODO: Maybe we can do a voice call from cm directly.
+                 }
+                 Some(message::Union::ScreenshotRequest(request)) => {
++                    // Requests are kept until their display is captured, so one that names no
++                    // display would stay in the global map for the life of the process.
++                    if request.display as usize >= Self::video_source_count(self.video_source()) {
++                        let mut response = ScreenshotResponse::new();
++                        response.sid = request.sid;
++                        response.msg =
++                            "Failed to take screenshot, please try again later.".to_owned();
++                        let mut msg_out = Message::new();
++                        msg_out.set_screenshot_response(response);
++                        self.send(msg_out).await;
++                        return true;
++                    }
+                     if let Some(tx) = self.inner.tx.clone() {
+                         crate::video_service::set_take_screenshot(
+                             self.video_source(),
+@@ -4689,6 +4972,10 @@ impl Connection {
          let mut err;
          if !self.keyboard {
              err = "No permission".to_string();
@@ -4104,7 +4772,7 @@ index 4b2eec8..52d1149 100644
          } else {
              err = "No need to elevate".to_string();
              if !crate::platform::is_installed() && !portable_client::running() {
-@@ -5306,6 +5538,7 @@ impl Connection {
+@@ -5306,6 +5593,7 @@ impl Connection {
              return;
          }
          self.closed = true;
@@ -4112,7 +4780,7 @@ index 4b2eec8..52d1149 100644
          // If voice A,B -> C, and A,B has voice call
          // B disconnects, C will reset the voice call input.
          //
-@@ -5354,6 +5587,10 @@ impl Connection {
+@@ -5354,6 +5642,10 @@ impl Connection {
          msg_out.set_misc(misc);
          self.send(msg_out).await;
          raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
@@ -4123,7 +4791,7 @@ index 4b2eec8..52d1149 100644
      }
  
      async fn handle_read_job_init_result(
-@@ -5811,6 +6048,90 @@ impl Connection {
+@@ -5811,6 +6103,90 @@ impl Connection {
          }
      }
  
@@ -4214,21 +4882,23 @@ index 4b2eec8..52d1149 100644
      fn is_authed_remote_conn(&self) -> bool {
          if let Some(id) = self.authed_conn_id.as_ref() {
              return id.conn_type() == AuthConnType::Remote;
-@@ -7233,6 +7554,13 @@ mod test {
-     // test that admits connections holds this first; a poisoned lock is still a lock.
-     static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+@@ -7231,7 +7607,14 @@ mod test {
  
+     // The registry is process-global and the harness runs tests in parallel threads, so every
+     // test that admits connections holds this first; a poisoned lock is still a lock.
+-    static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
++    pub(super) static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
 +    #[test]
 +    fn test_only_multiplexed_tunnels_in_tether() {
 +        let pf = |multiplex| PortForward { multiplex, ..Default::default() };
 +        assert!(!Connection::legacy_tunnel_refused(&pf(true)));
 +        assert_eq!(Connection::legacy_tunnel_refused(&pf(false)), cfg!(feature = "tauri"));
 +    }
-+
+ 
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-     }
-@@ -7901,3 +8229,181 @@ mod test {
+@@ -7901,3 +8284,477 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
@@ -4307,6 +4977,18 @@ index 4b2eec8..52d1149 100644
 +    RESUME_TICKETS.lock().unwrap().retain(|_, t| t.conn_id != conn_id);
 +}
 +
++/// Tether: the connection manager went away (`CmErr`; on Windows its window was closed or its
++/// process ended). True: the session ends, and as an end on purpose (like Disconnect) it does not
++/// come back by its resume ticket or its previous one-time password.
++fn cm_lost(conn_id: i32, key: SessionKey, e: &str) -> bool {
++    if e == "expected" {
++        return false;
++    }
++    resume_forget(conn_id);
++    raii::AuthedConnID::check_remove_session(conn_id, key);
++    true
++}
++
 +/// Tether: at most one recording consent prompt per 10 s, however often the viewer asks.
 +#[cfg(feature = "tauri")]
 +fn record_request_due(last: &mut Option<Instant>) -> bool {
@@ -4353,6 +5035,21 @@ index 4b2eec8..52d1149 100644
 +    }
 +
 +    #[test]
++    fn a_session_whose_connection_window_went_away_is_not_resumed() {
++        let s = vec![7u8; 16];
++        let id = i32::MAX - 20;
++        let _alive = raii::ConnectionID::new(id);
++        assert_eq!(resume_register(key(3), id, &s, [true; 8]), None);
++        raii::AuthedConnID::update_or_insert_session(key(3), Some("one-time".to_owned()), None);
++        assert!(!cm_lost(id, key(3), "expected"));
++        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(3)));
++        assert!(cm_lost(id, key(3), "ipc reset by the peer"));
++        resume_ended(id); // on_close
++        assert!(!RESUME_TICKETS.lock().unwrap().contains_key(&key(3)), "the window's Close ends it like Disconnect");
++        assert!(!SESSIONS.lock().unwrap().contains_key(&key(3)), "nor by its previous one-time password");
++    }
++
++    #[test]
 +    fn a_resume_replaces_the_running_connection_and_keeps_its_permissions() {
 +        let s = vec![7u8; 16];
 +        let (old, new) = (i32::MAX - 11, i32::MAX - 10);
@@ -4393,6 +5090,275 @@ index 4b2eec8..52d1149 100644
 +    }
 +}
 +
++/// Tether: a whole incoming connection over loopback, with the test as the viewer and as the
++/// connection manager (its pipe), so what a permission switch does is seen from outside.
++#[cfg(all(test, windows, feature = "tauri"))]
++mod host_permission_tests {
++    use super::*;
++    use hbb_common::config::OVERWRITE_SETTINGS;
++    use hbb_common::rendezvous_proto::control_permissions::Permission as Relayed;
++
++    const SETTINGS: [(&str, &str); 2] = [(keys::OPTION_APPROVE_MODE, "click"), (keys::OPTION_ENABLE_TERMINAL, "N")];
++
++    /// One pipe name, one set of options and one registry of unauthorized connections per process:
++    /// one test at a time, with these settings while it runs.
++    struct Settings(#[allow(dead_code)] [std::sync::MutexGuard<'static, ()>; 2]);
++    impl Settings {
++        fn new() -> Self {
++            let locks = [&super::test::UNAUTHORIZED_TESTS, &super::super::SETTINGS_TESTS]
++                .map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
++            OVERWRITE_SETTINGS.write().unwrap().extend(SETTINGS.map(|(k, v)| (k.to_owned(), v.to_owned())));
++            Self(locks)
++        }
++    }
++    impl Drop for Settings {
++        fn drop(&mut self) {
++            OVERWRITE_SETTINGS.write().unwrap().retain(|k, _| SETTINGS.iter().all(|(s, _)| s != k));
++        }
++    }
++
++    struct Recorder(String, Arc<Mutex<HashSet<i32>>>);
++    impl super::super::Service for Recorder {
++        fn name(&self) -> String {
++            self.0.clone()
++        }
++        fn on_subscribe(&self, sub: ConnInner) {
++            self.1.lock().unwrap().insert(sub.id());
++        }
++        fn on_unsubscribe(&self, id: i32) {
++            self.1.lock().unwrap().remove(&id);
++        }
++        fn is_subed(&self, id: i32) -> bool {
++            self.1.lock().unwrap().contains(&id)
++        }
++        fn join(&self) {}
++        fn get_option(&self, _: &str) -> Option<String> {
++            None
++        }
++        fn set_option(&self, _: &str, _: &str) -> Option<String> {
++            None
++        }
++        fn ok(&self) -> bool {
++            true
++        }
++    }
++
++    struct Host {
++        viewer: Stream,
++        cm: ipc::ConnectionTmpl<parity_tokio_ipc::Connection>,
++        /// Subscribers of the clipboard and of the cursor service.
++        clipboard: Arc<Mutex<HashSet<i32>>>,
++        cursor: Arc<Mutex<HashSet<i32>>>,
++        _server: super::super::ServerPtr,
++    }
++
++    async fn viewer_of(meta: super::super::ConnectionMeta) -> (Stream, Arc<Mutex<HashSet<i32>>>, Arc<Mutex<HashSet<i32>>>, super::super::ServerPtr) {
++        let server = super::super::new_for_test();
++        let (clipboard, cursor) = (Arc::default(), Arc::default());
++        {
++            let mut s = server.write().unwrap();
++            let name = super::super::clipboard_service::NAME.to_owned();
++            s.add_service(Box::new(Recorder(name, Arc::clone(&clipboard))));
++            s.add_service(Box::new(Recorder(NAME_CURSOR.to_owned(), Arc::clone(&cursor))));
++        }
++        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false).await.unwrap();
++        let host = listener.local_addr().unwrap().to_string();
++        let mut viewer = hbb_common::socket_client::connect_tcp(host, 3000).await.unwrap();
++        let (accepted, addr) = listener.accept().await.unwrap();
++        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
++        // From after the identity handshake, which has tests of its own.
++        let id = server.write().unwrap().get_new_id();
++        let unauthorized = admit_unauthorized(id, addr.ip()).unwrap();
++        tokio::spawn(Connection::start(addr, served, id, Arc::downgrade(&server), meta, unauthorized));
++        assert!(matches!(next(&mut viewer).await.union, Some(message::Union::Hash(_))));
++        (viewer, clipboard, cursor, server)
++    }
++
++    async fn next(viewer: &mut Stream) -> Message {
++        let bytes = viewer.next_timeout(10_000).await.expect("a message").unwrap();
++        Message::parse_from_bytes(&bytes).unwrap()
++    }
++
++    fn login(scope: Option<login_request::Union>) -> Message {
++        let mut m = Message::new();
++        m.set_login_request(LoginRequest {
++            username: "127.0.0.1".to_owned(),
++            my_id: "111".to_owned(),
++            version: crate::VERSION.to_owned(),
++            option: Some(OptionMessage {
++                enable_file_transfer: BoolOption::Yes.into(),
++                ..Default::default()
++            })
++            .into(),
++            union: scope,
++            ..Default::default()
++        });
++        m
++    }
++
++    /// A viewer whose request waits for Accept.
++    async fn asking(scope: Option<login_request::Union>) -> Host {
++        // The previous test's pipe goes with its runtime, a moment later.
++        let mut pipe = loop {
++            match ipc::new_listener("_cm").await {
++                Ok(pipe) => break pipe,
++                Err(_) => sleep(0.1).await,
++            }
++        };
++        let (mut viewer, clipboard, cursor, _server) = viewer_of(Default::default()).await;
++        viewer.send(&login(scope)).await.unwrap();
++        let cm = hbb_common::timeout(10_000, pipe.next()).await.unwrap().unwrap().unwrap();
++        let mut h = Host { viewer, cm: ipc::Connection::new(cm), clipboard, cursor, _server };
++        h.cm_until(|d| matches!(d, ipc::Data::Login { .. })).await;
++        h
++    }
++
++    impl Host {
++        async fn cm_until(&mut self, f: impl Fn(&ipc::Data) -> bool) {
++            while !f(&self.cm.next_timeout(10_000).await.unwrap().expect("ipc data")) {}
++        }
++
++        async fn viewer_until(&mut self, f: impl Fn(&message::Union) -> bool) -> message::Union {
++            loop {
++                match next(&mut self.viewer).await.union {
++                    Some(u) if f(&u) => return u,
++                    _ => {}
++                }
++            }
++        }
++
++        async fn accept(&mut self) {
++            self.cm.send(&ipc::Data::Authorize).await.unwrap();
++            self.viewer_until(|u| matches!(u, message::Union::LoginResponse(r) if r.has_peer_info())).await;
++        }
++
++        /// Switches in the connection window; returns once the connection has handled them.
++        async fn switch(&mut self, switches: &[(&str, bool)]) {
++            for (name, enabled) in switches {
++                let d = ipc::Data::SwitchPermission { name: name.to_string(), enabled: *enabled };
++                self.cm.send(&d).await.unwrap();
++            }
++            self.cm.send(&ipc::Data::ChatMessage { text: "handled".to_owned() }).await.unwrap();
++            self.viewer_until(|u| matches!(u, message::Union::Misc(m) if m.has_chat_message())).await;
++        }
++
++        fn subscribed(&self) -> (bool, bool) {
++            (!self.clipboard.lock().unwrap().is_empty(), !self.cursor.lock().unwrap().is_empty())
++        }
++    }
++
++    fn file_transfer() -> Option<login_request::Union> {
++        Some(login_request::Union::FileTransfer(FileTransfer::new()))
++    }
++
++    #[tokio::test]
++    async fn permissions_sent_through_a_server_are_ignored() {
++        let _settings = Settings::new();
++        let all_on = [Relayed::terminal, Relayed::camera, Relayed::tunnel]
++            .iter()
++            .fold(0u64, |bits, p| bits | 2 << (*p as u64 * 2));
++        assert_eq!(crate::get_control_permission(all_on, Relayed::terminal), Some(true));
++        let meta = super::super::ConnectionMeta {
++            control_permissions: Some(ControlPermissions { permissions: all_on, ..Default::default() }),
++            controlled_context: None,
++        };
++        let (mut viewer, ..) = viewer_of(meta).await;
++        viewer.send(&login(Some(login_request::Union::Terminal(Terminal::new())))).await.unwrap();
++        loop {
++            if let Some(message::Union::LoginResponse(r)) = next(&mut viewer).await.union {
++                assert_eq!(r.error(), "No permission of terminal");
++                break;
++            }
++        }
++    }
++
++    #[tokio::test]
++    async fn a_switch_subscribes_only_an_accepted_remote_session() {
++        let _settings = Settings::new();
++        let on = [("keyboard", true), ("clipboard", true)];
++        let mut h = asking(None).await;
++        h.switch(&on).await;
++        assert_eq!(h.subscribed(), (false, false), "before Accept");
++        h.accept().await;
++        h.switch(&on).await;
++        assert_eq!(h.subscribed(), (true, true), "after Accept");
++        drop(h);
++
++        let mut h = asking(file_transfer()).await;
++        h.accept().await;
++        h.switch(&on).await;
++        assert_eq!(h.subscribed(), (false, false), "a file transfer");
++    }
++
++    #[tokio::test]
++    async fn clipboard_files_are_refused_with_an_answer_while_a_switch_is_off() {
++        let _settings = Settings::new();
++        let mut request = Message::new();
++        let mut c = Cliprdr::new();
++        c.set_format_data_request(CliprdrServerFormatDataRequest { requested_format_id: 13, ..Default::default() });
++        request.set_cliprdr(c);
++        let mut h = asking(None).await;
++        h.accept().await;
++        for off in ["file", "clipboard"] {
++            h.switch(&[("file", off != "file"), ("clipboard", off != "clipboard")]).await;
++            h.viewer.send(&request).await.unwrap();
++            match h.viewer_until(|u| matches!(u, message::Union::Cliprdr(_))).await {
++                message::Union::Cliprdr(Cliprdr { union: Some(cliprdr::Union::FormatDataResponse(r)), .. }) => {
++                    assert!(r.msg_flags == 2 && r.format_data.is_empty(), "{off}")
++                }
++                m => panic!("{off}: {m:?}"),
++            }
++        }
++        // Both on: the request goes to the connection manager, which holds the clipboard.
++        h.switch(&[("file", true), ("clipboard", true)]).await;
++        h.viewer.send(&request).await.unwrap();
++        h.cm_until(|d| matches!(d, ipc::Data::ClipboardFile(clipboard::ClipboardFile::FormatDataRequest { .. }))).await;
++    }
++
++    #[tokio::test]
++    async fn switching_files_off_ends_a_running_transfer() {
++        let _settings = Settings::new();
++        let mut h = asking(file_transfer()).await;
++        h.accept().await;
++        let file = std::env::temp_dir().join(format!("tether-files-off-{}", std::process::id()));
++        // Far larger than what is read before the switch.
++        std::fs::File::create(&file).unwrap().set_len(1 << 28).unwrap();
++        let mut send = Message::new();
++        let mut fa = FileAction::new();
++        fa.set_send(FileTransferSendRequest { id: 7, path: file.to_string_lossy().into(), ..Default::default() });
++        send.set_file_action(fa);
++        h.viewer.send(&send).await.unwrap();
++        h.viewer_until(|u| matches!(u, message::Union::FileResponse(r) if r.has_digest())).await;
++        let mut confirm = Message::new();
++        let mut fa = FileAction::new();
++        let mut c = FileTransferSendConfirmRequest { id: 7, ..Default::default() };
++        c.set_offset_blk(0);
++        fa.set_send_confirm(c);
++        confirm.set_file_action(fa);
++        h.viewer.send(&confirm).await.unwrap();
++        let is_block = |u: &message::Union| matches!(u, message::Union::FileResponse(r) if r.has_block());
++        h.viewer_until(is_block).await;
++        h.switch(&[("file", false)]).await;
++        // Nothing of the transfer follows the switch, and incoming data does not reach the disk side.
++        let mut block = Message::new();
++        let mut fr = FileResponse::new();
++        fr.set_block(FileTransferBlock { id: 8, ..Default::default() });
++        block.set_file_response(fr);
++        h.viewer.send(&block).await.unwrap();
++        let until = Instant::now() + Duration::from_millis(500);
++        while let Some(left) = until.checked_duration_since(Instant::now()) {
++            if let Some(Ok(bytes)) = h.viewer.next_timeout(left.as_millis() as u64 + 1).await {
++                let m = Message::parse_from_bytes(&bytes).unwrap();
++                assert!(!m.union.as_ref().map_or(false, is_block), "a block after the switch");
++            }
++        }
++        while let Ok(Some(d)) = h.cm.next_timeout(200).await {
++            assert!(!matches!(d, ipc::Data::FS(ipc::FS::WriteBlock { .. })), "an incoming block after the switch");
++        }
++        std::fs::remove_file(&file).ok();
++    }
++}
++
 +/// Debug builds, `TETHER_DEV_KEYLOG=<file>`: received key events are appended as JSON lines and
 +/// not injected (keyboard e2e, apps/desktop/e2e/keyboard-e2e.mjs).
 +#[cfg(debug_assertions)]
@@ -4411,7 +5377,7 @@ index 4b2eec8..52d1149 100644
 +    }
 +}
 diff --git a/src/server/input_service.rs b/src/server/input_service.rs
-index 5a392bb..88e3e5b 100644
+index 5a392bb..0f82e50 100644
 --- a/src/server/input_service.rs
 +++ b/src/server/input_service.rs
 @@ -702,6 +702,12 @@ lazy_static::lazy_static! {
@@ -4451,7 +5417,23 @@ index 5a392bb..88e3e5b 100644
      let mut en = ENIGO.lock().unwrap();
      #[cfg(target_os = "macos")]
      en.set_ignore_flags(enigo_ignore_flags());
-@@ -2488,6 +2501,10 @@ pub fn handle_key_(evt: &KeyEvent) {
+@@ -1411,10 +1424,13 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
+             _ => {}
+         },
+         MOUSE_TYPE_WHEEL | MOUSE_TYPE_TRACKPAD => {
++            // X11, uinput and macOS post one event per unit while holding the input lock.
++            // Clamp before reversing direction so i32::MIN cannot overflow.
++            const MAX_WHEEL_DELTA: i32 = 10_000;
+             #[allow(unused_mut)]
+-            let mut x = -evt.x;
++            let mut x = -evt.x.clamp(-MAX_WHEEL_DELTA, MAX_WHEEL_DELTA);
+             #[allow(unused_mut)]
+-            let mut y = evt.y;
++            let mut y = evt.y.clamp(-MAX_WHEEL_DELTA, MAX_WHEEL_DELTA);
+             #[cfg(not(windows))]
+             {
+                 y = -y;
+@@ -2488,6 +2504,10 @@ pub fn handle_key_(evt: &KeyEvent) {
      if EXITING.load(Ordering::SeqCst) {
          return;
      }
@@ -8040,6 +9022,18 @@ index 0000000..1d50cc0
 +    m.set_item("total_size", n as f64);
 +    m
 +}
+diff --git a/src/trusted_devices/tests.rs b/src/trusted_devices/tests.rs
+index 109b3ad..6324ea5 100644
+--- a/src/trusted_devices/tests.rs
++++ b/src/trusted_devices/tests.rs
+@@ -78,6 +78,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
+ 
+ #[hbb_common::tokio::test]
+ async fn password_and_configuration_revocation_gate_real_persisted_grants() {
++    let _serial = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+     let mut options = configure();
+     configuration::malformed_host_field_preserves_authentication();
+     configuration::legacy_settings_survive_saving().await;
 diff --git a/src/ui_cm_interface.rs b/src/ui_cm_interface.rs
 index 64e1370..60651cb 100644
 --- a/src/ui_cm_interface.rs

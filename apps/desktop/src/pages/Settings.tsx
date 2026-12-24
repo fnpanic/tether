@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import qrcode from "qrcode-generator";
 import { Activity, Info, KeyRound, Lock, Monitor, Moon, Network, Palette, Shield, Sun, Video, X } from "lucide-react";
-import { api, type Status } from "../lib/ipc";
+import { api, invoke, type Status } from "../lib/ipc";
 import { errorText, isHidden, isLocked, isOn, usePolicy } from "../lib/policy";
 import { Diagnostics } from "./Diagnostics";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
@@ -494,9 +494,20 @@ function About({ status }: { status: Status | null }) {
       </div>
       <p>Fast, private remote desktop. Built on the RustDesk open-source core.</p>
       <p>
-        Licensed under the GNU Affero General Public License v3. You can get the complete source code of this build, including our changes, from your
-        administrator or the project repository.
+        Licensed under the GNU Affero General Public License v3. You can get the complete source code of this build, including our changes:
       </p>
+      {status && (
+        <a
+          href={status.source}
+          className="break-all text-accent"
+          onClick={(e) => {
+            e.preventDefault();
+            invoke("source_open").catch(() => {});
+          }}
+        >
+          Source code: {status.source}
+        </a>
+      )}
     </div>
   );
 }

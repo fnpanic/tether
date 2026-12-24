@@ -7,6 +7,44 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 0.6.4 (in progress: Tether, TetherQS and Tether Manage together)
+
+#### Security
+- Deeply nested JSON from another computer or in a diagnostics upload is refused with an error
+  (serde_json 1.0.157).
+- Direct connections: malformed packets are refused with an error, and the memory and computing time
+  the other side can use up are limited. WebRTC library updated: damaged encrypted records are
+  refused and only AES-GCM is offered.
+- Clipboard: requests from the other side are answered only for copied files, and only while file
+  transfer is allowed. A refused paste ends at once. With **Use clipboard** or **Transfer files** off,
+  a computer no longer offers its copied files.
+- A host ignores permissions that arrive through a server or relay: only its own settings and policy
+  count. Switches changed before Accept send nothing to the caller.
+- Switching **Transfer files** off ends running transfers, in Tether and TetherQS.
+- Closing the connection window on Windows ends the session for good: a reconnect needs Accept or a
+  valid password.
+- Windows: Tether, TetherQS and Tether Manage load system libraries from the Windows system folder
+  only.
+- From RustDesk: the display recovery after privacy mode writes display settings only, unrequested
+  clipboard data is refused, sound plays only during an accepted call, very large wheel movements are
+  limited.
+
+#### Fixed
+- After a reconnect the session returns to the monitor you were watching. Computers whose main
+  monitor is not the first one show a picture at once.
+- A halted release no longer blocks older versions through its own minimum version; the minimum
+  version in the policy still does.
+- On Windows a "port unreachable" reply no longer pushes a direct connection onto the relay.
+- Tether Manage: refuses to build a release index on an older one than this PC published, also when
+  every relay answers. Halt still works, with a warning; for a release the relays' index does not
+  contain it signs nothing (before, it signed the older index again and so lifted other halts).
+- Tether Manage: **Publish…** on the Team page also works when only a relay's roster differs.
+
+#### Added
+- Settings › About, TetherQS › Help and the download page link to the source code of the build
+  (`TETHER_SOURCE_URL`, `TETHER_SOURCE_COMMIT`; `{{tether.source}}` for custom download pages).
+- Docs: [A technician leaves](docs/technician-leaves.md).
+
 ### Relay hotfix (2026-12-24, from the 0.6.3 sources; no new app needed)
 
 - **One message could stop hbbs or hbbr**: 64 KB of nested groups overflowed the stack in the

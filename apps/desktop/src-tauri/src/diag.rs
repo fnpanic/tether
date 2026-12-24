@@ -88,10 +88,19 @@ fn last_errors(n: usize) -> Vec<String> {
     diag_bundle::last_errors(&Config::log_path(), n)
 }
 
-pub fn open_log_folder() -> Result<(), String> {
-    let dir = Config::log_path();
+/// A folder in the file manager, or a web address in the browser.
+fn open_outside(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
     let cmd = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(cmd).arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new(cmd).arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+pub fn open_log_folder() -> Result<(), String> {
+    open_outside(Config::log_path())
+}
+
+/// The source code of this build (build.rs).
+pub fn open_source() -> Result<(), String> {
+    open_outside(env!("TETHER_SOURCE_LINK"))
 }
 
 // ----------------------------------------------------------------------------- verbose logging
