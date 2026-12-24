@@ -57,7 +57,11 @@ Screenshots (host, `C:\vms\svcfix\`):
    (console or Remote Desktop, with the user name; for file transfer too, unless a session to that device is
    already open). Choosing another one than the current restarts the host's process there, which takes a few
    seconds; the viewer reconnects by itself, and later reconnects of that window use the same choice while that
-   session exists. A one-time password does not survive the switch: use the permanent password.
+   session exists. Until the choice the host sends no picture, sound or clipboard and ignores input. If the host
+   cannot switch, or a reconnect lands in another session or with another user than the chosen one, the viewer
+   says so and waits for an answer before it shows anything. A 0.6.3 host tells only the user name when it does
+   not ask: two sessions of the same user look the same then. A one-time password does not survive the switch:
+   use the permanent password.
 
 ## Bugs fixed
 

@@ -605,6 +605,11 @@ export class VideoPipeline {
     return this.stats;
   }
 
+  /** The last picture is not to be shown again: the next one reports its size as the first did. */
+  blank() {
+    this.w = this.h = 0;
+  }
+
   /** After a reconnect: keep the decoder and the last picture, resume at the next key frame. */
   resync() {
     // The new stream starts with a key frame; asking now would restart the host's video service

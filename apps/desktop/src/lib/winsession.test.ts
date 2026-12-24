@@ -1,41 +1,106 @@
 import { describe as group, expect, it } from "vitest";
-import { choose, confirmed, describe, remembered, switching } from "./winsession";
+import { describe, WinGate } from "./winsession";
 
-const anna = { sid: 1, name: "Console: anna" };
-const ben = { sid: 3, name: "RDP: ben" };
-const q = { sessions: [{ ...anna, name: "Console: anna (running)" }, ben], current: 1 };
 const T = 1_000_000;
+const both = (current: number, others = [{ sid: 1, name: "Console: anna" }, { sid: 3, name: "RDP: ben" }]) => ({
+  username: "",
+  windows: { sessions: others.map((s) => (s.sid === current ? { ...s, name: `${s.name} (running)` } : s)), current },
+});
+const alone = (current: number, username: string) => ({ username, windows: { sessions: [], current } });
+
+/** The technician chose ben (sid 3) and has seen his session. */
+function onBen() {
+  const g = new WinGate();
+  g.login(both(1), T);
+  g.pick(both(1).windows.sessions[1], T);
+  g.login(both(3), T);
+  g.data();
+  return g;
+}
 
 group("Windows sessions of the host", () => {
   it("names the type and the user as the host sends them", () => {
-    expect(describe(q.sessions[0])).toEqual({ type: "Console", user: "anna" });
+    expect(describe({ sid: 1, name: "Console: anna (running)" })).toEqual({ type: "Console", user: "anna" });
     expect(describe({ sid: 3, name: "RDP: ben (sid = 3)" })).toEqual({ type: "Remote Desktop", user: "ben (sid = 3)" });
     expect(describe({ sid: 1, name: "Console" })).toEqual({ type: "Console", user: "" });
     expect(describe({ sid: 5, name: "Other" })).toEqual({ type: "Other", user: "" });
   });
 
-  it("uses a choice that worked again, however much later", () => {
-    expect(remembered(null, q, T)).toBeUndefined();
-    const switched = { ...choose(ben, q, T), here: true }; // reconnected: the host runs there now
-    const c = confirmed(switched);
-    expect(switching(c)).toBe(false);
-    expect(remembered(c, q, T + 1e9)).toEqual(ben);
-    // The chosen one was the running one: the host's "(running)" is not part of its name.
-    expect(remembered(confirmed(choose(q.sessions[0], q, T)), { sessions: [anna, ben], current: 3 }, T + 1e9)).toEqual(anna);
+  it("asks once, then uses the choice again however much later", () => {
+    const g = new WinGate();
+    expect(g.login(both(1), T).ask?.sessions).toHaveLength(2);
+    expect(g.held).toBe("asking");
+    expect(g.pick(both(1).windows.sessions[1], T)).toEqual({ select: 3 });
+    expect(g.held).toBe("switching");
+    // Slow, but it did switch.
+    expect(g.login(both(3), T + 60_000)).toEqual({ select: 3 });
+    expect(g.held).toBeNull();
+    expect(g.data()).toBeUndefined();
+    expect(g.login(both(1), T + 1e9)).toEqual({ select: 3 });
+    expect(g.held).toBe("switching");
+  });
+
+  it("asks again when the host keeps asking without switching", () => {
+    for (const g of [onBen(), new WinGate()]) {
+      if (!g.held) g.login(both(1), T);
+      if (g.held === "asking") g.pick(both(1).windows.sessions[1], T);
+      let answers = 0;
+      let ask;
+      for (let t = T; t < T + 3_600_000 && !ask; t += 2_000) {
+        const r = g.login(both(1), t);
+        ask = r.ask;
+        if (!ask) answers++;
+      }
+      expect(answers).toBeLessThan(10);
+      expect(ask?.note).toBe("The remote computer did not switch to Remote Desktop (ben).");
+    }
   });
 
   it("asks again when the session is gone or its id belongs to someone else", () => {
-    const c = confirmed({ ...choose(ben, q, T), here: true });
-    expect(remembered(c, { ...q, sessions: [anna] }, T)).toBeUndefined();
-    expect(remembered(c, { ...q, sessions: [anna, { sid: 3, name: "RDP: carl" }] }, T)).toBeUndefined();
+    const anna = { sid: 1, name: "Console: anna" };
+    expect(onBen().login(both(1, [anna, { sid: 4, name: "RDP: carl" }]), T).ask?.note).toContain("no longer available");
+    // Also when the host already runs there.
+    expect(onBen().login(both(3, [anna, { sid: 3, name: "RDP: carl" }]), T).ask).toBeDefined();
   });
 
-  it("asks again when the host did not switch", () => {
-    const c = choose(ben, q, T);
-    expect(switching(c)).toBe(true);
-    // A picture of the session being left does not count.
-    expect(confirmed(c)).toBe(c);
-    expect(remembered(c, q, T + 1_000)).toEqual(ben); // the old process answered once more
-    expect(remembered(c, q, T + 60_000)).toBeUndefined();
+  it("says so when the host shows another session without asking", () => {
+    for (const p of [alone(1, "anna"), alone(1, "ben"), alone(3, "carl"), alone(3, ""), alone(0, "anna"), { username: "anna" }]) {
+      const g = onBen();
+      const { ask } = g.login(p, T);
+      expect(ask?.shown, JSON.stringify(p)).toBe(true);
+      expect(ask?.note).toContain("not Remote Desktop (ben)");
+      // A picture does not confirm it, nor does a dropped connection.
+      g.data();
+      expect(g.held).toBe("asking");
+      expect(g.login(p, T).ask).toBeDefined();
+      // Accepted by the technician: nothing to tell the host, and it holds from now on.
+      expect(g.pick(ask!.sessions[0], T)).toEqual({});
+      expect(g.held).toBeNull();
+      expect(g.login(p, T + 1e9)).toEqual({});
+    }
+    for (const p of [alone(3, "ben"), alone(0, "ben"), { username: "ben" }]) {
+      const g = onBen();
+      expect(g.login(p, T)).toEqual({});
+      expect(g.held).toBeNull();
+    }
+  });
+
+  it("nobody signed in is a session of its own", () => {
+    const g = new WinGate();
+    const list = [{ sid: 1, name: "Console: SYSTEM" }, { sid: 3, name: "RDP: ben" }];
+    g.login(both(1, list), T);
+    g.pick(both(1, list).windows.sessions[0], T);
+    expect(g.login(alone(1, ""), T)).toEqual({});
+    expect(g.login(alone(1, "anna"), T).ask).toBeDefined();
+  });
+
+  it("a host up to 0.6.3 that shows its current session instead: asks again", () => {
+    const g = new WinGate();
+    g.login(both(1), T);
+    g.pick(both(1).windows.sessions[1], T);
+    expect(g.data()?.note).toContain("did not switch");
+    expect(g.held).toBe("asking");
+    expect(g.pick(both(1).windows.sessions[0], T)).toEqual({ select: 1 });
+    expect(g.held).toBeNull();
   });
 });

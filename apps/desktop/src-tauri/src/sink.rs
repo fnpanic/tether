@@ -399,27 +399,38 @@ mod windows_session_tests {
     }
 
     #[test]
-    fn the_session_question_names_the_sessions_and_the_current_one() {
+    fn what_the_core_tells_the_window() {
         let events = Arc::new(Events::default());
         librustdesk::ui::set_sink(events.clone());
-        let session = |sid, name: &str| WindowsSession { sid, name: name.to_owned(), ..Default::default() };
-        let sessions = vec![session(1, "Console: anna"), session(3, "RDP: ben (running)")];
-        let pi = PeerInfo {
-            windows_sessions: Some(WindowsSessions { sessions: sessions.clone(), current_sid: 3, ..Default::default() }).into(),
-            ..Default::default()
-        };
-        // The order of the core's `handle_peer_info`.
         let ui = TauriHandler::default();
-        ui.set_peer_info(&pi);
-        ui.set_multiple_windows_session(sessions);
-        let (name, payload) = events.0.lock().unwrap().pop().unwrap();
-        assert_eq!(name, "windows_sessions");
+        let windows = |sessions: Vec<(u32, String)>, current_sid| {
+            let sessions = sessions.into_iter().map(|(sid, name)| WindowsSession { sid, name, ..Default::default() }).collect();
+            ui.set_peer_info(&PeerInfo {
+                windows_sessions: Some(WindowsSessions { sessions, current_sid, ..Default::default() }).into(),
+                ..Default::default()
+            });
+            let (name, mut payload) = events.0.lock().unwrap().pop().unwrap();
+            assert_eq!(name, "peer_info");
+            payload["windows"].take()
+        };
         assert_eq!(
-            payload,
+            windows(vec![(1, "Console: anna".into()), (3, "RDP: ben (running)".into())], 3),
             serde_json::json!({
                 "sessions": [{ "sid": 1, "name": "Console: anna" }, { "sid": 3, "name": "RDP: ben (running)" }],
                 "current": 3,
             })
         );
+        assert_eq!(windows(vec![], 2), serde_json::json!({ "sessions": [], "current": 2 }), "not asked");
+        // A host that sends too much.
+        let w = windows((0..1000).map(|i| (i, "\u{e9}".repeat(1000))).collect(), 0);
+        assert_eq!(w["sessions"].as_array().unwrap().len(), 64);
+        assert_eq!(w["sessions"][0]["name"].as_str().unwrap().chars().count(), 128);
+
+        // A reconnect lifts the "control is off" notice (here: one sink per process, one test).
+        // Nothing listens there; only what is told before connecting counts.
+        librustdesk::ui::session_start("c0de", "127.0.0.1:1", "", "default", false, None);
+        librustdesk::ui::session_close("c0de");
+        let on = ("permission".to_owned(), serde_json::json!({ "name": "keyboard", "value": true }));
+        assert!(events.0.lock().unwrap().contains(&on));
     }
 }

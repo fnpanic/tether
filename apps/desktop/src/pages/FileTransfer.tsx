@@ -5,7 +5,7 @@ import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../compone
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, onFailure, type Series } from "../lib/reconnect";
-import { choose, confirmed, remembered, switching, SWITCH_LIMIT_MIN, type WinChoice, type WinQuestion, type WinSession } from "../lib/winsession";
+import { SWITCH_LIMIT_MIN, WinGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { clickSelect, emptySelection, moveSelect, selectAll } from "../lib/selection";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { DRIVES, join, parent } from "../lib/paths";
@@ -82,13 +82,18 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [jobs, setJobs] = useState<Job[]>([]);
   const [hostname, setHostname] = useState("");
   const [winQuestion, setWinQuestion] = useState<WinQuestion | null>(null);
-  const winChoice = useRef<WinChoice | null>(null);
+  const gate = useRef(new WinGate()).current;
   const series = useRef<Series | null>(null);
   const retryTimer = useRef(0);
+  const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
+    if (select !== undefined) invoke("session_select_windows_session", { key, sid: select }).catch((e) => setError(errorText(e)));
+    setWinQuestion(ask ?? null);
+    setConnected(!gate.held);
+    if (gate.held) setRemote({ path: "", entries: [] });
+  };
   const chooseWindows = (s: WinSession, q: WinQuestion) => {
-    winChoice.current = choose(s, q, Date.now());
-    setWinQuestion(null);
-    invoke("session_select_windows_session", { key, sid: s.sid }).catch((e) => setError(errorText(e)));
+    enter(gate.pick(s, Date.now()));
+    if (q.shown) loadRemote(""); // the listing that came while the dialog was open was not shown
   };
   const remotePathRef = useRef("");
   // Remote folders being deleted: job id -> [folder path, separator].
@@ -120,21 +125,11 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           // password prompt the core showed while the customer could still click Accept is over.
           clearTimeout(pwTimer.current);
           setPassword(null);
-          setConnected(true);
-          if (winChoice.current) winChoice.current.here = true; // unless the host asks (next event)
+          enter(gate.login(p, Date.now()));
           series.current = null;
           setHostname(p.hostname);
           const win = (p.platform ?? "").toLowerCase().includes("win");
           setRemoteSep(win ? "\\" : "/");
-          break;
-        }
-        case "windows_sessions": {
-          const s = remembered(winChoice.current, p, Date.now());
-          if (s) chooseWindows(s, p);
-          else {
-            winChoice.current = null;
-            setWinQuestion(p);
-          }
           break;
         }
         case "folder_files":
@@ -149,7 +144,9 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
               .catch((e) => setError(errorText(e)));
           } else if (p.id) setJobs((js) => js.map((j) => (j.id === p.id && p.total_size ? { ...j, total: p.total_size } : j)));
           else if (!p.is_local && !p.only_count) {
-            winChoice.current = confirmed(winChoice.current);
+            const ask = gate.data();
+            if (ask) enter({ ask });
+            if (gate.held) break;
             remotePathRef.current = p.path;
             setRemote({ path: p.path, entries: sortEntries(p.entries ?? []) });
           }
@@ -185,7 +182,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           else if (p.type === "error") {
             setWinQuestion(null);
             // The host ends the connection to start again in the chosen Windows session.
-            const step = onFailure(series.current, classify(p), Date.now(), switching(winChoice.current) ? SWITCH_LIMIT_MIN : 0);
+            const step = onFailure(series.current, classify(p), Date.now(), gate.held === "switching" ? SWITCH_LIMIT_MIN : 0);
             if (step.kind === "give-up") return setError(p.text);
             series.current = step.series;
             setConnected(false);

@@ -5,9 +5,14 @@ import { Button, Modal } from "./ui";
 /** The host has several Windows sessions and shows nothing until one is chosen. Cancel (Escape) ends the connection. */
 export function WindowsSessions({ q, onChoose }: { q: WinQuestion; onChoose: (s: WinSession) => void }) {
   return (
-    <Modal width={400} onClose={closeWindow}>
+    <Modal width={400} onClose={closeWindow} outside={false}>
       <h2 className="text-headline font-semibold">Choose a Windows session</h2>
-      <p className="mt-2 text-callout text-muted">The remote computer has more than one. Switching to another one takes a few seconds.</p>
+      {q.note && (
+        <p role="alert" className="mt-2 text-callout">
+          {q.note}
+        </p>
+      )}
+      {!q.shown && <p className="mt-2 text-callout text-muted">The remote computer has more than one. Switching to another one takes a few seconds.</p>}
       <div className="mt-4 flex flex-col gap-2">
         {q.sessions.map((s) => {
           const { type, user } = describe(s);

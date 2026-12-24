@@ -39,6 +39,8 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Tether: switching **Transfer files** off on a request that still waits no longer declines it.
 - Windows computers with somebody signed in over Remote Desktop: Tether asks which Windows session to
   show, also for file transfer. Before, there was never a picture.
+  If the host cannot switch to it, or a reconnect lands in another one, Tether says so before it shows
+  anything.
 - After a reconnect the session returns to the monitor you were watching. Computers whose main
   monitor is not the first one show a picture at once.
 - A halted release no longer blocks older versions through its own minimum version; the minimum

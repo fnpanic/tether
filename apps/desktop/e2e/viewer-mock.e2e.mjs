@@ -71,9 +71,9 @@ async function windowsSessions(browser, name) {
     const tag = (s) => `[${name}] Windows sessions, ${conn}: ${s}`;
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await p.addInitScript(() => (window.__mockCalls = []));
-    const open = async () => {
+    const open = async (query = "wts=1") => {
       await p.goto("about:blank");
-      await p.goto(`http://localhost:${PORT}/?wts=1#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+      await p.goto(`http://localhost:${PORT}/?${query}#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
     };
     const dialog = p.getByRole("dialog", { name: "Choose a Windows session" });
     const chosen = () => p.evaluate(() => window.__mockCalls.filter((c) => c.cmd === "session_select_windows_session").map((c) => c.args.sid));
@@ -81,7 +81,15 @@ async function windowsSessions(browser, name) {
       conn === "default"
         ? until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000)
         : until(() => p.getByText(`sid${sid}`).first().isVisible(), 5000);
-    const wts = (fn, arg) => p.evaluate(fn, arg);
+    const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const SCREENS = [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }];
+    /** A login at the mock host, whose process runs in session `current`. */
+    const login = async (username, current, sessions = []) => {
+      await p.evaluate(async (sid) => ((await import("/src/lib/mock.ts")).wts.sid = sid), current);
+      await emit("peer_info", { hostname: "TERMINAL-01", username, platform: "Windows", displays: SCREENS, current_display: 0, windows: { sessions, current } });
+    };
+    const ANNA = { sid: 1, name: "Console: anna (running)" };
     const current = dialog.getByRole("button", { name: /^Console\s*anna\s*Current$/ });
     const other = dialog.getByRole("button", { name: /^Remote Desktop\s*ben$/ });
 
@@ -95,23 +103,70 @@ async function windowsSessions(browser, name) {
     await until(() => other.isVisible(), 5000);
     await p.keyboard.press("Tab");
     await p.keyboard.press("Enter");
-    check(tag("Tab, Enter: the host restarts in the other session, which then shows, asked once"), (await shows(3)) && !(await dialog.isVisible()) && String(await chosen()) === "3", String(await chosen()));
+    check(tag("Tab, Enter: the host restarts in the other session, which then shows, asked once"), (await shows(3)) && !(await dialog.isVisible()) && String(await chosen()) === "3,3", String(await chosen()));
+
+    // A host that shows another session than the chosen one without asking.
+    await login("anna", 1);
+    check(tag("another session without a question: said, not shown"), (await until(() => dialog.getByRole("alert").isVisible(), 2000)) && /not Remote Desktop \(ben\)/.test(await dialog.getByRole("alert").innerText()));
+    await dialog.getByRole("button", { name: /^Windows session\s*anna\s*Current$/ }).click();
+    check(tag("accepted: shown, the host is not asked to switch"), (await until(async () => !(await dialog.isVisible()), 2000)) && String(await chosen()) === "3,3", String(await chosen()));
+
+    await open("wts=stays");
+    await until(() => other.isVisible(), 5000);
+    await other.click();
+    check(tag("a host that shows its current session instead: asks again and says so"), await until(async () => /did not switch to Remote Desktop \(ben\)/.test(await dialog.getByRole("alert").innerText()), 2000));
+    check(tag("that session is not shown"), conn === "default" ? await p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "0") : !(await p.getByText("sid1").first().isVisible()));
 
     if (conn === "default") {
-      // Later the host's process runs in the console session again (service restarted): chosen again without a question.
-      const emit = (event, payload) => wts(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
-      const peer = { hostname: "TERMINAL-01", platform: "Windows", displays: [{ x: 0, y: 0, width: 2560, height: 1440 }], current_display: 0 };
-      await emit("peer_info", peer);
-      await emit("windows_sessions", { sessions: [{ sid: 1, name: "Console: anna (running)" }, { sid: 3, name: "RDP: ben" }], current: 1 });
+      await open("wts=1&rec=always");
+      await until(() => other.isVisible(), 5000);
       await sleep(200);
-      check(tag("a later reconnect uses the earlier choice"), String(await chosen()) === "3,3" && !(await dialog.isVisible()), String(await chosen()));
-      await emit("peer_info", peer);
-      await emit("windows_sessions", { sessions: [{ sid: 1, name: "Console: anna (running)" }, { sid: 4, name: "RDP: carl" }], current: 1 });
+      check(tag("policy recording always: not before the choice"), (await calls("session_record")).length === 0);
+      await other.click();
+      check(tag("policy recording always: after it"), (await shows(3)) && (await calls("session_record")).length === 1, JSON.stringify(await calls("session_record")));
+
+      // Later the host's process runs in the console session again (service restarted): chosen again without a question.
+      await login("anna", 1, [ANNA, { sid: 3, name: "RDP: ben" }]);
+      // Told to switch, the mock host ends the connection and asks once more from there.
+      check(tag("a later reconnect uses the earlier choice"), (await until(async () => String(await chosen()) === "3,3,3,3", 2000)) && !(await dialog.isVisible()), String(await chosen()));
+      // Watching the second monitor when the connection drops.
+      await login("ben", 3);
+      await emit("switch_display", { display: 1, x: 2560, y: 0, width: 1920, height: 1080 });
+      await login("anna", 1, [ANNA, { sid: 4, name: "RDP: carl" }]);
       check(tag("that session is gone: asks again"), await until(() => dialog.isVisible(), 2000));
+      await emit("close_success", {});
+      await sleep(200);
+      check(tag("no monitor switch before the choice, a first picture does not answer it"), (await calls("session_switch_display")).length === 0 && (await dialog.isVisible()));
+      await current.click();
+      const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|switch_display/.test(c)).slice(-2).join());
+      check(tag("the monitor switch follows the choice"), order === "session_select_windows_session,session_switch_display", order);
+
+      // Local keyboard mode stays through a reconnect.
+      await p.locator("canvas").focus();
+      await p.keyboard.press("Control+Alt+Home");
+      const paused = async () => (await calls("session_keyboard")).filter((a) => a.pause !== undefined).at(-1)?.pause;
+      check(tag("Ctrl+Alt+Home pauses the system keys"), await until(async () => (await paused()) === true, 1000));
+      await emit("msgbox", { type: "error", title: "Connection Error", text: "Timeout", retry: false });
+      await sleep(100);
+      await login("anna", 1);
+      await sleep(200);
+      check(tag("a reconnect does not resume them in local keyboard mode"), (await paused()) === true);
+
+      // "Control is off" is lifted by the core's reconnect, not by the login that follows the host's word.
+      const off = p.getByText("has turned off control of mouse and keyboard");
+      await emit("permission", { name: "keyboard", value: false });
+      await login("anna", 1);
+      await sleep(200);
+      check(tag("control stays reported off on a resume"), await off.isVisible());
+      await emit("permission", { name: "keyboard", value: true });
+      check(tag("and on when the core says so"), await until(async () => !(await off.isVisible()), 1000));
     }
 
     await open();
     await until(() => dialog.isVisible(), 5000);
+    await p.mouse.click(5, 300);
+    await sleep(300);
+    check(tag("a click beside the dialog does not end the session"), await dialog.isVisible());
     await p.keyboard.press("Escape");
     // Outside Tauri closeWindow goes back to the home view.
     check(tag("Escape cancels: the window closes, nothing chosen"), await until(async () => !p.url().includes("/session/"), 5000));
