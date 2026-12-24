@@ -529,3 +529,20 @@ Checks before: `scripts/test-relay.sh` (hbbs 44, hbbr 21, tether-api 57 with 2 i
 failover) and `relay-gate-e2e.mjs` with two released 0.6.3 apps on these binaries (all passed). After,
 on both: hashes as above, services active without restarts, no errors in the journal, a client
 registered again, the same public answers as before. Not checked: as for the first update.
+
+## Third relay update of the day: audit log, TURN limits, Caddy 2.11.9 (2026-12-24)
+
+Build `v0.6.3-9-g186bf91`: hbbs `902639ee051da602`, hbbr `dacae065cee4d8d4`, tether-api
+`70a81105873a96f9`, Caddy 2.11.9 `a563843e11cbce39` (from the official release, SHA-512 checked). Same
+way and order, no relayed session open. Restore points `20261224-162847` (Oracle) and
+`20261224-173008` (Hetzner); they put Caddy 2.10.2 back too. The new alert `AuditRecordsRefused` is
+loaded on the monitoring node.
+
+Checks before: `scripts/test-relay.sh` (hbbs 47, hbbr 21, tether-api 58 with 2 ignored, backup
+failover), `scripts/test-deploy-relay.sh`, `relay-gate-e2e.mjs` with two released 0.6.3 apps (all
+passed). After, on both: hashes as above, services active without restarts, the certificate still
+served, a client registered again, the same public answers as before, a 40 KB request head answered
+`431` (backup). Caddy uses 55 to 57 MB (before: 60 to 64 MB) with the few clients there are; its
+memory per connection under load was not measured for 2.11.9 (2.11.7: see
+[proxy-benchmark.md](proxy-benchmark.md)). Not checked: a session through the public relays, TURN
+with real apps, TetherQS and Tether Manage against the new build.
