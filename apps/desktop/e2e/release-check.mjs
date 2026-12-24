@@ -1,0 +1,54 @@
+// Release check with real sessions: one command, a pass/fail list at the end (docs/release-checks.md).
+//   VM_IP=<VM address> node e2e/release-check.mjs <tether.exe> <TetherQS.exe> [--only pw,drop] [--windows]
+// Puts both builds into the test VM and runs the VM scripts one after another (they share one TetherQS).
+// Nothing opens on this PC, except with --windows (adds recording and copy and paste of files).
+// Each script starts with a fresh TetherQS, so one failure does not spoil the next.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const HERE = import.meta.dirname;
+const flag = (n) => process.argv.includes(n);
+const value = (n) => (flag(n) ? process.argv[process.argv.indexOf(n) + 1] : null);
+const [tech, qs] = process.argv.slice(2).map((p) => resolve(p));
+if (!process.env.VM_IP || !existsSync(tech ?? "") || !existsSync(qs ?? "")) {
+  console.error("usage: VM_IP=<address> node e2e/release-check.mjs <tether.exe> <TetherQS.exe> [--only a,b] [--windows]");
+  process.exit(2);
+}
+const vm = (...a) => {
+  const r = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "../../../tools/vm/vm-run.ps1"), ...a], { encoding: "utf8" });
+  if (r.status || /^FAILED/m.test(r.stdout)) throw new Error(`${a[0]}: ${(r.stdout + r.stderr).slice(-400)}`);
+  return r.stdout;
+};
+const SCRIPTS = [
+  ["pw", "vm-pw-e2e.mjs"], // one-time password
+  ["ft", "vm-ft-e2e.mjs"], // Accept, chat, remote actions, files both ways, permissions
+  ["drop", "vm-drop-e2e.mjs"], // network failure in the middle of a session
+  ["noremote", "vm-noremote-e2e.mjs"], // remote input never reaches Tether's own windows
+  ["elevpol", "vm-elevpol-e2e.mjs"], // admin access switched off by policy
+  ["uac", "vm-uac-e2e.mjs"], // UAC prompts: no, unanswered, yes
+  ...(flag("--windows") ? [["rec", "vm-e2e.mjs", "--skip-reconnect"], ["fileclip", "vm-fileclip-e2e.mjs"]] : []),
+];
+const only = value("--only")?.split(",");
+const env = { ...process.env, QS_CDP: process.env.QS_CDP || "9334", TECH_EXE: tech, TECH_IN_VM: "1" };
+const LOGS = join(HERE, "../../../tools/bench/results/release-check");
+mkdirSync(LOGS, { recursive: true });
+
+console.log(vm("vm-p2p.ps1", "-Qs", qs).trim().split(/\r?\n/).pop());
+console.log(vm("vm-tech-run.ps1", "-Exe", tech).trim());
+const rows = [];
+for (const [name, file, ...args] of SCRIPTS.filter(([n]) => !only || only.includes(n))) {
+  vm("vm-uac-qs.ps1", "-Action", "restart");
+  const t0 = Date.now();
+  const r = spawnSync("node", [join(HERE, file), ...args], { env, encoding: "utf8", timeout: 900_000 });
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  writeFileSync(join(LOGS, `${name}.log`), out);
+  const count = (w) => (out.match(new RegExp(`^${w}  `, "gm")) ?? []).length;
+  // A script that dies before its first check, or passes nothing, is a failure too.
+  const ok = r.status === 0 && count("PASS") > 0 && count("FAIL") === 0;
+  rows.push(ok);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(9)} ${count("PASS")} passed, ${count("FAIL")} failed, ${Math.round((Date.now() - t0) / 1000)} s`);
+  if (!ok) console.log((out.match(/^FAIL  .*/gm) ?? [out.slice(-400)]).map((l) => `      ${l.slice(0, 300)}`).join("\n"));
+}
+console.log(`${rows.filter(Boolean).length}/${rows.length} scripts passed; logs in tools/bench/results/release-check`);
+process.exit(rows.length && rows.every(Boolean) ? 0 : 1);

@@ -15,6 +15,8 @@ pub(crate) const PAYLOAD_DATA_BEGINNING_FRAGMENT_BITMASK: u8 = 2;
 pub(crate) const PAYLOAD_DATA_UNORDERED_BITMASK: u8 = 4;
 pub(crate) const PAYLOAD_DATA_IMMEDIATE_SACK: u8 = 8;
 pub(crate) const PAYLOAD_DATA_HEADER_SIZE: usize = 12;
+/// Received user data shorter than this is copied out of its packet.
+const SMALL_USER_DATA: usize = 256;
 
 /// PayloadProtocolIdentifier is an enum for DataChannel payload types
 /// PayloadProtocolIdentifier enums
@@ -208,9 +210,13 @@ impl Chunk for ChunkPayloadData {
         let stream_identifier = reader.get_u16();
         let stream_sequence_number = reader.get_u16();
         let payload_type: PayloadProtocolIdentifier = reader.get_u32().into();
-        let user_data = raw.slice(
+        let mut user_data = raw.slice(
             CHUNK_HEADER_SIZE + PAYLOAD_DATA_HEADER_SIZE..CHUNK_HEADER_SIZE + header.value_length(),
         );
+        // A slice keeps its whole packet in memory for as long as the chunk is queued.
+        if user_data.len() < SMALL_USER_DATA {
+            user_data = Bytes::copy_from_slice(&user_data);
+        }
 
         Ok(ChunkPayloadData {
             unordered,

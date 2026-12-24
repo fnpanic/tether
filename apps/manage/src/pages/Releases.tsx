@@ -961,7 +961,8 @@ function Rollouts() {
     const everyone = action === "ramp" && preset === "now";
     const what = action === "halt" ? "Halt" : action === "resume" ? "Resume" : everyone ? "Everyone now for" : "Restart the rollout of";
     const effect = everyone ? "The release goes to 100 % of the devices at once." : "Halting reaches devices in about 1 minute; devices that installed it keep it.";
-    if (!(await ask(`${everyone ? `Offer ${key} on ${ch} to everyone now` : `${what} ${key} on ${ch}`}? A new signed release index goes to every relay. ${effect}`, { title: "Rollout", kind: "warning" }))) return;
+    const minimum = action === "halt" ? " A minimum version set in this release no longer blocks older versions while it is halted (apps before 0.6.4 still enforce it); to keep them out, set the minimum version in the policy." : "";
+    if (!(await ask(`${everyone ? `Offer ${key} on ${ch} to everyone now` : `${what} ${key} on ${ch}`}? A new signed release index goes to every relay. ${effect}${minimum}`, { title: "Rollout", kind: "warning" }))) return;
     setBusy(key);
     setError(null);
     try {

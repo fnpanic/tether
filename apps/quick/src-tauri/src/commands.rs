@@ -307,10 +307,20 @@ fn update_install() -> R<()> {
     Ok(())
 }
 
+const SOURCE: &str = env!("TETHER_SOURCE_LINK");
+
+#[tauri::command]
+fn source_open() -> Result<(), String> {
+    let cmd = if cfg!(windows) { "explorer" } else { "open" };
+    std::process::Command::new(cmd).arg(SOURCE).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Everything known locally: shown at once, also without a network.
 #[derive(Serialize)]
 pub(crate) struct Diagnostics {
     version: &'static str,
+    /// Where the source code of this build is (build.rs).
+    source: &'static str,
     id: String,
     /// Every server this app registers with (compiled-in, then policy `servers.list`).
     servers: Vec<String>,
@@ -325,6 +335,7 @@ pub(crate) fn diagnostics() -> Diagnostics {
     let e = policy::current();
     Diagnostics {
         version: update::VERSION,
+        source: SOURCE,
         id: api::get_id(),
         servers: policy::base_urls(),
         proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| "none (direct)".into()),
@@ -402,6 +413,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         update_install,
         diagnostics,
         diagnostics_probe,
+        source_open,
         diag_upload,
         mac_fix,
     ]

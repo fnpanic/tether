@@ -39,7 +39,7 @@ const check = (name, ok, detail = "") => {
 mkdirSync(join(OUT, "job"), { recursive: true });
 
 // Windows side: C:\vms\vm-fileclip.ps1 (set / paste) in the VM, through the elevated broker.
-const vm = async (action, t) => (await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/vms/broker/run-elevated.ps1", "vm-fileclip.ps1", "-Action", action, "-Token", t], { timeout: 600000 })).stdout.toString().trim();
+const vm = async (action, t) => (await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-fileclip.ps1", "-Action", action, "-Token", t], { timeout: 600000 })).stdout.toString().trim();
 
 // Mac side: the pasteboard through AppKit (JXA).
 writeFileSync(join(OUT, "job", "fclip.js"), `ObjC.import('AppKit');
@@ -134,7 +134,7 @@ if (PART.includes("2")) {
 
 // (3) the technician app inside the VM (its normal desktop, via C:\vms\vm-tech-run.ps1) views the Mac.
 if (PART.includes("3")) {
-  const vmTech = (...a) => run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/vms/broker/run-elevated.ps1", "vm-tech-run.ps1", ...a], { timeout: 600000 }).then((r) => r.stdout.toString().trim(), (e) => String(e));
+  const vmTech = (...a) => run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-tech-run.ps1", ...a], { timeout: 600000 }).then((r) => r.stdout.toString().trim(), (e) => String(e));
   let tb;
   try {
     console.log("vm tech:", (await vmTech("-Exe", TECH)).replace(/\r?\n/g, " | "));

@@ -53,6 +53,16 @@ Screenshots (host, `C:\vms\svcfix\`):
    `netsh winhttp import proxy source=ie`, or the equivalent GPO), as for any Windows service. WPAD also works.
 5. Connect with the ID and the permanent password. The service shows the logon screen, UAC prompts and the
    desktop of whoever is signed in; signing out/in and rebooting keep the device reachable.
+6. When somebody is also signed in over Remote Desktop, the viewer asks which Windows session to show
+   (console or Remote Desktop, with the user name; for file transfer too, unless a session to that device is
+   already open). Choosing another one than the current restarts the host's process there, which takes a few
+   seconds; the viewer reconnects by itself, and later reconnects of that window use the same choice while that
+   session exists. Until the choice the host sends no picture, sound or clipboard and ignores input. If the host
+   cannot switch, or a reconnect lands in another session or with another user than the chosen one, the viewer
+   says so and waits for an answer before it shows anything; clipboard, copied files and sound wait too, both
+   ways. Reloading the window (F5) keeps the choice. A 0.6.3 host tells only the user name when it does
+   not ask: two sessions of the same user look the same then. A one-time password does not survive the switch:
+   use the permanent password.
 
 ## Bugs fixed
 

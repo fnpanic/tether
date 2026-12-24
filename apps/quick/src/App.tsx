@@ -671,6 +671,21 @@ function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customA
       </Card>
       {upload && <SendDiagnostics />}
       <p className="mt-4 text-footnote text-muted">Admin prompts (UAC) are only visible to your technician after you allow admin access.</p>
+      {d && (
+        <p className="mt-2 break-words text-footnote text-muted">
+          Free software under the GNU Affero General Public License v3.{" "}
+          <a
+            href={d.source}
+            className="break-all text-accent"
+            onClick={(e) => {
+              e.preventDefault();
+              api.openSource().catch(() => {});
+            }}
+          >
+            Source code: {d.source}
+          </a>
+        </p>
+      )}
     </div>
   );
 }

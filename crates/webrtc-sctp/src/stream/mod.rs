@@ -203,6 +203,10 @@ impl Stream {
     pub(crate) async fn handle_data(&self, pd: ChunkPayloadData) {
         let readable = {
             let mut reassembly_queue = self.reassembly_queue.lock().await;
+            if self.read_shutdown.load(Ordering::SeqCst) {
+                // Nobody reads it. The association has acknowledged it already.
+                return;
+            }
             if reassembly_queue.push(pd) {
                 let readable = reassembly_queue.is_readable();
                 log::debug!("[{}] reassemblyQueue readable={}", self.name, readable);
@@ -371,18 +375,25 @@ impl Stream {
     ///
     /// Resets the stream when both halves of this stream are shutdown.
     pub async fn shutdown(&self, how: Shutdown) -> Result<()> {
-        if self.read_shutdown.load(Ordering::SeqCst) && self.write_shutdown.load(Ordering::SeqCst) {
+        let was_shut_down =
+            self.read_shutdown.load(Ordering::SeqCst) && self.write_shutdown.load(Ordering::SeqCst);
+
+        if how == Shutdown::Read || how == Shutdown::Both {
+            let was_read_shut_down = self.read_shutdown.swap(true, Ordering::SeqCst);
+            // Unread data would take from the receive window for good. After a reset by the peer
+            // it is still there for the application, until that closes the stream as well.
+            *self.reassembly_queue.lock().await = ReassemblyQueue::new(self.stream_identifier);
+            if !was_read_shut_down {
+                self.read_notifier.notify_waiters();
+            }
+        }
+
+        if was_shut_down {
             return Ok(());
         }
 
         if how == Shutdown::Write || how == Shutdown::Both {
             self.write_shutdown.store(true, Ordering::SeqCst);
-        }
-
-        if (how == Shutdown::Read || how == Shutdown::Both)
-            && !self.read_shutdown.swap(true, Ordering::SeqCst)
-        {
-            self.read_notifier.notify_waiters();
         }
 
         if how == Shutdown::Both

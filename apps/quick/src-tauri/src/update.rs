@@ -115,10 +115,11 @@ pub fn blocked() -> bool {
 }
 
 /// `(newer, required)`: the stricter of manifest and policy wins (docs/api.md). A halted release
-/// is not offered; a mandatory one requires only devices its rollout reached (`eligible`).
+/// is not offered and its minimum version does not count (there would be nothing to install); a
+/// mandatory one requires only devices its rollout reached (`eligible`).
 pub fn evaluate(current: &str, m: &Candidate, policy_min: &str, eligible: bool) -> (bool, bool) {
     let newer = !m.halted && version::compare(&m.version, current) == Some(std::cmp::Ordering::Greater);
-    let required = (newer && eligible && m.mandatory) || version::below_minimum(current, &m.minimum_version) || version::below_minimum(current, policy_min);
+    let required = (newer && eligible && m.mandatory) || (!m.halted && version::below_minimum(current, &m.minimum_version)) || version::below_minimum(current, policy_min);
     (newer, required)
 }
 
@@ -810,6 +811,9 @@ mod tests {
         // Not reached by the rollout yet: mandatory does not block; a halted release is not offered.
         assert_eq!(evaluate("0.3.0", &cand("0.3.1", true, ""), "", false), (true, false));
         assert_eq!(evaluate("0.3.0", &Candidate { halted: true, ..cand("0.3.1", true, "") }, "", true), (false, false));
+        // A halted release's own minimum version does not block; the policy minimum does.
+        assert_eq!(evaluate("0.3.0", &Candidate { halted: true, ..cand("0.3.1", false, "0.3.1") }, "", true), (false, false));
+        assert_eq!(evaluate("0.3.0", &Candidate { halted: true, ..cand("0.3.1", false, "0.3.1") }, "0.3.1", true), (false, true));
     }
 
     /// D7: the countdown starts only while idle, starts over when a session begins, and the

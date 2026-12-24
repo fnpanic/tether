@@ -54,7 +54,7 @@ async function until(what, fn, timeout = 30000, every = 250) {
   }
   throw new Error(`timeout waiting for ${what}${last ? `: ${last.message}` : ""}`);
 }
-const broker = (script, ...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\vms\\broker\\run-elevated.ps1", script, ...a]).toString();
+const broker = (script, ...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), script, ...a]).toString();
 const key = (action, shot) => broker("vm-uac-key.ps1", "-Action", action, "-Out", join(SHOTS, `${shot}.png`));
 const consent = async () => /proc \d+ consent\.exe/.test(broker("vm-uac-qs.ps1", "-Action", "state"));
 function killTech() {
@@ -66,8 +66,8 @@ async function main() {
   const qsB = await until("TetherQS devtools in the VM", () => chromium.connectOverCDP(QS_CDP), 60000, 1000);
   const qs = await until("TetherQS page", () => pages(qsB).find((p) => !p.url().startsWith("devtools")), 20000);
   await until("TetherQS ready", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 90000, 1000);
-  const id = (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "");
-  const pw = ((await qs.locator('[data-testid="qs-password"]').getAttribute("data-password")) ?? "").trim();
+  const id = await until("the ID", async () => (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "").match(/^\d{9,}$/)?.[0]);
+  const pw = await until("one-time password", () => qs.locator('[data-testid="qs-password"]').getAttribute("data-password"), 20000);
   console.log(`host ${id}, TetherQS ${await ipc(qs, "app_version").catch(() => "?")}, elevated=${(await ipc(qs, "state")).elevated}`);
 
   killTech();

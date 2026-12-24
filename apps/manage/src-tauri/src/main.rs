@@ -281,6 +281,7 @@ fn state(app: State<App>) -> Value {
         "servers": app.servers(),
         "data_dir": app.dir,
         "signin": signin_json(),
+        "source": release::SOURCE,
     })
 }
 
@@ -1491,6 +1492,7 @@ async fn publish_upload(app: &App, ui: &AppHandle, u: &Upload, security: bool, r
     let v2 = e2.map(|e2| (key.clone(), e2));
     let index = publish_index(app, &u.channel, &servers, &uploaded, true, false, v2, move |r| {
         r.insert(key, e);
+        Ok(())
     })
     .await;
     if matches!(&index, Err(e) if e == api::CANCELLED) {
@@ -1653,7 +1655,8 @@ async fn relay_indexes(app: &App, channel: &str, servers: &[String]) -> R<Vec<(S
 /// last point before a relay publishes anything. Unless switched off ([`INDEX_V1_ONLY`]) the same
 /// index with xz copies goes out as releases-v2.json too (same serial, after releases.json): `v2`
 /// is the new release's v2 entry, the others are carried over from the relays' current v2.
-async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[String], can_cancel: bool, halt: bool, v2: Option<(String, tether_trust::release::Entry)>, change: impl FnOnce(&mut BTreeMap<String, tether_trust::release::Entry>)) -> R<BTreeMap<String, R<()>>> {
+/// Nothing is signed, noted or sent when `change` fails.
+async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[String], can_cancel: bool, halt: bool, v2: Option<(String, tether_trust::release::Entry)>, change: impl FnOnce(&mut BTreeMap<String, tether_trust::release::Entry>) -> R<()>) -> R<BTreeMap<String, R<()>>> {
     let (live, unread) = fetch_indexes_why(app, channel, servers).await?;
     let live = usable_indexes(live, channel)?;
     let local_path = format!("releases/{channel}.serial");
@@ -1668,7 +1671,10 @@ async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[
         Stale::No => String::new(),
     };
     let serial = next_serial(live.iter().filter_map(|(_, i)| i.as_ref().map(|i| i.0.serial)).chain([local]), "release index")?;
-    let ix = release::next_index(base, channel, serial, api::now(), change)?;
+    let ix = release::next_index(base, channel, serial, api::now(), change).map_err(|e| {
+        let e = none_found(e, servers.len(), unread.iter().map(|(sv, why)| format!("{sv}: not reachable ({why})")).collect());
+        if stale.is_empty() { e } else { format!("{e} The newest release index read is older than the one this PC published (serial {sent}). Nothing was changed; reload Rollouts.") }
+    })?;
     let doc = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&ix).unwrap(), &app.admin_key()?)).unwrap();
     let ix2 = if index_v2_on(app) {
         let (live2, _) = fetch_named_indexes(app, channel, servers, tether_trust::release::INDEX_V2_FILE).await?;
@@ -1780,7 +1786,7 @@ fn stale_base(base: u64, sent: u64, all_read: bool, halt: bool) -> Stale {
         (false, true) => Stale::Warn(format!(" It may hold a newer release index (serial {sent}; the halt was built on the newest one read, {read}) in which this release is not halted. Halt it again when this relay answers, and check that no release is missing under Rollouts.")),
         (true, true) => Stale::Warn(format!("The relays serve an older release index ({read}) than the one this PC published (serial {sent}): a relay lost or was rolled back to an older index. The halt went out, built on the older one: check under Rollouts that no release is missing and that every earlier halt is still in place.")),
         (false, false) => Stale::Refuse(format!(
-            "Not published: a relay that did not answer or was left out may hold a newer release index (serial {sent}; the newest one read has {read}). Building on the older one would drop its releases and halts. Do this again when that relay answers; if it is gone for good, take it out of the server list under Status and relays. Halt still works."
+            "Not published: a relay that did not answer or was left out may hold a newer release index (serial {sent}; the newest one read has {read}). Building on the older one would drop its releases and halts. Do this again when that relay answers; if it is gone for good, take it out of the server list under Status and relays, delete releases/<channel>.live in Tether Manage's data folder and check every rollout under Rollouts after the next publish. Halt still works."
         )),
         (true, false) => Stale::Refuse(format!(
             "Not published: every relay serves an older release index ({read}) than the one this PC published (serial {sent}): a relay lost its index or was rolled back to an older one (restored from a backup, or replaying an index signed earlier). Building on it would sign its releases again past what devices have, and lift the halts of serial {sent}. Put the newest index back on the relays (download/<channel>/releases.json from a backup); if it is lost for good, delete releases/<channel>.live in Tether Manage's data folder and check every rollout under Rollouts after the next publish. Halt still works."
@@ -1855,16 +1861,21 @@ async fn release_index(app: State<'_, App>, channel: String) -> R<Value> {
 /// within about a minute (hbbs push) and re-check right before installing.
 #[tauri::command]
 async fn release_control(app: State<'_, App>, channel: String, key: String, action: String, preset: Option<String>) -> R<Vec<RelayResult>> {
+    control_release(&app, channel, key, action, preset).await
+}
+
+async fn control_release(app: &App, channel: String, key: String, action: String, preset: Option<String>) -> R<Vec<RelayResult>> {
     if !release::valid_channel(&channel) {
         return Err("invalid channel".into());
     }
     let servers = app.servers();
     let preset = preset.unwrap_or_default();
     let ramp = if action == "ramp" { Some(release::rollout(&preset, api::now())?) } else { None };
-    let mut missing = false;
-    let per = publish_index(&app, &channel, &servers, &servers, false, action == "halt", None, |r| match r.get_mut(&key) {
-        None => missing = true,
-        Some(e) => match action.as_str() {
+    let per = publish_index(app, &channel, &servers, &servers, false, action == "halt", None, |r| {
+        // Not in the newest index read (an older view, a relay restored from a backup): signing that
+        // index again would only lift the halts of the newer one.
+        let e = r.get_mut(&key).ok_or_else(|| format!("{key} is not in the release index of {channel}."))?;
+        match action.as_str() {
             "halt" => e.halted = true,
             "resume" => e.halted = false,
             "security" => e.security = true,
@@ -1873,14 +1884,10 @@ async fn release_control(app: State<'_, App>, channel: String, key: String, acti
                     e.rollout = ramp;
                 }
             }
-        },
+        }
+        Ok(())
     })
     .await?;
-    if missing {
-        // Every relay silent: say so, not "not in the index".
-        let down: Vec<String> = per.iter().filter_map(|(s, r)| r.as_ref().err().filter(|e| e.starts_with("not reachable")).map(|e| format!("{s}: {}", e.split("; its release").next().unwrap_or(e)))).collect();
-        return Err(none_found(format!("{key} is not in the release index of {channel}."), servers.len(), down));
-    }
     let out: Vec<RelayResult> = per.into_iter().map(|(s, r)| RelayResult::of(&s, r.map(|_| Value::Null))).collect();
     if let Some(e) = none_ok(&out) {
         return Err(e);
@@ -1914,7 +1921,7 @@ async fn release_index_refresh(app: State<'_, App>) -> R<Vec<Value>> {
             continue;
         }
         // One channel that cannot be re-signed now does not stop the others.
-        out.push(match publish_index(&app, &ch, &servers, &servers, false, false, None, |_| {}).await {
+        out.push(match publish_index(&app, &ch, &servers, &servers, false, false, None, |_| Ok(())).await {
             Ok(per) => json!({ "channel": ch, "ok": per.values().all(Result::is_ok) }),
             Err(e) => json!({ "channel": ch, "ok": false, "error": e }),
         });
@@ -3011,7 +3018,15 @@ async fn diag_open(app: State<'_, App>, ticket: String, relay: Option<String>) -
     }
     drop(tries);
     let Some(zip) = zip else { return Err(diag_errors(many, errors)) };
-    let mut ar = zip::ZipArchive::new(Cursor::new(&zip)).map_err(|e| format!("The upload is not a valid zip: {e}"))?;
+    let (files, diagnostics) = read_upload(&zip)?;
+    let size = zip.len();
+    *app.diag.lock().unwrap() = Some(zip);
+    Ok(json!({"files": files, "diagnostics": diagnostics, "size": size}))
+}
+
+/// The files of an upload and its diagnostics.json, indented; as it was sent if it is not valid JSON.
+fn read_upload(zip: &[u8]) -> R<(Vec<DiagFile>, Option<String>)> {
+    let mut ar = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| format!("The upload is not a valid zip: {e}"))?;
     let mut files = vec![];
     let mut diagnostics = None;
     for i in 0..ar.len() {
@@ -3024,9 +3039,7 @@ async fn diag_open(app: State<'_, App>, ticket: String, relay: Option<String>) -
             diagnostics = Some(serde_json::from_str::<Value>(&s).map(|v| serde_json::to_string_pretty(&v).unwrap()).unwrap_or(s));
         }
     }
-    let size = zip.len();
-    *app.diag.lock().unwrap() = Some(zip);
-    Ok(json!({"files": files, "diagnostics": diagnostics, "size": size}))
+    Ok((files, diagnostics))
 }
 
 /// Tickets of every relay, merged by code (`diag::merge`): active ones, or with `archived` the
@@ -3084,7 +3097,21 @@ fn diag_save(app: State<App>, path: String) -> R<()> {
     fs::write(path, d.as_ref().ok_or("Open a diagnostics upload first.")?).map_err(err)
 }
 
+/// Windows: libraries loaded later by name also come from System32 only, not from the folder of the
+/// exe or the current one (those it is linked to: apps/build_common.rs).
+#[cfg(windows)]
+fn system_dlls_only() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 fn main() {
+    #[cfg(windows)]
+    system_dlls_only();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -3273,6 +3300,7 @@ mod tests {
                 e.halted = *halted;
                 r.insert((*dir).into(), e);
             }
+            Ok(())
         })
         .unwrap();
         serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&ix).unwrap(), key)).unwrap()
@@ -3310,6 +3338,56 @@ mod tests {
         assert_eq!(sent_serial(None), 0);
         assert_eq!(stale_base(8, sent_serial(None), false, false), Stale::No);
         assert_eq!((sent_serial(Some("9\n")), sent_serial(Some("x"))), (9, 0));
+    }
+
+    /// Rollouts showed a release that the index the relay serves now (an older one) does not have.
+    #[test]
+    fn a_halt_of_a_release_the_index_lacks_changes_nothing() {
+        let _one = api::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{Read, Write};
+        let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let app = temp_app("halt");
+        app.write("settings.json", json!({ "server": format!("http://{}", relay.local_addr().unwrap()) }).to_string().as_bytes()).unwrap();
+        app.write("releases/stable.live", b"9").unwrap();
+        let keys = Keys::generate().unwrap();
+        let index = signed_index(&keys.admin, 8, &[("technician/windows-x86_64", "0.6.3", false)]);
+        *app.keys.lock().unwrap() = Some(keys);
+        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for s in relay.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                seen.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_owned());
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", index.len()).as_bytes());
+                let _ = s.write_all(&index);
+            }
+        });
+        let e = match tauri::async_runtime::block_on(control_release(&app, "stable".into(), "customer/windows-x86_64".into(), "halt".into(), None)) {
+            Err(e) => e,
+            Ok(_) => panic!("halted a release that is not there"),
+        };
+        assert!(e.contains("customer/windows-x86_64 is not in the release index") && e.contains("serial 9") && e.contains("Nothing was changed"), "{e}");
+        assert!(!app.path("releases/stable.serial").exists(), "a serial was used");
+        assert_eq!(fs::read(app.path("releases/stable.live")).unwrap(), b"9");
+        let asked = asked.lock().unwrap();
+        assert!(!asked.is_empty() && asked.iter().all(|l| l.starts_with("GET ")), "{asked:?}");
+        let _ = fs::remove_dir_all(&app.dir);
+    }
+
+    #[test]
+    fn deeply_nested_diagnostics_are_shown_as_sent() {
+        let mut s = "0".to_owned();
+        for _ in 0..12 {
+            s = format!("{}{{\"$serde_json::private::RawValue\":{}}}{}", "[".repeat(120), json!(s), "]".repeat(120));
+        }
+        assert!(serde_json::from_str::<Value>(&s).is_err());
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file("diagnostics.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, s.as_bytes()).unwrap();
+        let (files, diagnostics) = read_upload(&w.finish().unwrap().into_inner()).unwrap();
+        assert_eq!((files.len(), diagnostics), (1, Some(s)));
     }
 
     #[test]

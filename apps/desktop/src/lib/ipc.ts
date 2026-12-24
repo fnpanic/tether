@@ -70,6 +70,8 @@ export interface Status {
   key_confirmed: boolean;
   installed: boolean;
   version: string;
+  /** Where the source code of this build is. */
+  source: string;
 }
 
 export interface Peer {

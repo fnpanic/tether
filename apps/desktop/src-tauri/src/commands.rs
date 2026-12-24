@@ -63,6 +63,8 @@ pub struct Status {
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
     installed: bool,
     version: String,
+    /// Where the source code of this build is.
+    source: &'static str,
 }
 
 #[tauri::command]
@@ -75,6 +77,7 @@ fn status() -> Status {
         key_confirmed: s.key_confirmed,
         installed: api::is_service_installed(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        source: env!("TETHER_SOURCE_LINK"),
     }
 }
 
@@ -222,6 +225,7 @@ fn session_start(
     password: Option<String>,
     conn: Option<String>,
     force_relay: Option<bool>,
+    windows_sid: Option<u32>,
     webcodecs: Vec<String>,
     video: Channel<InvokeResponseBody>,
 ) -> R<()> {
@@ -255,6 +259,7 @@ fn session_start(
         conn,
         force_relay.unwrap_or(false),
         login_from.as_deref(),
+        windows_sid,
     );
     core::session_set_webcodecs(&key, &webcodecs);
     team::audit_session_start(&peer);
@@ -364,6 +369,19 @@ fn session_elevate(key: String) -> R<()> {
 #[tauri::command]
 fn session_switch_display(key: String, display: i32) -> R<()> {
     with_session(&key, |s| s.switch_display(display))
+}
+
+/// The answer to `windows_sessions`: which Windows session of the host to show.
+#[tauri::command]
+fn session_select_windows_session(key: String, sid: u32) -> R<()> {
+    with_session(&key, |s| s.send_selected_session_id(sid.to_string()))
+}
+
+/// Whether the window waits for the technician's word on the host's Windows session: no clipboard,
+/// copied files or sound meanwhile.
+#[tauri::command]
+fn session_windows_held(key: String, held: bool) {
+    core::session_windows_held(&key, held);
 }
 
 #[tauri::command]
@@ -768,6 +786,11 @@ fn diag_verbose(on: bool) -> R<u64> {
 }
 
 #[tauri::command]
+fn source_open() -> R<()> {
+    crate::diag::open_source()
+}
+
+#[tauri::command]
 fn diag_open_logs() -> R<()> {
     crate::diag::open_log_folder()
 }
@@ -816,6 +839,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_lock_screen,
         session_elevate,
         session_switch_display,
+        session_select_windows_session,
+        session_windows_held,
         session_refresh,
         session_quality,
         session_fps,
@@ -859,6 +884,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         diag_test,
         diag_verbose,
         diag_open_logs,
+        source_open,
         diag_export,
         diag_upload,
         // --- reconnect/recording ---

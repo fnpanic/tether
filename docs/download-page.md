@@ -56,6 +56,7 @@ Support). OS (`<os>`): `windows` (`windows-x86_64`) and `macos` (`darwin-univers
 | `{{tether.title}}`, `{{tether.intro}}` | Title and introduction from the Download page fields (plain text; `white-space:pre-line` keeps the line breaks) |
 | `{{tether.relay}}` | Host of the first relay |
 | `{{tether.published}}` | Date of this publish (YYYY-MM-DD, UTC) |
+| `{{tether.source}}` | Link to the source code of the release: the repository at the commit Tether Manage was built from. The AGPL asks you to offer the source with every download, so put it on your page, e.g. `<a href="{{tether.source}}">source code</a>`. The Standard design has it |
 | `{{#tether.<app>.<os>}}` / `{{^…}}` | Section: there is / is not a stable release |
 | `{{tether.<app>.<os>.url}}` | Download link, relative (`/download/stable/<app>/<platform>/<file>`), so each relay serves its own copy. For the macOS technician app this is the disk image (`.dmg`) |
 | `{{tether.<app>.<os>.cdn_url}}` | The same file on the Cloudflare CDN when it is there, otherwise the same as `url`. Only the Windows installer and the macOS TetherQS zip go to the CDN; the disk image does not, and for TetherQS.exe the CDN only has the `.gz` |

@@ -138,10 +138,11 @@ fn newer(c: &Candidate) -> bool {
 }
 
 /// Why sessions are blocked, if they are. A mandatory release blocks only devices its rollout
-/// reached (the others cannot install it yet); minimum versions always block.
+/// reached (the others cannot install it yet); minimum versions always block, except that of a
+/// halted release: there would be nothing to install.
 fn reason_for(f: &Found, policy_minimum: &str, updates_enabled: bool) -> Option<&'static str> {
     let c = f.release.as_ref();
-    if below_minimum(VERSION, policy_minimum) || c.is_some_and(|c| below_minimum(VERSION, &c.minimum_version)) {
+    if below_minimum(VERSION, policy_minimum) || c.is_some_and(|c| !c.halted && below_minimum(VERSION, &c.minimum_version)) {
         return Some("below-minimum");
     }
     // A mandatory update can only be required when updates may be installed.
@@ -609,6 +610,10 @@ mod tests {
         let mut halted = found("999.0.0", true, "", true);
         halted.release.as_mut().unwrap().halted = true;
         assert_eq!(reason_for(&halted, "", true), None);
+        // A halted release's own minimum version does not block either; the policy minimum does.
+        halted.release.as_mut().unwrap().minimum_version = "999.0.0".into();
+        assert_eq!(reason_for(&halted, "", true), None);
+        assert_eq!(reason_for(&halted, "999.0.0", true), Some("below-minimum"));
     }
 
     #[test]

@@ -52,7 +52,7 @@ async function until(what, fn, timeout, every = 1000) {
 function startDrag(seconds) {
   writeFileSync("C:/vms/perf/cmd.txt", `-File C:\\bench\\perf\\drag.ps1 -Seconds ${seconds}`);
   writeFileSync("C:/vms/perf/wait.txt", "0");
-  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\vms\\broker\\run-elevated.ps1", "vm-perf-exec.ps1", "-Script", "interactive.ps1"]);
+  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-perf-exec.ps1", "-Script", "interactive.ps1"]);
   return readFileSync("C:/vms/perf-exec.log", "utf8").trim();
 }
 

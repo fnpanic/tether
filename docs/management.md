@@ -262,27 +262,28 @@ later publishes reach it again.
 release index a relay accepted from this PC (`releases/<channel>.live`). The check starts with the
 first successful publish after updating Tether Manage: until that file exists nothing is refused.
 When the newest index it can read is older than that, a new index built on the older one would
-sign its releases and settings again at a new serial, which devices accept, and drop the newer
-one's releases and halts. Publish, Resume, Everyone now and re-sign are then refused:
-- a relay did not answer or was left out (it may still hold the newer index): "Not published: a
+drop the newer one's releases and halts. Publish, Resume, Everyone now and re-sign are then refused:
+
+- A relay did not answer or was left out, so it may still hold the newer index: "Not published: a
   relay that did not answer or was left out may hold a newer release index (serial N; the newest
   one read has serial M). Building on the older one would drop its releases and halts. Do this
   again when that relay answers; if it is gone for good, take it out of the server list under
-  Status and relays. Halt still works."
-- every relay of the list answered with the older index (a relay lost its index or was restored
-  from a backup, or whoever controls the relays replays an index signed earlier): "Not published:
-  every relay serves an older release index (serial M) than the one this PC published (serial
-  N): …". Put the newest index back on the relays (`download/<channel>/releases.json` from a
-  backup of a relay's data folder). If it is lost for good, delete `releases/<channel>.live` in
-  Tether Manage's data folder, publish, and check every rollout and halt under Rollouts.
+  Status and relays, delete releases/<channel>.live in Tether Manage's data folder and check every
+  rollout under Rollouts after the next publish. Halt still works."
+- Every relay of the list answered with an older index, for example after a relay was restored from
+  a backup: "Not published: every relay serves an older release index (serial M) than the one this
+  PC published (serial N) …". Put the newest index back on the relays
+  (`download/<channel>/releases.json` from a backup of a relay's data folder). If it is lost for
+  good, delete `releases/<channel>.live` in Tether Manage's data folder, publish, and check every
+  rollout and halt under Rollouts.
 
-**Halt is never refused:** the halted index goes to the relays that answer, and the result of each
+**Halt is never refused** as long as the newest index read contains the release (otherwise nothing
+is signed and Tether Manage says so): the halted index goes to the relays that answer, and the result of each
 relay that did not answer adds "It may hold a newer release index (serial N; the halt was built on
 the newest one read, serial M) in which this release is not halted. Halt it again when this relay
 answers, and check that no release is missing under Rollouts." When every relay answered with an
-older index, the result has a row **Release index** saying so ("… The halt went out, built on the
-older one: check under Rollouts that no release is missing and that every earlier halt is still in
-place.").
+older index, the result has a row **Release index** that says so: check under Rollouts that no
+release is missing and that every earlier halt is still in place.
 The re-sign at unlock leaves such a channel out and still re-signs the other channels.
 
 ### Server key
@@ -748,6 +749,9 @@ above both the relays' and this PC's newest. Another PC sees only the restored d
 from the one that published last, or compare the members and deny list with what they should be. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
 plain roster back, and plain rosters are accepted again until the next signed document.
 
+Removing a technician here does not change who can connect to a computer: that needs new passwords
+too. All steps: [A technician leaves](technician-leaves.md).
+
 ## Releases
 
 **Publish the latest builds** is the usual way to release: **Choose…** the build folder once
@@ -861,7 +865,7 @@ uploads it to every relay. One failing relay does not stop the others; the resul
 | Channel | 1–32 lowercase letters, digits or dashes. Devices use the channel from policy `update.channel` (default `stable`). |
 | Release notes | Shown in the update card |
 | Mandatory | Sessions are blocked on older versions until this one is installed |
-| Minimum version | Versions below it are blocked, whether or not they can update. It cannot be above the release's own version ("The minimum version … is above this release (…)"): no device could reach it. |
+| Minimum version | Versions below it are blocked, whether or not they can update; not while the release is halted. It cannot be above the release's own version ("The minimum version … is above this release (…)"): no device could reach it. |
 | Forced | Installed without asking after `update.restart-seconds` |
 | Rollout | How fast devices get it, signed into the release index (each device has a stable bucket 0–100 per release and installs once the ramp passes it). **Standard**: 1 % at once → 10 % after 1 h → 50 % after 6 h → 100 % after 24 h. **Fast**: 10 % → 100 % after 1 h. **Immediately**: everyone at once. **Custom**: the share at once (1–100 %), then the hours from publishing until 10 %, 50 % and 100 % (fractions allowed, e.g. 0.5; at most 720 h = 30 days; each step later than the one before; steps the first share already reaches are left out). The last choice is remembered for both forms (`settings.rollout`). **Everyone now** under "Rollout" in the release index list ends a ramp early. |
 | Security release | Skips the rollout: every device gets it at once |
@@ -890,7 +894,8 @@ ramp controls (**Everyone now** asks "Offer … to everyone now?"). A control ac
 of the table it is in, also when the channel field was changed since. When the new index did not
 reach every relay, a sheet "… not on every relay" lists each relay's result: devices that ask a
 relay marked failed still get its old release index, so do it again once that relay answers.
-While a relay that may hold a newer index does not answer, Resume and Everyone now are refused;
+While a relay that may hold a newer index does not answer, or every relay serves an older one than
+this PC published, Resume and Everyone now are refused;
 Halt always goes out to the relays that answer (see "A relay that may hold a newer index").
 
 ### Cleaning up old releases

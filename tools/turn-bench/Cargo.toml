@@ -20,10 +20,10 @@ tokio = { version = "1", features = ["full"] }
 libc = "0.2"
 
 [patch.crates-io]
-webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
-webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
-webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
-turn = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
+webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+turn = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
 
 [workspace]
 

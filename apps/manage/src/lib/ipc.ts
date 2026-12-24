@@ -75,6 +75,8 @@ export interface AppState {
   data_dir: string;
   /** Staff sign-in (no token): offered by the relays, the person and their Tether Manage roles. */
   signin: SignIn;
+  /** Where the source code of this build is. */
+  source: string;
 }
 /** Outcome of one operation on one relay. */
 export interface RelayResult {

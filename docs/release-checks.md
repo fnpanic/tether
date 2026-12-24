@@ -1,4 +1,32 @@
-# Release checks: malware scanners
+# Release checks
+
+Two manual steps before a release is published: real sessions with the built apps, then the malware
+scanners.
+
+## Real sessions
+
+One command puts the built apps into the test VM (Hyper-V, `tether-bench`) and prints a pass/fail list:
+
+```sh
+cd apps/desktop
+VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS.exe
+```
+
+| Script | What it proves |
+| --- | --- |
+| `vm-pw-e2e` | Connect with the one-time password; it changes afterwards |
+| `vm-ft-e2e` | Connect by Accept, chat, remote actions, files both ways, **Transfer files** off, Disconnect |
+| `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
+| `vm-noremote-e2e` | The technician cannot operate Tether's own windows |
+| `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
+| `vm-host-e2e` (on its own, see its header) | Installed host with service: silent update from the last version keeps ID and password, old and new version connect both ways, silent uninstall |
+| `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
+
+`--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
+shell. Not covered, check by hand: the lock screen and the choice of Windows session on an installed host, and
+a Mac on either side.
+
+## Malware scanners
 
 A manual step of every release: before publishing, the maintainer runs this on every release file
 (Windows setup and TetherQS exe, Tether Manage exe, Mac `.dmg`, `.app.tar.gz` and TetherQS zip).
@@ -33,7 +61,7 @@ analysis' status once a minute, so a known file costs 1 request and a new one ab
 release (6 files) stays near 60. VirusTotal's free API terms exclude business and commercial use;
 a commercial release process needs a paid plan.
 
-## Why
+### Why
 
 2026-11-09: a user behind Zscaler with Defender got "Konnte nicht heruntergeladen werden – Keine
 Berechtigungen" for `Tether_0.5.30_x64-setup.exe`. Defender had flagged an earlier setup (0.5.14,
@@ -42,7 +70,7 @@ remote-access tools, which company PCs with a higher cloud block level enforce a
 (the browser then reports missing permissions). The checks show such a verdict before users see it.
 Code signing with a trusted certificate is the lasting remedy against these ML verdicts.
 
-## False-positive reports
+### False-positive reports
 
 | Date | File | Vendor / detection | Status |
 | --- | --- | --- | --- |
@@ -55,3 +83,9 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.2_universal.dmg (`77a9cffabaad4b4b`) | Microsoft `Trojan:Script/Wacatac.B!ml` (VirusTotal, 1/61), same as the 0.5.30 and 0.5.31 dmg | published 2026-11-12 before the check finished; not reported again (the 0.5.30 report is open). Update archive and TetherQS zip clean |
 | – | Tether_0.6.2_x64-setup.exe (`8bb485d05a10ae16`) | Sophos `Generic ML PUA` (VirusTotal, 1/68), same as 0.5.31 | not reported (see 0.5.31); Defender clean; published 2026-11-12 before the check finished |
 | – | Tether Manage 0.6.2.exe (`3e6a7eefbe0a58aa`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/71) | not reported (minor engine); not published to devices |
+| – | Tether_0.6.4_universal.dmg (`c4651ff3e4e95029`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, 1/61), a machine-learning verdict like for the 0.5.30, 0.5.31 and 0.6.2 dmg; Defender on the build PC, the update archive with the same app and the TetherQS zip are clean | to be reported to Microsoft before it is offered for download |
+| – | Tether_0.6.4_x64-setup.exe (`37d90d3f59c49423`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.5.31 and 0.6.2 | not reported (see 0.5.31); Defender clean |
+| – | Tether Manage 0.6.4.exe (`b0fd4f23f44c957a`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.2 | not reported (minor engine); not published to devices |
+
+Real sessions with the 0.6.4 files, 2026-12-24: `release-check.mjs --windows` (8 scripts) and `vm-host-e2e` all
+passed; on a Mac, ending the connection window's process ended the session.

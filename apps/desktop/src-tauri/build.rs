@@ -1,5 +1,6 @@
 #[path = "src/instance.rs"]
 mod instance;
+include!("../../build_common.rs");
 
 fn main() {
     // A release build without a pinned server and keys would fall back to upstream defaults, accept
@@ -36,6 +37,8 @@ fn main() {
     }
     println!("cargo:rustc-env=TETHER_APP_NAME={}", instance::app_name(&inst));
     println!("cargo:rustc-env=TETHER_INSTANCE={inst}");
+    system_dlls_only();
+    source_link();
     link_clang_rt();
     tauri_build::build()
 }

@@ -28,10 +28,12 @@ import { CODEC, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type 
 import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
 import { Button, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
+import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
 import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
+import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { buildHosts, emptyStore, label, type Host, type StatusSummary } from "../lib/hosts/model";
 import { uiLang } from "../lib/hosts/health";
@@ -71,6 +73,7 @@ type Phase =
   | { kind: "connecting"; text: string }
   | { kind: "password"; wrong: boolean; why: string | null }
   | { kind: "connected" }
+  | { kind: "windows-sessions"; q: WinQuestion }
   | { kind: "reconnecting"; attempt: number; text: string }
   | { kind: "error"; title: string; text: string; retry: boolean };
 
@@ -103,6 +106,9 @@ const store = (k: string) => {
     sessionStorage.setItem(k, "1");
   } catch {}
 };
+
+/** Text fields (chat) get the keys: the system-key hook pauses and held keys are released. */
+const isText = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
 
 /** Human wording for the core's msgbox texts. */
 function friendly(text: string): string {
@@ -203,6 +209,33 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const retryTimer = useRef(0);
   const restoreView = useRef(false);
   const limitMin = useRef(10);
+  const [gate] = useState(() => windowGate(key));
+  /** The monitor to go back to, once the Windows session is settled. */
+  const monitor = useRef<number | null>(null);
+  /** After a login or an answer: the dialog, the wait for the host's switch, or the session itself. */
+  const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
+    // First: with the answer the clipboard and the sound of that session start.
+    act(invoke("session_windows_held", { key, held: !!gate.held }));
+    if (select !== undefined) act(invoke("session_select_windows_session", { key, sid: select }));
+    if (ask) return setPhase({ kind: "windows-sessions", q: ask });
+    if (gate.held) return setPhase({ kind: "connecting", text: "Switching to the chosen Windows session…" });
+    setPhase({ kind: "connected" });
+    if (monitor.current !== null) act(invoke("session_switch_display", { key, display: monitor.current }));
+    monitor.current = null;
+    // Policy "always": ask right away; the host user still has to allow it.
+    if (recModeRef.current === "always" && recRef.current.state === "idle") startRecording();
+  };
+  /** Pictures of another Windows session than the one to come must not show again. */
+  const blank = () => {
+    pipeRef.current?.blank();
+    setFrameSize({ w: 0, h: 0 });
+  };
+  const chooseWindows = (s: WinSession, q: WinQuestion) => {
+    enter(gate.pick(s, Date.now()));
+    if (gate.held) blank();
+    // Its first pictures came while the dialog was open, maybe before the window was told.
+    if (q.shown) invoke("session_refresh", { key, display: pipeRef.current?.display ?? 0 }).catch(() => {});
+  };
   // Survives a reload of this window (F5), which continues the same session.
   const everConnected = useRef(stored(`connected-${key}`));
   // A password typed in this window (only then can a rejection say "wrong"), and the delayed screen.
@@ -255,6 +288,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   useEffect(() => {
     let alive = true;
     let watch = WATCH0;
+    let greeted = false; // this window had a peer_info: the next one is a reconnect
     const pipe = new VideoPipeline(canvasRef.current!, {
       onFail: (codec, d) => {
         watch = watchNative(watch, performance.now());
@@ -296,11 +330,16 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           break;
         case "peer_info":
           setInfo(p);
-          setControlOff(false); // new connection: the host resends it if control is off
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
           invoke("session_apply_fluxrt", { key });
           if (p.displays?.length) {
-            const i = Math.min(p.current_display ?? 0, p.displays.length - 1);
+            const current = Math.min(p.current_display ?? 0, p.displays.length - 1);
+            // Reconnected: the host starts with its main monitor again; back to the one watched before.
+            const i = greeted && pipe.display < p.displays.length ? pipe.display : current;
+            greeted = true;
+            monitor.current = i !== current ? i : null;
+            // Only when it differs: it asks for a key frame, which restarts the host's video service (~1 s).
+            if (i !== pipe.display) pipe.setDisplay(i);
             setDisplayIdx(i);
             setDisplay(p.displays[i]);
           }
@@ -312,9 +351,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           store(`connected-${key}`);
           typed.current = false;
           clearTimeout(pwTimer.current);
-          setPhase({ kind: "connected" });
-          // Policy "always": ask right away; the host user still has to allow it.
-          if (recModeRef.current === "always" && recRef.current.state === "idle") startRecording();
+          enter(gate.login(p, Date.now()));
+          if (gate.held) blank();
           break;
         case "record_status":
           if (p.start) {
@@ -341,8 +379,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           setDisplay({ x: p.x, y: p.y, width: p.width, height: p.height });
           pipeRef.current?.setDisplay(p.display);
           break;
-        case "close_success":
-          setPhase({ kind: "connected" });
+        case "close_success": // the first picture
+          if (!gate.held) setPhase({ kind: "connected" });
           break;
         case "connection_type":
           setRoute(routeLabel(p.direct, p.stream_type));
@@ -383,8 +421,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       await sub.ready;
       // StrictMode's discarded first run must not start (and consume the pending login of) a session.
       if (!alive) return;
-      const ch = videoChannel((buf) => pipe.push(buf));
-      await invoke("session_start", { key, peer, webcodecs: formats, video: ch });
+      const ch = videoChannel((buf) => {
+        const ask = gate.data();
+        if (ask) enter({ ask });
+        pipe.push(buf);
+      });
+      await invoke("session_start", { key, peer, windowsSid: gate.sid, webcodecs: formats, video: ch });
       // The core keeps view-only per peer, saved. A view-only session that did not end cleanly
       // (app quit, crash) left it on, and every later normal session to that peer was silently
       // view-only: the host dropped all input (2026-11-08). Tether has no other switch for it, so
@@ -477,7 +519,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: "Waiting for the person at the remote computer to click Accept…" });
     // Only a session that was working reconnects on its own; a first connect shows the error.
     if (everConnected.current) {
-      const step = onFailure(series.current, classify({ type, title, text, retry }), Date.now(), limitMin.current);
+      const step = onFailure(series.current, classify({ type, title, text, retry }), Date.now(), limitMin.current || (gate.held === "switching" ? SWITCH_LIMIT_MIN : 0));
       if (step.kind === "retry") {
         if (!series.current) {
           // The old connection's recorder is gone; a new one needs consent again.
@@ -592,8 +634,6 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     };
     const kd = key_(true);
     const ku = key_(false);
-    // Text fields (chat) get the keys: the system-key hook pauses and held keys are released.
-    const isText = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
     const fin = (e: FocusEvent) => {
       if (isText(e.target)) invoke("session_keyboard", { key, pause: true }).catch(() => {});
     };
@@ -622,6 +662,19 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       document.removeEventListener("focusout", fout);
     };
   }, [phase.kind, key, toRemote, chat.open, useGl, viewOnly, local, ask, agentOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Without a picture to work on (reconnecting, the Windows session dialog) the system-key hook
+  // leaves the keys alone. It resumes with the picture, unless something in this window has them.
+  const live = phase.kind === "connected";
+  const localRef = useRef(local);
+  localRef.current = local;
+  useEffect(() => {
+    if (live) return;
+    invoke("session_keyboard", { key, pause: true }).catch(() => {});
+    return () => {
+      if (!localRef.current && !isText(document.activeElement)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+    };
+  }, [live, key]);
 
   // Keyboard settings; asked again once the peer's platform is known (PC/Mac mapping).
   useEffect(() => {
@@ -926,6 +979,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           </button>
         </div>
       </div>
+
+      {phase.kind === "windows-sessions" && <WindowsSessions q={phase.q} onChoose={(s) => chooseWindows(s, phase.q)} />}
 
       {ask && connected && (
         <ConfirmAction

@@ -1,3 +1,5 @@
+include!("../../build_common.rs");
+
 fn main() {
     // A release build without the pinned server, the policy signing key and the updater key would
     // talk to upstream defaults, accept unsigned policy or never update: refuse to produce one.
@@ -12,6 +14,8 @@ fn main() {
             }
         }
     }
+    system_dlls_only();
+    source_link();
     link_clang_rt();
     tauri_build::build()
 }
