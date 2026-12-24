@@ -30,7 +30,7 @@ const { values: opt } = parseArgs({
 function startDrag(seconds) {
   writeFileSync("C:/vms/perf/cmd.txt", `-File C:\\bench\\perf\\drag.ps1 -Seconds ${seconds}`);
   writeFileSync("C:/vms/perf/wait.txt", "0");
-  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\vms\\broker\\run-elevated.ps1", "vm-perf-exec.ps1", "-Script", "interactive.ps1"]);
+  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-perf-exec.ps1", "-Script", "interactive.ps1"]);
 }
 const ROOT = resolve(import.meta.dirname, "../../..");
 const PY = join(ROOT, "tools/bench/.venv/Scripts/python.exe");

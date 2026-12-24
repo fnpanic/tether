@@ -21,7 +21,7 @@ const OUT = join(ROOT, "tools/bench/results/vm-elevpol-e2e.json");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pages = (b) => b.contexts().flatMap((c) => c.pages());
 const broker = (script, ...args) =>
-  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\vms\\broker\\run-elevated.ps1", script, ...args], { encoding: "utf8" });
+  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), script, ...args], { encoding: "utf8" });
 const consent = () => /proc \d+ consent\.exe/.test(broker("vm-uac-qs.ps1", "-Action", "state"));
 async function until(what, fn, timeout = 30000, every = 250) {
   const end = Date.now() + timeout;
@@ -44,7 +44,7 @@ async function session() {
   const qs = await until("TetherQS page", () => pages(qsB).find((p) => !p.url().startsWith("devtools")), 20000);
   await until("TetherQS ready", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 90000, 1000);
   const id = (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "");
-  const pw = ((await qs.locator('[data-testid="qs-password"]').getAttribute("data-password")) ?? "").trim();
+  const pw = await until("one-time password", () => qs.locator('[data-testid="qs-password"]').getAttribute("data-password"), 20000);
   killTech();
   const env = { ...process.env, TETHER_PROFILE: "elevpol-tech", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`, TETHER_E2E_PW: pw };
   execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HIDDEN, "-Exe", TECH, "-Args", `--connect ${id} --password-env TETHER_E2E_PW`], { env, stdio: "ignore" });

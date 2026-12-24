@@ -1,4 +1,31 @@
-# Release checks: malware scanners
+# Release checks
+
+Two manual steps before a release is published: real sessions with the built apps, then the malware
+scanners.
+
+## Real sessions
+
+One command puts the built apps into the test VM (Hyper-V, `tether-bench`) and prints a pass/fail list:
+
+```sh
+cd apps/desktop
+VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS.exe
+```
+
+| Script | What it proves |
+| --- | --- |
+| `vm-pw-e2e` | Connect with the one-time password; it changes afterwards |
+| `vm-ft-e2e` | Connect by Accept, chat, remote actions, files both ways, **Transfer files** off, Disconnect |
+| `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
+| `vm-noremote-e2e` | The technician cannot operate Tether's own windows |
+| `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
+| `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
+
+`--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
+shell. Not covered, check by hand: an installed host (service, lock screen, choice of Windows session),
+the update from the last version, and a Mac on either side.
+
+## Malware scanners
 
 A manual step of every release: before publishing, the maintainer runs this on every release file
 (Windows setup and TetherQS exe, Tether Manage exe, Mac `.dmg`, `.app.tar.gz` and TetherQS zip).
@@ -33,7 +60,7 @@ analysis' status once a minute, so a known file costs 1 request and a new one ab
 release (6 files) stays near 60. VirusTotal's free API terms exclude business and commercial use;
 a commercial release process needs a paid plan.
 
-## Why
+### Why
 
 2026-11-09: a user behind Zscaler with Defender got "Konnte nicht heruntergeladen werden – Keine
 Berechtigungen" for `Tether_0.5.30_x64-setup.exe`. Defender had flagged an earlier setup (0.5.14,
@@ -42,7 +69,7 @@ remote-access tools, which company PCs with a higher cloud block level enforce a
 (the browser then reports missing permissions). The checks show such a verdict before users see it.
 Code signing with a trusted certificate is the lasting remedy against these ML verdicts.
 
-## False-positive reports
+### False-positive reports
 
 | Date | File | Vendor / detection | Status |
 | --- | --- | --- | --- |

@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.6.4 (in progress: Tether, TetherQS and Tether Manage together)
+### 0.6.4 (2026-12-24; files in dist/, ready to publish; frozen)
 
 #### Security
 - Deeply nested JSON from another computer or in a diagnostics upload is refused with an error

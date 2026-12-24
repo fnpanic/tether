@@ -29,7 +29,7 @@ const OUT = join(ROOT, "tools/bench/results/vm-qsid-e2e.json");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pages = (b) => b.contexts().flatMap((c) => c.pages());
 const broker = (script, ...args) =>
-  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\vms\\broker\\run-elevated.ps1", script, ...args], { encoding: "utf8" });
+  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), script, ...args], { encoding: "utf8" });
 const vm = (...a) => broker("vm-qsid.ps1", ...a);
 async function until(what, fn, timeout = 30000, every = 300) {
   const end = Date.now() + timeout;
