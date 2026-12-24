@@ -8,4 +8,12 @@ git -C vendor/rustdesk/libs/hbb_common diff > patches/hbb_common.patch
 git -C vendor/rustdesk-server add -N -f src/bin src/turn.rs src/metrics.rs src/relay_stream.rs  # src/bin matches its .gitignore (bin)
 git -C vendor/rustdesk-server diff -- src Cargo.toml Cargo.lock > patches/rustdesk-server.patch
 git -C vendor/rustdesk-server/libs/hbb_common diff > patches/rustdesk-server-hbb_common.patch
+# Each must apply to the pinned sources (an index entry of a deleted file once made one that does not).
+root=$PWD index=$(mktemp -u)
+trap 'rm -f "$index"' EXIT
+for p in rustdesk:vendor/rustdesk hbb_common:vendor/rustdesk/libs/hbb_common \
+  rustdesk-server:vendor/rustdesk-server rustdesk-server-hbb_common:vendor/rustdesk-server/libs/hbb_common; do
+  git -C "${p#*:}" read-tree --index-output="$index" HEAD
+  GIT_INDEX_FILE=$index git -C "${p#*:}" apply --cached --check "$root/patches/${p%%:*}.patch"
+done
 wc -l patches/*.patch

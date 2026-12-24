@@ -26,6 +26,12 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - **tether-api keeps accepting** after running out of file descriptors or threads; before, it stayed
   up and answered nobody until it was restarted.
 - tether-api limits the request head (8 KiB per line, 100 headers, 64 KiB in all), Caddy 32 KB.
+- hbbs answers over UDP only to a caller that has just asked for a UDP connection; before, a
+  datagram could name any address for hbbs to send to.
+- hbbs limits the WebSocket handshake like hbbr (64 KiB, 10 s) and takes connection offers up to
+  8 KiB (the apps send less than 1 KiB).
+- hbbr: two sides that arrive at the same moment always meet, and a pairing id used again keeps its
+  full waiting time.
 - `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
   `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
   `restore.sh` per run. Relays report the build they run.

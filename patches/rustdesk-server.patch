@@ -1772,10 +1772,33 @@ index 0000000..b660d01
 +    }
 +}
 diff --git a/src/common.rs b/src/common.rs
-index 9c76f41..6e7fa56 100644
+index 9c76f41..f5d3f54 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -55,7 +55,7 @@ fn arg_name(name: &str) -> String {
+@@ -1,15 +1,20 @@
+ use clap::App;
+ use hbb_common::{
+-    allow_err, anyhow::{Context, Result}, get_version_number, log, tokio, ResultType
++    allow_err, anyhow::{Context as _, Result}, get_version_number, log, timeout,
++    tokio::{self, io::{AsyncRead, AsyncWrite, ReadBuf}, net::TcpStream},
++    ResultType,
+ };
+ use ini::Ini;
+ use sodiumoxide::crypto::sign;
+ use std::{
+     io::prelude::*,
+-    io::Read,
++    io::{Error, ErrorKind, Read},
+     net::SocketAddr,
++    pin::Pin,
++    task::{ready, Context, Poll},
+     time::{Instant, SystemTime},
+ };
++use tokio_tungstenite::tungstenite::handshake::server::Callback;
+ 
+ #[allow(dead_code)]
+ pub(crate) fn get_expired_time() -> Instant {
+@@ -55,7 +60,7 @@ fn arg_name(name: &str) -> String {
  #[allow(dead_code)]
  pub fn init_args(args: &str, name: &str, about: &str) {
      let matches = App::new(name)
@@ -1784,7 +1807,7 @@ index 9c76f41..6e7fa56 100644
          .author("Purslane Ltd. <info@rustdesk.com>")
          .about(about)
          .args_from_usage(args)
-@@ -105,11 +105,33 @@ pub fn now() -> u64 {
+@@ -105,11 +110,33 @@ pub fn now() -> u64 {
  }
  
  pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
@@ -1820,7 +1843,7 @@ index 9c76f41..6e7fa56 100644
          let mut contents = String::new();
          if file.read_to_string(&mut contents).is_ok() {
              let contents = contents.trim();
-@@ -142,6 +164,12 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
+@@ -142,6 +169,12 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
          if let Ok(mut f) = std::fs::File::create(&pub_file) {
              f.write_all(pk.as_bytes()).ok();
              if let Ok(mut f) = std::fs::File::create(sk_file) {
@@ -1833,7 +1856,7 @@ index 9c76f41..6e7fa56 100644
                  let s = base64::encode(&sk);
                  if f.write_all(s.as_bytes()).is_ok() {
                      log::info!("Private/public key written to {}/{}", sk_file, pub_file);
-@@ -215,4 +243,289 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
+@@ -215,4 +248,331 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
         log::info!("new version is available: {}", latest_release_version);
      }
      Ok(())
@@ -2125,9 +2148,48 @@ index 9c76f41..6e7fa56 100644
 +        std::env::remove_var("WS_BIND");
 +    }
 +}
-diff --git a/src/conn_limit.rs b/src/conn_limit.rs
-deleted file mode 100644
-index e69de29..0000000
++
++const MAX_HANDSHAKE: usize = 64 << 10;
++const HANDSHAKE_MS: u64 = if cfg!(test) { 1_000 } else { 10_000 };
++
++/// The server side of a WebSocket handshake, limited in size and time. The caller reads the frames
++/// from `stream` itself: a client that sends data before the answer is refused.
++#[allow(dead_code)]
++pub async fn accept_ws<C: Callback + Unpin>(stream: &mut TcpStream, callback: C) -> ResultType<()> {
++    let stream = Handshake { stream, left: MAX_HANDSHAKE };
++    timeout(HANDSHAKE_MS, tokio_tungstenite::accept_hdr_async(stream, callback)).await??;
++    Ok(())
++}
++
++/// The socket during the handshake; the library reads request headers of any length.
++struct Handshake<'a> {
++    stream: &'a mut TcpStream,
++    left: usize,
++}
++
++impl AsyncRead for Handshake<'_> {
++    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
++        let before = buf.filled().len();
++        ready!(Pin::new(&mut *self.stream).poll_read(cx, buf))?;
++        match self.left.checked_sub(buf.filled().len() - before) {
++            Some(left) => self.left = left,
++            None => return Poll::Ready(Err(Error::new(ErrorKind::InvalidData, "handshake too long"))),
++        }
++        Poll::Ready(Ok(()))
++    }
++}
++
++impl AsyncWrite for Handshake<'_> {
++    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
++        Pin::new(&mut *self.stream).poll_write(cx, buf)
++    }
++    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        Pin::new(&mut *self.stream).poll_flush(cx)
++    }
++    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        Pin::new(&mut *self.stream).poll_shutdown(cx)
++    }
++}
 diff --git a/src/hbbr.rs b/src/hbbr.rs
 index 4c8a784..3cb82ac 100644
 --- a/src/hbbr.rs
@@ -2762,7 +2824,7 @@ index 4ca87cf..7efd9c5 100644
      pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
          self.map.read().await.contains_key(id)
 diff --git a/src/relay_server.rs b/src/relay_server.rs
-index 0ec190a..c8994b5 100644
+index 0ec190a..fea0558 100644
 --- a/src/relay_server.rs
 +++ b/src/relay_server.rs
 @@ -2,13 +2,11 @@ use async_speed_limit::Limiter;
@@ -2780,7 +2842,7 @@ index 0ec190a..c8994b5 100644
      timeout,
      tokio::{
          self,
-@@ -23,18 +21,22 @@ use sodiumoxide::crypto::sign;
+@@ -23,18 +21,23 @@ use sodiumoxide::crypto::sign;
  use std::{
      collections::{HashMap, HashSet},
      io::prelude::*,
@@ -2791,13 +2853,14 @@ index 0ec190a..c8994b5 100644
 +    time::Instant,
  };
  
-+use crate::relay_stream::{self, admit, Handshake, Side, Traffic};
++use crate::relay_stream::{self, admit, Side, Traffic};
 +
  type Usage = (usize, usize, usize, usize);
  
  lazy_static::lazy_static! {
 -    static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
-+    static ref PEERS: Mutex<HashMap<String, Side>> = Default::default();
++    /// The first side of each pair, with a number: a uuid can be used again.
++    static ref PEERS: Mutex<HashMap<String, (usize, Side)>> = Default::default();
      static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
      static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
      static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
@@ -2806,7 +2869,7 @@ index 0ec190a..c8994b5 100644
  }
  
  static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
-@@ -42,12 +44,20 @@ static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in m
+@@ -42,12 +45,19 @@ static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in m
  static LIMIT_SPEED: AtomicUsize = AtomicUsize::new(32 * 1024 * 1024); // in bit/s
  static TOTAL_BANDWIDTH: AtomicUsize = AtomicUsize::new(1024 * 1024 * 1024); // in bit/s
  static SINGLE_BANDWIDTH: AtomicUsize = AtomicUsize::new(128 * 1024 * 1024); // in bit/s
@@ -2816,7 +2879,6 @@ index 0ec190a..c8994b5 100644
 +// may hand this relay out until it notices.
 +const DRAIN_ACCEPT_MS: u128 = 5_000;
 +const HEALTH_PORT: u16 = 21121;
-+const HANDSHAKE_MS: u64 = 10_000;
  const BLACKLIST_FILE: &str = "blacklist.txt";
  const BLOCKLIST_FILE: &str = "blocklist.txt";
  
@@ -2857,16 +2919,20 @@ index 0ec190a..c8994b5 100644
          return;
      }
      let key = key.to_owned();
-@@ -391,7 +406,7 @@ async fn handle_connection(
+@@ -390,8 +405,11 @@ async fn handle_connection(
+     });
  }
  
++/// Seconds the first side waits for the other.
++const PAIR_WAIT: f32 = if cfg!(test) { 3. } else { 30. };
++
  async fn make_pair(
 -    stream: TcpStream,
 +    mut stream: TcpStream,
      mut addr: SocketAddr,
      key: &str,
      limiter: Limiter,
-@@ -414,155 +429,199 @@ async fn make_pair(
+@@ -414,155 +432,209 @@ async fn make_pair(
              }
              Ok(response)
          };
@@ -2875,8 +2941,7 @@ index 0ec190a..c8994b5 100644
 -    } else {
 -        make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;
 +        // Only the handshake: the frames after it are read by relay_stream.rs.
-+        let accept = tokio_tungstenite::accept_hdr_async(Handshake::new(&mut stream), callback);
-+        timeout(HANDSHAKE_MS, accept).await??;
++        crate::common::accept_ws(&mut stream, callback).await?;
      }
 +    let Some(admitted) = admit(addr.ip(), *MAX_CONN_PER_IP) else {
 +        crate::metrics::LIMITED[0].inc();
@@ -2933,8 +2998,29 @@ index 0ec190a..c8994b5 100644
 +    if rf.uuid.is_empty() {
 +        return;
 +    }
-+    let peer = PEERS.lock().await.remove(&rf.uuid);
-+    if let Some(mut peer) = peer {
++    static NEXT: AtomicUsize = AtomicUsize::new(0);
++    let me = NEXT.fetch_add(1, Ordering::Relaxed);
++    // One lock for "is the other side here" and "then I wait": two that arrive together must meet.
++    let mut peers = PEERS.lock().await;
++    let peer = peers.remove(&rf.uuid);
++    let draining = peer.is_none() && refuse_new_pairs();
++    if peer.is_none() && !draining {
++        peers.insert(rf.uuid.clone(), (me, stream));
++        drop(peers);
++        log::info!("New relay request {} from {}", rf.uuid, addr);
++        {
++            let _waiting = crate::metrics::Open::new(&crate::metrics::PAIR_WAITING);
++            sleep(PAIR_WAIT).await;
++        }
++        let mut peers = PEERS.lock().await;
++        if peers.get(&rf.uuid).map_or(false, |p| p.0 == me) {
++            peers.remove(&rf.uuid);
++            crate::metrics::PAIR_TIMEOUTS.inc();
+         }
++        return;
++    }
++    drop(peers);
++    if let Some((_, mut peer)) = peer {
 +        log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
 +        let id = format!("{}:{}", addr.ip(), addr.port());
 +        USAGE.write().await.insert(id.clone(), Default::default());
@@ -2952,20 +3038,10 @@ index 0ec190a..c8994b5 100644
 +        }
 +        SESSIONS.fetch_sub(1, Ordering::SeqCst);
 +        USAGE.write().await.remove(&id);
-+    } else if refuse_new_pairs() {
++    } else {
 +        // Draining: the client asks hbbs again and gets another relay.
 +        log::info!("Draining, refused new relay request {} from {}", rf.uuid, addr);
 +        crate::metrics::PAIR_REFUSED_DRAINING.inc();
-+    } else {
-+        log::info!("New relay request {} from {}", rf.uuid, addr);
-+        PEERS.lock().await.insert(rf.uuid.clone(), stream);
-+        {
-+            let _waiting = crate::metrics::Open::new(&crate::metrics::PAIR_WAITING);
-+            sleep(30.).await;
-+        }
-+        if PEERS.lock().await.remove(&rf.uuid).is_some() {
-+            crate::metrics::PAIR_TIMEOUTS.inc();
-         }
      }
  }
  
@@ -3200,7 +3276,7 @@ index 0ec190a..c8994b5 100644
  }
  
  fn get_server_sk(key: &str) -> String {
-@@ -576,6 +635,7 @@ fn get_server_sk(key: &str) -> String {
+@@ -576,6 +648,7 @@ fn get_server_sk(key: &str) -> String {
  
      if key == "-" || key == "_" {
          let (pk, _) = crate::common::gen_sk(300);
@@ -3208,7 +3284,7 @@ index 0ec190a..c8994b5 100644
          key = pk;
      }
  
-@@ -586,62 +646,210 @@ fn get_server_sk(key: &str) -> String {
+@@ -586,62 +659,242 @@ fn get_server_sk(key: &str) -> String {
      key
  }
  
@@ -3363,12 +3439,44 @@ index 0ec190a..c8994b5 100644
 +        for f in [frame(0x02, b"one "), frame(0x89, b"p"), frame(0x00, b"two "), frame(0x80, b"three")] {
 +            raw.write_all(&f).await.unwrap();
 +            sleep(0.05).await;
-         }
++        }
 +        assert_eq!(timeout(5_000, z.next()).await.unwrap().unwrap().unwrap().into_data(), b"one two three");
 +        let mut pong = [0; 3];
 +        raw.read_exact(&mut pong).await.unwrap();
 +        assert_eq!(pong, [0x8a, 1, b'p']);
 +        drop(y);
++    }
++
++    /// The timer of a side that was paired must not end a later one with the same uuid.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn reused_uuid_keeps_its_own_waiting_time() {
++        let a = relay().await;
++        let (t, w) = mixed(a, "reused").await;
++        drop((t, w));
++        sleep(PAIR_WAIT - 1.).await;
++        let mut first = ws(a.1).await;
++        first.send(WsMsg::Binary(request("reused"))).await.unwrap();
++        sleep(PAIR_WAIT - 1.).await; // the first timer has run out by now
++        let mut second = ws(a.1).await;
++        second.send(WsMsg::Binary(request("reused"))).await.unwrap();
++        second.send(WsMsg::Binary(b"hello".to_vec())).await.unwrap();
++        let got = timeout(5_000, first.next()).await.expect("not paired").unwrap().unwrap();
++        assert_eq!(got.into_data(), b"hello");
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn sides_that_arrive_together_meet() {
++        let a = relay().await.1;
++        for round in 0..40 {
++            let uuid = format!("together-{round}");
++            let (mut x, mut y) = (ws(a).await, ws(a).await);
++            let (p, q) = tokio::join!(x.send(WsMsg::Binary(request(&uuid))), y.send(WsMsg::Binary(request(&uuid))));
++            p.unwrap();
++            q.unwrap();
++            x.send(WsMsg::Binary(b"hello".to_vec())).await.unwrap();
++            let got = timeout(2_000, y.next()).await.expect("both sides wait").unwrap().unwrap();
++            assert_eq!(got.into_data(), b"hello");
+         }
      }
  
 -    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
@@ -3414,9 +3522,8 @@ index 0ec190a..c8994b5 100644
 +        s.write_all(b"GET / HTTP/1.1\r\nX: ").await.unwrap();
 +        s.write_all(&vec![b'a'; 128 << 10]).await.ok();
 +        assert!(matches!(timeout(5_000, s.read(&mut [0; 64])).await, Ok(Ok(0) | Err(_))), "endless header accepted");
-     }
- 
--    fn set_raw(&mut self) {}
++    }
++
 +    /// protobuf 3.7.1 recursed once per byte of this message and overflowed the thread's stack,
 +    /// which aborts the process (RUSTSEC-2024-0437).
 +    #[tokio::test(flavor = "multi_thread")]
@@ -3429,8 +3536,9 @@ index 0ec190a..c8994b5 100644
 +        let (mut t, mut w) = mixed(a, "still-here").await;
 +        t.send_raw(b"hi".to_vec()).await.unwrap();
 +        assert_eq!(w.next().await.unwrap().unwrap().into_data(), b"hi");
-+    }
-+
+     }
+ 
+-    fn set_raw(&mut self) {}
 +    #[tokio::test(flavor = "multi_thread")]
 +    async fn stalled_receiver_is_dropped_and_slow_one_kept() {
 +        let a = relay().await;
@@ -3460,10 +3568,10 @@ index 0ec190a..c8994b5 100644
  }
 diff --git a/src/relay_stream.rs b/src/relay_stream.rs
 new file mode 100644
-index 0000000..6dcf6d4
+index 0000000..ebfc839
 --- /dev/null
 +++ b/src/relay_stream.rs
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,452 @@
 +//! Tether: hbbr's side of a client connection. Frames are passed on piece by piece through a fixed
 +//! buffer, so what a session costs does not depend on the frame sizes its clients announce (the
 +//! server key is public: anyone can pair two connections of their own). Upstream put every frame
@@ -3475,7 +3583,7 @@ index 0000000..6dcf6d4
 +    bail, timeout,
 +    tokio::{
 +        self,
-+        io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
++        io::{AsyncReadExt, AsyncWriteExt},
 +        net::{
 +            tcp::{OwnedReadHalf, OwnedWriteHalf},
 +            TcpStream,
@@ -3485,14 +3593,11 @@ index 0000000..6dcf6d4
 +};
 +use std::{
 +    collections::HashMap,
-+    io::{Error, ErrorKind},
 +    net::IpAddr,
-+    pin::Pin,
 +    sync::Mutex,
-+    task::{ready, Context, Poll},
 +};
 +
-+/// A client's first message (its RelayRequest) and the WebSocket handshake.
++/// A client's first message (its RelayRequest).
 +const MAX_FIRST: usize = 64 << 10;
 +/// What the clients' WebSocket library accepts; larger frames never got through.
 +pub const MAX_FRAME: usize = 16 << 20;
@@ -3551,44 +3656,6 @@ index 0000000..6dcf6d4
 +            let local = a.is_loopback() || s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80;
 +            (!local).then(|| [s[0], s[1], s[2], s[3], 0, 0, 0, 0].into())
 +        }
-+    }
-+}
-+
-+// ---- WebSocket handshake ----
-+
-+/// The socket during the handshake; the library reads request headers of any length.
-+pub struct Handshake<'a> {
-+    stream: &'a mut TcpStream,
-+    left: usize,
-+}
-+
-+impl<'a> Handshake<'a> {
-+    pub fn new(stream: &'a mut TcpStream) -> Self {
-+        Self { stream, left: MAX_FIRST }
-+    }
-+}
-+
-+impl AsyncRead for Handshake<'_> {
-+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-+        let before = buf.filled().len();
-+        ready!(Pin::new(&mut *self.stream).poll_read(cx, buf))?;
-+        match self.left.checked_sub(buf.filled().len() - before) {
-+            Some(left) => self.left = left,
-+            None => return Poll::Ready(Err(Error::new(ErrorKind::InvalidData, "handshake too long"))),
-+        }
-+        Poll::Ready(Ok(()))
-+    }
-+}
-+
-+impl AsyncWrite for Handshake<'_> {
-+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-+        Pin::new(&mut *self.stream).poll_write(cx, buf)
-+    }
-+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-+        Pin::new(&mut *self.stream).poll_flush(cx)
-+    }
-+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-+        Pin::new(&mut *self.stream).poll_shutdown(cx)
 +    }
 +}
 +
@@ -3958,10 +4025,10 @@ index 0000000..6dcf6d4
 +    }
 +}
 diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
-index dff45eb..292e537 100644
+index dff45eb..136337e 100644
 --- a/src/rendezvous_server.rs
 +++ b/src/rendezvous_server.rs
-@@ -44,10 +44,27 @@ use std::{
+@@ -44,10 +44,30 @@ use std::{
  enum Data {
      Msg(Box<RendezvousMessage>, SocketAddr),
      RelayServers0(String),
@@ -3974,8 +4041,11 @@ index dff45eb..292e537 100644
  const REG_TIMEOUT: i64 = 30_000;
 +/// A JSON ICE candidate is ~200 bytes; anything far larger is not one.
 +const MAX_ICE_CANDIDATE_LEN: usize = 2048;
-+/// The client's WebRTC offer/answer is under 1 KiB without candidates and a few KiB with them.
-+const MAX_SDP_LEN: usize = 64 << 10;
++/// A WebRTC offer or answer. Every released app sends below 1 KiB (candidates travel separately).
++const MAX_SDP_LEN: usize = 8 << 10;
++/// How long after a request for a UDP punch the host's answer is passed on, and for how many.
++const UDP_PUNCH_WAIT: Duration = Duration::from_secs(30);
++const UDP_PUNCH_MAX: usize = 10_000;
 +/// A relay address or wss:// URL.
 +const MAX_RELAY_SERVER_LEN: usize = 1024;
 +/// A device id, machine uuid or public key. Real ones are below 100 bytes.
@@ -3990,7 +4060,7 @@ index dff45eb..292e537 100644
  type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
  type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
  enum Sink {
-@@ -57,17 +74,87 @@ enum Sink {
+@@ -57,17 +77,87 @@ enum Sink {
  type Sender = mpsc::UnboundedSender<Data>;
  type Receiver = mpsc::UnboundedReceiver<Data>;
  static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -4079,13 +4149,15 @@ index dff45eb..292e537 100644
  
  #[derive(Clone)]
  struct Inner {
-@@ -81,10 +168,11 @@ struct Inner {
+@@ -81,10 +171,13 @@ struct Inner {
  
  #[derive(Clone)]
  pub struct RendezvousServer {
 -    tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
 +    /// Punch sockets of controllers waiting for an answer: the queue of each one's writer task.
 +    tcp_punch: Arc<Mutex<HashMap<SocketAddr, TcpPeerTx>>>,
++    /// Controllers that asked for a UDP punch, and when: only to them goes a host's UDP answer.
++    udp_punch: Arc<Mutex<HashMap<SocketAddr, Instant>>>,
      pm: PeerMap,
      tx: Sender,
 -    relay_servers: Arc<RelayServers>,
@@ -4093,7 +4165,7 @@ index dff45eb..292e537 100644
      relay_servers0: Arc<RelayServers>,
      rendezvous_servers: Arc<Vec<String>>,
      inner: Arc<Inner>,
-@@ -101,6 +189,10 @@ impl RendezvousServer {
+@@ -101,6 +194,10 @@ impl RendezvousServer {
      #[tokio::main(flavor = "multi_thread")]
      pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
          let (key, sk) = Self::get_server_sk(key);
@@ -4104,7 +4176,7 @@ index dff45eb..292e537 100644
          let nat_port = port - 1;
          let ws_port = port + 2;
          let pm = PeerMap::new().await?;
-@@ -108,8 +200,15 @@ impl RendezvousServer {
+@@ -108,8 +205,15 @@ impl RendezvousServer {
          let rendezvous_servers = get_servers(&get_arg("rendezvous-servers"), "rendezvous-servers");
          log::info!("Listening on tcp/udp :{}", port);
          log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
@@ -4121,7 +4193,15 @@ index dff45eb..292e537 100644
          let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
          let software_url = get_arg("software-url");
          let version = hbb_common::get_version_from_url(&software_url);
-@@ -147,9 +246,10 @@ impl RendezvousServer {
+@@ -129,6 +233,7 @@ impl RendezvousServer {
+         };
+         let mut rs = Self {
+             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
++            udp_punch: Default::default(),
+             pm,
+             tx: tx.clone(),
+             relay_servers: Default::default(),
+@@ -147,9 +252,10 @@ impl RendezvousServer {
          log::info!("local-ip: {:?}", rs.inner.local_ip);
          std::env::set_var("PORT_FOR_API", port.to_string());
          rs.parse_relay_servers(&get_arg("relay-servers"));
@@ -4133,7 +4213,7 @@ index dff45eb..292e537 100644
          let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
          if std::env::var("ALWAYS_USE_RELAY")
              .unwrap_or_default()
-@@ -216,12 +316,20 @@ impl RendezvousServer {
+@@ -216,12 +322,20 @@ impl RendezvousServer {
                      }
                      LoopFailure::Listener3 => {
                          drop(listener3);
@@ -4156,7 +4236,7 @@ index dff45eb..292e537 100644
          tokio::select!(
              res = main_task => res,
              res = listen_signal => res,
-@@ -237,10 +345,14 @@ impl RendezvousServer {
+@@ -237,10 +351,14 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> LoopFailure {
@@ -4171,7 +4251,7 @@ index dff45eb..292e537 100644
                      if self.relay_servers0.len() > 1 {
                          let rs = self.relay_servers0.clone();
                          let tx = self.tx.clone();
-@@ -251,17 +363,34 @@ impl RendezvousServer {
+@@ -251,17 +369,34 @@ impl RendezvousServer {
                  }
                  Some(data) = rx.recv() => {
                      match data {
@@ -4210,7 +4290,7 @@ index dff45eb..292e537 100644
                              }
                          }
                          Some(Err(err)) => {
-@@ -321,10 +450,26 @@ impl RendezvousServer {
+@@ -321,10 +456,26 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> ResultType<()> {
@@ -4237,7 +4317,7 @@ index dff45eb..292e537 100644
                      if !rp.id.is_empty() {
                          log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
                          self.update_addr(rp.id, addr, socket).await?;
-@@ -340,89 +485,9 @@ impl RendezvousServer {
+@@ -340,89 +491,9 @@ impl RendezvousServer {
                      }
                  }
                  Some(rendezvous_message::Union::RegisterPk(rk)) => {
@@ -4314,12 +4394,12 @@ index dff45eb..292e537 100644
 -                                (Instant::now(), HashMap::from([(ip.clone(), 1)])),
 -                            );
 -                        }
+-                    }
+-                    if changed {
+-                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
 +                    if let Some(msg_out) = self.register_pk(rk, addr, true).await {
 +                        socket.send(&msg_out, addr).await?
                      }
--                    if changed {
--                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
--                    }
 -                    let mut msg_out = RendezvousMessage::new();
 -                    msg_out.set_register_pk_response(RegisterPkResponse {
 -                        result: register_pk_response::Result::OK.into(),
@@ -4329,7 +4409,18 @@ index dff45eb..292e537 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                      // UDP PunchHoleRequest is intentionally unsupported.
-@@ -479,13 +544,41 @@ impl RendezvousServer {
+@@ -431,8 +502,8 @@ impl RendezvousServer {
+                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
+                     self.handle_hole_sent(phs, addr, Some(socket)).await?;
+                 }
+-                Some(rendezvous_message::Union::LocalAddr(la)) => {
+-                    self.handle_local_addr(la, addr, Some(socket)).await?;
++                Some(rendezvous_message::Union::LocalAddr(_)) => {
++                    // Hosts send it over TCP. Answering here would send to any address it names.
+                 }
+                 Some(rendezvous_message::Union::ConfigureUpdate(mut cu)) => {
+                     if try_into_v4(addr).ip().is_loopback() && cu.serial > self.inner.serial {
+@@ -479,13 +550,41 @@ impl RendezvousServer {
          addr: SocketAddr,
          key: &str,
          ws: bool,
@@ -4372,7 +4463,7 @@ index dff45eb..292e537 100644
                      }
                      allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                      return true;
-@@ -493,11 +586,16 @@ impl RendezvousServer {
+@@ -493,11 +592,16 @@ impl RendezvousServer {
                  Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                      // there maybe several attempt, so sink can be none
                      if let Some(sink) = sink.take() {
@@ -4390,7 +4481,7 @@ index dff45eb..292e537 100644
                          msg_out.set_request_relay(rf);
                          let peer_addr = peer.read().await.socket_addr;
                          self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
-@@ -521,8 +619,18 @@ impl RendezvousServer {
+@@ -521,14 +625,24 @@ impl RendezvousServer {
                              rr.relay_server = self.get_relay_server(addr.ip(), addr_b.ip());
                          }
                      }
@@ -4410,7 +4501,14 @@ index dff45eb..292e537 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
                      allow_err!(self.handle_hole_sent(phs, addr, None).await);
-@@ -545,14 +653,31 @@ impl RendezvousServer {
+                 }
+                 Some(rendezvous_message::Union::LocalAddr(la)) => {
+-                    allow_err!(self.handle_local_addr(la, addr, None).await);
++                    allow_err!(self.handle_local_addr(la, addr).await);
+                 }
+                 Some(rendezvous_message::Union::TestNatRequest(tar)) => {
+                     let mut msg_out = RendezvousMessage::new();
+@@ -545,14 +659,31 @@ impl RendezvousServer {
                      msg_out.set_test_nat_response(res);
                      Self::send_to_sink(sink, msg_out).await;
                  }
@@ -4450,7 +4548,7 @@ index dff45eb..292e537 100644
                  }
                  _ => {}
              }
-@@ -567,7 +692,19 @@ impl RendezvousServer {
+@@ -567,7 +698,19 @@ impl RendezvousServer {
          socket_addr: SocketAddr,
          socket: &mut FramedSocket,
      ) -> ResultType<()> {
@@ -4470,7 +4568,7 @@ index dff45eb..292e537 100644
              let mut old = old.write().await;
              let ip = socket_addr.ip();
              let ip_change = if old.socket_addr.port() != 0 {
-@@ -576,7 +713,7 @@ impl RendezvousServer {
+@@ -576,7 +719,7 @@ impl RendezvousServer {
                  ip.to_string() != old.info.ip
              } && !ip.is_loopback();
              let request_pk = old.pk.is_empty() || ip_change;
@@ -4479,7 +4577,7 @@ index dff45eb..292e537 100644
                  old.socket_addr = socket_addr;
                  old.last_reg_time = Instant::now();
              }
-@@ -601,7 +738,128 @@ impl RendezvousServer {
+@@ -601,7 +744,128 @@ impl RendezvousServer {
              request_pk,
              ..Default::default()
          });
@@ -4609,7 +4707,7 @@ index dff45eb..292e537 100644
      }
  
      #[inline]
-@@ -620,17 +878,25 @@ impl RendezvousServer {
+@@ -620,18 +884,29 @@ impl RendezvousServer {
              &addr
          );
          let mut msg_out = RendezvousMessage::new();
@@ -4629,14 +4727,40 @@ index dff45eb..292e537 100644
          }
          msg_out.set_punch_hole_response(p);
 -        if let Some(socket) = socket {
+-            socket.send(&msg_out, addr_a).await?;
 +        if webrtc {
 +            // The controller keeps this socket for trickled ICE candidates.
 +            self.send_to_tcp_keep(msg_out, addr_a).await;
 +        } else if let Some(socket) = socket {
-             socket.send(&msg_out, addr_a).await?;
++            let asked = self.udp_punch.lock().await.get(&addr_a).map_or(false, |t| t.elapsed() < UDP_PUNCH_WAIT);
++            if asked {
++                socket.send(&msg_out, addr_a).await?;
++            }
          } else {
              self.send_to_tcp(msg_out, addr_a).await;
-@@ -658,6 +924,7 @@ impl RendezvousServer {
+         }
+@@ -639,34 +914,21 @@ impl RendezvousServer {
+     }
+ 
+     #[inline]
+-    async fn handle_local_addr<'a>(
+-        &mut self,
+-        la: LocalAddr,
+-        addr: SocketAddr,
+-        socket: Option<&'a mut FramedSocket>,
+-    ) -> ResultType<()> {
++    async fn handle_local_addr(&mut self, la: LocalAddr, addr: SocketAddr) -> ResultType<()> {
+         // relay local addrs of B to A
+         let addr_a = AddrMangle::decode(&la.socket_addr);
+-        log::debug!(
+-            "{} local addrs response to {:?} from {:?}",
+-            if socket.is_none() { "TCP" } else { "UDP" },
+-            &addr_a,
+-            &addr
+-        );
++        log::debug!("local addrs response to {:?} from {:?}", &addr_a, &addr);
+         let mut msg_out = RendezvousMessage::new();
+         let mut p = PunchHoleResponse {
              socket_addr: la.local_addr.clone(),
              pk: self.get_pk(&la.version, la.id).await,
              relay_server: la.relay_server,
@@ -4644,7 +4768,17 @@ index dff45eb..292e537 100644
              ..Default::default()
          };
          p.set_is_local(true);
-@@ -679,8 +946,9 @@ impl RendezvousServer {
+         msg_out.set_punch_hole_response(p);
+-        if let Some(socket) = socket {
+-            socket.send(&msg_out, addr_a).await?;
+-        } else {
+-            self.send_to_tcp(msg_out, addr_a).await;
+-        }
++        self.send_to_tcp(msg_out, addr_a).await;
+         Ok(())
+     }
+ 
+@@ -679,8 +941,9 @@ impl RendezvousServer {
          ws: bool,
      ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
          let mut ph = ph;
@@ -4655,7 +4789,7 @@ index dff45eb..292e537 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
-@@ -700,6 +968,7 @@ impl RendezvousServer {
+@@ -700,6 +963,7 @@ impl RendezvousServer {
                  (r.last_reg_time.elapsed().as_millis() as i64, r.socket_addr)
              };
              if elapsed >= REG_TIMEOUT {
@@ -4663,7 +4797,7 @@ index dff45eb..292e537 100644
                  let mut msg_out = RendezvousMessage::new();
                  msg_out.set_punch_hole_response(PunchHoleResponse {
                      failure: punch_hole_response::Failure::OFFLINE.into(),
-@@ -721,7 +990,12 @@ impl RendezvousServer {
+@@ -721,7 +985,12 @@ impl RendezvousServer {
                          break;
                      }
                  }
@@ -4677,15 +4811,17 @@ index dff45eb..292e537 100644
              }
  
              let mut msg_out = RendezvousMessage::new();
-@@ -744,6 +1018,7 @@ impl RendezvousServer {
+@@ -743,7 +1012,8 @@ impl RendezvousServer {
+                         _ => false,
                      }
                  });
-             let socket_addr = AddrMangle::encode(addr).into();
+-            let socket_addr = AddrMangle::encode(addr).into();
++            let socket_addr: Bytes = AddrMangle::encode(addr).into();
 +            crate::metrics::PUNCH[if same_intranet { crate::metrics::PUNCH_LAN } else { crate::metrics::PUNCH_OK }].inc();
              if same_intranet {
                  log::debug!(
                      "Fetch local addr {:?} {:?} request from {:?}",
-@@ -754,6 +1029,7 @@ impl RendezvousServer {
+@@ -754,6 +1024,7 @@ impl RendezvousServer {
                  msg_out.set_fetch_local_addr(FetchLocalAddr {
                      socket_addr,
                      relay_server,
@@ -4693,7 +4829,7 @@ index dff45eb..292e537 100644
                      ..Default::default()
                  });
              } else {
-@@ -763,15 +1039,29 @@ impl RendezvousServer {
+@@ -763,15 +1034,39 @@ impl RendezvousServer {
                      peer_addr,
                      addr
                  );
@@ -4702,6 +4838,16 @@ index dff45eb..292e537 100644
 +                    Some(t) if !ph.webrtc_sdp_offer.is_empty() => t.url(&id),
 +                    _ => String::new(),
 +                };
++                if ph.udp_port > 0 {
++                    let mut asked = self.udp_punch.lock().await;
++                    if asked.len() >= UDP_PUNCH_MAX {
++                        asked.retain(|_, t| t.elapsed() < UDP_PUNCH_WAIT);
++                    }
++                    if asked.len() < UDP_PUNCH_MAX {
++                        // As the host's answer will name it.
++                        asked.insert(AddrMangle::decode(&socket_addr), Instant::now());
++                    }
++                }
 +                // Tether: carry the direct-path fields of the newer protocol (WebRTC offer, IPv6
 +                // address, UDP punch port); the host decides what it can use.
                  msg_out.set_punch_hole(PunchHole {
@@ -4723,7 +4869,7 @@ index dff45eb..292e537 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::ID_NOT_EXIST.into(),
-@@ -787,6 +1077,13 @@ impl RendezvousServer {
+@@ -787,6 +1082,13 @@ impl RendezvousServer {
          stream: &mut FramedStream,
          peers: Vec<String>,
      ) -> ResultType<()> {
@@ -4737,7 +4883,7 @@ index dff45eb..292e537 100644
          let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
          for (i, peer_id) in peers.iter().enumerate() {
              if let Some(peer) = self.pm.get_in_memory(peer_id).await {
-@@ -805,32 +1102,82 @@ impl RendezvousServer {
+@@ -805,32 +1107,82 @@ impl RendezvousServer {
              states: states.into(),
              ..Default::default()
          });
@@ -4837,7 +4983,7 @@ index dff45eb..292e537 100644
          }
      }
  
-@@ -840,8 +1187,7 @@ impl RendezvousServer {
+@@ -840,8 +1192,7 @@ impl RendezvousServer {
          msg: RendezvousMessage,
          addr: SocketAddr,
      ) -> ResultType<()> {
@@ -4847,7 +4993,7 @@ index dff45eb..292e537 100644
          Ok(())
      }
  
-@@ -880,6 +1226,17 @@ impl RendezvousServer {
+@@ -880,6 +1231,17 @@ impl RendezvousServer {
          Ok(())
      }
  
@@ -4865,7 +5011,7 @@ index dff45eb..292e537 100644
      async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
          let mut lock = IP_BLOCKER.lock().await;
          let now = Instant::now();
-@@ -887,7 +1244,8 @@ impl RendezvousServer {
+@@ -887,7 +1249,8 @@ impl RendezvousServer {
              let counter = &mut old.0;
              if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
                  counter.0 = 0;
@@ -4875,7 +5021,7 @@ index dff45eb..292e537 100644
                  return false;
              }
              counter.0 += 1;
-@@ -897,7 +1255,10 @@ impl RendezvousServer {
+@@ -897,7 +1260,10 @@ impl RendezvousServer {
              let is_new = counter.0.get(id).is_none();
              if counter.1.elapsed().as_secs() > DAY_SECONDS {
                  counter.0.clear();
@@ -4887,7 +5033,7 @@ index dff45eb..292e537 100644
                  return !is_new;
              }
              if is_new {
-@@ -905,25 +1266,55 @@ impl RendezvousServer {
+@@ -905,25 +1271,55 @@ impl RendezvousServer {
              }
              counter.1 = now;
          } else {
@@ -4952,7 +5098,7 @@ index dff45eb..292e537 100644
      }
  
      async fn check_cmd(&self, cmd: &str) -> String {
-@@ -948,8 +1339,9 @@ impl RendezvousServer {
+@@ -948,8 +1344,9 @@ impl RendezvousServer {
                  if let Some(rs) = fds.next() {
                      self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
                  } else {
@@ -4964,7 +5110,7 @@ index dff45eb..292e537 100644
                      }
                  }
              }
-@@ -1110,6 +1502,7 @@ impl RendezvousServer {
+@@ -1110,6 +1507,7 @@ impl RendezvousServer {
          let stream = FramedStream::from(stream, addr);
          tokio::spawn(async move {
              let mut stream = stream;
@@ -4972,7 +5118,7 @@ index dff45eb..292e537 100644
              if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                  if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
                      match msg_in.union {
-@@ -1148,43 +1541,136 @@ impl RendezvousServer {
+@@ -1148,43 +1546,138 @@ impl RendezvousServer {
          key: &str,
          ws: bool,
      ) -> ResultType<()> {
@@ -5010,7 +5156,9 @@ index dff45eb..292e537 100644
 +                max_frame_size: Some(MAX_FRAME),
 +                ..Default::default()
 +            };
-+            let ws_stream = tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
++            let mut stream = stream;
++            crate::common::accept_ws(&mut stream, callback).await?;
++            let ws_stream = tokio_tungstenite::WebSocketStream::from_raw_socket(stream, tungstenite::protocol::Role::Server, Some(config)).await;
              let (a, mut b) = ws_stream.split();
              sink = Some(Sink::Ws(a));
 -            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
@@ -5126,7 +5274,7 @@ index dff45eb..292e537 100644
          if sink.is_none() {
              self.tcp_punch.lock().await.remove(&try_into_v4(addr));
          }
-@@ -1233,6 +1719,7 @@ impl RendezvousServer {
+@@ -1233,6 +1726,7 @@ impl RendezvousServer {
  
          if key.is_empty() || key == "-" || key == "_" {
              let (pk, sk) = crate::common::gen_sk(0);
@@ -5134,7 +5282,7 @@ index dff45eb..292e537 100644
              out_sk = sk;
              if !key.is_empty() {
                  key = pk;
-@@ -1268,24 +1755,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
+@@ -1268,24 +1762,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
      let mut futs = Vec::new();
      let rs = Arc::new(Mutex::new(Vec::new()));
      for x in rs0.iter() {
@@ -5192,7 +5340,7 @@ index dff45eb..292e537 100644
      if !rs.is_empty() {
          tx.send(Data::RelayServers(rs)).ok();
      }
-@@ -1329,18 +1843,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
+@@ -1329,18 +1850,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
      }
  }
  
@@ -5244,7 +5392,7 @@ index dff45eb..292e537 100644
  }
  
  async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
-@@ -1361,3 +1902,796 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
+@@ -1361,3 +1909,871 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
      log::debug!("listen on tcp {:?}", s.local_addr());
      Ok(s)
  }
@@ -5400,6 +5548,7 @@ index dff45eb..292e537 100644
 +        let (tx, _) = mpsc::unbounded_channel::<Data>();
 +        RendezvousServer {
 +            tcp_punch: Default::default(),
++            udp_punch: Default::default(),
 +            pm,
 +            tx,
 +            relay_servers: Default::default(),
@@ -5565,9 +5714,13 @@ index dff45eb..292e537 100644
 +            let bind = || TcpListener::bind("127.0.0.1:0");
 +            let (mut l1, mut l2, mut l3) = (bind().await.unwrap(), bind().await.unwrap(), bind().await.unwrap());
 +            let (_tx, mut rx) = mpsc::unbounded_channel();
++            let targets = ["0.0.0.0:0", "198.51.100.1:0", "0.0.0.0:9", "255.255.255.255:9"];
++            for target in targets {
++                rs.udp_punch.lock().await.insert(target.parse().unwrap(), Instant::now());
++            }
 +            let client = async {
 +                let c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-+                for target in ["0.0.0.0:0", "198.51.100.1:0", "0.0.0.0:9", "255.255.255.255:9"] {
++                for target in targets {
 +                    let to = AddrMangle::encode(target.parse().unwrap());
 +                    let mut m = RendezvousMessage::new();
 +                    m.set_punch_hole_sent(PunchHoleSent { socket_addr: to.clone().into(), ..Default::default() });
@@ -5584,6 +5737,76 @@ index dff45eb..292e537 100644
 +            tokio::select! {
 +                _ = rs.io_loop(&mut rx, &mut l1, &mut l2, &mut l3, &mut socket, "") => panic!("the socket was given up"),
 +                _ = client => {}
++            }
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// A host's UDP answer goes to a controller that asked for a UDP punch, and to nobody else.
++    #[test]
++    fn udp_answers_go_only_to_controllers_that_asked() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-udpasked-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let mut socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
++            let controller = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
++            let target = controller.local_addr().unwrap();
++            let host: SocketAddr = "198.51.100.7:40000".parse().unwrap();
++            rs.handle_udp(&BytesMut::from(&register_pk("udpasked1", b"host-uuid", b"host-pk")[..]), "127.0.0.2:9".parse().unwrap(), &mut socket, "").await.unwrap();
++            let named = AddrMangle::encode(target);
++            let mut sent = RendezvousMessage::new();
++            sent.set_punch_hole_sent(PunchHoleSent { socket_addr: named.clone().into(), ..Default::default() });
++            let mut local = RendezvousMessage::new();
++            local.set_local_addr(LocalAddr { socket_addr: named.into(), ..Default::default() });
++            let (sent, local) = (sent.write_to_bytes().unwrap(), local.write_to_bytes().unwrap());
++            let mut b = [0; 1500];
++            for asked in [false, true] {
++                if asked {
++                    let ask = PunchHoleRequest { id: "udpasked1".into(), udp_port: 5000, ..Default::default() };
++                    let (msg, to) = rs.handle_punch_hole_request(target, ask, "", true).await.unwrap();
++                    assert!(to.is_some() && msg.has_punch_hole(), "{msg:?}");
++                }
++                rs.handle_udp(&BytesMut::from(&local[..]), host, &mut socket, "").await.unwrap();
++                assert!(timeout(300, controller.recv_from(&mut b)).await.is_err(), "a datagram chose where hbbs sends");
++                rs.handle_udp(&BytesMut::from(&sent[..]), host, &mut socket, "").await.unwrap();
++                assert_eq!(timeout(300, controller.recv_from(&mut b)).await.is_ok(), asked);
++            }
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// A client that does not finish the WebSocket handshake, or sends endless headers, is dropped.
++    #[test]
++    fn unfinished_and_endless_handshakes_end() {
++        use hbb_common::tokio::io::{AsyncReadExt, AsyncWriteExt};
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-handshake-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let rs = server(PeerMap::new().await.unwrap());
++            for endless in [false, true] {
++                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++                let mut c = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
++                let (stream, addr) = listener.accept().await.unwrap();
++                let mut rs = rs.clone();
++                let task = tokio::spawn(async move { rs.handle_listener_inner(stream, addr, "", true).await.is_err() });
++                c.write_all(b"GET /ws/id HTTP/1.1\r\n").await.unwrap();
++                if endless {
++                    let line = [b"X-A: ".as_slice(), &[b'a'; 1000], b"\r\n"].concat();
++                    for _ in 0..200 {
++                        if c.write_all(&line).await.is_err() {
++                            break;
++                        }
++                    }
++                }
++                // The limit is reached at once, the 1 s for an unfinished one not.
++                let ended = timeout(if endless { 700 } else { 5_000 }, task).await;
++                assert!(ended.expect("still open").unwrap(), "endless: {endless}");
++                let _ = c.read(&mut [0; 16]).await;
 +            }
 +            let _ = std::fs::remove_file(&db);
 +        });
