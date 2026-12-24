@@ -22,6 +22,7 @@ pub struct AssociationInternal {
     peer_verification_tag: u32,
     pub(crate) my_verification_tag: u32,
 
+    peer_initial_tsn: Option<u32>,
     pub(crate) my_next_tsn: u32, // nextTSN
     peer_last_tsn: u32,          // lastRcvdTSN
     min_tsn2measure_rtt: u32,    // for RTT measurement
@@ -163,6 +164,7 @@ impl AssociationInternal {
             my_verification_tag: random::<u32>(),
 
             my_next_tsn: tsn,
+            peer_initial_tsn: None,
             peer_last_tsn: 0,
             min_tsn2measure_rtt: tsn,
             will_send_forward_tsn: false,
@@ -705,6 +707,22 @@ impl AssociationInternal {
         self.state.load(Ordering::SeqCst).into()
     }
 
+    /// Takes the peer's initial TSN from its INIT or INIT ACK. A repeated INIT with the same one
+    /// changes nothing.
+    fn set_peer_initial_tsn(&mut self, initial_tsn: u32) {
+        if self.peer_initial_tsn == Some(initial_tsn) {
+            return;
+        }
+        self.peer_initial_tsn = Some(initial_tsn);
+        // 13.2 This is the last TSN received in sequence.  This value
+        // is set initially by taking the peer's initial TSN,
+        // received in the INIT or INIT ACK chunk, and
+        // subtracting one from it.
+        self.peer_last_tsn = initial_tsn.wrapping_sub(1);
+        // What is queued was numbered from the other initial TSN.
+        self.payload_queue = PayloadQueue::new(Arc::new(AtomicUsize::new(0)));
+    }
+
     async fn handle_init(&mut self, p: &Packet, i: &ChunkInit) -> Result<Vec<Packet>> {
         let state = self.get_state();
 
@@ -736,15 +754,7 @@ impl AssociationInternal {
         self.source_port = p.destination_port;
         self.destination_port = p.source_port;
 
-        // 13.2 This is the last TSN received in sequence.  This value
-        // is set initially by taking the peer's initial TSN,
-        // received in the INIT or INIT ACK chunk, and
-        // subtracting one from it.
-        self.peer_last_tsn = if i.initial_tsn == 0 {
-            u32::MAX
-        } else {
-            i.initial_tsn - 1
-        };
+        self.set_peer_initial_tsn(i.initial_tsn);
 
         for param in &i.params {
             if let Some(v) = param.as_any().downcast_ref::<ParamSupportedExtensions>() {
@@ -831,11 +841,7 @@ impl AssociationInternal {
         self.my_max_num_outbound_streams =
             std::cmp::min(i.num_outbound_streams, self.my_max_num_outbound_streams);
         self.peer_verification_tag = i.initiate_tag;
-        self.peer_last_tsn = if i.initial_tsn == 0 {
-            u32::MAX
-        } else {
-            i.initial_tsn - 1
-        };
+        self.set_peer_initial_tsn(i.initial_tsn);
         if self.source_port != p.destination_port || self.destination_port != p.source_port {
             log::warn!("[{}] handle_init_ack: port mismatch", self.name);
             return Ok(vec![]);
@@ -1007,11 +1013,27 @@ impl AssociationInternal {
         );
         self.stats.inc_datas();
 
+        // The peer sends DATA once it is established. That takes our COOKIE-ECHO or COOKIE-ACK, and
+        // sending either takes us out of these two states.
+        let state = self.get_state();
+        if state == AssociationState::Closed || state == AssociationState::CookieWait {
+            log::debug!("[{}] discard DATA in state '{}'", self.name, state);
+            return Ok(vec![]);
+        }
+
+        // A conforming sender sends neither: RFC 9260 §3.3.1 wants user data, and the sender's
+        // window ends long before MAX_TSN_AHEAD.
+        if d.user_data.is_empty() || sna32gt(d.tsn, self.peer_last_tsn.wrapping_add(MAX_TSN_AHEAD))
+        {
+            log::debug!("[{}] discard DATA with tsn={}", self.name, d.tsn);
+            return Ok(vec![]);
+        }
+
         let can_push = self.payload_queue.can_push(d, self.peer_last_tsn);
         // A TSN already queued, or already behind the cumulative point, is a duplicate: the next
         // SACK lists it, and goes at once (RFC 9260 §6.2) - the sender reads a duplicate as a
         // resend the path did not need. `push` would list it, but is reached for new TSNs only.
-        if !can_push {
+        if !can_push && self.payload_queue.dup_tsn.len() < self.sack_room() {
             self.payload_queue.dup_tsn.push(d.tsn);
         }
         let mut stream_handle_data = false;
@@ -1072,15 +1094,19 @@ impl AssociationInternal {
         // Meaning, if peer_last_tsn+1 points to a chunk that is received,
         // advance peer_last_tsn until peer_last_tsn+1 points to unreceived chunk.
         log::debug!("[{}] peer_last_tsn = {}", self.name, self.peer_last_tsn);
-        while self.payload_queue.pop(self.peer_last_tsn + 1).is_some() {
-            self.peer_last_tsn += 1;
+        while let Some(c) = self.payload_queue.pop(self.peer_last_tsn.wrapping_add(1)) {
+            self.peer_last_tsn = c.tsn;
             log::debug!("[{}] peer_last_tsn = {}", self.name, self.peer_last_tsn);
+        }
 
-            let rst_reqs: Vec<ParamOutgoingResetRequest> =
-                self.reconfig_requests.values().cloned().collect();
-            for rst_req in rst_reqs {
-                self.reset_streams_if_any(&rst_req, false, &mut reply)?;
-            }
+        let due: Vec<ParamOutgoingResetRequest> = self
+            .reconfig_requests
+            .values()
+            .filter(|r| sna32lte(r.sender_last_tsn, self.peer_last_tsn))
+            .cloned()
+            .collect();
+        for rst_req in due {
+            self.reset_streams_if_any(&rst_req, false, &mut reply)?;
         }
 
         let has_packet_loss = !self.payload_queue.is_empty();
@@ -1112,10 +1138,19 @@ impl AssociationInternal {
     }
 
     pub(crate) async fn get_my_receiver_window_credit(&self) -> u32 {
-        let mut bytes_queued = 0;
+        let mut bytes = 0;
+        let mut chunks = 0;
         for s in self.streams.values() {
-            bytes_queued += s.get_num_bytes_in_reassembly_queue().await as u32;
+            let q = s.reassembly_queue.lock().await;
+            bytes += q.get_num_bytes();
+            chunks += q.get_num_chunks();
         }
+        // A chunk behind a gap is in both queues and shares its data, so the larger one counts,
+        // not the sum. The payload queue is the larger one when a stream has passed its chunks on
+        // or did not take them.
+        let bytes = bytes.max(self.payload_queue.get_num_bytes());
+        let chunks = chunks.max(self.payload_queue.len());
+        let bytes_queued = bytes.max(chunks * MIN_CHUNK_WINDOW_COST) as u32;
 
         if bytes_queued >= self.max_receive_buffer_size {
             0
@@ -1260,7 +1295,8 @@ impl AssociationInternal {
 
         // Mark selectively acknowledged chunks as "acked"
         for g in &d.gap_ack_blocks {
-            for i in g.start..=g.end {
+            // A block starts at 1. Releases up to 0.6.3 report 0-0 for TSNs past the wrap.
+            for i in g.start.max(1)..=g.end {
                 let tsn = d.cumulative_tsn_ack + i as u32;
 
                 let (is_existed, is_acked) = if let Some(c) = self.inflight_queue.get(tsn) {
@@ -1948,10 +1984,13 @@ impl AssociationInternal {
         //   chunk,
 
         // Advance peer_last_tsn
-        while sna32lt(self.peer_last_tsn, c.new_cumulative_tsn) {
-            self.payload_queue.pop(self.peer_last_tsn + 1); // may not exist
-            self.peer_last_tsn += 1;
+        while let Some(&tsn) = self.payload_queue.sorted.front() {
+            if sna32gt(tsn, c.new_cumulative_tsn) {
+                break;
+            }
+            self.payload_queue.pop(tsn);
         }
+        self.peer_last_tsn = c.new_cumulative_tsn;
 
         // Report new peer_last_tsn value and abandoned largest SSN value to
         // corresponding streams so that the abandoned chunks can be removed
@@ -2004,6 +2043,16 @@ impl AssociationInternal {
         reply: &mut Vec<Packet>,
     ) -> Result<()> {
         if let Some(p) = raw.as_any().downcast_ref::<ParamOutgoingResetRequest>() {
+            // Not answered, so the peer sends it again once there is room.
+            if sna32gt(p.sender_last_tsn, self.peer_last_tsn)
+                && self.reconfig_requests.len() >= MAX_RECONFIG_REQUESTS
+                && !self
+                    .reconfig_requests
+                    .contains_key(&p.reconfig_request_sequence_number)
+            {
+                log::debug!("[{}] too many reset requests waiting", self.name);
+                return Ok(());
+            }
             self.reconfig_requests
                 .insert(p.reconfig_request_sequence_number, p.clone());
             self.reset_streams_if_any(p, true, reply)?;
@@ -2074,7 +2123,9 @@ impl AssociationInternal {
                 ..Default::default()
             };
 
-            self.reconfigs.insert(rsn, c.clone()); // store in the map for retransmission
+            if self.reconfigs.len() < MAX_RECONFIG_REQUESTS {
+                self.reconfigs.insert(rsn, c.clone()); // store in the map for retransmission
+            }
 
             let p = self.create_packet(vec![Box::new(c)]);
             reply.push(p);
@@ -2399,16 +2450,20 @@ impl AssociationInternal {
         rsn
     }
 
-    async fn create_selective_ack_chunk(&mut self) -> ChunkSelectiveAck {
-        // Gap blocks and duplicates are four bytes each, and a receive queue full of holes holds
-        // more than an MTU of them. The lowest blocks that fit go (RFC 9260 §6.7), the rest in a
-        // later SACK once the holes below them fill; then the duplicates that fit, the others
-        // being no more than a hint.
-        let room = (self.mtu as usize).saturating_sub(
+    /// How many gap blocks and duplicates, four bytes each, fit into one SACK.
+    fn sack_room(&self) -> usize {
+        (self.mtu as usize).saturating_sub(
             COMMON_HEADER_SIZE as usize
                 + crate::chunk::chunk_header::CHUNK_HEADER_SIZE
                 + crate::chunk::chunk_selective_ack::SELECTIVE_ACK_HEADER_SIZE,
-        ) / 4;
+        ) / 4
+    }
+
+    async fn create_selective_ack_chunk(&mut self) -> ChunkSelectiveAck {
+        // A receive queue full of holes holds more than an MTU of gap blocks. The lowest blocks
+        // that fit go (RFC 9260 §6.7), the rest in a later SACK once the holes below them fill;
+        // then the duplicates that fit, the others being no more than a hint.
+        let room = self.sack_room();
         let mut gap_ack_blocks = self.payload_queue.get_gap_ack_blocks(self.peer_last_tsn);
         gap_ack_blocks.truncate(room);
         let mut duplicate_tsn = self.payload_queue.pop_duplicates();

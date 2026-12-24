@@ -314,6 +314,32 @@ async fn test_handle_forward_tsn_forward_1for2_missing() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_handle_forward_tsn_applies_a_long_jump_in_one_step() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.use_forward_tsn = true;
+    for tsn in [2, 4] {
+        a.handle_data(&data_chunk(tsn)).await?;
+    }
+
+    let started = Instant::now();
+    a.handle_forward_tsn(&ChunkForwardTsn {
+        new_cumulative_tsn: (1 << 31) - 1,
+        streams: vec![],
+    })
+    .await?;
+
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(a.peer_last_tsn, (1 << 31) - 1);
+    assert!(a.payload_queue.is_empty(), "skipped chunks are dropped");
+    assert_eq!(a.payload_queue.get_num_bytes(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_handle_forward_tsn_dup_forward_tsn_chunk_should_generate_sack() -> Result<()> {
     let mut a = create_association_internal(Config {
         net_conn: Arc::new(DumbConn {}),
@@ -377,6 +403,7 @@ async fn test_assoc_create_new_stream() -> Result<()> {
     let result = a.streams.get(&new_si);
     assert!(result.is_none(), "should NOT be in a.streams map");
 
+    a.set_state(AssociationState::Established);
     let to_be_ignored = ChunkPayloadData {
         beginning_fragment: true,
         ending_fragment: true,
@@ -1148,6 +1175,7 @@ fn create_receiving_association_internal() -> AssociationInternal {
         crate::chunk::chunk_payload_data::PayloadProtocolIdentifier::Binary,
     )
     .expect("stream 1 opens on a fresh association");
+    a.set_state(AssociationState::Established);
     a
 }
 
@@ -1272,5 +1300,266 @@ async fn test_selective_ack_stays_within_mtu() -> Result<()> {
     assert!(raw.len() as u32 + COMMON_HEADER_SIZE <= a.mtu);
     assert_eq!(sack.gap_ack_blocks.len(), 10);
     assert_eq!(sack.duplicate_tsn.len(), room - 10);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_handle_data_drops_empty_chunks() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    for tsn in 2..=100_001 {
+        let mut d = data_chunk(tsn);
+        d.user_data = Bytes::new();
+        a.handle_data(&d).await?;
+    }
+    assert_eq!(a.payload_queue.len(), 0);
+    let q = a.streams[&1].reassembly_queue.lock().await;
+    assert_eq!(q.get_num_chunks(), 0);
+    Ok(())
+}
+
+// Behind a missing TSN, with a sequence number the stream is past: only the payload queue holds
+// the chunks, and they take from the window all the same.
+#[tokio::test]
+async fn test_receive_window_counts_chunks_the_stream_does_not_take() -> Result<()> {
+    for size in [1, 1000] {
+        let mut a = create_receiving_association_internal();
+        // Closes well before MAX_TSN_AHEAD does.
+        a.max_receive_buffer_size = 64 * 1024;
+        for tsn in 2..=100_001 {
+            let mut d = data_chunk(tsn);
+            d.stream_sequence_number = u16::MAX;
+            d.user_data = Bytes::from(vec![0u8; size]);
+            a.handle_data(&d).await?;
+        }
+        let (bytes, chunks) = (a.payload_queue.get_num_bytes(), a.payload_queue.len());
+        assert!(
+            bytes < a.max_receive_buffer_size as usize + size
+                && chunks <= a.max_receive_buffer_size as usize / MIN_CHUNK_WINDOW_COST,
+            "{chunks} chunks, {bytes} bytes"
+        );
+    }
+    Ok(())
+}
+
+// A message without an end, in one-byte fragments and in order: the stream holds all of them.
+#[tokio::test]
+async fn test_receive_window_counts_small_chunks_at_their_cost() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.max_receive_buffer_size = 64 * 1024;
+    for tsn in 1..=2000 {
+        let mut d = data_chunk(tsn);
+        d.stream_sequence_number = 0;
+        d.ending_fragment = false;
+        d.user_data = Bytes::from_static(&[0]);
+        a.handle_data(&d).await?;
+    }
+    let chunks = {
+        let q = a.streams[&1].reassembly_queue.lock().await;
+        q.get_num_chunks()
+    };
+    assert_eq!(
+        chunks,
+        a.max_receive_buffer_size as usize / MIN_CHUNK_WINDOW_COST
+    );
+    Ok(())
+}
+
+// With the window full, missing chunks are still taken; how many there can be is bounded by the
+// distance from the cumulative TSN.
+#[tokio::test]
+async fn test_handle_data_drops_tsns_too_far_ahead() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.peer_last_tsn = u32::MAX - 10;
+    let last = a.peer_last_tsn.wrapping_add(MAX_TSN_AHEAD);
+    a.handle_data(&data_chunk(last.wrapping_add(1))).await?;
+    assert_eq!(a.payload_queue.len(), 0);
+    a.handle_data(&data_chunk(last)).await?;
+    assert_eq!(a.payload_queue.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_reset_requests_waiting_for_data_are_capped() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    let request = |rsn: u32| ChunkReconfig {
+        param_a: Some(Box::new(ParamOutgoingResetRequest {
+            reconfig_request_sequence_number: rsn,
+            sender_last_tsn: 2,
+            stream_identifiers: vec![1],
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    for rsn in 0..1000 {
+        a.handle_reconfig(&request(rsn)).await?;
+    }
+    assert_eq!(a.reconfig_requests.len(), MAX_RECONFIG_REQUESTS);
+    assert!(
+        a.handle_reconfig(&request(1000)).await?.is_empty(),
+        "not answered, so the peer repeats it"
+    );
+
+    assert!(
+        a.handle_data(&data_chunk(1)).await?.is_empty(),
+        "none is due yet"
+    );
+    assert!(a.streams.contains_key(&1));
+    let replies = a.handle_data(&data_chunk(2)).await?;
+    assert_eq!(replies.len(), MAX_RECONFIG_REQUESTS);
+    assert!(a.reconfig_requests.is_empty());
+    assert!(!a.streams.contains_key(&1), "the stream is reset");
+    Ok(())
+}
+
+// The answers to reset requests are kept for retransmission until the peer has responded.
+#[tokio::test]
+async fn test_reset_answers_waiting_for_a_response_are_capped() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    for rsn in 0..1000 {
+        let si = 2 + rsn as u16;
+        a.open_stream(si, PayloadProtocolIdentifier::Binary)
+            .expect("a new stream");
+        let request = ChunkReconfig {
+            param_a: Some(Box::new(ParamOutgoingResetRequest {
+                reconfig_request_sequence_number: rsn,
+                sender_last_tsn: 0,
+                stream_identifiers: vec![si],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let replies = a.handle_reconfig(&request).await?;
+        assert_eq!(replies.len(), 2, "our own reset and the response");
+    }
+    assert_eq!(a.reconfigs.len(), MAX_RECONFIG_REQUESTS);
+    Ok(())
+}
+
+// No SACK goes out before the association is established, so nothing empties the list.
+#[tokio::test]
+async fn test_duplicates_kept_for_the_next_sack_are_capped() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.set_state(AssociationState::CookieEchoed);
+    a.peer_last_tsn = 100_000;
+    for tsn in 1..=100_000 {
+        a.handle_data(&data_chunk(tsn)).await?;
+    }
+    assert_eq!(a.payload_queue.dup_tsn.len(), a.sack_room());
+    assert!(a.payload_queue.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_handle_data_needs_a_handshake() -> Result<()> {
+    for (state, taken) in [
+        (AssociationState::Closed, false),
+        (AssociationState::CookieWait, false),
+        // The peer may be established already: its COOKIE-ACK was lost or is behind the data.
+        (AssociationState::CookieEchoed, true),
+        (AssociationState::Established, true),
+    ] {
+        let mut a = create_receiving_association_internal();
+        a.set_state(state);
+        a.handle_data(&data_chunk(1)).await?;
+        assert_eq!(a.peer_last_tsn, taken as u32, "{state}");
+        let q = a.streams[&1].reassembly_queue.lock().await;
+        assert_eq!(q.get_num_chunks(), taken as usize, "{state}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_handle_data_bundled_with_cookie_echo() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.set_state(AssociationState::Closed);
+    let from_peer = |chunks| Packet {
+        source_port: 5000,
+        destination_port: 5000,
+        verification_tag: 0,
+        chunks,
+    };
+    let init = ChunkInit {
+        initial_tsn: 1,
+        num_outbound_streams: 1,
+        num_inbound_streams: 1,
+        initiate_tag: 1,
+        advertised_receiver_window_credit: 1500,
+        ..Default::default()
+    };
+    a.handle_inbound(&from_peer(vec![Box::new(init)]).marshal()?)
+        .await?;
+    let cookie = a.my_cookie.as_ref().expect("INIT ACK sent").cookie.clone();
+    let bundle = from_peer(vec![
+        Box::new(ChunkCookieEcho { cookie }),
+        Box::new(data_chunk(1)),
+    ]);
+    a.handle_inbound(&bundle.marshal()?).await?;
+    assert_eq!(a.get_state(), AssociationState::Established);
+    assert_eq!(a.peer_last_tsn, 1, "the DATA is taken");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_repeated_init_keeps_no_data_of_another_initial_tsn() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.set_state(AssociationState::CookieEchoed);
+    let pkt = Packet {
+        source_port: 5000,
+        destination_port: 5000,
+        ..Default::default()
+    };
+    let init = |initial_tsn| ChunkInit {
+        initial_tsn,
+        num_outbound_streams: 1,
+        num_inbound_streams: 1,
+        initiate_tag: 1,
+        advertised_receiver_window_credit: 1500,
+        ..Default::default()
+    };
+    a.handle_init(&pkt, &init(0)).await?;
+    assert_eq!(a.peer_last_tsn, u32::MAX);
+    for tsn in [0, 2, 2] {
+        a.handle_data(&data_chunk(tsn)).await?;
+    }
+
+    a.handle_init(&pkt, &init(0)).await?;
+    assert_eq!(a.peer_last_tsn, 0, "the same INIT again changes nothing");
+    assert_eq!(a.payload_queue.len(), 1);
+
+    a.handle_init(&pkt, &init(1000)).await?;
+    assert_eq!(a.peer_last_tsn, 999);
+    assert_eq!(a.payload_queue.len(), 0);
+    assert_eq!(a.payload_queue.get_num_bytes(), 0);
+    assert!(a.payload_queue.dup_tsn.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_receive_across_the_tsn_wrap() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    a.peer_last_tsn = u32::MAX - 2;
+    for tsn in [u32::MAX, 0, 1, 3] {
+        a.handle_data(&data_chunk(tsn)).await?;
+    }
+    let sack = a.create_selective_ack_chunk().await;
+    let blocks: Vec<_> = sack
+        .gap_ack_blocks
+        .iter()
+        .map(|b| (b.start, b.end))
+        .collect();
+    assert_eq!(blocks, [(2, 4), (6, 6)]);
+
+    a.handle_data(&data_chunk(u32::MAX - 1)).await?;
+    assert_eq!(a.peer_last_tsn, 1);
+    Ok(())
+}
+
+// Releases up to 0.6.3 send such a block for a gap across the TSN wrap.
+#[tokio::test]
+async fn test_handle_sack_skips_the_zero_of_a_gap_block() -> Result<()> {
+    let mut a = create_client_association_internal();
+    inflight_10_to_16(&mut a);
+    sack(&mut a, 9, &[(3, 3), (0, 0)]).await?;
+    assert!(a.inflight_queue.get(12).is_some_and(|c| c.acked));
     Ok(())
 }

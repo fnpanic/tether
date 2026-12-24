@@ -928,6 +928,48 @@ fn test_reassembly_queue_forward_tsn_for_unordered_fragments() -> Result<()> {
     Ok(())
 }
 
+// Numbers all over the number space, as FORWARD-TSN can leave them in a queue.
+#[test]
+fn test_reassembly_queue_sorts_numbers_of_any_distance() {
+    let numbers = (1..=2000u32).map(|i| i.wrapping_mul(0x9E37_79B1));
+
+    let mut rq = ReassemblyQueue::new(0);
+    for n in numbers.clone() {
+        rq.next_ssn = (n >> 16) as u16;
+        rq.push(ChunkPayloadData {
+            beginning_fragment: true,
+            ending_fragment: true,
+            tsn: n,
+            stream_sequence_number: rq.next_ssn,
+            user_data: Bytes::from_static(&[0]),
+            ..Default::default()
+        });
+    }
+    let base = rq.next_ssn.wrapping_sub(1 << 15);
+    assert!(rq.ordered.len() > 1900);
+    assert!(rq.ordered.is_sorted_by_key(|s| s.ssn.wrapping_sub(base)));
+
+    for unordered in [false, true] {
+        let mut rq = ReassemblyQueue::new(0);
+        for tsn in numbers.clone() {
+            rq.push(ChunkPayloadData {
+                unordered,
+                tsn,
+                user_data: Bytes::from_static(&[0]),
+                ..Default::default()
+            });
+        }
+        let chunks = if unordered {
+            &rq.unordered_chunks
+        } else {
+            &rq.ordered[0].chunks
+        };
+        assert_eq!(chunks.len(), 2000);
+        let base = numbers.clone().last().unwrap().wrapping_sub(1 << 31);
+        assert!(chunks.is_sorted_by_key(|c| c.tsn.wrapping_sub(base)));
+    }
+}
+
 #[test]
 fn test_chunk_set_empty_chunk_set() -> Result<()> {
     let cset = ChunkSet::new(0, PayloadProtocolIdentifier::default());

@@ -1,27 +1,18 @@
-use std::cmp::Ordering;
-
 use crate::chunk::chunk_payload_data::{ChunkPayloadData, PayloadProtocolIdentifier};
 use crate::error::{Error, Result};
 use crate::util::*;
 
-fn sort_chunks_by_tsn(c: &mut [ChunkPayloadData]) {
-    c.sort_by(|a, b| {
-        if sna32lt(a.tsn, b.tsn) {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        }
-    });
+// Serial number comparison is no total order once the numbers span more than half the number
+// space, and a FORWARD-TSN can leave such a span in a queue. Hence the distance from half the
+// space below a reference; within half the space of it that is the serial order.
+fn sort_chunks_by_tsn(c: &mut [ChunkPayloadData], reference: u32) {
+    let base = reference.wrapping_sub(1 << 31);
+    c.sort_by_key(|c| c.tsn.wrapping_sub(base));
 }
 
-fn sort_chunks_by_ssn(c: &mut [ChunkSet]) {
-    c.sort_by(|a, b| {
-        if sna16lt(a.ssn, b.ssn) {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        }
-    });
+fn sort_chunks_by_ssn(c: &mut [ChunkSet], reference: u16) {
+    let base = reference.wrapping_sub(1 << 15);
+    c.sort_by_key(|s| s.ssn.wrapping_sub(base));
 }
 
 /// chunkSet is a set of chunks that share the same SSN
@@ -51,8 +42,9 @@ impl ChunkSet {
         }
 
         // append and sort
+        let tsn = chunk.tsn;
         self.chunks.push(chunk);
-        sort_chunks_by_tsn(&mut self.chunks);
+        sort_chunks_by_tsn(&mut self.chunks, tsn);
 
         // Check if we now have a complete set
         self.is_complete()
@@ -91,7 +83,7 @@ impl ChunkSet {
                 //   used by the receiver to reassemble the message.  This means that the
                 //   TSNs for each fragment of a fragmented user message MUST be strictly
                 //   sequential.
-                if c.tsn != last_tsn + 1 {
+                if c.tsn != last_tsn.wrapping_add(1) {
                     // mid or end fragment is missing
                     return false;
                 }
@@ -141,8 +133,9 @@ impl ReassemblyQueue {
             // First, insert into unordered_chunks array
             //atomic.AddUint64(&r.n_bytes, uint64(len(chunk.userData)))
             self.n_bytes += chunk.user_data.len();
+            let tsn = chunk.tsn;
             self.unordered_chunks.push(chunk);
-            sort_chunks_by_tsn(&mut self.unordered_chunks);
+            sort_chunks_by_tsn(&mut self.unordered_chunks, tsn);
 
             // Scan unordered_chunks that are contiguous (in TSN)
             // If found, append the complete set to the unordered array
@@ -173,7 +166,7 @@ impl ReassemblyQueue {
             let ok = cset.push(chunk);
             self.ordered.push(cset);
             if !unordered {
-                sort_chunks_by_ssn(&mut self.ordered);
+                sort_chunks_by_ssn(&mut self.ordered, self.next_ssn);
             }
 
             ok
@@ -205,7 +198,7 @@ impl ReassemblyQueue {
             }
 
             // Check if contiguous in TSN
-            if c.tsn != last_tsn + 1 {
+            if c.tsn != last_tsn.wrapping_add(1) {
                 start_idx = -1;
                 continue;
             }
@@ -349,5 +342,10 @@ impl ReassemblyQueue {
 
     pub(crate) fn get_num_bytes(&self) -> usize {
         self.n_bytes
+    }
+
+    pub(crate) fn get_num_chunks(&self) -> usize {
+        let sets = self.ordered.iter().chain(&self.unordered);
+        self.unordered_chunks.len() + sets.map(|s| s.chunks.len()).sum::<usize>()
     }
 }
