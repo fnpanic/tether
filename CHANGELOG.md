@@ -43,8 +43,6 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   ([docs/ci.md](docs/ci.md)). A weekly check for known advisories, a monthly one for upstream releases.
 - The workflows use no signing keys, and every action is pinned to a commit.
 
-### 0.6.4 (2026-12-24; files in dist/, ready to publish; frozen)
-
 ### 0.6.5 (2026-12-25; files built, frozen)
 
 #### Fixed
