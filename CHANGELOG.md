@@ -24,8 +24,8 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Switching **Transfer files** off ends running transfers, in Tether and TetherQS. A new file transfer
   from that session then needs Accept, also when the technician logged in with a password; a computer
   that allows only passwords refuses it.
-- Closing the connection window on Windows ends the session for good: a reconnect needs Accept or a
-  valid password.
+- Closing the connection window ends the session for good, now also on a Mac, where the session ran on
+  without a window: a reconnect needs Accept or a valid password.
 - Windows: Tether, TetherQS and Tether Manage load system libraries from the Windows system folder
   only.
 - From RustDesk: the display recovery after privacy mode writes display settings only, unrequested
