@@ -10,12 +10,19 @@ SRC=${1:-dist/macos}
 OUT=${OUT:-dist/smoke}
 WAIT=${WAIT:-20}
 mkdir -p "$OUT"
-work=$(mktemp -d)
+# Not in $TMPDIR: tccutil does not find apps there ("No such bundle identifier"), registered or not.
+mkdir -p dist
+work=$(mktemp -d "$PWD/dist/smoke-apps.XXXXXX")
 tar -xzf "$SRC"/Tether_*_universal.app.tar.gz -C "$work"
 ditto -x -k "$SRC"/TetherQS-*-universal.zip "$work"
 # tccutil finds an app only through LaunchServices; one started by its binary from a temp folder is not there yet.
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 "$lsregister" -f "$work/Tether.app" "$work/TetherQS.app"
+
+# tccutil also needs them registered; Finder does that on a user's Mac.
+for app in Tether.app TetherQS.app; do
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$work/$app"
+done
 
 # On-screen windows as "owner<TAB>title<TAB>layer"; owner names need no Screen Recording permission.
 cat >"$work/windows.swift" <<'EOF'

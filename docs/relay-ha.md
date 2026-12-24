@@ -498,3 +498,51 @@ Certificate files published the same day under `/var/lib/tether-api/download/` o
 `tether-codesign.cer`, `tether-codesign-macos.cer`, `trust-windows-cert.ps1`, `trust-macos-cert.sh`);
 checked over HTTPS: the macOS certificate has SHA-1 `BC:F5:36:42…FB:33` (the one releases are signed
 with), the Windows one `9B:DF:E8:3E…C3:46`.
+
+## Relay hotfix deployed (2026-12-24)
+
+Build `v0.6.3-4-g4c33f77` from branch `release/0.6.x` (CHANGELOG [Unreleased] › Relay hotfix): hbbs
+`54d17f838d2ace8e`, hbbr `1801f7b2fe7f4d03`, tether-api `439ba67e8739ff7a`, the hbbs and hbbr units
+(`MemoryMax=70%`) and the Caddyfile (request heads up to 32 KB). With
+`HBBR=1 scripts/deploy-relay-update.sh`: Oracle relay 2 (backup) first, then Hetzner (primary); no
+relayed session was open on either. Restore points: `/var/backups/tether/20261224-154733` (Oracle)
+and `/var/backups/tether/20261224-164820` (Hetzner), `sudo bash <folder>/restore.sh`, then the
+restarts that the script printed. The `*.bak-review` copies of 2026-11-10 are obsolete.
+
+Checks before: `scripts/test-relay.sh` (hbbs 42, hbbr 19, tether-api 57 with 2 ignored, backup
+failover), `scripts/test-deploy-relay.sh`, and two released 0.6.3 apps over a local relay of the
+same code (`apps/desktop/e2e/relay-gate-e2e.mjs`: picture, 64 MB up and down with equal bytes,
+reconnect after an hbbr restart). After, on both: services active without restarts, running programs
+have the hashes above, no warnings in the journal, a client registered again, `/`, `/api/policy`,
+`/readyz/relay`, `/rendezvous/pubkey`, `releases.json` 200, `/ws/id` and `/ws/relay` upgrade 101.
+Not checked: a session between two apps through the public relays, TURN, TetherQS and Tether Manage
+against the new build.
+
+## Second relay update of the day (2026-12-24)
+
+Build `v0.6.3-6-g491fd2e`: hbbs `891a352baf8d4217`, hbbr `add231f7c0fb3ac8`, tether-api
+`2712c634388100ab` (UDP answers only to callers that asked, limits for the hbbs handshake and for
+connection offers, pairing race in hbbr; CHANGELOG [Unreleased] › Relay hotfix). Same way and order,
+no relayed session open. Restore points `20261224-160648` (Oracle) and `20261224-170734` (Hetzner).
+
+Checks before: `scripts/test-relay.sh` (hbbs 44, hbbr 21, tether-api 57 with 2 ignored, backup
+failover) and `relay-gate-e2e.mjs` with two released 0.6.3 apps on these binaries (all passed). After,
+on both: hashes as above, services active without restarts, no errors in the journal, a client
+registered again, the same public answers as before. Not checked: as for the first update.
+
+## Third relay update of the day: audit log, TURN limits, Caddy 2.11.9 (2026-12-24)
+
+Build `v0.6.3-9-g186bf91`: hbbs `902639ee051da602`, hbbr `dacae065cee4d8d4`, tether-api
+`70a81105873a96f9`, Caddy 2.11.9 `a563843e11cbce39` (from the official release, SHA-512 checked). Same
+way and order, no relayed session open. Restore points `20261224-162847` (Oracle) and
+`20261224-173008` (Hetzner); they put Caddy 2.10.2 back too. The new alert `AuditRecordsRefused` is
+loaded on the monitoring node.
+
+Checks before: `scripts/test-relay.sh` (hbbs 47, hbbr 21, tether-api 58 with 2 ignored, backup
+failover), `scripts/test-deploy-relay.sh`, `relay-gate-e2e.mjs` with two released 0.6.3 apps (all
+passed). After, on both: hashes as above, services active without restarts, the certificate still
+served, a client registered again, the same public answers as before, a 40 KB request head answered
+`431` (backup). Caddy uses 55 to 57 MB (before: 60 to 64 MB) with the few clients there are; its
+memory per connection under load was not measured for 2.11.9 (2.11.7: see
+[proxy-benchmark.md](proxy-benchmark.md)). Not checked: a session through the public relays, TURN
+with real apps, TetherQS and Tether Manage against the new build.

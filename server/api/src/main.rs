@@ -313,6 +313,16 @@ impl Drop for UploadSlot {
     }
 }
 
+/// A request being served; given back also when its handler panics.
+struct WorkerSlot(Arc<AtomicUsize>);
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        metrics::ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// tiny_http does not expose a request's socket: find it by its peer address among our fds.
 fn with_socket(peer: SocketAddr, f: impl Fn(&TcpStream)) {
     let Ok(fds) = fs::read_dir("/proc/self/fd") else { return };
@@ -1405,10 +1415,17 @@ impl App {
         self.check_space(audit::LIMIT)?;
         rec.insert("ts".into(), t.into());
         rec.insert("src".into(), src.into());
-        match self.audit.append(nonce, &rec, t) {
+        match self.audit.append(nonce, rate_ip(rq), &rec, t) {
             Ok(()) => Ok(empty(204)),
-            Err(None) => Err(text(507, "audit log full")),
-            Err(Some(e)) => Err(internal(format!("audit log: {e}"))),
+            Err(audit::Refused::Full) => {
+                metrics::AUDIT_REFUSED[0].fetch_add(1, Ordering::Relaxed);
+                Err(text(507, "audit log full"))
+            }
+            Err(audit::Refused::Source) => {
+                metrics::AUDIT_REFUSED[1].fetch_add(1, Ordering::Relaxed);
+                Err(text(429, "too many audit records from this address today"))
+            }
+            Err(audit::Refused::Io(e)) => Err(internal(format!("audit log: {e}"))),
         }
     }
 
@@ -1628,7 +1645,7 @@ impl App {
                 Ok(Response::from_data(doc).with_header(hdr("Content-Type", "application/json")).boxed())
             }
             ("GET", "status") => Ok(json(&serde_json::json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": metrics::BUILD,
                 "disk_free": disk_free(&self.data),
                 "devices": self.devices.len(),
                 "policy_serial": self.policy_serial,
@@ -2058,7 +2075,7 @@ impl App {
         self.q_hits.retain(|_, (start, _)| t < *start + 60);
         self.audit_ip_hits.retain(|_, (start, _)| t < *start + 60);
         self.audit_dev_hits.retain(|_, (start, _)| t < *start + 60);
-        self.audit.prune(t, 0);
+        self.audit.prune(t);
         self.team.maintain(t);
         for r in self.team.reads.due(t, false) {
             self.team_audit.submit(r);
@@ -2388,7 +2405,7 @@ fn main() {
     if TEST_HOOKS && !cfg!(debug_assertions) {
         eprintln!("warning: built with the test-hooks feature (test-only settings): not a production build");
     }
-    // AUDIT_RETENTION_DAYS (default 90, 0 = do not store) and AUDIT_MAX_MB (default 50), api.env.
+    // AUDIT_RETENTION_DAYS (default 90, 0 = do not store) and AUDIT_MAX_MB (default 1000), api.env.
     let env_num = |k: &str, d: u64| match std::env::var(k) {
         Ok(v) if !v.trim().is_empty() => v.trim().parse().unwrap_or_else(|_| {
             eprintln!("{k}: not a number");
@@ -2396,7 +2413,7 @@ fn main() {
         }),
         _ => d,
     };
-    let (audit_days, audit_max) = (env_num("AUDIT_RETENTION_DAYS", 90), env_num("AUDIT_MAX_MB", 50).saturating_mul(1 << 20));
+    let (audit_days, audit_max) = (env_num("AUDIT_RETENTION_DAYS", 90), env_num("AUDIT_MAX_MB", 1000).saturating_mul(1 << 20));
     // The team audit log (teamaudit.rs): TEAM_AUDIT_RETENTION_DAYS (90), TEAM_AUDIT_MAX_MB (2048).
     let team_audit = (env_num("TEAM_AUDIT_RETENTION_DAYS", 90), env_num("TEAM_AUDIT_MAX_MB", 2048).saturating_mul(1 << 20));
     // Staff sign-in sessions last at most this long (1 to 1440 minutes; default 60), whatever the token says.
@@ -2459,15 +2476,24 @@ fn main() {
             Ok(Some(rq)) => {
                 busy.fetch_add(1, Ordering::SeqCst);
                 let (app, data, busy) = (app.clone(), data.clone(), busy.clone());
-                std::thread::spawn(move || {
-                    metrics::ACTIVE.fetch_add(1, Ordering::Relaxed);
+                metrics::ACTIVE.fetch_add(1, Ordering::Relaxed);
+                let slot = WorkerSlot(busy);
+                let started = std::thread::Builder::new().spawn(move || {
+                    let _slot = slot;
                     serve(&app, &data, rq);
-                    metrics::ACTIVE.fetch_sub(1, Ordering::Relaxed);
-                    busy.fetch_sub(1, Ordering::SeqCst);
                 });
+                // The request and its slot were dropped; the next one may get a thread again.
+                if let Err(e) = started {
+                    eprintln!("request thread: {e}");
+                }
             }
             Ok(None) => {}
-            Err(e) => eprintln!("accept: {e}"),
+            Err(e) => {
+                // The accept thread has ended: let systemd start a working process.
+                eprintln!("accept: {e}");
+                lock(&app).flush_devices();
+                std::process::exit(1);
+            }
         }
         if now() >= last_maint + 60 {
             lock(&app).maintain();

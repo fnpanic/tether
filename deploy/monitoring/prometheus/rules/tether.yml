@@ -177,6 +177,12 @@ groups:
         annotations:
           summary: "{{ $labels.node }}: hbbs does not push the current release generation"
           description: "tether-api is at another release generation than hbbs for 2 minutes: the push hint is broken (hbbs cannot read /var/lib/tether-api/release-generation: group tether-api, restart hbbs). Devices still learn of releases from the heartbeat within 15 minutes."
+      - alert: AuditRecordsRefused
+        expr: increase(tether_api_audit_refused_total[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.node }}: session audit records are not stored ({{ $labels.reason }})"
+          description: "full: today has used its half of the free audit space, all new records are refused until midnight UTC: a flood, or AUDIT_MAX_MB is too small. source: one address used up its tenth of the day: a flood, or many devices behind one address. See the addresses in audit/<today>.jsonl (src)."
       - alert: ReleaseIndexMismatch
         expr: max by (channel) (tether_api_release_index_serial) != min by (channel) (tether_api_release_index_serial)
         for: 10m

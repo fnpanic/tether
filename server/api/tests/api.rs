@@ -114,7 +114,7 @@ fn admin_auth() {
     let (s, k) = admin_server();
     assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").status, 200);
     let st = s.admin(&k, "GET", "/api/admin/status", b"").json();
-    assert_eq!(st["version"], "0.3.0");
+    assert_eq!(st["version"], option_env!("TETHER_BUILD").unwrap_or(env!("CARGO_PKG_VERSION")));
     assert!(st["disk_free"].as_u64().unwrap() > 0);
     assert_eq!(st["devices"], 0);
     assert!(st["policy_serial"].is_null());
@@ -875,6 +875,21 @@ fn audit_log() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").json()["devices"], 0);
 }
 
+/// Upstream tiny_http ended its accept loop on the first error, for good.
+#[test]
+fn accepts_again_after_running_out_of_descriptors() {
+    let s = start("");
+    let limit = libc::rlimit { rlim_cur: 40, rlim_max: 40 };
+    assert_eq!(unsafe { libc::prlimit(s.child.id() as i32, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) }, 0);
+    let idle: Vec<_> = (0..60).map(|_| TcpStream::connect(&s.addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let used = std::fs::read_dir(format!("/proc/{}/fd", s.child.id())).unwrap().count();
+    assert!(used >= 38, "descriptors not exhausted: {used}");
+    drop(idle);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404);
+}
+
 #[test]
 fn audit_rate_limits() {
     let (s, k) = admin_server();
@@ -918,13 +933,13 @@ fn audit_retention_and_cap() {
     let since = s.admin(&k, "GET", &format!("/api/admin/audit?since={}", now() - 86_400), b"").json();
     assert_eq!(since.as_array().unwrap().len(), 0);
 
-    // Size cap: older days go first; today alone over the cap is refused (507) rather than grown.
+    // Size cap: a new record is refused (507), an earlier day inside the retention stays.
     let s = start_env(&keys, &[("AUDIT_MAX_MB", "0")], |dir| {
         std::fs::create_dir_all(dir.join("audit")).unwrap();
         std::fs::write(dir.join(format!("audit/{recent}.jsonl")), line(3)).unwrap();
     });
     assert_eq!(s.req("POST", "/api/audit/conn", &[], conn_close(1, "c-1").as_bytes()).status, 507);
-    assert!(!s.dir.join(format!("audit/{recent}.jsonl")).exists());
+    assert!(s.dir.join(format!("audit/{recent}.jsonl")).exists());
 
     // Retention 0: accepted (no client noise) but not stored.
     let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "0")], |_| {});

@@ -149,6 +149,8 @@ pub enum Error {
     ErrNoAllocationFound,
     #[error("unable to handle send-indication, no permission added")]
     ErrNoPermission,
+    #[error("too many peers")]
+    ErrTooManyPeers,
     #[error("packet write smaller than packet")]
     ErrShortWrite,
     #[error("no such channel bind")]

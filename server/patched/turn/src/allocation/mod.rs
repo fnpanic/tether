@@ -34,6 +34,9 @@ use crate::proto::*;
 
 const RTP_MTU: usize = 1500;
 
+/// Tether: peers (permissions, and channels) one allocation may have. Each costs a timer task.
+pub const MAX_PEERS: usize = 16;
+
 pub type AllocationMap = HashMap<FiveTuple, Arc<Allocation>>;
 
 /// Information about an [`Allocation`].
@@ -131,15 +134,18 @@ impl Allocation {
         permissions.get(&addr2ipfingerprint(addr)).is_some()
     }
 
-    /// Adds a new [`Permission`] to this [`Allocation`].
-    pub async fn add_permission(&self, mut p: Permission) {
+    /// Adds a new [`Permission`] to this [`Allocation`]; false if it has MAX_PEERS others.
+    pub async fn add_permission(&self, mut p: Permission) -> bool {
         let fingerprint = addr2ipfingerprint(&p.addr);
 
         {
             let permissions = self.permissions.lock().await;
             if let Some(existed_permission) = permissions.get(&fingerprint) {
                 existed_permission.refresh(PERMISSION_TIMEOUT).await;
-                return;
+                return true;
+            }
+            if permissions.len() >= MAX_PEERS {
+                return false;
             }
         }
 
@@ -150,6 +156,7 @@ impl Allocation {
             let mut permissions = self.permissions.lock().await;
             permissions.insert(fingerprint, p);
         }
+        true
     }
 
     /// Removes the `addr`'s fingerprint from this [`Allocation`]'s permissions.
@@ -185,9 +192,15 @@ impl Allocation {
 
                 return Ok(());
             }
+            if channel_bindings.len() >= MAX_PEERS {
+                return Err(Error::ErrTooManyPeers);
+            }
         }
 
-        let peer = c.peer;
+        // Channel binds also refresh permissions.
+        if !self.add_permission(Permission::new(c.peer)).await {
+            return Err(Error::ErrTooManyPeers);
+        }
 
         // Add or refresh this channel.
         c.channel_bindings = Some(Arc::downgrade(&self.channel_bindings));
@@ -197,9 +210,6 @@ impl Allocation {
             let mut channel_bindings = self.channel_bindings.lock().await;
             channel_bindings.insert(c.number, c);
         }
-
-        // Channel binds also refresh permissions.
-        self.add_permission(Permission::new(peer)).await;
 
         Ok(())
     }
@@ -462,7 +472,7 @@ impl Allocation {
                             }
                         }
                     } else {
-                        log::info!(
+                        log::debug!(
                             "No Permission or Channel exists for {} on allocation {}",
                             src_addr,
                             relay_addr

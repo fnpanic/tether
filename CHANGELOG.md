@@ -7,6 +7,43 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### Relay hotfix (2026-12-24, from the 0.6.3 sources; no new app needed)
+
+- **One message could stop hbbs or hbbr**: 64 KB of nested groups overflowed the stack in the
+  protobuf library, without any login (RUSTSEC-2024-0437; protobuf 3.7.2).
+- **hbbr passes frames on piece by piece** instead of putting each together in memory, so one client
+  paired with itself can no longer make it hold gigabytes (200 pairs with 16 MiB frames that nobody
+  reads: 48 MB in all). Both directions now run at the same time. Limits for data before pairing,
+  connections per address (`MAX_CONN_PER_IP`) and receivers that stopped reading: numbers in
+  [SECURITY.md](SECURITY.md); new metric `hbbr_limited_total`; `MemoryMax=70%` in both units.
+- **hbbs refuses ids, uuids and keys over 256 bytes.** It stored them in memory and on disk, up to
+  512 KB each, from anyone.
+- **A caller can no longer set the permissions of a relayed session**: hbbs passed
+  `control_permissions` from the caller on to the host, which applied them. This also protects hosts
+  that are not updated.
+- **hbbs keeps its UDP socket** when an answer cannot be sent. One datagram naming port 0 made it
+  open a new socket and lose everything queued on the old one (registrations, STUN, TURN).
+- **tether-api keeps accepting** after running out of file descriptors or threads; before, it stayed
+  up and answered nobody until it was restarted.
+- tether-api limits the request head (8 KiB per line, 100 headers, 64 KiB in all), Caddy 32 KB.
+- hbbs answers over UDP only to a caller that has just asked for a UDP connection; before, a
+  datagram could name any address for hbbs to send to.
+- hbbs limits the WebSocket handshake like hbbr (64 KiB, 10 s) and takes connection offers up to
+  8 KiB (the apps send less than 1 KiB).
+- hbbr: two sides that arrive at the same moment always meet, and a pairing id used again keeps its
+  full waiting time.
+- **The session audit history can no longer be pushed out**: days inside the retention are never
+  deleted to make room. A day may use half of the free space, an address a tenth of that; refused
+  records are counted (`tether_api_audit_refused_total`, alert `AuditRecordsRefused`).
+  `AUDIT_MAX_MB` is 1000 by default (was 50).
+- **TURN: at most 16 peers and 16 channels per allocation** are stored; addresses the relay never
+  sends to take no place. Two sessions to one host started in the same second keep their relayed
+  path (each offer has its own credential). Bad datagrams no longer fill the log.
+- Caddy 2.11.9 (security fixes since 2.10.2) in the installer, the Helm chart and the rollout.
+- `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
+  `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
+  `restore.sh` per run. Relays report the build they run.
+
 ### Security fixes (2026-12-06)
 
 From a security review (eight reviewers, every finding checked by an independent verifier, every fix

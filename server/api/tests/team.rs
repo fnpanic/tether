@@ -521,12 +521,17 @@ fn a_signature_without_kid_is_checked_outside_the_state_lock() {
     let s = start(&admin);
     let (svc, last, stranger) = (generate_key(), generate_key(), generate_key());
     assert_eq!(s.publish(&admin, &big_doc(&admin, 1, &[("Svc", &svc), ("Last", &last)])).status, 204);
+    // What the request with kid costs by itself on this PC right now.
+    let t = Instant::now();
+    assert_eq!(s.me_kid(&svc, &kid(&svc)).json()["name"], "Svc");
+    let alone = t.elapsed();
     std::thread::scope(|sc| {
         // Anyone can send a well-formed header with a signature no member made: all 2000 keys are
         // tried (about 105 ms in a release build, many seconds in a debug one).
         let junk = sc.spawn(|| {
+            let t = Instant::now();
             let r = s.get(&stranger, "/api/team/me");
-            (r.status, Instant::now())
+            (r.status, Instant::now(), t.elapsed())
         });
         std::thread::sleep(Duration::from_millis(30));
         // Meanwhile a device heartbeat and a request with kid are not held up.
@@ -545,10 +550,12 @@ fn a_signature_without_kid_is_checked_outside_the_state_lock() {
             429 => assert!((r.text(), r.header("Retry-After")) == ("busy".into(), Some("1".into())) && t.elapsed() >= Duration::from_millis(900), "{:?}", t.elapsed()),
             c => panic!("{c} {}", r.text()),
         }
-        let (status, junk_done) = junk.join().unwrap();
+        let (status, junk_done, junk_t) = junk.join().unwrap();
         assert_eq!(status, 401);
-        eprintln!("during a no-kid check of 2000 keys: heartbeat {hb_t:?}, kid request {kid_t:?}");
-        assert!(hb_t < Duration::from_millis(200) && kid_t < Duration::from_millis(200), "heartbeat {hb_t:?}, kid {kid_t:?}");
+        eprintln!("during a no-kid check of 2000 keys ({junk_t:?}): heartbeat {hb_t:?}, kid request {kid_t:?} (alone {alone:?})");
+        // Held up, they would also take what is left of the junk check. A busy PC slows all of them.
+        let bound = (junk_t / 2).max(Duration::from_millis(200));
+        assert!(hb_t < bound && kid_t < bound + 2 * alone, "junk {junk_t:?}, heartbeat {hb_t:?}, kid {kid_t:?} (alone {alone:?})");
         assert!(hb_done < junk_done, "the heartbeat waited for the junk request");
     });
     // Free again: a member without kid gets in.
