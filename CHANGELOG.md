@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.6.5 (in work)
+### 0.6.5 (2026-12-25; files built, frozen)
 
 #### Fixed
 - Sessions to a Mac no longer show a second, late mouse pointer in the picture: only your own is

@@ -87,6 +87,16 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.4_universal.dmg (`c4651ff3e4e95029`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, 1/61), a machine-learning verdict like for the 0.5.30, 0.5.31 and 0.6.2 dmg; Defender on the build PC, the update archive with the same app and the TetherQS zip are clean | to be reported to Microsoft before it is offered for download |
 | – | Tether_0.6.4_x64-setup.exe (`37d90d3f59c49423`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.5.31 and 0.6.2 | not reported (see 0.5.31); Defender clean |
 | – | Tether Manage 0.6.4.exe (`b0fd4f23f44c957a`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.2 | not reported (minor engine); not published to devices |
+| – | TetherQS-0.6.5.exe (`a3725be971573337`) | Microsoft `Trojan:Win32/Wacatac.B!ml` and Trapmine `malicious.moderate.ml.score` (VirusTotal, 2/68), machine-learning verdicts; Defender on the build PC is clean, and the Windows code is that of 0.6.4 | to be reported to Microsoft; not published before that |
+| – | Tether_0.6.5_x64-setup.exe (`8083ac3c73c83eba`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.6.4 | not reported (see 0.5.31); Defender clean |
+| – | Tether Manage 0.6.5.exe (`7e3eb5e25f657ab6`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.4 | not reported (minor engine); not published to devices |
+
+Real sessions with the 0.6.5 files, 2026-12-25: a Mac (macOS 27.2.1) as the host with
+`mac-pointer-e2e`: no pointer in the picture (0.6.4: there at all three points), 53 pictures a second
+and the same colours as 0.6.4. `release-check.mjs --windows` and `vm-host-e2e` (from 0.6.4) passed;
+`vm-pw-e2e` failed once because it read the display of the one-time password right after a very short
+session, waits up to 5 s now, and passed three times. The password itself changes at login. Not checked:
+**Stop Sharing**, a locked Mac, a sleeping display, several monitors. All three Mac files are clean.
 
 Real sessions with the 0.6.4 files, 2026-12-24: `release-check.mjs --windows` (8 scripts) and `vm-host-e2e` all
 passed; on a Mac, ending the connection window's process ended the session.

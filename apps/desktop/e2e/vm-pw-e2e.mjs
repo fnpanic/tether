@@ -47,8 +47,13 @@ try {
   // The core hands out a new one-time password after a login.
   await qs.getByRole("button", { name: "Disconnect" }).click();
   await until("idle", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 15000);
-  const pw2 = (await qs.locator('[data-testid="qs-password"]').getAttribute("data-password")) ?? "";
-  record("after the session the one-time password is new", pw2 !== "" && pw2 !== pw);
+  // The window reads the password shortly after "Ready" (seen on a busy PC): give it 5 s.
+  const t1 = Date.now();
+  const pw2 = await until("a new password", async () => {
+    const now = await qs.locator('[data-testid="qs-password"]').getAttribute("data-password");
+    return now && now !== pw && now;
+  }, 5000, 100).catch(() => "");
+  record("after the session the one-time password is new", pw2 !== "", { ms: Date.now() - t1 });
 } catch (e) {
   record("run", false, { error: e.message });
 } finally {
