@@ -1,11 +1,8 @@
+# The relay (hbbs, hbbr, tether-api), its tools and the forked protocol crates. Runs as a part of
+# checks.yml, or by hand for the bundle tether-server-linux-x86_64.
 name: server
 on:
-  push:
-    branches: [main, "release/**"]
-    paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, tools/oidc-mock/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
-  # Pull requests that touch the relay, the device-status tools or the shared crates.
-  pull_request:
-    paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, tools/oidc-mock/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -15,9 +12,8 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: x86_64-unknown-linux-musl }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update && rustup target add x86_64-unknown-linux-musl
       - run: sudo apt-get install -y musl-tools
       - run: scripts/bootstrap.sh
       # The same static musl binaries as the deploy bundle, and the relay test suite.
@@ -25,8 +21,17 @@ jobs:
         run: bash scripts/build-relay.sh "$RUNNER_TEMP/relay"
       - name: Test rustdesk-server, tether-api, backup relay failover
         run: bash scripts/test-relay.sh "$RUNNER_TEMP/relay"
-      - name: Test the rollout script
-        run: bash scripts/test-deploy-relay.sh
+      # The last release's relay and tests, built once: the script names the tag.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/relay-old
+          key: relay-old-${{ hashFiles('scripts/test-version-skew.sh') }}
+      - name: Test against the last release, both ways
+        run: bash scripts/test-version-skew.sh "$RUNNER_TEMP/relay" "$RUNNER_TEMP/relay-old"
+      - name: Test the rollout and key rotation scripts
+        run: |
+          bash scripts/test-deploy-relay.sh
+          bash server/rotate-key-test.sh
       - name: Test tether-trust
         working-directory: crates/tether-trust
         run: cargo test --release
@@ -46,9 +51,34 @@ jobs:
           d=dist/tether-server
           mkdir -p $d/bin
           cp "$RUNNER_TEMP"/relay/bin/{hbbs,hbbr,tether-api} $d/bin/
-          cp -r server/install.sh server/systemd server/caddy server/nginx server/sysctl $d/
+          cp -r server/install.sh server/rotate-key.sh server/systemd server/caddy server/nginx server/sysctl $d/
           tar -C dist -czf tether-server-linux-x86_64.tar.gz tether-server
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: tether-server-linux-x86_64, path: tether-server-linux-x86_64.tar.gz }
       - name: Docker image
         run: docker build -f server/Dockerfile -t tether-server .
+
+  # Our copies of the SCTP and TURN crates (their own tests), and the benchmark that joins them.
+  protocol-crates:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update
+      - name: Test crates/webrtc-sctp
+        working-directory: crates/webrtc-sctp
+        run: cargo test --locked --lib
+      - name: Test server/patched/turn
+        working-directory: server/patched/turn
+        run: cargo test --locked --lib
+      - run: bash scripts/bootstrap.sh
+      - name: Check tools/turn-bench
+        working-directory: tools/turn-bench
+        run: cargo check --locked
+
+  # The Helm chart and the alert rules.
+  deploy-files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" prometheus
+      - run: bash scripts/test-deploy-files.sh "$RUNNER_TEMP/tools"

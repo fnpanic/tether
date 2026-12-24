@@ -1,0 +1,36 @@
+# Looks outside this repository, so it is not a required check: a red run means "read this", and
+# GitHub mails it. By hand: Run workflow does both.
+name: scheduled
+on:
+  schedule:
+    - cron: "17 5 * * 1" # every Monday: known advisories in the locked dependencies
+    - cron: "41 5 1 * *" # the first of the month: what moved upstream
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    if: github.event.schedule != '41 5 1 * *'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: bash scripts/bootstrap.sh # the relay's lock file
+      - name: cargo-audit
+        run: |
+          v=0.23.0 f=cargo-audit-x86_64-unknown-linux-musl-v0.23.0
+          curl -fsSLO "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$v/$f.tgz"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $f.tgz" | sha256sum -c -
+          tar xzf "$f.tgz" -C "$RUNNER_TEMP" && rm "$f.tgz"
+          echo "$RUNNER_TEMP/$f" >>"$GITHUB_PATH"
+      - run: node scripts/dep-audit.mjs
+
+  upstream:
+    if: github.event.schedule != '17 5 * * 1'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Newer releases, and last month's commits (in the run's summary)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: bash scripts/check-upstream.sh >>"$GITHUB_STEP_SUMMARY"

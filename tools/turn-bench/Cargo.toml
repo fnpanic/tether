@@ -23,7 +23,8 @@ libc = "0.2"
 webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
 webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
 webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
-turn = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+# The turn crate hbbs is built with.
+turn = { path = "../../server/patched/turn" }
 
 [workspace]
 

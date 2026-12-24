@@ -1,0 +1,107 @@
+# The checks of every pull request and of pushes to main and the release branches. It always runs;
+# the job "checks" sums it up and is the one required check on main (docs/ci.md). Jobs whose files
+# did not change are skipped inside it: a path filter up here would leave the required check waiting.
+name: checks
+on:
+  push: { branches: [main, "release/**"] }
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run. Every other run has a group of its own: GitHub
+# would cancel all but the newest of those that wait.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Which areas a pull request touches (scripts/ci-checks.mjs). The jobs below are named after them.
+  # A push runs everything: the push before it may have failed, so a comparison with it proves nothing.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      desktop: ${{ steps.areas.outputs.desktop }}
+      manage: ${{ steps.areas.outputs.manage }}
+      server: ${{ steps.areas.outputs.server }}
+      ui: ${{ steps.areas.outputs.ui }}
+    steps:
+      # A pull request is checked out as its merge commit: the first parent is the target branch.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 2 }
+      - run: node --test scripts/ci-checks.test.mjs
+      - name: Shell scripts parse
+        run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+      - id: areas
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD; else echo everything; fi >files
+          node scripts/ci-checks.mjs areas <files | tee -a "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    permissions: { contents: read, actions: read }
+    uses: ./.github/workflows/desktop.yml
+    secrets: inherit
+
+  server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    uses: ./.github/workflows/server.yml
+
+  # Tether Manage: its Rust tests only (no bundle; it is built on the maintainer's PC).
+  manage:
+    needs: changes
+    if: needs.changes.outputs.manage == 'true'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/manage/src-tauri
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Rust tests
+        working-directory: apps/manage/src-tauri
+        run: cargo test --locked
+
+  # The three user interfaces in a browser with stand-ins for the apps' Rust side.
+  # Windows: its Edge and fonts are what the layout audit is about.
+  ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: windows-2022
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: "apps/*/package-lock.json" }
+      - name: Install
+        run: for app in desktop quick manage; do (cd "apps/$app" && npm ci); done
+      - name: Type checks and unit tests
+        run: for app in desktop quick manage; do (cd "apps/$app" && npx tsc --noEmit && npm test); done
+      - name: Cloudflare worker tests
+        working-directory: server/cloudflare/worker
+        run: npm test
+      - name: Browser tests (Chromium and WebKit)
+        working-directory: apps/desktop
+        run: npx playwright-core install chromium-headless-shell webkit && npm run test:ui
+      - name: Layout audit
+        env: { UIAUDIT_OUT: "${{ runner.temp }}/uiaudit" }
+        run: |
+          rc=0
+          for app in desktop quick manage; do node tools/ui-audit.mjs "$app" ci || rc=1; done
+          exit $rc
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: ui-audit, path: "${{ runner.temp }}/uiaudit", if-no-files-found: ignore }
+
+  checks:
+    needs: [changes, desktop, server, manage, ui]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - env: { NEEDS: "${{ toJSON(needs) }}" }
+        run: node scripts/ci-checks.mjs verdict

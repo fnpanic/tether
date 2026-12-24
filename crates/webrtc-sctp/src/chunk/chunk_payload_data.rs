@@ -1,10 +1,11 @@
 use std::fmt;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use portable_atomic::AtomicBool;
+use tokio::time::Instant;
 
 use super::chunk_header::*;
 use super::chunk_type::*;

@@ -241,8 +241,7 @@ async fn establish_session_pair(
 
 //use std::io::Write;
 
-#[cfg(not(target_os = "windows"))] // this times out in CI on windows.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_simple() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -313,10 +312,7 @@ fn fill(buf: &mut [u8]) {
     }
 }
 
-// NB: This is ignored on Windows due to flakiness with timing/IO interactions.
-// TODO: Refactor this and other tests that are disabled for similar reason to not have such issues
-#[cfg(not(target_os = "windows"))]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_ordered_reordered() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -407,7 +403,7 @@ async fn test_assoc_reliable_ordered_reordered() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_ordered_fragmented_then_defragmented() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -470,7 +466,7 @@ async fn test_assoc_reliable_ordered_fragmented_then_defragmented() -> Result<()
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_unordered_fragmented_then_defragmented() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -533,7 +529,7 @@ async fn test_assoc_reliable_unordered_fragmented_then_defragmented() -> Result<
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_unordered_ordered() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -622,10 +618,7 @@ async fn test_assoc_reliable_unordered_ordered() -> Result<()> {
 
 //use std::io::Write;
 
-// NB: This is ignored on Windows due to flakiness with timing/IO interactions.
-// TODO: Refactor this and other tests that are disabled for similar reason to not have such issues
-#[cfg(not(target_os = "windows"))]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_retransmission() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -703,7 +696,7 @@ async fn test_assoc_reliable_retransmission() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reliable_short_buffer() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -774,7 +767,7 @@ async fn test_assoc_reliable_short_buffer() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_unreliable_rexmit_ordered_no_fragment() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -857,7 +850,7 @@ async fn test_assoc_unreliable_rexmit_ordered_no_fragment() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_unreliable_rexmit_ordered_fragment() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -945,7 +938,7 @@ async fn test_assoc_unreliable_rexmit_ordered_fragment() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_unreliable_rexmit_unordered_no_fragment() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1028,10 +1021,7 @@ async fn test_assoc_unreliable_rexmit_unordered_no_fragment() -> Result<()> {
 
 //use std::io::Write;
 
-// NB: This is ignored on Windows and macOS due to flakiness with timing/IO interactions.
-// TODO: Refactor this and other tests that are disabled for similar reason to not have such issues
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_unreliable_rexmit_unordered_fragment() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1308,7 +1298,7 @@ async fn test_assoc_unreliable_rexmit_timed_unordered() -> Result<()> {
 // 2) Last 3 packet will be received, which triggers fast-retransmission
 // 3) The first one is retransmitted, which makes s1 readable
 // Above should be done before RTO occurs (fast recovery)
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_congestion_control_fast_retransmission() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1397,7 +1387,7 @@ async fn test_assoc_congestion_control_fast_retransmission() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_congestion_control_congestion_avoidance() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1483,6 +1473,9 @@ async fn test_assoc_congestion_control_congestion_avoidance() -> Result<()> {
 
             n_packets_received += 1;
         }
+
+        // The paused clock moves only while every task waits.
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
     br.process().await;
@@ -1537,7 +1530,7 @@ async fn test_assoc_congestion_control_congestion_avoidance() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_congestion_control_slow_reader() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1608,6 +1601,8 @@ async fn test_assoc_congestion_control_slow_reader() -> Result<()> {
             let cwnd = a.cwnd;
             if cwnd > a.mtu || rwnd > 0 {
                 // Do not read until a1.getMyReceiverWindowCredit() becomes zero
+                drop((a, b));
+                tokio::time::sleep(Duration::from_millis(1)).await;
                 continue;
             }
 
@@ -1780,7 +1775,7 @@ async fn test_assoc_delayed_ack() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reset_close_one_way() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -1878,7 +1873,7 @@ async fn test_assoc_reset_close_one_way() -> Result<()> {
 }
 
 // Our own reset, sent in answer to the peer's, is repeated like any other.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reset_in_an_answer_is_repeated() -> Result<()> {
     const SI: u16 = 1;
     // Loses the server's first RECONFIG chunk with an Outgoing SSN Reset Request.
@@ -1912,7 +1907,7 @@ async fn test_assoc_reset_in_an_answer_is_repeated() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_reset_close_both_ways() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -2060,7 +2055,7 @@ async fn test_assoc_reset_close_both_ways() -> Result<()> {
 
 //use std::io::Write;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_abort() -> Result<()> {
     /*env_logger::Builder::new()
     .format(|buf, record| {
@@ -2639,7 +2634,7 @@ async fn test_association_handle_packet_before_init() -> Result<()> {
 
 // Each lone DATA chunk must be acked by the delayed-ack timer, not by the next packet or
 // the sender's T3-rtx: the timer has to arm again after it has fired once.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_delayed_ack_timer_rearms() -> Result<()> {
     const SI: u16 = 6;
     let (br, ca, cb) = Bridge::new(0, None, None);
@@ -2706,7 +2701,7 @@ async fn tick_until_fast_retrans(br: &Arc<Bridge>, a0: &Association, n: u64) {
 
 // Without a congestion window a lost fast retransmission is fast-retransmitted again once
 // three chunks sent after it are acked, instead of waiting for T3-rtx.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_fast_retransmits_a_lost_retransmission() -> Result<()> {
     const SI: u16 = 6;
     let mut sbuf = vec![0u8; 1000];
@@ -2803,7 +2798,7 @@ async fn tick_until_t3rtx(br: &Arc<Bridge>, a0: &Association, n: u64) {
 // Without a congestion window a chunk is fast-retransmitted at most NO_CC_FAST_RETRANS_LIMIT
 // times; lost that often, it waits for T3-rtx, as KCP's IKCP_FASTACK_LIMIT has it. Otherwise a
 // chunk whose acks keep arriving late is resent for as long as chunks sent after it are acked.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_caps_fast_retransmissions() -> Result<()> {
     const SI: u16 = 6;
     let mut sbuf = vec![0u8; 1000];
@@ -2913,7 +2908,7 @@ async fn test_assoc_no_congestion_control_caps_fast_retransmissions() -> Result<
 // recovery. Without a congestion window the chunk before it asked for its SACK at once, so the
 // timer restarts within an RTT rather than after the peer's 200ms delayed ack, and the RTO
 // floor is 100ms rather than 400: the tail is back in about 100ms, where it took 600.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_recovers_a_tail_loss_fast() -> Result<()> {
     const SI: u16 = 6;
     let mut sbuf = vec![0u8; 1000];
@@ -2993,7 +2988,7 @@ async fn test_assoc_no_congestion_control_recovers_a_tail_loss_fast() -> Result<
 // latency, so the SACKs are held for 60ms to put the fast retransmit at t+60, and the resend
 // is then held until t+130: with the RTO locked at 100ms, a timer still running from the first
 // send fires at t+100 and resends everything; restarted at t+60 it does not fire before t+160.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_fast_retransmit_restarts_t3rtx() -> Result<()> {
     const SI: u16 = 6;
     let mut sbuf = vec![0u8; 1000];
@@ -3066,7 +3061,7 @@ async fn test_assoc_no_congestion_control_fast_retransmit_restarts_t3rtx() -> Re
 // timer, so the RTO runs on from TSN 1's last resend however many later chunks are resent in
 // the meantime. Here a chunk is lost and fast retransmitted every 30ms or so for 160ms, well
 // past the 100ms RTO.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_capped_chunk_reaches_t3rtx_under_fast_retransmissions(
 ) -> Result<()> {
     const SI: u16 = 6;
@@ -3192,7 +3187,7 @@ async fn test_assoc_no_congestion_control_capped_chunk_reaches_t3rtx_under_fast_
 // The same while shutting down: the data still in flight after `shutdown()` is recovered by
 // the same fast retransmission, and its T3-rtx restart must come with it, or the closing
 // association resends everything on a loss it had already recovered.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_assoc_no_congestion_control_fast_retransmit_restarts_t3rtx_while_shutting_down(
 ) -> Result<()> {
     const SI: u16 = 6;

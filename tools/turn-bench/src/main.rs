@@ -9,6 +9,13 @@
 #[path = "../../../vendor/rustdesk-server/src/turn.rs"]
 #[allow(dead_code)]
 mod turn_srv;
+// What turn.rs uses of the relay: its counters, and the build name they are printed with.
+#[path = "../../../vendor/rustdesk-server/src/metrics.rs"]
+#[allow(dead_code)]
+mod metrics;
+mod common {
+    pub const BUILD: &str = "turn-bench";
+}
 
 use hbb_common::webrtc::WebRTCStream;
 use std::sync::{Arc, Mutex};
@@ -144,6 +151,7 @@ async fn turn_path(secs: u64) -> String {
         port,
         public_ip: Some(std::net::Ipv4Addr::LOCALHOST),
         max_allocations: 4,
+        max_allocations_per_ip: 4,
         bandwidth: 64 << 20,
         allow_private: true,
     })

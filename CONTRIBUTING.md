@@ -22,7 +22,7 @@ as code.
 - Build and layout: [README.md](README.md#build). The UI runs without a server:
   `cd apps/desktop && npm ci && npm run dev`.
 - Before a pull request: `npx tsc --noEmit && npx vitest run` in the app you changed, and
-  `cargo test` in its `src-tauri`.
+  `cargo test` in its `src-tauri`. What GitHub runs, and how to run it on a PC: [docs/ci.md](docs/ci.md).
 - The browser demo on the website is a build of the desktop UI. After UI changes rebuild it:
   `cd apps/desktop && npx vite build --base=./ --outDir ../../docs/demo --emptyOutDir`.
 - Changes to the RustDesk core go into `patches/` ([docs/upstream.md](docs/upstream.md)).
