@@ -51,7 +51,7 @@ try {
   const a = `r2l${Date.now()}`;
   vm("set", a);
   await until("the remote file on this clipboard", () => /FileGroupDescriptorW|FileDrop/.test(ps("[Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ','")), 20000).catch(() => {});
-  ps(`(New-Object -ComObject Shell.Application).NameSpace('${DIR}').Self.InvokeVerb('Paste'); for ($i=0; $i -lt 60 -and -not (Test-Path '${DIR}\\${a}.txt'); $i++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300 }; Start-Sleep 1`);
+  ps(`$sh = New-Object -ComObject Shell.Application; $sh.Open('${DIR}'); $w = $null; for ($i=0; $i -lt 40 -and -not $w; $i++) { Start-Sleep -Milliseconds 250; $w = $sh.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq '${DIR}' } | Select-Object -First 1 }; if (-not $w) { throw 'no Explorer window' }; $w.Document.Folder.Self.InvokeVerb('paste'); for ($i=0; $i -lt 60 -and -not (Test-Path '${DIR}\\${a}.txt'); $i++) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300 }; Start-Sleep 1; $w.Quit()`);
   const got = readdirSync(DIR).includes(`${a}.txt`) ? readFileSync(join(DIR, `${a}.txt`), "utf8") : null;
   record("a file copied on the remote PC pastes here with its content", got === `content-${a}`, { got });
 

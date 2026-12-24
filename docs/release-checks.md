@@ -83,3 +83,9 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.2_universal.dmg (`77a9cffabaad4b4b`) | Microsoft `Trojan:Script/Wacatac.B!ml` (VirusTotal, 1/61), same as the 0.5.30 and 0.5.31 dmg | published 2026-11-12 before the check finished; not reported again (the 0.5.30 report is open). Update archive and TetherQS zip clean |
 | – | Tether_0.6.2_x64-setup.exe (`8bb485d05a10ae16`) | Sophos `Generic ML PUA` (VirusTotal, 1/68), same as 0.5.31 | not reported (see 0.5.31); Defender clean; published 2026-11-12 before the check finished |
 | – | Tether Manage 0.6.2.exe (`3e6a7eefbe0a58aa`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/71) | not reported (minor engine); not published to devices |
+| – | Tether_0.6.4_universal.dmg (`c4651ff3e4e95029`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, 1/61), a machine-learning verdict like for the 0.5.30, 0.5.31 and 0.6.2 dmg; Defender on the build PC, the update archive with the same app and the TetherQS zip are clean | to be reported to Microsoft before it is offered for download |
+| – | Tether_0.6.4_x64-setup.exe (`37d90d3f59c49423`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.5.31 and 0.6.2 | not reported (see 0.5.31); Defender clean |
+| – | Tether Manage 0.6.4.exe (`b0fd4f23f44c957a`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.2 | not reported (minor engine); not published to devices |
+
+Real sessions with the 0.6.4 files, 2026-12-24: `release-check.mjs --windows` (8 scripts) and `vm-host-e2e` all
+passed; on a Mac, ending the connection window's process ended the session.
