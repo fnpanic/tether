@@ -10,11 +10,13 @@ SRC=${1:-dist/macos}
 OUT=${OUT:-dist/smoke}
 WAIT=${WAIT:-20}
 mkdir -p "$OUT"
-work=$(mktemp -d)
+# Not in $TMPDIR: tccutil does not find apps there ("No such bundle identifier"), registered or not.
+mkdir -p dist
+work=$(mktemp -d "$PWD/dist/smoke-apps.XXXXXX")
 tar -xzf "$SRC"/Tether_*_universal.app.tar.gz -C "$work"
 ditto -x -k "$SRC"/TetherQS-*-universal.zip "$work"
 
-# tccutil only knows bundle ids that LaunchServices has registered; Finder does that on a user's Mac.
+# tccutil also needs them registered; Finder does that on a user's Mac.
 for app in Tether.app TetherQS.app; do
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$work/$app"
 done
