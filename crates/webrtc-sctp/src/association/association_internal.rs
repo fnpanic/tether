@@ -2056,6 +2056,12 @@ impl AssociationInternal {
             self.reconfig_requests
                 .insert(p.reconfig_request_sequence_number, p.clone());
             self.reset_streams_if_any(p, true, reply)?;
+            if !self.reconfigs.is_empty() {
+                // For our own reset in the answer. (noop if already started)
+                if let Some(treconfig) = &self.treconfig {
+                    treconfig.start(self.rto_mgr.get_rto()).await;
+                }
+            }
             Ok(())
         } else if let Some(p) = raw.as_any().downcast_ref::<ParamReconfigResponse>() {
             self.reconfigs.remove(&p.reconfig_response_sequence_number);
@@ -2604,7 +2610,7 @@ impl AssociationInternal {
             }
         };
 
-        if !packets.is_empty() {
+        if !packets.is_empty() && self.control_queue.len() < MAX_CONTROL_PACKETS {
             let mut buf: VecDeque<_> = packets.into_iter().collect();
             self.control_queue.append(&mut buf);
             self.awake_write_loop();

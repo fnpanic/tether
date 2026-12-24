@@ -1,19 +1,12 @@
+use std::collections::VecDeque;
+
 use crate::chunk::chunk_payload_data::{ChunkPayloadData, PayloadProtocolIdentifier};
 use crate::error::{Error, Result};
 use crate::util::*;
 
-// Serial number comparison is no total order once the numbers span more than half the number
-// space, and a FORWARD-TSN can leave such a span in a queue. Hence the distance from half the
-// space below a reference; within half the space of it that is the serial order.
-fn sort_chunks_by_tsn(c: &mut [ChunkPayloadData], reference: u32) {
-    let base = reference.wrapping_sub(1 << 31);
-    c.sort_by_key(|c| c.tsn.wrapping_sub(base));
-}
-
-fn sort_chunks_by_ssn(c: &mut [ChunkSet], reference: u16) {
-    let base = reference.wrapping_sub(1 << 15);
-    c.sort_by_key(|s| s.ssn.wrapping_sub(base));
-}
+// The queues below are kept in serial number order by inserting at the partition point. A
+// FORWARD-TSN can leave numbers in them that span more than half the number space; the serial
+// order means nothing there, and neither does the place such a chunk gets.
 
 /// chunkSet is a set of chunks that share the same SSN
 #[derive(Debug, Clone)]
@@ -21,7 +14,7 @@ pub(crate) struct ChunkSet {
     /// used only with the ordered chunks
     pub(crate) ssn: u16,
     pub(crate) ppi: PayloadProtocolIdentifier,
-    pub(crate) chunks: Vec<ChunkPayloadData>,
+    pub(crate) chunks: VecDeque<ChunkPayloadData>,
 }
 
 impl ChunkSet {
@@ -29,22 +22,17 @@ impl ChunkSet {
         ChunkSet {
             ssn,
             ppi,
-            chunks: vec![],
+            chunks: VecDeque::new(),
         }
     }
 
     pub(crate) fn push(&mut self, chunk: ChunkPayloadData) -> bool {
         // check if dup
-        for c in &self.chunks {
-            if c.tsn == chunk.tsn {
-                return false;
-            }
+        let pos = self.chunks.partition_point(|c| sna32lt(c.tsn, chunk.tsn));
+        if self.chunks.get(pos).is_some_and(|c| c.tsn == chunk.tsn) {
+            return false;
         }
-
-        // append and sort
-        let tsn = chunk.tsn;
-        self.chunks.push(chunk);
-        sort_chunks_by_tsn(&mut self.chunks, tsn);
+        self.chunks.insert(pos, chunk);
 
         // Check if we now have a complete set
         self.is_complete()
@@ -74,25 +62,17 @@ impl ChunkSet {
         }
 
         // 3.
-        let mut last_tsn = 0u32;
-        for (i, c) in self.chunks.iter().enumerate() {
-            if i > 0 {
-                // Fragments must have contiguous TSN
-                // From RFC 4960 Section 3.3.1:
-                //   When a user message is fragmented into multiple chunks, the TSNs are
-                //   used by the receiver to reassemble the message.  This means that the
-                //   TSNs for each fragment of a fragmented user message MUST be strictly
-                //   sequential.
-                if c.tsn != last_tsn.wrapping_add(1) {
-                    // mid or end fragment is missing
-                    return false;
-                }
-            }
-
-            last_tsn = c.tsn;
-        }
-
-        true
+        // Fragments must have contiguous TSN
+        // From RFC 4960 Section 3.3.1:
+        //   When a user message is fragmented into multiple chunks, the TSNs are
+        //   used by the receiver to reassemble the message.  This means that the
+        //   TSNs for each fragment of a fragmented user message MUST be strictly
+        //   sequential.
+        // They are sorted and distinct, so the two ends tell whether one is missing.
+        let span = self.chunks[n_chunks - 1]
+            .tsn
+            .wrapping_sub(self.chunks[0].tsn);
+        span as usize == n_chunks - 1
     }
 }
 
@@ -101,10 +81,11 @@ pub(crate) struct ReassemblyQueue {
     pub(crate) si: u16,
     pub(crate) next_ssn: u16,
     /// expected SSN for next ordered chunk
-    pub(crate) ordered: Vec<ChunkSet>,
-    pub(crate) unordered: Vec<ChunkSet>,
-    pub(crate) unordered_chunks: Vec<ChunkPayloadData>,
+    pub(crate) ordered: VecDeque<ChunkSet>,
+    pub(crate) unordered: VecDeque<ChunkSet>,
+    pub(crate) unordered_chunks: VecDeque<ChunkPayloadData>,
     pub(crate) n_bytes: usize,
+    pub(crate) n_chunks: usize,
 }
 
 impl ReassemblyQueue {
@@ -117,10 +98,11 @@ impl ReassemblyQueue {
         ReassemblyQueue {
             si,
             next_ssn: 0, // From RFC 4960 Sec 6.5:
-            ordered: vec![],
-            unordered: vec![],
-            unordered_chunks: vec![],
+            ordered: VecDeque::new(),
+            unordered: VecDeque::new(),
+            unordered_chunks: VecDeque::new(),
             n_bytes: 0,
+            n_chunks: 0,
         }
     }
 
@@ -133,14 +115,16 @@ impl ReassemblyQueue {
             // First, insert into unordered_chunks array
             //atomic.AddUint64(&r.n_bytes, uint64(len(chunk.userData)))
             self.n_bytes += chunk.user_data.len();
-            let tsn = chunk.tsn;
-            self.unordered_chunks.push(chunk);
-            sort_chunks_by_tsn(&mut self.unordered_chunks, tsn);
+            self.n_chunks += 1;
+            let pos = self
+                .unordered_chunks
+                .partition_point(|c| sna32lt(c.tsn, chunk.tsn));
+            self.unordered_chunks.insert(pos, chunk);
 
             // Scan unordered_chunks that are contiguous (in TSN)
             // If found, append the complete set to the unordered array
-            if let Some(cset) = self.find_complete_unordered_chunk_set() {
-                self.unordered.push(cset);
+            if let Some(cset) = self.find_complete_unordered_chunk_set(pos) {
+                self.unordered.push_back(cset);
                 return true;
             }
 
@@ -151,76 +135,56 @@ impl ReassemblyQueue {
                 return false;
             }
 
-            self.n_bytes += chunk.user_data.len();
-
             // Check if a chunkSet with the SSN already exists
-            for s in &mut self.ordered {
-                if s.ssn == chunk.stream_sequence_number {
-                    return s.push(chunk);
-                }
+            let ssn = chunk.stream_sequence_number;
+            let pos = self.ordered.partition_point(|s| sna16lt(s.ssn, ssn));
+            if self.ordered.get(pos).is_none_or(|s| s.ssn != ssn) {
+                // If not found, create a new chunkSet
+                self.ordered
+                    .insert(pos, ChunkSet::new(ssn, chunk.payload_type));
             }
 
-            // If not found, create a new chunkSet
-            let mut cset = ChunkSet::new(chunk.stream_sequence_number, chunk.payload_type);
-            let unordered = chunk.unordered;
-            let ok = cset.push(chunk);
-            self.ordered.push(cset);
-            if !unordered {
-                sort_chunks_by_ssn(&mut self.ordered, self.next_ssn);
+            let set = &mut self.ordered[pos];
+            let (n_bytes, n_chunks) = (chunk.user_data.len(), set.chunks.len());
+            let ok = set.push(chunk);
+            if set.chunks.len() > n_chunks {
+                self.n_bytes += n_bytes;
+                self.n_chunks += 1;
             }
 
             ok
         }
     }
 
-    pub(crate) fn find_complete_unordered_chunk_set(&mut self) -> Option<ChunkSet> {
-        let mut start_idx = -1isize;
-        let mut n_chunks = 0usize;
-        let mut last_tsn = 0u32;
-        let mut found = false;
+    /// Takes out the message the chunk at `pos`, the newest one, completes. No other can be
+    /// complete: it would have been taken when its own last chunk arrived.
+    fn find_complete_unordered_chunk_set(&mut self, pos: usize) -> Option<ChunkSet> {
+        let chunks = &self.unordered_chunks;
+        // Whether the chunk at `i` continues the message of the one before it
+        let continues = |i: usize| {
+            !chunks[i].beginning_fragment
+                && !chunks[i - 1].ending_fragment
+                && chunks[i].tsn == chunks[i - 1].tsn.wrapping_add(1)
+        };
 
-        for (i, c) in self.unordered_chunks.iter().enumerate() {
-            // seek beigining
-            if c.beginning_fragment {
-                start_idx = i as isize;
-                n_chunks = 1;
-                last_tsn = c.tsn;
-
-                if c.ending_fragment {
-                    found = true;
-                    break;
+        // Both ways in turn: the nearer dead end stops the search.
+        let (mut start, mut end) = (pos, pos);
+        while !(chunks[start].beginning_fragment && chunks[end].ending_fragment) {
+            if !chunks[end].ending_fragment {
+                end += 1;
+                if end == chunks.len() || !continues(end) {
+                    return None;
                 }
-                continue;
             }
-
-            if start_idx < 0 {
-                continue;
-            }
-
-            // Check if contiguous in TSN
-            if c.tsn != last_tsn.wrapping_add(1) {
-                start_idx = -1;
-                continue;
-            }
-
-            last_tsn = c.tsn;
-            n_chunks += 1;
-
-            if c.ending_fragment {
-                found = true;
-                break;
+            if !chunks[start].beginning_fragment {
+                if start == 0 || !continues(start) {
+                    return None;
+                }
+                start -= 1;
             }
         }
 
-        if !found {
-            return None;
-        }
-
-        // Extract the range of chunks
-        let chunks: Vec<ChunkPayloadData> = self
-            .unordered_chunks
-            .drain(start_idx as usize..(start_idx as usize) + n_chunks)
-            .collect();
+        let chunks: VecDeque<ChunkPayloadData> = self.unordered_chunks.drain(start..=end).collect();
 
         let mut chunk_set = ChunkSet::new(0, chunks[0].payload_type);
         chunk_set.chunks = chunks;
@@ -247,11 +211,10 @@ impl ReassemblyQueue {
 
     pub(crate) fn read(&mut self, buf: &mut [u8]) -> Result<(usize, PayloadProtocolIdentifier)> {
         // Check unordered first
-        let cset = if !self.unordered.is_empty() {
-            self.unordered.remove(0)
-        } else if !self.ordered.is_empty() {
+        let cset = if let Some(cset) = self.unordered.pop_front() {
+            cset
+        } else if let Some(cset) = self.ordered.front() {
             // Now, check ordered
-            let cset = &self.ordered[0];
             if !cset.is_complete() {
                 return Err(Error::ErrTryAgain);
             }
@@ -262,10 +225,12 @@ impl ReassemblyQueue {
                 // From RFC 4960 Sec 6.5:
                 self.next_ssn = self.next_ssn.wrapping_add(1);
             }
-            self.ordered.remove(0)
+            self.ordered.pop_front().ok_or(Error::ErrTryAgain)?
         } else {
             return Err(Error::ErrTryAgain);
         };
+
+        self.n_chunks -= cset.chunks.len();
 
         // Concat all fragments into the buffer
         let mut n_written = 0;
@@ -293,17 +258,17 @@ impl ReassemblyQueue {
     /// Use last_ssn to locate a chunkSet then remove it if the set has
     /// not been complete
     pub(crate) fn forward_tsn_for_ordered(&mut self, last_ssn: u16) {
-        let num_bytes = self
-            .ordered
-            .iter()
-            .filter(|s| sna16lte(s.ssn, last_ssn) && !s.is_complete())
-            .fold(0, |n, s| {
-                n + s.chunks.iter().fold(0, |acc, c| acc + c.user_data.len())
-            });
-        self.subtract_num_bytes(num_bytes);
-
-        self.ordered
-            .retain(|s| !sna16lte(s.ssn, last_ssn) || s.is_complete());
+        let (mut n_bytes, mut n_chunks) = (0, 0);
+        self.ordered.retain(|s| {
+            let keep = !sna16lte(s.ssn, last_ssn) || s.is_complete();
+            if !keep {
+                n_bytes += s.chunks.iter().map(|c| c.user_data.len()).sum::<usize>();
+                n_chunks += s.chunks.len();
+            }
+            keep
+        });
+        self.subtract_num_bytes(n_bytes);
+        self.n_chunks -= n_chunks;
 
         // Finally, forward next_ssn
         if sna16lte(self.next_ssn, last_ssn) {
@@ -329,6 +294,7 @@ impl ReassemblyQueue {
                 self.subtract_num_bytes(self.unordered_chunks[i].user_data.len());
             }
             self.unordered_chunks.drain(..(last_idx + 1) as usize);
+            self.n_chunks -= (last_idx + 1) as usize;
         }
     }
 
@@ -345,7 +311,6 @@ impl ReassemblyQueue {
     }
 
     pub(crate) fn get_num_chunks(&self) -> usize {
-        let sets = self.ordered.iter().chain(&self.unordered);
-        self.unordered_chunks.len() + sets.map(|s| s.chunks.len()).sum::<usize>()
+        self.n_chunks
     }
 }

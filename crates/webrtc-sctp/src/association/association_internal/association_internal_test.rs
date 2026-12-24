@@ -1,5 +1,5 @@
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Shutdown, SocketAddr};
 
 use super::*;
 
@@ -1561,5 +1561,92 @@ async fn test_handle_sack_skips_the_zero_of_a_gap_block() -> Result<()> {
     inflight_10_to_16(&mut a);
     sack(&mut a, 9, &[(3, 3), (0, 0)]).await?;
     assert!(a.inflight_queue.get(12).is_some_and(|c| c.acked));
+    Ok(())
+}
+
+// Nothing takes packets out of the queue here, as when the peer sends faster than we do.
+#[tokio::test]
+async fn test_answers_waiting_to_be_sent_are_capped() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    let mut raw = Packet {
+        source_port: 5000,
+        destination_port: 5000,
+        ..Default::default()
+    }
+    .marshal()?
+    .to_vec();
+    for _ in 0..290 {
+        raw.extend([0xC1, 0, 0, 4]); // unknown, to be reported
+    }
+    raw[8..12].fill(0);
+    let checksum = crate::util::generate_packet_checksum(&Bytes::from(raw.clone()));
+    raw[8..12].copy_from_slice(&checksum.to_le_bytes());
+    let raw = Bytes::from(raw);
+
+    a.handle_inbound(&raw).await?;
+    assert_eq!(a.control_queue.len(), MAX_CONTROL_PACKETS);
+    a.handle_inbound(&raw).await?;
+    assert_eq!(a.control_queue.len(), MAX_CONTROL_PACKETS);
+
+    a.control_queue.clear();
+    a.handle_inbound(&raw).await?;
+    assert!(!a.control_queue.is_empty(), "there is room again");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_data_for_a_closed_stream_is_acknowledged_and_dropped() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    let s = Arc::clone(&a.streams[&1]);
+    let window = a.get_my_receiver_window_credit().await;
+    let chunk = |tsn: u32| ChunkPayloadData {
+        stream_sequence_number: (tsn - 1) as u16,
+        user_data: Bytes::from(vec![0u8; 1000]),
+        ..data_chunk(tsn)
+    };
+
+    a.handle_data(&chunk(1)).await?;
+    assert_eq!(s.get_num_bytes_in_reassembly_queue().await, 1000);
+    s.shutdown(Shutdown::Both).await?;
+    assert_eq!(s.get_num_bytes_in_reassembly_queue().await, 0, "unread");
+
+    // The peer sends on until it has our reset: more than the window here.
+    for tsn in 2..2000 {
+        a.handle_data(&chunk(tsn)).await?;
+        assert_eq!(a.peer_last_tsn, tsn, "acknowledged");
+    }
+    assert_eq!(s.get_num_bytes_in_reassembly_queue().await, 0);
+    assert_eq!(a.get_my_receiver_window_credit().await, window);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_data_before_a_reset_by_the_peer_stays_until_the_stream_is_closed() -> Result<()> {
+    let mut a = create_receiving_association_internal();
+    let s = Arc::clone(&a.streams[&1]);
+    for tsn in 1..=2 {
+        a.handle_data(&ChunkPayloadData {
+            stream_sequence_number: (tsn - 1) as u16,
+            ..data_chunk(tsn)
+        })
+        .await?;
+    }
+    a.handle_reconfig(&ChunkReconfig {
+        param_a: Some(Box::new(ParamOutgoingResetRequest {
+            sender_last_tsn: 2,
+            stream_identifiers: vec![1],
+            ..Default::default()
+        })),
+        ..Default::default()
+    })
+    .await?;
+    assert!(!a.streams.contains_key(&1), "the stream is reset");
+
+    let mut buf = [0u8; 100];
+    assert_eq!(s.read(&mut buf).await?, 10, "still delivered");
+    assert_eq!(s.get_num_bytes_in_reassembly_queue().await, 10);
+    s.shutdown(Shutdown::Both).await?;
+    assert_eq!(s.get_num_bytes_in_reassembly_queue().await, 0);
+    assert_eq!(s.read(&mut buf).await?, 0, "end of the stream");
     Ok(())
 }

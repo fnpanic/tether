@@ -82,6 +82,9 @@ pub(crate) const MIN_CHUNK_WINDOW_COST: usize = 64;
 /// Most stream reset requests kept, the peer's waiting for data and our answers waiting for a
 /// response each; RFC 6525 has one outstanding at a time.
 pub(crate) const MAX_RECONFIG_REQUESTS: usize = 64;
+/// Most packets waiting to be sent before answers to the peer are dropped. It repeats what it
+/// needs an answer to, and our own reset requests are repeated by T-reconfig.
+pub(crate) const MAX_CONTROL_PACKETS: usize = 256;
 pub(crate) const COMMON_HEADER_SIZE: u32 = 12;
 pub(crate) const DATA_CHUNK_HEADER_SIZE: u32 = 16;
 pub(crate) const DEFAULT_MAX_MESSAGE_SIZE: u32 = 65536;
