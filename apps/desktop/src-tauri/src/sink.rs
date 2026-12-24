@@ -223,6 +223,18 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
     revoked.contains(&"file") && client["is_file_transfer"] == true
 }
 
+/// The person switched `file` off on client `id`: the file transfers to close, as for a policy
+/// lock (`must_close`). That client if it is one; for a remote session, the accepted file
+/// transfers of the same peer (its companions, which TetherQS shows under it and closes too).
+pub fn file_off_closes(clients: &[Value], id: i32) -> Vec<i32> {
+    let Some(c) = clients.iter().find(|c| c["id"] == id) else { return vec![] };
+    if c["is_file_transfer"] == true {
+        return vec![id];
+    }
+    let ft = |x: &&Value| x["is_file_transfer"] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
+    clients.iter().filter(ft).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
+}
+
 /// Takes from `client` what policy keeps off: in the announced state and in the core.
 fn revoke_locked(client: &mut Value) {
     let Some(id) = client["id"].as_i64().map(|i| i as i32) else { return };
@@ -329,6 +341,21 @@ mod tests {
         assert!(!must_close(&held(&["clipboard"], &transfer), &transfer));
         // Nothing held (already revoked): nothing to do, so the re-announce cannot loop.
         assert!(held(&off, &json!({ "id": 3, "clipboard": false, "file": false })).is_empty());
+    }
+
+    #[test]
+    fn files_off_closes_the_running_file_transfers() {
+        let c = [
+            json!({ "id": 1, "peer_id": "111", "authorized": true, "is_file_transfer": false }),
+            json!({ "id": 2, "peer_id": "111", "authorized": true, "is_file_transfer": true }),
+            json!({ "id": 3, "peer_id": "111", "authorized": false, "is_file_transfer": true }),
+            json!({ "id": 4, "peer_id": "222", "authorized": true, "is_file_transfer": true }),
+        ];
+        // On the remote session's card: the file transfers its peer opened (a request still waiting is left to Accept or Dismiss).
+        assert_eq!(file_off_closes(&c, 1), [2]);
+        // On a file transfer's own card: that one.
+        assert_eq!(file_off_closes(&c, 4), [4]);
+        assert!(file_off_closes(&c, 9).is_empty());
     }
 }
 

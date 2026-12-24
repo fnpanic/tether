@@ -2,6 +2,7 @@
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
+import { filesOffCloses } from "./perms";
 import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type State } from "./ipc";
 
 type Consent = { conn_id: number; peer_name: string; text: string };
@@ -320,7 +321,7 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
             onChange={(v) => {
               [c, ...also].forEach((x) => api.permission(x.id, p.name, v).catch((e) => onError(String(e))));
               // A running file transfer does not check the switch: Files off ends it.
-              if (p.name === "file" && !v) also.forEach((x) => api.close(x.id));
+              if (p.name === "file" && !v) filesOffCloses(c, also).forEach((x) => api.close(x.id));
             }}
           />
         </div>

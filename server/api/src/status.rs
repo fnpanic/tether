@@ -122,6 +122,14 @@ const FAIL_PER_MIN: u32 = 60;
 const ENROLL_PER_MIN: u32 = 30;
 /// Correctly signed but refused posts (400/409) per uuid and minute.
 const REFUSED_PER_MIN: u32 = 10;
+/// Correctly signed requests per uuid and minute (every device route); beyond: `429`, the nonce
+/// not kept. A uuid holds at most about 200 of the device nonces (the replay window is 601 s).
+const SIGNED_PER_MIN: u32 = 20;
+/// Live device nonces at most: a map full of them refuses the requests of uuids enrolled within the
+/// last hour or holding `DEVICE_NONCES_AT_CAP` live nonces `503`, so the map grows by at most that
+/// many per established device and those keep reporting (one reporting each minute holds about 10).
+const DEVICE_NONCES_MAX: usize = 100_000;
+const DEVICE_NONCES_AT_CAP: usize = 16;
 const HISTORY_DAYS: u64 = 90;
 /// Accepted software lists per uuid: one per this many seconds.
 const SBOM_INTERVAL: u64 = 3600;
@@ -845,6 +853,10 @@ pub struct Status {
     revoked: Arc<HashMap<String, u64>>,
     /// Device signature nonces, in memory only (a replay after a restart still needs a higher seq).
     nonces: HashMap<String, u64>,
+    /// When each live nonce of a uuid was kept (`DEVICE_NONCES_AT_CAP`).
+    nonces_of: HashMap<String, Vec<u64>>,
+    /// Correctly signed requests per uuid (`SIGNED_PER_MIN`).
+    signed_hits: HashMap<String, (u64, u32)>,
     fail_hits: HashMap<String, (u64, u32)>,
     enroll_hits: HashMap<String, (u64, u32)>,
     refused_hits: HashMap<String, (u64, u32)>,
@@ -1095,6 +1107,26 @@ impl Status {
         next_secs(self.keys.len(), conf().rps)
     }
 
+    fn add_nonce(&mut self, uuid: &str, nonce: String, t: u64) {
+        self.nonces.insert(nonce, t);
+        self.nonces_of.entry(uuid.to_owned()).or_default().push(t);
+    }
+
+    /// A verified request of `uuid`'s pinned key: counted (`SIGNED_PER_MIN`, else `429`), then its
+    /// nonce kept while there is room (`DEVICE_NONCES_MAX`, else `503`).
+    fn keep_nonce(&mut self, uuid: &str, nonce: String, t: u64) -> Result<(), Resp> {
+        if !rate_ok(&mut self.signed_hits, uuid.to_owned(), t, SIGNED_PER_MIN) {
+            return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
+        }
+        let live = || self.nonces_of.get(uuid).map_or(0, |v| v.iter().filter(|s| t < **s + reqauth::NONCE_TTL_SECS).count());
+        let established = self.keys.get(uuid).is_some_and(|p| t >= p.enrolled + 3600);
+        if self.nonces.len() >= crate::test_or("DEVICE_NONCES_MAX", DEVICE_NONCES_MAX) && !(established && live() < DEVICE_NONCES_AT_CAP) {
+            return Err(text(503, "too many signed requests, retry later").with_header(hdr("Retry-After", "60")));
+        }
+        self.add_nonce(uuid, nonce, t);
+        Ok(())
+    }
+
     fn send(&self, job: Job) {
         if let Some(w) = &self.writer {
             let _ = w.send(job);
@@ -1208,13 +1240,18 @@ impl Status {
         }
     }
 
-    /// Gives back a global budget slot taken in second `slot` (a refused signature), if that
-    /// second's count is still running.
-    fn sbom_slot_back(&mut self, slot: u64) {
+    /// The global budget (`STATUS_SBOM_RPS` lists a second): `take` a slot of second `t`, or only
+    /// check that one is free. `429 busy` when none is.
+    fn sbom_budget(&mut self, t: u64, take: bool) -> Result<(), Resp> {
         let (sec, n) = &mut self.sbom_budget;
-        if *sec == slot {
-            *n = n.saturating_sub(1);
+        if *sec != t {
+            (*sec, *n) = (t, 0);
         }
+        if *n >= conf().sbom_rps {
+            return Err(text(429, "busy").with_header(hdr("Retry-After", "60")));
+        }
+        *n += u64::from(take);
+        Ok(())
     }
 
     /// Puts or drops `uuid`'s software-list record, keeping the totals in step.
@@ -1279,7 +1316,7 @@ fn sbom_full() -> Resp {
 /// lock the nonce, failure count, the hour, the cap and the claim of the write; the file written
 /// and synced; under the lock again the rename and the record.
 #[allow(clippy::too_many_arguments)]
-fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: String, url: String, raw: Vec<u8>, t: u64, slot: u64) -> Result<Resp, Resp> {
+fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: String, url: String, raw: Vec<u8>, t: u64) -> Result<Resp, Resp> {
     let digest = reqauth::body_digest(&raw);
     let mut nonce = String::new();
     let verified = tether_trust::key_from_b64(&key).and_then(|k| {
@@ -1294,13 +1331,16 @@ fn sbom_store(app: &Mutex<App>, uuid: String, sig: String, key: String, ip: Stri
     let tmp = {
         let mut a = lock(app);
         let s = &mut a.status;
-        let fresh = |s: &mut Status| if s.nonces.insert(nonce, t).is_some() { Err("replayed request".to_owned()) } else { Ok(()) };
+        let fresh = |s: &mut Status| if s.nonces.contains_key(&nonce) { Err("replayed request".to_owned()) } else { Ok(()) };
         if let Err(e) = verified.and_then(|()| fresh(s)) {
             // A forged list costs its sender one of its failures per minute, not the budget.
-            s.sbom_slot_back(slot);
             rate_ok(&mut s.fail_hits, ip, t, u32::MAX);
             return Err(text(401, &e));
         }
+        s.keep_nonce(&uuid, nonce, t)?;
+        // Only a verified list takes a budget slot: one still arriving with a forged signature
+        // holds none.
+        s.sbom_budget(now(), true)?;
         // Refused after a valid signature: the device's fault, so it uses the device's hour (its
         // slot stays used): one device cannot keep the global budget busy. A relay-side failure
         // (disk full, a write error) uses nothing of the device's.
@@ -1647,6 +1687,16 @@ fn stale_at(last_seen: u64, next: u64, t: u64) -> bool {
     t > last_seen + 3 * next
 }
 
+/// A uuid a device may use: `valid_uuid`, and no name the relay uses itself. Its files are
+/// `<uuid>.json`, `.history.jsonl`, `.sbom.json` and `.sw` in `status/`, beside the relay's
+/// `keys.jsonl`, `keys.json(.migrated)`, `seen.json`, `revoked.json` and the summaries
+/// `summary.json(.gz)`, `summary-<16 hex>.json(.gz)`: only a uuid starting with `summary` can
+/// collide (the others are shorter than 8 characters or have a dot), any case for a
+/// case-insensitive file system. `software` would be shadowed by `/api/team/status/software`.
+fn device_uuid_ok(u: &str) -> bool {
+    st::valid_uuid(u) && u != "software" && !u.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("summary"))
+}
+
 /// `status/<uuid>.json` or `.history.jsonl`; `uuid` passed `valid_uuid`.
 fn file(data: &Path, uuid: &str, ext: &str) -> std::path::PathBuf {
     data.join("status").join(format!("{uuid}.{ext}"))
@@ -1684,8 +1734,7 @@ impl App {
         }
         let t = now();
         let req: st::EnrollRequest = serde_json::from_slice(body).map_err(|e| text(400, &e.to_string()))?;
-        // `software` would be shadowed by the search route (`/api/team/status/software`).
-        if !st::valid_uuid(&req.uuid) || req.uuid == "software" {
+        if !device_uuid_ok(&req.uuid) {
             return Err(text(400, "bad uuid"));
         }
         tether_trust::key_from_b64(&req.pubkey).map_err(|_| text(400, "bad pubkey"))?;
@@ -1697,18 +1746,20 @@ impl App {
         let old = self.status.keys.get(&req.uuid).cloned();
         let ip = crate::rate_ip(rq);
         let counted = old.as_ref().is_none_or(|p| p.key != key);
-        if counted && self.status.enroll_hits.get(&ip).is_some_and(|h| t < h.0 + 60 && h.1 >= ENROLL_PER_MIN) {
+        // Every attempt counts at once: hbbs is asked after the lock is released, so parallel
+        // attempts must not all pass before the first is answered.
+        if counted && !rate_ok(&mut self.status.enroll_hits, ip.clone(), t, ENROLL_PER_MIN) {
             return Err(text(429, "too many requests").with_header(hdr("Retry-After", "60")));
         }
         // Every enrolment proves possession of the key it pins (verified after the token). Without a
         // header it is refused before the token is checked, counted as a refused token is.
         if header(rq, reqauth::HEADER).is_none() {
-            return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "enrolment needs the device's signature")));
+            return Err(text(401, "enrolment needs the device's signature"));
         }
         let tok = match st::verify_token(&req.token, &self.keys, t) {
             Ok(tok) if !self.status.revoked.contains_key(&tok.id) => tok,
-            Ok(_) => return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "token revoked"))),
-            Err(e) => return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, &format!("enrollment token: {e}")))),
+            Ok(_) => return Err(text(401, "token revoked")),
+            Err(e) => return Err(text(401, &format!("enrollment token: {e}"))),
         };
         if old.as_ref().is_some_and(|p| p.key != key) {
             return Err(text(409, "uuid is enrolled with another key"));
@@ -1718,9 +1769,13 @@ impl App {
         if uuid != req.uuid {
             return Err(text(401, "signature names another uuid"));
         }
-        self.device_verify_key(rq, &sig, Some(&key), "POST", url, body)?;
+        // A new key's attempts count per IP (`ENROLL_PER_MIN`); the pinned key's per uuid. A new
+        // key's nonce is kept only once it is enrolled (a replay of a refused one is harmless).
+        let nonce = self.device_verify_key(rq, &sig, Some(&key), !counted, "POST", url, body)?;
+        let nonce = counted.then_some((req.uuid.clone(), nonce));
         if !tok.tether_proof {
-            return self.enroll_pin(req, tok, key, ip, t, false);
+            let r = self.enroll_pin(req, tok, key, t, false);
+            return self.enrolled_nonce(r, nonce, t);
         }
         // A grant (a token with `tether_proof`): the ID is the one whose key, as hbbs holds it,
         // signed the proof. hbbs is asked after the lock is released (up to 2 s).
@@ -1741,10 +1796,12 @@ impl App {
                 let t = now();
                 let r = match pk.map(|pk| pk.map(|pk| st::verify_agent_link(&pk, &proof, &id, &req.uuid, &req.pubkey))) {
                     Err(()) => Err(text(503, "tether proof unavailable")),
-                    // Counted: lookups of random IDs must not load hbbs for free.
-                    Ok(None) => Err(a.enroll_refused(&req.uuid, &key, &ip, t, text(409, "tether id unknown to this relay"))),
-                    Ok(Some(Err(_))) => Err(a.enroll_refused(&req.uuid, &key, &ip, t, text(401, "tether proof does not match"))),
-                    Ok(Some(Ok(()))) => a.enroll_pin(req, tok, key, ip, t, true),
+                    Ok(None) => Err(text(409, "tether id unknown to this relay")),
+                    Ok(Some(Err(_))) => Err(text(401, "tether proof does not match")),
+                    Ok(Some(Ok(()))) => {
+                        let r = a.enroll_pin(req, tok, key, t, true);
+                        a.enrolled_nonce(r, nonce, t)
+                    }
                 };
                 (r, a.later.take())
             };
@@ -1755,10 +1812,11 @@ impl App {
         })
     }
 
-    /// A refused enrolment counts for its IP, unless it is the pinned key again.
-    fn enroll_refused(&mut self, uuid: &str, key: &str, ip: &str, t: u64, r: Resp) -> Resp {
-        if self.status.keys.get(uuid).is_none_or(|p| p.key != key) {
-            rate_ok(&mut self.status.enroll_hits, ip.to_owned(), t, u32::MAX);
+    /// A new key's enrolment that succeeded keeps its nonce (`uuid`, nonce) now; not counted at
+    /// the cap (the enrolments are counted per IP, the devices by STATUS_MAX_DEVICES).
+    fn enrolled_nonce(&mut self, r: Result<Resp, Resp>, nonce: Option<(String, String)>, t: u64) -> Result<Resp, Resp> {
+        if let (Ok(_), Some((uuid, n))) = (&r, nonce) {
+            self.status.add_nonce(&uuid, n, t);
         }
         r
     }
@@ -1767,11 +1825,11 @@ impl App {
     /// is verified) this runs after hbbs was asked, without the lock in between, so what was
     /// checked before is checked again: the token revoked or the uuid pinned to another key since
     /// (the ID taken and the device cap are checked here anyway).
-    fn enroll_pin(&mut self, req: st::EnrollRequest, tok: st::TokenPayload, key: String, ip: String, t: u64, proof: bool) -> Result<Resp, Resp> {
+    fn enroll_pin(&mut self, req: st::EnrollRequest, tok: st::TokenPayload, key: String, t: u64, proof: bool) -> Result<Resp, Resp> {
         let old = self.status.keys.get(&req.uuid).cloned();
         if proof {
             if self.status.revoked.contains_key(&tok.id) {
-                return Err(self.enroll_refused(&req.uuid, &key, &ip, t, text(401, "token revoked")));
+                return Err(text(401, "token revoked"));
             }
             if old.as_ref().is_some_and(|p| p.key != key) {
                 return Err(text(409, "uuid is enrolled with another key"));
@@ -1885,9 +1943,6 @@ impl App {
             if first_use {
                 self.status.used.insert(tok.id, (req.uuid.clone(), tok.exp));
             }
-            if old.is_none() {
-                rate_ok(&mut self.status.enroll_hits, ip, t, u32::MAX);
-            }
             if let Some(i) = pin.tether_id {
                 self.status.by_tether.insert(i, req.uuid);
             }
@@ -1914,7 +1969,7 @@ impl App {
             return Err(text(401, "unsupported signature version"));
         }
         match reqauth::device_uuid(&sig) {
-            Some(u) if st::valid_uuid(u) => Ok((u.to_owned(), sig)),
+            Some(u) if device_uuid_ok(u) => Ok((u.to_owned(), sig)),
             _ => Err(text(401, "malformed signature header")),
         }
     }
@@ -1922,7 +1977,7 @@ impl App {
     /// Failure limit per IP, key lookup, signature (nonces in memory).
     fn device_verify(&mut self, rq: &Request, sig: &str, uuid: &str, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
         let key = self.status.keys.get(uuid).map(|p| p.key.clone());
-        self.device_verify_key(rq, sig, key.as_deref(), method, url, body)
+        self.device_verify_key(rq, sig, key.as_deref(), true, method, url, body).map(drop)
     }
 
     /// 429 while `ip` has had `FAIL_PER_MIN` failed device signatures within the minute.
@@ -1933,8 +1988,11 @@ impl App {
         Ok(())
     }
 
-    /// As [`Self::device_verify`], against `key` (base64) instead of the pin's.
-    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, method: &str, url: &str, body: &[u8]) -> Result<(), Resp> {
+    /// As [`Self::device_verify`], against `key` (base64) instead of the pin's; `pinned`: it is the
+    /// uuid's pinned key, whose requests count per uuid (`SIGNED_PER_MIN`) and whose nonce is kept
+    /// now; otherwise (a new key's enrolment) the nonce is returned, not kept.
+    #[allow(clippy::too_many_arguments)]
+    fn device_verify_key(&mut self, rq: &Request, sig: &str, key: Option<&str>, pinned: bool, method: &str, url: &str, body: &[u8]) -> Result<String, Resp> {
         let ip = crate::rate_ip(rq);
         let t = now();
         self.fail_limit(&ip, t)?;
@@ -1942,15 +2000,23 @@ impl App {
             None => Err("unknown device".to_owned()),
             Some(Err(e)) => Err(e),
             Some(Ok(key)) => {
-                let nonces = &mut self.status.nonces;
-                let unused = |n: &str| !nonces.contains_key(n) && nonces.insert(n.to_owned(), t).is_none();
-                reqauth::verify_device_request(sig, &key, crate::sig_relay().hosts, method, url, &reqauth::body_digest(body), t, unused)
+                let (nonces, mut nonce) = (&self.status.nonces, String::new());
+                let unused = |n: &str| {
+                    nonce = n.to_owned();
+                    !nonces.contains_key(n)
+                };
+                reqauth::verify_device_request(sig, &key, crate::sig_relay().hosts, method, url, &reqauth::body_digest(body), t, unused).map(|()| nonce)
             }
         };
-        r.map_err(|e| {
+        let nonce = r.map_err(|e| {
             rate_ok(&mut self.status.fail_hits, ip, t, u32::MAX);
             text(401, &e)
-        })
+        })?;
+        // Verified: the device's own requests, counted per uuid before its nonce is kept.
+        if pinned {
+            self.status.keep_nonce(reqauth::device_uuid(sig).unwrap_or_default(), nonce.clone(), t)?;
+        }
+        Ok(nonce)
     }
 
     /// `POST /api/status`. Cheap checks first: size, header, accepted-post and refused-post
@@ -2142,9 +2208,9 @@ impl App {
 
     /// `PUT /api/status/sbom` before its body is read (its size is checked before this): the
     /// per-IP failure limit, the pin (an unknown uuid counts as a failure), the device's hour,
-    /// then the global budget. Returns the second whose budget slot it took: a refused signature
-    /// gives it back. Nothing here is counted for the device.
-    pub(crate) fn sbom_precheck(&mut self, rq: &Request) -> Result<u64, Resp> {
+    /// then that the global budget has a slot left this second (taken once the signature verified,
+    /// [`sbom_store`]). Nothing here is counted for the device.
+    pub(crate) fn sbom_precheck(&mut self, rq: &Request) -> Result<(), Resp> {
         self.sbom_open()?;
         let (uuid, _) = Self::device_header(rq)?;
         let (ip, t) = (crate::rate_ip(rq), now());
@@ -2154,21 +2220,12 @@ impl App {
             return Err(text(401, "unknown device"));
         }
         self.status.sbom_hour(&uuid, t)?;
-        let (sec, n) = &mut self.status.sbom_budget;
-        if *sec != t {
-            (*sec, *n) = (t, 0);
-        }
-        if *n >= conf().sbom_rps {
-            return Err(text(429, "busy").with_header(hdr("Retry-After", "60")));
-        }
-        *n += 1;
-        Ok(t)
+        self.status.sbom_budget(t, false)
     }
 
-    /// A software list whose body did not arrive (a short body, a read error): its budget slot
-    /// goes back and the sender's IP has one failure more, as for a refused signature.
-    pub(crate) fn sbom_unread(&mut self, rq: &Request, slot: u64) {
-        self.status.sbom_slot_back(slot);
+    /// A software list whose body did not arrive (a short body, a read error): the sender's IP
+    /// has one failure more, as for a refused signature.
+    pub(crate) fn sbom_unread(&mut self, rq: &Request) {
         rate_ok(&mut self.status.fail_hits, crate::rate_ip(rq), now(), u32::MAX);
     }
 
@@ -2176,22 +2233,18 @@ impl App {
     /// not copied), the rest after the lock is released ([`sbom_store`]).
     pub(crate) fn status_sbom_put(&mut self, rq: &Request, body: &mut Body, url: &str) -> Result<Resp, Resp> {
         self.sbom_open()?;
-        let Body::Sbom(raw, slot) = body else { return Err(crate::internal("software list not read")) };
-        let (raw, slot) = (std::mem::take(raw), *slot);
+        let Body::Sbom(raw) = body else { return Err(crate::internal("software list not read")) };
+        let raw = std::mem::take(raw);
         let (uuid, sig) = Self::device_header(rq)?;
         let (ip, t) = (crate::rate_ip(rq), now());
-        if let Err(e) = self.fail_limit(&ip, t) {
-            self.status.sbom_slot_back(slot); // the limit tripped since the precheck
-            return Err(e);
-        }
+        self.fail_limit(&ip, t)?;
         let Some(key) = self.status.keys.get(&uuid).map(|p| p.key.clone()) else {
             // Removed since the precheck.
-            self.status.sbom_slot_back(slot);
             rate_ok(&mut self.status.fail_hits, ip, t, u32::MAX);
             return Err(text(401, "unknown device"));
         };
         let url = url.to_owned();
-        self.defer(move |app| sbom_store(app, uuid, sig, key, ip, url, raw, t, slot))
+        self.defer(move |app| sbom_store(app, uuid, sig, key, ip, url, raw, t))
     }
 
     /// `DELETE /api/status/sbom`: 204 also when there is none, and also with `STATUS_SBOM` off (a
@@ -2372,7 +2425,7 @@ impl App {
 
     /// The pin of `uuid` if `scope` sees its customer; else not found, as for an unknown uuid.
     fn scoped_pin(&self, uuid: &str, scope: &Permissions) -> Result<Pin, Resp> {
-        st::valid_uuid(uuid).then(|| self.status.keys.get(uuid)).flatten().filter(|p| scope.sees(p.customer.as_deref())).cloned().ok_or_else(not_found)
+        device_uuid_ok(uuid).then(|| self.status.keys.get(uuid)).flatten().filter(|p| scope.sees(p.customer.as_deref())).cloned().ok_or_else(not_found)
     }
 
     /// `POST /api/team/status/<uuid>/link` `{"tether_id"}` from a member with `write` (checked by
@@ -2683,7 +2736,12 @@ impl App {
     /// the writer thread's (`Job::Tick`).
     pub(crate) fn status_maintain(&mut self, t: u64) {
         self.status.nonces.retain(|_, seen| t < *seen + reqauth::NONCE_TTL_SECS);
+        self.status.nonces_of.retain(|_, v| {
+            v.retain(|seen| t < *seen + reqauth::NONCE_TTL_SECS);
+            !v.is_empty()
+        });
         self.status.fail_hits.retain(|_, (start, _)| t < *start + 60);
+        self.status.signed_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.enroll_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.refused_hits.retain(|_, (start, _)| t < *start + 60);
         self.status.sbom_last.retain(|_, at| t < *at + SBOM_INTERVAL);
@@ -3406,19 +3464,37 @@ mod tests {
         assert_eq!(b, "überwachung i\u{307}x");
     }
 
-    fn hwm_kb() -> (u64, u64) {
-        let s = fs::read_to_string("/proc/self/status").unwrap();
-        let f = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)?.split_whitespace().next()?.parse().ok()).unwrap();
-        (f("VmRSS:"), f("VmHWM:"))
+    /// Counts the heap bytes live on each thread and their peak, so a test measures what its own
+    /// thread allocates, whatever other test threads, the harness or the allocator's arenas do to RSS.
+    struct PerThreadCount;
+    thread_local! {
+        static LIVE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; // (live, peak)
     }
+    unsafe impl std::alloc::GlobalAlloc for PerThreadCount {
+        unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); c.set((n + l.size(), p.max(n + l.size()))) });
+            std::alloc::System.alloc(l)
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, l: std::alloc::Layout) {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); c.set((n.saturating_sub(l.size()), p)) });
+            std::alloc::System.dealloc(ptr, l)
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, l: std::alloc::Layout, new: usize) -> *mut u8 {
+            let _ = LIVE.try_with(|c| { let (n, p) = c.get(); let m = n.saturating_sub(l.size()) + new; c.set((m, p.max(n + new))) }); // old and new may both be live during the copy
+            std::alloc::System.realloc(ptr, l, new)
+        }
+    }
+    #[global_allocator]
+    static COUNT: PerThreadCount = PerThreadCount;
 
     /// What a 512 KiB list adds to a PUT: the sidecar is written as the list is parsed (an 8 KiB
     /// buffer); serde_json's scratch holds one escaped string at most (the worst case: one string
-    /// of nearly the whole document). Peak RSS measured around the parse (run alone: other tests
-    /// in the process move it; `--test-threads=1`).
+    /// of nearly the whole document). Measured as the peak of the heap this thread allocates
+    /// during the call (PerThreadCount): process RSS also moves with other test threads, the
+    /// harness and allocator arenas, so it is unsound on a shared CI runner.
     #[test]
     fn a_sidecar_of_512_kib_adds_little_memory() {
-        let _alone = crate::teamaudit::RSS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _quiet = crate::teamaudit::RSS_TEST.lock().unwrap_or_else(|e| e.into_inner()); // its MiB of test documents would move the RSS tests' peaks
         let mut comps = Vec::new();
         let mut i = 0;
         while comps.iter().map(|c: &String| c.len() + 1).sum::<usize>() < (512 << 10) - 200 {
@@ -3433,15 +3509,14 @@ mod tests {
         for (what, doc) in [("realistic", &real), ("one long escaped string", &worst)] {
             assert!(doc.len() <= 512 << 10);
             let tmp = dir.join(what.replace(' ', "-"));
-            let _ = fs::write("/proc/self/clear_refs", "5"); // resets VmHWM to the current RSS
-            let (rss, _) = hwm_kb();
+            let live = LIVE.with(|c| { let (n, _) = c.get(); c.set((n, n)); n }); // peak reset to what is live now
             let t = std::time::Instant::now();
             write_sidecar(&tmp, doc.as_bytes(), 1_700_000_000).unwrap();
             let took = t.elapsed();
-            let (_, peak) = hwm_kb();
+            let added = (LIVE.with(|c| c.get().1) - live) >> 10;
             let size = fs::metadata(&tmp).unwrap().len();
-            eprintln!("sidecar of a {} KiB list ({what}): {size} bytes, {took:?}, peak RSS +{} KiB", doc.len() >> 10, peak.saturating_sub(rss));
-            assert!(peak.saturating_sub(rss) < 1024, "{what}: +{} KiB", peak.saturating_sub(rss));
+            eprintln!("sidecar of a {} KiB list ({what}): {size} bytes, {took:?}, peak heap +{added} KiB", doc.len() >> 10);
+            assert!(added < 1024, "{what}: +{added} KiB");
         }
         let _ = fs::remove_dir_all(&dir);
     }

@@ -514,6 +514,41 @@ fn releases() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/releases", b"").json().as_array().unwrap().len(), 1);
 }
 
+/// The request head is bounded (patched tiny_http, client.rs): a line over 8 KiB, more than 100
+/// headers or a head over 64 KiB is answered `431` and the connection closed, without reading
+/// further; heads within the limits are served as before.
+#[test]
+fn request_heads_are_bounded() {
+    let s = start("");
+    // Sends exactly `raw` (ending where the limit is crossed, so nothing is left unread) and
+    // returns the answer's status line.
+    let send = |raw: &[u8]| {
+        let mut c = TcpStream::connect(&s.addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c.write_all(raw).unwrap();
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).lines().next().unwrap_or("").to_owned()
+    };
+    let line = format!("GET /api/policy HTTP/1.1\r\nX-Pad: {}", "a".repeat((8 << 10) + 1 - "X-Pad: ".len()));
+    assert_eq!(send(line.as_bytes()), "HTTP/1.1 431 Request Header Fields Too Large", "one line over 8 KiB");
+    let many = format!("GET /api/policy HTTP/1.1\r\n{}", "A: b\r\n".repeat(101));
+    assert_eq!(send(many.as_bytes()), "HTTP/1.1 431 Request Header Fields Too Large", "101 headers");
+    let mut total = b"GET /api/policy HTTP/1.1\r\n".to_vec();
+    while total.len() <= 64 << 10 {
+        total.extend(format!("X-Pad: {}\r\n", "a".repeat(8000)).as_bytes());
+    }
+    total.truncate((64 << 10) + 1);
+    assert_eq!(total.last(), Some(&b'a'));
+    assert_eq!(send(&total), "HTTP/1.1 431 Request Header Fields Too Large", "a head over 64 KiB");
+    // Within the limits: answered as usual (no policy published: 404).
+    let pad = "a".repeat(8000);
+    assert_eq!(s.req("GET", "/api/policy", &[("X-Pad", &pad), ("X-Pad2", &pad[..4000])], b"").status, 404);
+    let hs: Vec<(String, String)> = (0..95).map(|i| (format!("X-H{i}"), "v".into())).collect();
+    let hs: Vec<(&str, &str)> = hs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(s.req("GET", "/api/policy", &hs, b"").status, 404);
+}
+
 #[test]
 fn size_limits() {
     let (s, k) = admin_server();
@@ -1587,6 +1622,52 @@ fn team_audit_records(s: &Srv, k: &SigningKey) -> Vec<serde_json::Value> {
     let r = s.admin(k, "GET", "/api/admin/team-audit?limit=5000", b"");
     assert_eq!(r.status, 200);
     r.json()["records"].as_array().unwrap().clone()
+}
+
+/// One person's reads beyond the hour's quota (600, here 5) are folded into a count, as the
+/// summary's: a flood of reads cannot push older records out of the log. Another member is not
+/// affected.
+#[test]
+fn a_flood_of_reads_is_folded_in_the_team_audit_log() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("TETHER_TEST_TEAM_READS_PER_HOUR", "5")], |_| {});
+    let (anna, ben) = (generate_key(), generate_key());
+    members(&s, &k, &[("Anna", &anna), ("Ben", &ben)]);
+    let read = |m: &SigningKey, i: u32| {
+        let p = format!("/api/team/status/dev-{i:04}");
+        let sig = reqauth::sign_request(m, "GET", &p, b"", now());
+        s.req("GET", &p, &[(reqauth::HEADER, &sig)], b"").status
+    };
+    for i in 0..8 {
+        assert_eq!(read(&anna, i), 404);
+    }
+    assert_eq!(read(&ben, 9), 404);
+    let reports: Vec<serde_json::Value> = team_audit_records(&s, &k).into_iter().filter(|r| r["event"] == "report").collect();
+    let anna_fp = tether_trust::team::key_id(&anna.verifying_key());
+    let of_anna: Vec<&serde_json::Value> = reports.iter().filter(|r| r["actor"]["key_fingerprint"] == anna_fp.as_str()).collect();
+    assert_eq!(of_anna.len(), 6, "5 one by one, then one count: {of_anna:?}");
+    assert!(of_anna[..5].iter().all(|r| r["target"]["uuid"].is_string()), "{of_anna:?}");
+    assert_eq!(of_anna[5]["detail"], serde_json::json!({"reads": 1}), "{of_anna:?}");
+    assert_eq!(reports.iter().filter(|r| r["actor"]["name"] == "Ben" && r["target"]["uuid"] == "dev-0009").count(), 1);
+}
+
+/// The quota covers every audited member request, writes too: refused unlinks (403 without
+/// `write`) beyond it are folded into counts per event and result, not one record each.
+#[test]
+fn a_flood_of_refused_writes_is_folded_in_the_team_audit_log() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("TETHER_TEST_TEAM_READS_PER_HOUR", "5")], |_| {});
+    let anna = generate_key();
+    members(&s, &k, &[("Anna", &anna)]);
+    for i in 0..8 {
+        let p = format!("/api/team/status/dev-{i:04}/link");
+        let sig = reqauth::sign_request(&anna, "DELETE", &p, b"", now());
+        assert_eq!(s.req("DELETE", &p, &[(reqauth::HEADER, &sig)], b"").status, 403);
+    }
+    let unlinks: Vec<serde_json::Value> = team_audit_records(&s, &k).into_iter().filter(|r| r["event"] == "unlink").collect();
+    assert_eq!(unlinks.len(), 6, "5 one by one, then one count: {unlinks:?}");
+    assert!(unlinks[..5].iter().all(|r| r["target"]["uuid"].is_string() && r["result"] == 403), "{unlinks:?}");
+    assert_eq!((unlinks[5]["detail"].clone(), unlinks[5]["result"].clone()), (serde_json::json!({"reads": 1}), serde_json::json!(403)), "{unlinks:?}");
 }
 
 #[test]

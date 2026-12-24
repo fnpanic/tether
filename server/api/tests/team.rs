@@ -712,6 +712,30 @@ fn restoring_an_older_team_json() {
     assert_eq!(s.roster(&admin, &[("Ben", &ben, false, false)]).status, 204);
 }
 
+/// A document or plain roster stored before names refused format and line separator characters
+/// (the character rule of new uploads) is still loaded at start; a new upload with one is refused.
+#[test]
+fn a_stored_team_with_a_name_refused_today_still_loads() {
+    let admin = generate_key();
+    let admin_env = key_to_b64(&admin.verifying_key());
+    let s = start(&admin);
+    let (anna, ben) = (generate_key(), generate_key());
+    std::fs::create_dir_all(s.dir.join("team")).unwrap();
+    let roster = json!({"members": [{"name": "Anna\u{202e}", "key": key_to_b64(&anna.verifying_key()), "write": false, "audit": false}]});
+    std::fs::write(s.dir.join("team/roster.json"), roster.to_string()).unwrap();
+    let s = restart(s, &admin_env);
+    assert_eq!(s.get(&anna, "/api/team/me").json()["name"], "Anna\u{202e}", "the stored plain roster");
+    let r = s.roster(&admin, &[("Ben\u{200b}", &ben, false, false)]);
+    assert_eq!(r.status, 400, "{}", r.text());
+    let doc = team_doc(&admin, 1, json!([entry("Anna\u{2028}x", &anna, json!({}))]), json!({}));
+    assert_eq!(s.publish(&admin, &doc).status, 400, "a new upload");
+    std::fs::write(s.dir.join("team/team.json"), &doc).unwrap();
+    let s = restart(s, &admin_env);
+    assert_eq!(s.get(&anna, "/api/team/me").json()["name"], "Anna\u{2028}x", "the stored document");
+    assert_eq!(s.publish(&admin, &team_doc(&admin, 2, json!([entry("Ben", &ben, json!({}))]), json!({}))).status, 204);
+    assert_eq!(s.get(&ben, "/api/team/me").status, 200);
+}
+
 #[test]
 fn member_lookup_cost_with_2000_keys() {
     let admin = generate_key();

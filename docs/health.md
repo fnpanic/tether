@@ -195,7 +195,13 @@ What it never does:
   `HKLM\SOFTWARE\Tether Monitor`, or the service it installed is gone) or by a technician in a
   session, the policy never installs it again. Only a technician's install in a session clears that.
 - Touch an agent installed by hand (service present, no state of Tether's), except for `remove` and
-  a technician's **Remove…**.
+  a technician's **Remove…**. Tether records the `identity` (uuid and public key) of the agent it
+  installs, and runs `identity` again before it enrols, upgrades or removes by policy: an agent
+  with another identity was put there by another program (another organisation's Tether on the
+  same PC, [several-organisations.md](several-organisations.md#limits)) and is from then on
+  treated as installed by hand, except that `remove` leaves it alone too; a technician's
+  **Remove…** still reaches it. An agent installed by an older Tether has its identity recorded at
+  the first such check.
 - Change the agent's own switches: it passes only the channel at install.
 - Run any other program, pass a command line from the network, or run a file from a folder a user
   can write. Besides the verified download it runs only the installed agent in
@@ -474,12 +480,13 @@ assume it is CycloneDX or that it is shallow. The file is written and synced to
 (`413`), a locked status store (`503`), the header, the per-IP limit on failed requests
 (`429 too many failed requests`), the key lookup (`401 unknown device`), one accepted upload per
 device per hour (`429 upload too frequent`, `Retry-After` is the time left), the global budget
-(`429 busy`), then the body, then the signature and the JSON-object check. Everything before the
-body is cheap and happens before the global budget is touched, so a request for a device that is
-not enrolled here never uses it.
+(`429 busy` when this second's slots are used), then the body, then the signature; only a list
+whose signature verified takes a slot of the budget, then the JSON-object check. Everything before
+the body is cheap, and a request for a device that is not enrolled here or with a forged signature
+never uses the budget, also while its body is still arriving.
 
 - A request refused for its signature, or whose body did not arrive (`400 request body
-  incomplete`, `400 could not read body`), gives its slot in the budget back and counts as a failed
+  incomplete`, `400 could not read body`), takes no slot in the budget and counts as a failed
   request for its IP. It does not use up the device's hour.
 - A request with a valid signature that is refused for the device's own fault, `400 not a JSON
   object` or `507 sbom store full`, uses the device's hour: its next upload within the hour,
@@ -578,7 +585,11 @@ cost little and to give way:
   body is read), a missing or malformed header, a second post from the same uuid within 60 s,
   too many refused posts from that uuid (10 per minute) and too many failed signatures from the
   IP (60 per minute), all before any signature is verified and before the body is parsed. A forged
-  post that names a device's uuid does not use up that device's allowance.
+  post that names a device's uuid does not use up that device's allowance. After the signature,
+  a uuid's requests on all device routes count together (20 a minute, software lists included, then
+  `429`), and at most 100 000 device nonces are kept, so one pinned key cannot grow memory; beyond,
+  only uuids enrolled within the last hour or holding 16 live nonces get `503`, so a device
+  enrolled earlier keeps reporting.
 - **Heartbeats stay in memory.** Only full reports touch the disk, apart from a device's first
   claim (one `keys.jsonl` line, once per device).
 - **The summary is cached.** `GET /api/team/status` is built from a snapshot outside the state

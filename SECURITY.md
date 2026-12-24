@@ -82,7 +82,7 @@ compromise that reaches content.
 | One-time password | **10 characters** from a 32-character alphabet, 50 bits (upstream default is 6). Rotated after 10 consecutive wrong attempts. Never sent: the viewer answers a per-connection challenge with `SHA256(SHA256(password ‖ salt) ‖ challenge)` inside the encrypted stream. | `security.rs` DEFAULTS, core `server/connection.rs` (`check_update_temporary_password`, `verify_h1`) |
 | Permanent password | **≥ 12 characters, ≥ 3 character classes, ≤ 128.** Validated in Rust (authoritative) and in the UI. | `security.rs::check_password_strength`, `src/lib/security.ts` |
 | Two-factor authentication | Optional TOTP (RFC 6238, 6 digits) required after the password. Enrolment needs a verified code before it takes effect. | Settings › Unattended access, core `auth_2fa.rs` |
-| Other ways in | Bearer secrets, not identities. Resume ticket: a connection with the session's key and `companion_secret` skips password and Accept, **not 2FA**. It is valid while the session's connection runs (that connection is closed when the new one is authorised, so a session never runs on two) and for 120 s after it dropped; not after either side ended the session on purpose (Disconnect on the host, closing the viewer). The resumed connection keeps the permissions the host user last set. A file-transfer companion of a running session whose file permission is on skips password and Accept the same way. A trusted-device token skips 2FA; upstream's recent-session rule accepts the previous one-time password for 30 s. A server-key MITM learns `companion_secret`. | core `server/connection.rs` (`resume_of_authed_session`, `resume_register`, `resume_forget`, `RESUME_WINDOW`, `is_file_transfer_of_authed_session`, `is_recent_session`, `send_logon_response_and_keep_alive`), [docs/encryption.md §6](docs/encryption.md#6-password-authentication) |
+| Other ways in | Bearer secrets, not identities. Resume ticket: a connection with the session's key and `companion_secret` skips password and Accept, **not 2FA**. It is valid while the session's connection runs (that connection is closed when the new one is authorised, so a session never runs on two) and for 120 s after it dropped; not after either side ended the session on purpose (Disconnect on the host, closing the host's connection window or ending its process on Windows and Linux, closing the viewer; macOS unverified, [docs/encryption.md §6](docs/encryption.md#6-password-authentication)). The resumed connection keeps the permissions the host user last set. A file-transfer companion of a running session whose file permission is on skips password and Accept the same way. Switching **Transfer files** off ends the running file transfers of that connection (its companions, or the file-transfer connection itself) in both apps, and the host refuses file actions and incoming file data on a file-transfer connection whose file permission is off and stops the files it was sending, so a transfer started before the switch does not finish after it. A trusted-device token skips 2FA; upstream's recent-session rule accepts the previous one-time password for 30 s. A server-key MITM learns `companion_secret`. | core `server/connection.rs` (`resume_of_authed_session`, `resume_register`, `resume_forget`, `cm_lost`, `RESUME_WINDOW`, `is_file_transfer_of_authed_session`, `is_recent_session`, `send_logon_response_and_keep_alive`), [docs/encryption.md §6](docs/encryption.md#6-password-authentication) |
 | Brute-force protection | Failed logins are counted per IP and per IPv6 /64, /56 and /48 prefix: more than 6 in a minute are throttled, more than 30 (IPv6 prefixes: 60/80/100) blocked. Counters live in memory and reset on host restart. For relayed sessions the IP is the one hbbs reports. The one-time password rotates after 10 consecutive failures. | core `server/connection.rs` (`LOGIN_FAILURES`, `check_failure`) |
 | Identity verification | Viewers see whether the session is end-to-end encrypted and which path it uses, and can hover the shield for the host key's fingerprint. No Tether app shows a device its own fingerprint, so an out-of-band comparison is not supported yet, and the viewer does not remember host keys between sessions. The host cannot verify the viewer: its ID and name are self-reported. | `Session.tsx`, `client/io_loop.rs` |
 
@@ -362,8 +362,9 @@ that runs only the organisation's signed agent and opens no port either.
   enrolled (`401 unknown device` against `401 signature does not match`); uuids are not secrets.
 - **Limits** (all before the signature check and the parser, so the cheap path stays cheap):
   64 KiB per post, one accepted post per uuid per 60 s, 10 correctly signed but refused posts per
-  uuid per minute, 60 failed signatures or unknown uuids per minute per IP (IPv6: per /64), 30 new
-  enrolments, refused tokens or unsigned enrolments per minute per IP. A forged post that names a device's uuid is not
+  uuid per minute, 60 failed signatures or unknown uuids per minute per IP (IPv6: per /64), 30
+  enrolment attempts of a new key per minute per IP (counted when they arrive, before hbbs is asked;
+  a refused one keeps no nonce). A forged post that names a device's uuid is not
   counted against that device. The relay paces devices with `next` (`STATUS_TARGET_RPS`) and
   `STATUS=off` turns every status route into `503` at once, before any body is read.
 - **Fail closed.** When `status/keys.jsonl` or `status/revoked.json` cannot be read (anything but
@@ -415,7 +416,11 @@ machine yet; the statements below are from the code and its tests.
   A removal on the computer (*Settings › Apps*, the agent's uninstall) or by a technician sticks:
   Tether never installs the agent again by policy; only a technician's install in a session, after
   a warning that names the date, does. Agents installed by hand are touched only by `remove` and a
-  technician's removal.
+  technician's removal. Tether records the `identity` (uuid, public key) of the agent it installs
+  and compares it before it enrols, upgrades or removes by policy: an agent another program put in
+  its place (another organisation's Tether on the same PC) is treated as installed by hand and left
+  alone; only a technician's explicit removal still reaches it. The agent slot is one per PC and
+  shared ([several-organisations.md](docs/several-organisations.md#limits)).
 - **The session message** (`Misc` 1001 request, 1002 answer) carries only `status`, `install` or
   `remove`, and the answer only state, version, who, a cleaned detail line and a time. The host
   takes it only on a logged-in remote-control connection whose keyboard control is on, one request
@@ -507,21 +512,20 @@ It is off by default; while off, its three routes answer `404`. `STATUS=off` win
   at most `STATUS_SBOM_MAX_KB` (`413`), a locked store, all before the body is read; the header,
   the per-IP limit of 60 failed requests a minute and the key lookup (a uuid that is not enrolled
   here is `401` and counts as a failure for the IP); one accepted upload per uuid per hour; a
-  global budget `STATUS_SBOM_RPS` (default 2 per second, all devices); only then the body, read for
-  exactly the declared bytes; then the signature and the JSON-object check. The hash, the
+  global budget `STATUS_SBOM_RPS` (default 2 per second, all devices) checked for a free slot; only
+  then the body, read for exactly the declared bytes; then the signature, the budget slot taken,
+  and the JSON-object check. The hash, the
   signature check and the write happen outside the state lock. No file is written for a refused
   request.
-- **Who can use up the global budget.** A request takes a slot only after it passed the header,
-  the IP's limit, the key lookup and the device's hour, and a head without a body no longer holds
-  one: a body that does not arrive or a signature that is refused gives the slot back and counts
-  as a failure for the sender's IP. A device with a valid key can use its one upload per hour,
+- **Who can use up the global budget.** A request takes a slot only after its signature verified
+  (before that it is only checked that one is free): a head without a body, a body that does not
+  arrive and a forged signature hold none, also while the body is still arriving, and count as a
+  failure for the sender's IP. A device with a valid key can use its one upload per hour,
   and one that is refused after a valid signature (`400 not a JSON object`, `507 sbom store full`)
   uses that hour too, so one device key cannot keep the budget used up with refused uploads.
-  Someone who only knows the uuid of an enrolled device (uuids are not secrets) can take a slot
-  for as long as their request takes to be refused, 60 times a minute from one IP, after which that
-  IP gets `429 too many failed requests` before it reaches the budget. What remains: many source
-  addresses, each sending 60 heads a minute for enrolled uuids, together could delay real
-  uploads with `429 busy` (the device retries with backoff); and a holder of an enrolment token
+  Someone who only knows the uuid of an enrolled device (uuids are not secrets) cannot take a
+  slot; 60 refused attempts a minute from one IP get that IP `429 too many failed requests`. What
+  remains: a holder of an enrolment token
   can enrol many devices and use the budget with real uploads of their own (revoke the token and
   remove its devices). Nothing else on the relay is affected.
 - **The per-IP counter is shared.** The 60 failed requests a minute per address (IPv6: per /64)
@@ -776,8 +780,11 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   `server/api/patched/tiny_http`, used to read the
   rest, and allocated the whole declared `Content-Length` to do so, so one request with a huge one
   ended the process). The patch also gives each accepted connection a 30 s read timeout (stalled
-  request heads, small bodies and idle keep-alive connections are dropped) and serves a burst of
-  connections at once. Reached directly (not through the proxies), 32 stalled POST bodies can
+  request heads, small bodies and idle keep-alive connections are dropped), serves a burst of
+  connections at once and bounds the request head (a line over 8 KiB, more than 100 headers or
+  over 64 KiB in all: `431`, closed; unbounded, a few dozen 1 MB headers had the process
+  killed at MemoryMax). Caddy refuses heads over 32 KB (`max_header_size`), nginx lines over
+  8 KiB. Reached directly (not through the proxies), 32 stalled POST bodies can
   still hold all workers for up to 30 s; Caddy buffers request bodies up to 600 KiB on `/api/*`,
   `/q/*` and the release-index route, and nginx buffers them except on the two upload routes.
   tether-api closes an idle connection after 30 s, and Caddy and nginx keep idle connections to

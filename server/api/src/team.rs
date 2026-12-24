@@ -111,6 +111,12 @@ pub const LIMIT_ROSTER: u64 = 64 << 10;
 pub const LIMIT_TEAM: u64 = team::MAX_UPLOAD as u64;
 const LIMIT_TAGS: u64 = 512 << 10;
 const KEY_PER_MIN: u32 = 120;
+/// Audited member requests recorded one by one per person (or key) and hour (every event
+/// `audited` returns: `report`, `software-list`, `search`, `session-audit-read`, `link`,
+/// `allow-claim`, `unlink`, `remove`, refused ones too); beyond, folded into a count per key and
+/// hour (`teamaudit::Folded`; writes per result too, a change written later stays one record), so a
+/// flood of requests cannot push older records out at TEAM_AUDIT_MAX_MB.
+const READS_PER_HOUR: u32 = 600;
 /// Failed member signatures per IP and minute: a failure without `kid` tries every member key.
 const FAIL_PER_MIN: u32 = 60;
 /// Sign-ins per member key and minute refused for their token: one key cannot be used to probe tokens,
@@ -275,6 +281,7 @@ struct Caller {
 }
 
 /// A person signed in at this relay calling an admin route (`App::manage_session`).
+#[derive(Clone)]
 pub(crate) struct ManageCaller {
     pub actor: Actor,
     /// Their Tether Manage roles now (sorted); may be empty.
@@ -309,8 +316,11 @@ pub struct Team {
     token_fail_hits: HashMap<String, (u64, u32)>,
     /// `POST /api/team/audit-event` per member key.
     posted_hits: HashMap<String, (u64, u32)>,
-    /// Summary and device-list reads, one record per actor and hour (also the admin's, main.rs).
+    /// Summary and device-list reads, one record per actor and hour (also the admin's, main.rs);
+    /// device reads beyond `READS_PER_HOUR`.
     pub(crate) reads: teamaudit::Folded,
+    /// Device reads per person (oid, else key fingerprint) and hour (`READS_PER_HOUR`).
+    read_hits: HashMap<String, (u64, u32)>,
     /// Sources refused by `FAIL_PER_MIN`: when their last `signature-limit` record was written.
     limit_noted: HashMap<String, u64>,
     /// `signature-limit` records relay-wide: (minute start, written in it, not written since the last one).
@@ -359,7 +369,7 @@ impl Team {
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let roster: Roster = load_json(&data.join("team/roster.json"));
-                match roster.validate() {
+                match roster.validate_stored() {
                     Ok(keys) => t.set_roster(roster, keys),
                     Err(e) => eprintln!("warning: ignoring invalid team/roster.json: {e}"),
                 }
@@ -468,11 +478,23 @@ impl Team {
         self.doc.as_ref().is_some_and(|d| d.serial > 0)
     }
 
+    /// Whether `a`'s audited request (a device read or write, `audited`) at `t` is within its
+    /// hour's `READS_PER_HOUR` (counted).
+    fn audit_quota(&mut self, a: &Actor, t: u64) -> bool {
+        let h = self.read_hits.entry(a.oid.clone().unwrap_or_else(|| a.key_fingerprint.clone())).or_insert((t, 0));
+        if t >= h.0 + 3600 {
+            *h = (t, 0);
+        }
+        h.1 += 1;
+        h.1 <= crate::test_or("TEAM_READS_PER_HOUR", READS_PER_HOUR as usize) as u32
+    }
+
     pub fn maintain(&mut self, t: u64) {
         self.key_hits.retain(|_, (start, _)| t < *start + 60);
         self.fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.token_fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.posted_hits.retain(|_, (start, _)| t < *start + 60);
+        self.read_hits.retain(|_, (start, _)| t < *start + 3600);
         self.limit_noted.retain(|_, at| t < *at + 60);
         // Kept while it carries records left out (one per person in the tenant at most).
         self.oid_refused.retain(|_, (start, _, more)| t < *start + 60 || *more > 0);
@@ -502,7 +524,7 @@ fn capped((start, n, more): &mut (u64, u32, u64), t: u64, limit: u32) -> Option<
 fn open_stored(raw: &[u8]) -> Result<(team::TeamDoc, Vec<VerifyingKey>), String> {
     let up: Upload = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
     let named = std::iter::once(&up.team).chain(&up.config).map(|s| tether_trust::key_from_b64(&s.key)).collect::<Result<Vec<_>, _>>()?;
-    team::open(raw, &named).map_err(|e| match e {
+    team::open_stored(raw, &named).map_err(|e| match e {
         OpenError::Bad(e) | OpenError::Untrusted(e) => e,
     })
 }
@@ -656,102 +678,124 @@ impl App {
         let ip = crate::client_ip(rq);
         if let ("GET", r @ ("status" | "devices")) = (method, rest) {
             self.audit_pending = self.team.reads.read(if r == "status" { "summary" } else { "device-list" }, actor.clone(), Some(ip.clone()), t);
-        } else if let Some((event, target, detail)) = self.audited(method, rest, url, body) {
-            self.audit_pending = Some(Rec::new(event, Some(actor.clone()), Some(ip.clone()), target, detail));
         }
-        match (method, rest) {
-            // What the member's desktop did on its own (an export, a session): recorded as it says.
-            ("POST", "audit-event") => {
-                if !rate_ok(&mut self.team.posted_hits, key, t, teamaudit::POSTED_PER_MIN) {
-                    return Err(text(429, "too many requests"));
+        let mut fold = None;
+        if let Some((event, target, detail)) = self.audited(method, rest, url, body) {
+            let read = matches!(event, "report" | "software-list" | "search" | "session-audit-read");
+            self.audit_pending = match (self.team.audit_quota(&actor, t), read) {
+                (false, true) => self.team.reads.read(event, actor.clone(), Some(ip.clone()), t),
+                (within, _) => {
+                    // A write beyond the quota: decided once its answer is known (below).
+                    fold = (!within).then(|| (event, actor.clone(), ip.clone()));
+                    Some(Rec::new(event, Some(actor.clone()), Some(ip.clone()), target, detail))
                 }
-                let (event, target, detail) = teamaudit::posted(body).map_err(|e| text(400, &e))?;
-                self.audit_pending = Some(Rec { self_reported: true, ..Rec::new(event, Some(actor), Some(ip), target, detail) });
-                Ok(empty(204))
-            }
-            // Sign-out: the key's session ends (a roster key has none: nothing to end).
-            ("DELETE", "session") => {
-                if let Some(s) = session.and_then(|k| self.team.sessions.remove(&k)) {
-                    self.team.sessions_dirty = true;
-                    self.audit_pending = Some(Rec::new("sign-out", Some(s.actor()), Some(ip), Target::default(), Value::Null));
-                }
-                Ok(empty(204))
-            }
-            ("GET", "me") if session.is_some() => {
-                let s = session.and_then(|k| self.team.sessions.get(&k)).ok_or_else(|| text(401, SESSION_EXPIRED))?;
-                let si = self.team.signin.as_ref().ok_or_else(|| text(401, SESSION_EXPIRED))?;
-                Ok(json(&session_answer(s, si)))
-            }
-            // The plain roster's answer stays as it was; with a signed document every permission.
-            ("GET", "me") if self.team.doc.is_none() => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit}))),
-            ("GET", "me") => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service}))),
-            ("GET", "devices") => {
-                let mut v: Vec<_> = self.devices.values().collect();
-                v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.last_seen });
-                self.json_file(|w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
-            }
-            ("GET", "tags") => Ok(json(&self.team.tags)),
-            // Every status route sees only the devices of the member's customers: one outside them
-            // answers as an unknown one (status.rs).
-            ("GET", "status") => self.team_status_summary(rq, m),
-            // Hosts by installed program: `sbom` and the member's customers (status.rs).
-            ("GET", "status/software") => {
-                let signed = self.team.signed();
-                self.team_status_software(url, m, &key, signed)
-            }
-            ("GET", r) if r.strip_prefix("status/").is_some_and(|u| u.ends_with("/sbom")) => {
-                if !m.sbom {
-                    return Err(text(403, "this member may not read software lists"));
-                }
-                self.team_status_sbom(rq, r["status/".len()..].strip_suffix("/sbom").unwrap_or_default(), m)
-            }
-            ("GET", r) if r.starts_with("status/") => self.team_status_host(&r["status/".len()..], m),
-            // Health links and removal change what the team sees for a host: `write` only.
-            ("POST" | "DELETE", r) if r.starts_with("status/") => {
-                if !m.write {
-                    return Err(text(403, "this member may not change health monitoring"));
-                }
-                let r = &r["status/".len()..];
-                match (method, r.strip_suffix("/link")) {
-                    ("POST", Some(uuid)) => self.team_status_link(uuid, body, &name, m),
-                    ("DELETE", Some(uuid)) => self.team_status_unlink(uuid, &name, m),
-                    ("POST", None) => self.team_status_allow_claim(r.strip_suffix("/allow-claim").unwrap_or_default(), &name, m),
-                    _ => self.admin_status_delete(r, &format!("team member {name}"), false, Some(m)),
-                }
-            }
-            ("PUT", "tags") => {
-                if !m.write {
-                    return Err(text(403, "this member may not edit the shared tags"));
-                }
-                let rev: u64 = header(rq, "If-Match")
-                    .and_then(|v| v.trim().trim_matches('"').parse().ok())
-                    .ok_or_else(|| text(400, "If-Match: <rev> required"))?;
-                let doc: Value = serde_json::from_slice(body).map_err(|e| text(400, &e.to_string()))?;
-                if !doc.is_object() {
-                    return Err(text(400, "the tag document must be a JSON object"));
-                }
-                if rev != self.team.tags.rev {
-                    let cur = serde_json::to_vec(&self.team.tags).map_err(crate::internal)?;
-                    return Err(tiny_http::Response::from_data(cur)
-                        .with_status_code(409)
-                        .with_header(crate::hdr("Content-Type", "application/json"))
-                        .boxed());
-                }
-                self.check_space(body.len() as u64)?;
-                let next = Tags { rev: rev + 1, doc, updated_by: name, updated_at: t };
-                let bytes = serde_json::to_vec(&next).map_err(crate::internal)?;
-                self.write_atomic(&self.data.join("team/tags.json"), &bytes, 0o600).map_err(crate::internal)?;
-                self.team.tags = next;
-                Ok(json(&serde_json::json!({"rev": rev + 1})))
-            }
-            (_, _) => {
-                if !m.audit {
-                    return Err(text(403, "this member may not read the session history"));
-                }
-                self.team_audit(url, m)
-            }
+            };
         }
+        // Run here so an early refusal (`return Err`) is seen below.
+        let r = (|| -> Result<Resp, Resp> {
+            match (method, rest) {
+                // What the member's desktop did on its own (an export, a session): recorded as it says.
+                ("POST", "audit-event") => {
+                    if !rate_ok(&mut self.team.posted_hits, key, t, teamaudit::POSTED_PER_MIN) {
+                        return Err(text(429, "too many requests"));
+                    }
+                    let (event, target, detail) = teamaudit::posted(body).map_err(|e| text(400, &e))?;
+                    self.audit_pending = Some(Rec { self_reported: true, ..Rec::new(event, Some(actor), Some(ip), target, detail) });
+                    Ok(empty(204))
+                }
+                // Sign-out: the key's session ends (a roster key has none: nothing to end).
+                ("DELETE", "session") => {
+                    if let Some(s) = session.and_then(|k| self.team.sessions.remove(&k)) {
+                        self.team.sessions_dirty = true;
+                        self.audit_pending = Some(Rec::new("sign-out", Some(s.actor()), Some(ip), Target::default(), Value::Null));
+                    }
+                    Ok(empty(204))
+                }
+                ("GET", "me") if session.is_some() => {
+                    let s = session.and_then(|k| self.team.sessions.get(&k)).ok_or_else(|| text(401, SESSION_EXPIRED))?;
+                    let si = self.team.signin.as_ref().ok_or_else(|| text(401, SESSION_EXPIRED))?;
+                    Ok(json(&session_answer(s, si)))
+                }
+                // The plain roster's answer stays as it was; with a signed document every permission.
+                ("GET", "me") if self.team.doc.is_none() => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit}))),
+                ("GET", "me") => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service}))),
+                ("GET", "devices") => {
+                    let mut v: Vec<_> = self.devices.values().collect();
+                    v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+                    let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.last_seen });
+                    self.json_file(|w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
+                }
+                ("GET", "tags") => Ok(json(&self.team.tags)),
+                // Every status route sees only the devices of the member's customers: one outside them
+                // answers as an unknown one (status.rs).
+                ("GET", "status") => self.team_status_summary(rq, m),
+                // Hosts by installed program: `sbom` and the member's customers (status.rs).
+                ("GET", "status/software") => {
+                    let signed = self.team.signed();
+                    self.team_status_software(url, m, &key, signed)
+                }
+                ("GET", r) if r.strip_prefix("status/").is_some_and(|u| u.ends_with("/sbom")) => {
+                    if !m.sbom {
+                        return Err(text(403, "this member may not read software lists"));
+                    }
+                    self.team_status_sbom(rq, r["status/".len()..].strip_suffix("/sbom").unwrap_or_default(), m)
+                }
+                ("GET", r) if r.starts_with("status/") => self.team_status_host(&r["status/".len()..], m),
+                // Health links and removal change what the team sees for a host: `write` only.
+                ("POST" | "DELETE", r) if r.starts_with("status/") => {
+                    if !m.write {
+                        return Err(text(403, "this member may not change health monitoring"));
+                    }
+                    let r = &r["status/".len()..];
+                    match (method, r.strip_suffix("/link")) {
+                        ("POST", Some(uuid)) => self.team_status_link(uuid, body, &name, m),
+                        ("DELETE", Some(uuid)) => self.team_status_unlink(uuid, &name, m),
+                        ("POST", None) => self.team_status_allow_claim(r.strip_suffix("/allow-claim").unwrap_or_default(), &name, m),
+                        _ => self.admin_status_delete(r, &format!("team member {name}"), false, Some(m)),
+                    }
+                }
+                ("PUT", "tags") => {
+                    if !m.write {
+                        return Err(text(403, "this member may not edit the shared tags"));
+                    }
+                    let rev: u64 = header(rq, "If-Match")
+                        .and_then(|v| v.trim().trim_matches('"').parse().ok())
+                        .ok_or_else(|| text(400, "If-Match: <rev> required"))?;
+                    let doc: Value = serde_json::from_slice(body).map_err(|e| text(400, &e.to_string()))?;
+                    if !doc.is_object() {
+                        return Err(text(400, "the tag document must be a JSON object"));
+                    }
+                    if rev != self.team.tags.rev {
+                        let cur = serde_json::to_vec(&self.team.tags).map_err(crate::internal)?;
+                        return Err(tiny_http::Response::from_data(cur)
+                            .with_status_code(409)
+                            .with_header(crate::hdr("Content-Type", "application/json"))
+                            .boxed());
+                    }
+                    self.check_space(body.len() as u64)?;
+                    let next = Tags { rev: rev + 1, doc, updated_by: name, updated_at: t };
+                    let bytes = serde_json::to_vec(&next).map_err(crate::internal)?;
+                    self.write_atomic(&self.data.join("team/tags.json"), &bytes, 0o600).map_err(crate::internal)?;
+                    self.team.tags = next;
+                    Ok(json(&serde_json::json!({"rev": rev + 1})))
+                }
+                (_, _) => {
+                    if !m.audit {
+                        return Err(text(403, "this member may not read the session history"));
+                    }
+                    self.team_audit(url, m)
+                }
+            }
+        })();
+        // Beyond the quota, an answer known now (a refusal, a request that changed nothing) is folded per
+        // event and result; a change written later (`self.later`) keeps its own record.
+        if let Some((event, actor, ip)) = fold.filter(|_| self.later.is_none()) {
+            let code = match &r {
+                Ok(x) | Err(x) => x.status_code().0,
+            };
+            self.audit_pending = self.team.reads.answered(event, Some(code), actor, Some(ip), t);
+        }
+        r
     }
 
     /// Who signed the request, from this request's [`member_verify`]: here, under the lock, the

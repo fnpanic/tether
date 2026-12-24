@@ -704,6 +704,10 @@ fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
     cm::switch_permission(id, name.clone(), enabled);
     if let Some(s) = sink::get() {
         s.cm_set_field(id, &name, enabled);
+        // A running file transfer does not check the switch: Files off ends it (as in TetherQS).
+        if name == "file" && !enabled {
+            sink::file_off_closes(&s.cm_clients(), id).into_iter().for_each(cm::close);
+        }
     }
     Ok(())
 }

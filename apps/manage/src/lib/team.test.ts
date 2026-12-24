@@ -19,7 +19,7 @@ test("keys and names", () => {
   assert.match(keyProblem("nope", [])!, /Not a technician key/);
   assert.equal(nameProblem("Anna Berger"), null);
   assert.equal(nameProblem("ä".repeat(64)), null);
-  for (const bad of ["", " Anna", "Anna ", "x".repeat(65), "A\tB"]) assert.ok(nameProblem(bad), JSON.stringify(bad));
+  for (const bad of ["", " Anna", "Anna ", "x".repeat(65), "A\tB", "Anna‮", "A​B", "A B", "A B"]) assert.ok(nameProblem(bad), JSON.stringify(bad));
   const m = { name: "A", key: KEY, write: true, audit: false };
   assert.ok(sameRoster({ members: [m] }, { members: [{ ...m }] }));
   assert.ok(!sameRoster({ members: [m] }, { members: [{ ...m, audit: true }] }));

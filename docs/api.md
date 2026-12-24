@@ -272,7 +272,8 @@ checked against the admin keys as before.
 A session's request for a route its roles do not allow gets `403 your Tether Manage role does not
 allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked` and is
 recorded (as the route's own event, else `admin-refused` with the route). A release upload is
-verified with the session's key before the relay's lock and then refused the same way. A session
+verified with the session's key before the relay's lock and then refused the same way, also when
+the session ends (signs out, expires, is replaced) while the body is still arriving. A session
 never signs anything: what is live still changes only with an admin-signed publish.
 
 **Proposals** are drafts a person without the keys stores for a key holder: a policy (a `Bundle`),
@@ -298,8 +299,9 @@ admin adds the public key to the **team roster** in Tether Manage and publishes 
 ```json
 {"members":[{"name":"Anna Berger","key":"<std base64 of the 32-byte public key>","write":true,"audit":false}]}
 ```
-At most 500 members; `name` 1–64 characters, no control characters, no leading or trailing
-spaces; `key` a valid Ed25519 public key; keys unique; all four fields required. Both apps show a
+At most 500 members; `name` 1–64 characters, no control, format (such as bidi overrides,
+zero-width characters, the soft hyphen) or line/paragraph separator characters
+(`tether_trust::hidden_char`), no leading or trailing spaces; `key` a valid Ed25519 public key; keys unique; all four fields required. Both apps show a
 key as its **fingerprint**: `hex(sha256(raw 32-byte key))`, first 16 hex digits, uppercase, in
 groups of 4 (`630D-CD29-66C4-3366` for the key bytes `00 01 … 1f`;
 `tether_trust::team::fingerprint`).
@@ -349,7 +351,8 @@ The document (payload ≤ 256 KiB):
 `serial` at least 1 and above the relay's stored one; at most 2000 members (name and key as in the
 roster; no name, key or key id twice, no role twice: `400`); `oidc`, `roles`, `deny`, `oidc_only`
 optional. `config` is there exactly when `oidc` is, signed by an admin key too, and says the same
-`serial` and `oidc`. Every member entry must name `sbom`, `agent` and `customers` (`400 member <name>:
+`serial` and `oidc`. The `oidc` fields: 1–512 characters, no control, format or line separator
+characters. Every member entry must name `sbom`, `agent` and `customers` (`400 member <name>:
 <field> is required in a signed team document`): the plain roster's compatible defaults (`sbom` and
 `agent` true, `customers` `["*"]`) would give everything to an entry that forgot one, so they apply only
 to plain roster entries. `write`, `audit` and `service` default to false. Which parser answers is
@@ -370,7 +373,10 @@ with `manage` and any team permission: `400`). `roles` and `deny` apply to sign-
 (`409`) for as long as `team/team.json` exists, also after a restart; an unreadable `team.json`
 leaves nobody admitted (and plain rosters still refused) until a new document is published. The
 stored document is checked against the key it names at start, so it stays in force across an admin
-key rotation; new documents need a key in `ADMIN_PUB_KEY`.
+key rotation; new documents need a key in `ADMIN_PUB_KEY`. At start a stored document or plain
+roster is checked with the character rule it was accepted under: format and line separator
+characters (refused in uploads, allowed by earlier relays) do not stop one stored before from
+loading; control characters still do.
 
 **Permissions** (relay-enforced): `write` as before; `audit` as before; `sbom` the software lists
 (`403 this member may not read software lists`; without it the summary has no `sbom` fields);
@@ -545,6 +551,14 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
   and `me` and `tags`. The device lists are recorded like the summary: the heartbeat list
   (`GET /api/team/devices`, every Tether device with its ID, version and last contact) and the admin's
   pin list (`GET /api/admin/status/devices`, with host names).
+- Device requests (`report`, `software-list`, `search`, `session-audit-read`, `link`, `unlink`,
+  `allow-claim`, `remove` from a member, refused ones included) are recorded one by one for the
+  first 600 of a person's hour together (a signed-in person counted by `oid` over all their keys, a
+  key member by key); beyond, each key's reads of that event are folded like `summary`
+  (`{"reads":n}`, no `target`), and each key's writes whose answer is known at once (a refusal
+  such as `403` or `404`, or one that changed nothing) are folded the same way per event and
+  `result`; a write that changes a pin still gets its own record. So a flood of requests cannot
+  push older records out of the log when it reaches `TEAM_AUDIT_MAX_MB`.
 
 | Event | Route | `detail` |
 |---|---|---|
@@ -765,7 +779,7 @@ With any other token `tether_proof` is ignored.
 | `409` | `token already used` | a token issued for a Tether ID was used by another uuid (or by this one, whose pin was removed since) |
 | `409` | `uuid is enrolled with another key`, `tether_id is pinned to another value`, `tether_id is enrolled with another key` | an admin must remove the pin first (`DELETE /api/admin/status/<uuid>`), or the device does it itself |
 | `413` | `body too large` | |
-| `429` | `too many requests`, `Retry-After: 60` | more than 30 new enrolments, refused tokens or unsigned enrolments per minute from one IP (IPv6: per /64). The same uuid and key again is never counted. |
+| `429` | `too many requests`, `Retry-After: 60` | more than 30 enrolment attempts of a new key (a uuid not pinned to that key, accepted or refused) per minute from one IP (IPv6: per /64), each counted when it arrives (before hbbs is asked for a proof). The same uuid and key again is never counted. |
 | `503` | `status enrollment needs ADMIN_PUB_KEY` | the relay has no admin key |
 | `503` | `status reporting is off`, `status store unavailable` | see above |
 | `507` | `too many devices (STATUS_MAX_DEVICES)` | the cap is reached; pins that exist are not affected |
@@ -789,6 +803,15 @@ it. Build it with `tether_trust::reqauth::sign_device_request(key, uuid, relay_b
 body, ts)`. The relay allows ±300 s of clock skew and refuses a nonce it saw in the last 601 s.
 Device nonces are kept in memory only (not in `nonces.json`): `seq` must increase on every post,
 so a replay after a restart still fails unless it is newer than the last one the relay flushed.
+The map is bounded: a uuid's pinned key gets 20 correctly signed requests a minute on all device
+routes together, its enrolling again and its software list uploads included (beyond: `429 too many
+requests`, `Retry-After: 60`, the nonce not kept; a new key's enrolment attempts count per IP
+instead, `ENROLL_PER_MIN`, each counted when it arrives, before hbbs is asked, and its nonce is kept
+only once it is enrolled: a refused enrolment holds none, and its replay is refused again or
+changes nothing), and at most 100 000 device nonces are live. Beyond that, `503 too many signed
+requests, retry later` (`Retry-After: 60`) goes only to a uuid enrolled within the last hour or
+holding 16 live nonces: a device enrolled earlier keeps reporting while others fill the map (one
+reporting every minute holds about 10).
 
 Every answer, whatever its status, carries the HTTP `Date` header. An agent can keep
 `offset = Date − local time` and sign with `ts = local now + offset`; a post answered
@@ -868,12 +891,13 @@ a nonce and the SHA-256 of the body). Order of work, cheapest first:
 3. a locked status store (`503`);
 4. the header (`401`), the per-IP failure limit (`429 too many failed requests`) and the key lookup
    (`401 unknown device`, counted as a failure for the IP);
-5. one accepted upload per uuid per hour (`429 upload too frequent`), then the global budget
-   (`STATUS_SBOM_RPS`, default 2 per second, all devices; `429 busy`);
+5. one accepted upload per uuid per hour (`429 upload too frequent`), then that the global budget
+   (`STATUS_SBOM_RPS`, default 2 per second, all devices) has a slot left this second (`429 busy`);
 6. the body, read for exactly the declared bytes (`400 request body incomplete` or
-   `400 could not read body`; either counts as a failure for the IP and gives the budget slot back);
-7. the signature (`401`; a refused request gives its budget slot back and counts as a failure for
-   the IP), then the check that the body is a JSON object (`400`; it uses the device's hour);
+   `400 could not read body`; either counts as a failure for the IP);
+7. the signature (`401`; counts as a failure for the IP), then a slot of the global budget is
+   taken (`429 busy` when it is used up meanwhile), then the check that the body is a JSON object
+   (`400`; it uses the device's hour);
 8. the hour again (a second upload from the same device in the meantime), the total cap (`507`; it
    uses the device's hour), the write; `204`.
 
@@ -887,10 +911,10 @@ The hash, the signature and the write happen outside the state lock.
 |---|---|---|
 | `204` | | stored (replaces the device's earlier list) |
 | `400` | `not a JSON object` | the body is not one JSON object (an array, a string, text, trailing data, empty). The signature was valid, so this uses the device's hour: its next `PUT` within the hour is `429 upload too frequent`, a replay of the same request too |
-| `400` | `request body incomplete`, `could not read body` | fewer bytes arrived than `Content-Length` declared, or the read failed. Counts as a failure for the sender's IP (60 a minute lead to `429 too many failed requests`) and gives the budget slot back. A body declared up to 1 KiB that is cut short may get no answer at all |
+| `400` | `request body incomplete`, `could not read body` | fewer bytes arrived than `Content-Length` declared, or the read failed. Counts as a failure for the sender's IP (60 a minute lead to `429 too many failed requests`); it took no budget slot. A body declared up to 1 KiB that is cut short may get no answer at all |
 | `401` | `missing signature`, `unsupported signature version`, `malformed signature header` | the header; answered before the body is read, not counted as a failure for the IP |
 | `401` | `unknown device` | not enrolled here; answered before the body is read, counted as a failure for the IP |
-| `401` | `signature does not match`, `request timestamp outside allowed clock skew`, `request signed for another relay`, `replayed request`, `this relay does not know its own host name …` | answered after the body was read; counted as a failure for the IP, and the budget slot goes back |
+| `401` | `signature does not match`, `request timestamp outside allowed clock skew`, `request signed for another relay`, `replayed request`, `this relay does not know its own host name …` | answered after the body was read; counted as a failure for the IP; it took no budget slot |
 | `401` | `unknown device` (after the body) | the device was removed (its pin released or deleted) while its upload was read or written; nothing is stored |
 | `404` | `not found` | `STATUS_SBOM` is not `on` |
 | `411` | `length required` | no `Content-Length` (a chunked body is refused) |
@@ -966,6 +990,10 @@ member scope, `q` and `v`: members of different customers never share an answer)
 Every request that passed the signature leaves one `search` record in the team audit log (above).
 
 A device uuid `software` is refused at enrolment (`400 bad uuid`): the search route has that path.
+So is a uuid starting with `summary` (any case): its `status/<uuid>.json` could be a scoped team
+summary's file (`summary-<16 hex>.json`). A pin with such a uuid from an earlier version is
+refused on the device routes (`401 malformed signature header`) and not shown to members (`404`);
+the admin removes it with `DELETE /api/admin/status/<uuid>`.
 
 The switch is `STATUS_SOFTWARE_SEARCH=on` (default off) and needs `STATUS_SBOM=on` and a signed
 team document in force **when tether-api starts** (the plain roster has no `sbom` permission and no
@@ -1310,6 +1338,11 @@ The patched `tiny_http` (`server/api/patched/tiny_http`) gives every accepted co
 read timeout: a client that stalls in the request head or in a small body, and an idle kept-alive
 connection, are dropped after 30 s (the proxy reconnects). It also starts a thread for every
 connection of a burst at once and really sends `Connection: close` (upstream dropped that header).
+It bounds the request head, which upstream let grow without end before any worker limit applied:
+a line over 8 KiB, more than 100 headers or a head over 64 KiB is answered `431` and the
+connection closed. Caddy refuses heads over 32 KB before they reach tether-api (`max_header_size`
+in `server/caddy/Caddyfile` and both Helm Caddyfiles); nginx keeps its default
+`large_client_header_buffers 4 8k` (a line over 8 KiB: `414`/`400`).
 What remains: reached directly (not through the proxies), 32 clients that each stall a `POST` body
 can hold all workers for up to 30 s. Caddy reads the first 600 KiB of a body on `/api/*`, `/q/*`
 and the release-index route before it connects to tether-api, so a slow client waits in Caddy;

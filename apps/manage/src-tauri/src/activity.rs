@@ -8,8 +8,15 @@
 //! the stored head was not found within what was read, is warned about until the person reads
 //! further back or accepts the relay's current state. The problems the relay reports in what it
 //! read (`problems`) and the records of dropped lines and chain gaps are warnings too.
+//!
+//! What is shown and exported are the very lines the check read (one unfiltered read from the
+//! period's start, filtered here), and only those that chain to the stored head: back from its own
+//! record (each one's hash is the `prev` of the next, so a record changed before the stored head
+//! breaks the chain there) and on from it. Records that do not are left out and counted in a
+//! warning. With no stored head yet (the first read), the chain back from the newest record read.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -34,7 +41,7 @@ pub struct Head {
     pub ts: u64,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 pub struct Filter {
     since: Option<u64>,
     until: Option<u64>,
@@ -50,16 +57,23 @@ fn enc(s: &str) -> String {
 }
 
 impl Filter {
-    fn query(&self) -> String {
-        let mut q = vec![format!("limit={}", self.limit.unwrap_or(1000).clamp(1, 5000))];
-        q.extend(self.since.map(|v| format!("since={v}")));
-        q.extend(self.until.map(|v| format!("until={v}")));
-        for (k, v) in [("actor", &self.actor), ("device", &self.device), ("customer", &self.customer), ("event", &self.event)] {
-            if let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-                q.push(format!("{k}={}", enc(v)));
-            }
-        }
-        q.join("&")
+    /// Records shown at most (the newest).
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(1000).clamp(1, 5000) as usize
+    }
+
+    /// Whether `r` is shown: as the relay's own filter (tether-api `teamaudit::Query::matches`).
+    fn matches(&self, r: &Value) -> bool {
+        let f = |o: &Option<String>| o.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+        let any = |o: &Option<String>, xs: &[&Value]| f(o).is_none_or(|f| xs.iter().any(|x| x.as_str() == Some(f.as_str())));
+        let ts = r["ts"].as_u64().unwrap_or(0);
+        let (a, t) = (&r["actor"], &r["target"]);
+        ts >= self.since.unwrap_or(0)
+            && self.until.is_none_or(|u| ts <= u)
+            && any(&self.actor, &[&a["name"], &a["key_fingerprint"], &a["oid"], &a["upn"]])
+            && any(&self.device, &[&t["uuid"], &t["tether_id"]])
+            && any(&self.customer, &[&t["customer"]])
+            && any(&self.event, &[&r["event"]])
     }
 }
 
@@ -113,11 +127,23 @@ struct Walk {
     ts: u64,
     seen: HashSet<String>,
     broken: bool,
+    /// Every line read: how many, the hash of the last one, and those that do not follow the line
+    /// before them (oldest first).
+    n: usize,
+    last: Option<String>,
+    breaks: Vec<usize>,
+    /// The stored head's own line, and the first line naming it as `prev`.
+    anchor: Option<usize>,
+    after: Option<usize>,
+    /// The records to show: the newest `limit` lines `keep` matches, and every line it matches.
+    keep: Option<Filter>,
+    kept: VecDeque<(usize, Value)>,
+    matched: Vec<usize>,
 }
 
 impl Walk {
     fn new(stored: &Head) -> Walk {
-        Walk { stored: stored.clone(), cur: None, ts: stored.ts, seen: HashSet::new(), broken: false }
+        Walk { stored: stored.clone(), cur: None, ts: stored.ts, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new() }
     }
 
     /// Records as the relay holds them (the exact line bytes it hashed).
@@ -125,16 +151,48 @@ impl Walk {
         for l in lines {
             let v: Value = serde_json::from_str(l).unwrap_or(Value::Null);
             let prev = v["prev"].as_str().unwrap_or("");
+            let h = crate::proposals::sha256_hex(l.as_bytes());
+            let i = self.n;
+            self.n += 1;
+            if self.last.as_deref().is_some_and(|p| p != prev) {
+                self.breaks.push(i);
+            }
+            if h == self.stored.head {
+                self.anchor.get_or_insert(i);
+            }
+            if let Some(f) = self.keep.as_ref().filter(|f| f.matches(&v)) {
+                self.matched.push(i);
+                if self.kept.len() == f.limit() {
+                    self.kept.pop_front();
+                }
+                self.kept.push_back((i, v.clone()));
+            }
+            self.last = Some(h.clone());
             match &self.cur {
                 None if prev != self.stored.head => continue, // before the stored head
-                None => {}
+                None => {
+                    self.after.get_or_insert(i);
+                }
                 Some(c) if prev != c => self.broken = true,
                 Some(_) => {}
             }
-            let h = crate::proposals::sha256_hex(l.as_bytes());
             self.ts = self.ts.max(v["ts"].as_u64().unwrap_or(0));
             self.seen.insert(h.clone());
             self.cur = Some(h);
+        }
+    }
+
+    /// The lines that chain to the point trusted: back to the stored head's own line, and on from
+    /// it with `on` (the check found the log continuing: not after a break, where it is not known
+    /// which side was changed); with `first` (none stored) back from the last line read, taken as it is.
+    fn checked(&self, first: bool, on: bool) -> Range<usize> {
+        let from = |i: usize| self.breaks.iter().copied().rfind(|&b| b <= i).unwrap_or(0);
+        let to = |i: usize| if on { self.breaks.iter().copied().find(|&b| b > i).unwrap_or(self.n) } else { i };
+        match (first, self.anchor, self.after) {
+            (true, ..) if self.n > 0 => from(self.n - 1)..self.n,
+            (false, Some(k), _) => from(k)..to(k).max(k + 1),
+            (false, None, Some(a)) => a..to(a),
+            _ => 0..0,
         }
     }
 
@@ -164,10 +222,6 @@ async fn page_bytes(app: &App, relay: &str, q: &str) -> R<Vec<u8>> {
     app.call_on(relay, "GET", &format!("/api/admin/team-audit?{q}"), Vec::new(), "application/json").await
 }
 
-async fn page(app: &App, relay: &str, q: &str) -> R<Value> {
-    serde_json::from_slice(&page_bytes(app, relay, q).await?).map_err(|_| "unexpected team audit answer".to_owned())
-}
-
 /// Reads unfiltered from `since` up to `pages` pages, feeding `walk`: the relay's last head,
 /// whether everything was read, the read's warnings and the newest record time.
 async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut Walk) -> R<(String, bool, Vec<String>, Option<u64>)> {
@@ -188,13 +242,17 @@ async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut
     Ok((head, false, warnings, newest))
 }
 
-/// One relay: the chain check against the stored head, then the filtered read.
-async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, f: &str, pages: usize) -> R<(Vec<Value>, Value, Option<Head>)> {
+/// One relay: one unfiltered read from the period's start (or the stored head's time, if earlier),
+/// the chain check against the stored head over it, and of its lines those `filter` matches that
+/// chain to the stored head.
+async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &Filter, pages: usize) -> R<(Vec<Value>, Value, Option<Head>)> {
     let mut warnings = Vec::new();
+    let mut walk = Walk::new(stored.as_ref().unwrap_or(&Head { head: String::new(), ts: 0 }));
+    walk.keep = Some(filter.clone());
+    let since = filter.since.unwrap_or(0).min(stored.as_ref().map_or(u64::MAX, |h| h.ts)).saturating_sub(MARGIN);
+    let (head, done, w, newest) = read_since(app, relay, since, pages, &mut walk).await?;
     let mut chain = None;
     if let Some(h) = &stored {
-        let mut walk = Walk::new(h);
-        let (head, done, w, _) = read_since(app, relay, h.ts.saturating_sub(MARGIN), pages, &mut walk).await?;
         let c = walk.finish(&head, done);
         let short = &h.head[..h.head.len().min(12)];
         match &c {
@@ -203,26 +261,35 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, f: &str, p
             Chain::Partly(_) => warnings.push(format!("{relay}: the log continues as far as read, but more records since the last check remain; read again to check the rest.")),
             Chain::Continues(_) => {}
         }
-        warnings.extend(w);
         chain = Some(c);
     }
-    let main = page(app, relay, f).await?;
-    warnings.extend(warnings_of(relay, &main));
+    warnings.extend(w);
+    let on = matches!(chain, Some(Chain::Continues(_) | Chain::Partly(_)));
+    let shown = walk.checked(stored.is_none(), on);
+    let hidden = walk.matched.iter().filter(|i| !shown.contains(i)).count();
+    if hidden > 0 {
+        warnings.push(format!("{relay}: {hidden} records of this period are not shown: they do not chain to the point this PC checked, so they may have been changed, removed or inserted."));
+    }
     warnings.dedup();
-    let head = main["head"].as_str().unwrap_or_default().to_owned();
     // The stored head moves only along a checked chain, or is set when there was none.
     let (new, state) = match chain {
-        None => (Some(Head { head: head.clone(), ts: newest_ts(&main).unwrap_or(0) }), "first"),
+        None => (Some(walk.last.clone().map_or(Head { head: head.clone(), ts: 0 }, |l| Head { head: l, ts: newest.unwrap_or(0) })), "first"),
         Some(Chain::Continues(h)) => (Some(h), "ok"),
         Some(Chain::Partly(h)) => (Some(h), "partly"),
         Some(Chain::Undecided) => (None, "undecided"),
         Some(Chain::Broken) => (None, "broken"),
     };
-    let mut records: Vec<Value> = main["records"].as_array().cloned().unwrap_or_default();
-    for r in &mut records {
-        r["relay"] = json!(relay);
-    }
-    let info = json!({"server": relay, "ok": true, "head": head, "more": !main["next"].is_null(), "warnings": warnings, "chain": state, "broken": state == "broken"});
+    let more = !done || walk.matched.len() > filter.limit();
+    let records: Vec<Value> = walk
+        .kept
+        .into_iter()
+        .filter(|(i, _)| shown.contains(i))
+        .map(|(_, mut r)| {
+            r["relay"] = json!(relay);
+            r
+        })
+        .collect();
+    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "chain": state, "broken": state == "broken"});
     Ok((records, info, new))
 }
 
@@ -238,11 +305,10 @@ pub async fn team_activity(app: State<'_, App>, filter: Option<Filter>, deep: Op
 }
 
 async fn activity(app: &App, filter: Filter, deep: bool) -> R<Value> {
-    let f = filter.query();
     let pages = if deep { DEEP_PAGES } else { VERIFY_PAGES };
     let servers = app.servers();
     let heads = load(app);
-    let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &f, pages))).await;
+    let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &filter, pages))).await;
     let (mut all, mut relays, mut heads_new) = (Vec::new(), Vec::new(), heads.clone());
     for (sv, r) in servers.iter().zip(got) {
         match r {
@@ -359,10 +425,18 @@ mod tests {
     }
 
     #[test]
-    fn filters_become_the_routes_query() {
-        let f = Filter { since: Some(5), actor: Some("Anna Berger".into()), event: Some("".into()), limit: Some(99_999), ..Default::default() };
-        assert_eq!(f.query(), "limit=5000&since=5&actor=Anna%20Berger");
-        assert_eq!(Filter::default().query(), "limit=1000");
+    fn filters_pick_records_as_the_relay_does() {
+        let r = json!({"ts": 10, "event": "search", "actor": {"key_fingerprint": "ab12", "name": "Anna Berger", "oid": "o-1", "upn": "anna@example.com"}, "target": {"uuid": "dev-1", "tether_id": "123456789", "customer": "4711"}});
+        let f = |f: Filter| f.matches(&r);
+        assert!(f(Filter::default()) && f(Filter { since: Some(10), until: Some(10), event: Some("".into()), ..Default::default() }));
+        for actor in ["Anna Berger", "ab12", "o-1", " anna@example.com "] {
+            assert!(f(Filter { actor: Some(actor.into()), ..Default::default() }), "{actor}");
+        }
+        assert!(f(Filter { device: Some("123456789".into()), customer: Some("4711".into()), event: Some("search".into()), ..Default::default() }));
+        for no in [Filter { since: Some(11), ..Default::default() }, Filter { until: Some(9), ..Default::default() }, Filter { actor: Some("Anna".into()), ..Default::default() }, Filter { device: Some("dev-2".into()), ..Default::default() }, Filter { customer: Some("47".into()), ..Default::default() }, Filter { event: Some("sign-in".into()), ..Default::default() }] {
+            assert!(!f(no));
+        }
+        assert_eq!((Filter::default().limit(), Filter { limit: Some(99_999), ..Default::default() }.limit()), (1000, 5000));
     }
 
     fn app_with(name: &str, relays: &[&String]) -> App {
@@ -374,37 +448,90 @@ mod tests {
         app
     }
 
-    /// Two relays: one whose record after the stored head is not within the pages read (its head
-    /// stays, it is warned about), one read for the first time; their records merged by time.
+    /// Three relays: one whose record after the stored head is not within the pages read (its
+    /// head stays, it is warned about, its records are not shown), two read for the first time;
+    /// their records merged by time.
     #[test]
-    fn two_relays_merge_and_an_undecided_check_keeps_the_stored_head() {
+    fn relays_merge_and_an_undecided_check_keeps_the_stored_head() {
         let h_a = Head { head: "a".repeat(64), ts: 10_000 };
-        let (a, seen_a) = crate::api::tests::fake_relay(|_, path, _| {
-            if path.contains("limit=5000") {
-                // Always more, never the record after the stored head.
-                return (200, answer(&"9".repeat(64), &chain(&"8".repeat(64), 2, 9_000), true));
-            }
-            (200, answer(&"9".repeat(64), &[r#"{"ts":5,"event":"export","prev":"x"}"#.into(), r#"{"ts":7,"event":"sign-in","prev":"y"}"#.into()], false))
-        });
-        let b_lines = chain(&"0".repeat(64), 1, 6);
-        let b_head = sha256_hex(b_lines[0].as_bytes());
+        // Always more, never the record after the stored head.
+        let (a, seen_a) = crate::api::tests::fake_relay(|_, _, _| (200, answer(&"9".repeat(64), &chain(&"8".repeat(64), 2, 9_000), true)));
+        let b_lines = chain(&"0".repeat(64), 2, 6_000);
+        let b_head = sha256_hex(b_lines[1].as_bytes());
         let (b, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&b_head, &b_lines, false)));
-        let app = app_with("merge", &[&a, &b]);
+        let c_lines = chain(&"1".repeat(64), 1, 6_005);
+        let c_head = sha256_hex(c_lines[0].as_bytes());
+        let (c, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&c_head, &c_lines, false)));
+        let app = app_with("merge", &[&a, &b, &c]);
         app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(a.clone(), h_a.clone())])).unwrap()).unwrap();
-        let out = tauri::async_runtime::block_on(activity(&app, Filter::default(), false)).unwrap();
+        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(5_000), ..Default::default() }, false)).unwrap();
         let got: Vec<(u64, String)> = out["records"].as_array().unwrap().iter().map(|r| (r["ts"].as_u64().unwrap(), r["relay"].as_str().unwrap().to_owned())).collect();
-        assert_eq!(got, [(7, a.clone()), (6, b.clone()), (5, a.clone())]);
+        assert_eq!(got, [(6_005, c.clone()), (6_001, b.clone()), (6_000, b.clone())]);
         let ra = &out["relays"][0];
-        assert_eq!((ra["chain"].as_str(), ra["broken"].as_bool()), (Some("undecided"), Some(false)));
+        assert_eq!((ra["chain"].as_str(), ra["broken"].as_bool(), ra["more"].as_bool()), (Some("undecided"), Some(false), Some(true)));
         assert!(ra["warnings"][0].as_str().unwrap().contains("that point is kept"), "{ra}");
-        assert_eq!(out["relays"][1]["chain"], "first");
+        assert!(ra["warnings"].to_string().contains("records of this period are not shown"), "{ra}");
+        assert_eq!((out["relays"][1]["chain"].as_str(), out["relays"][1]["more"].as_bool()), (Some("first"), Some(false)));
         let heads = load(&app);
         assert_eq!(heads[&a], h_a, "an undecided check does not move the stored head");
-        assert_eq!(heads[&b].ts, 6);
-        // The check read from before the stored time, then followed the relay's cursor.
-        let verify: Vec<String> = seen_a.lock().unwrap().iter().map(|r| r.1.clone()).filter(|p| p.contains("limit=5000")).collect();
-        assert_eq!((verify.len(), verify[0].as_str()), (VERIFY_PAGES, format!("/api/admin/team-audit?since={}&limit=5000", 10_000 - MARGIN).as_str()));
+        assert_eq!((heads[&b].ts, heads[&c].ts), (6_001, 6_005));
+        // The check read from an hour before the period (or the stored time, if earlier), then
+        // followed the relay's cursor; nothing else was asked.
+        let verify: Vec<String> = seen_a.lock().unwrap().iter().map(|r| r.1.clone()).collect();
+        assert_eq!((verify.len(), verify[0].as_str()), (VERIFY_PAGES, format!("/api/admin/team-audit?since={}&limit=5000", 5_000 - MARGIN).as_str()));
         assert!(verify[1].contains("cursor=2026-11-26%3A0%3A00"), "{verify:?}");
+    }
+
+    /// The records shown are the bytes the chain check read, not a second answer: a relay that
+    /// answers the check with its real log and the shown read with other records shows its real
+    /// log (M1-2).
+    #[test]
+    fn only_the_records_the_check_read_are_shown() {
+        let stored = Head { head: "5".repeat(64), ts: 100 };
+        let l = chain(&stored.head, 3, 100);
+        let tip = sha256_hex(l[2].as_bytes());
+        let (t, lines) = (tip.clone(), l.clone());
+        let (c, _) = crate::api::tests::fake_relay(move |_, path, _| {
+            if path.contains("limit=5000") {
+                return (200, answer(&t, &lines, false));
+            }
+            (200, answer(&t, &[r#"{"ts":101,"event":"forged","prev":"x"}"#.to_owned()], false))
+        });
+        let app = app_with("shown-checked", &[&c]);
+        app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(c.clone(), stored)])).unwrap()).unwrap();
+        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(50), ..Default::default() }, false)).unwrap();
+        assert_eq!(out["relays"][0]["chain"], "ok");
+        let shown: Vec<(u64, &str)> = out["records"].as_array().unwrap().iter().map(|r| (r["ts"].as_u64().unwrap(), r["event"].as_str().unwrap())).collect();
+        assert_eq!(shown, [(102, "sign-in"), (101, "sign-in"), (100, "sign-in")]);
+    }
+
+    /// Records before the stored head are checked back from it: one rewritten there (the stored
+    /// record's `prev` no longer names it) is not shown, nor anything before it, and that is said.
+    /// The filter applies to the checked records only.
+    #[test]
+    fn records_before_the_stored_head_are_checked_back_from_it() {
+        let older = chain(&"0".repeat(64), 3, 90);
+        let stored = Head { head: sha256_hex(older[2].as_bytes()), ts: 92 };
+        let l = chain(&stored.head, 2, 100);
+        let tip = sha256_hex(l[1].as_bytes());
+        let mut log: Vec<String> = older.iter().chain(&l).cloned().collect();
+        log[1] = log[1].replace("sign-in", "sign-out");
+        let (c, seen) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&tip, &log, false)));
+        let app = app_with("before-head", &[&c]);
+        app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(c.clone(), stored)])).unwrap()).unwrap();
+        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(80), ..Default::default() }, false)).unwrap();
+        let ts: Vec<u64> = out["records"].as_array().unwrap().iter().map(|r| r["ts"].as_u64().unwrap()).collect();
+        assert_eq!(ts, [101, 100, 92], "the rewritten record (91) and the one before it (90) are not shown");
+        let w = out["relays"][0]["warnings"].to_string();
+        assert!(w.contains("2 records") && w.contains("not shown"), "{w}");
+        // Read once, unfiltered, from the period's start (an hour before it): nothing else is asked.
+        let asked: Vec<String> = seen.lock().unwrap().iter().map(|r| r.1.clone()).collect();
+        assert_eq!(asked, ["/api/admin/team-audit?since=0&limit=5000"]);
+        // A filter picks among the checked records; the newest `limit` of them are shown.
+        let only = Filter { since: Some(80), event: Some(" sign-in ".into()), limit: Some(1), ..Default::default() };
+        let out = tauri::async_runtime::block_on(activity(&app, only, false)).unwrap();
+        let ts: Vec<u64> = out["records"].as_array().unwrap().iter().map(|r| r["ts"].as_u64().unwrap()).collect();
+        assert_eq!((ts, out["relays"][0]["more"].as_bool()), (vec![101], Some(true)));
     }
 
     /// A relay that rewrote a record after the stored head is broken (head kept); accepting its
@@ -421,6 +548,7 @@ mod tests {
         let out = tauri::async_runtime::block_on(activity(&app, Filter::default(), false)).unwrap();
         assert_eq!(out["relays"][0]["chain"], "broken");
         assert!(out["relays"][0]["warnings"][0].as_str().unwrap().contains("removed or rewritten"));
+        assert_eq!(out["records"], json!([]), "after a break it is not known which side was changed");
         assert_eq!(load(&app)[&c], stored);
         tauri::async_runtime::block_on(accept(&app, &c)).unwrap();
         let h = &load(&app)[&c];

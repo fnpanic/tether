@@ -248,6 +248,31 @@ fn malformed_uuids_and_odd_tether_ids_never_reach_a_path() {
     assert_eq!((r.status, r.text()), (409, "tether_id is enrolled with another key".into()));
 }
 
+/// A uuid that could name a relay file in `status/` is refused: `summary-<16 hex>` is a scoped
+/// summary's `<uuid>.json` (any case, any `summary…` reserved); `software` is a team route. A pin
+/// with such a uuid from before is refused on the device routes and not served to members; the
+/// admin can still remove it.
+#[test]
+fn uuids_that_name_relay_files_are_refused() {
+    let dir = new_dir();
+    let (old, a) = ("summary-0123456789abcdef", generate_key());
+    prep_device(&dir, old, &a, now(), 1);
+    let admin = generate_key();
+    let s = start_in(dir, &admin);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    for bad in ["summary-0123456789abcdef", "Summary-fedcba9876543210", "summary0", "SUMMARYX-1", "software"] {
+        let r = enroll(&s, &generate_key(), bad, None, &tok);
+        assert_eq!((r.status, r.text()), (400, "bad uuid".into()), "{bad}");
+    }
+    let r = post(&s, &a, old, &heartbeat(old, 2));
+    assert_eq!((r.status, r.text()), (401, "malformed signature header".into()));
+    let m = member(&s, &admin);
+    assert_eq!(team_get(&s, &m, &format!("/api/team/status/{old}")).status, 404);
+    assert_eq!(s.admin(&admin, "DELETE", &format!("/api/admin/status/{old}"), b"").status, 204);
+    // Names that only look alike are fine.
+    assert_eq!(enroll(&s, &a, "summar-0123456789abcdef", None, &tok).status, 200);
+}
+
 #[test]
 fn reports_heartbeats_seq_and_history() {
     let (s, admin) = server();
@@ -488,6 +513,120 @@ fn device_delete_is_not_replayable() {
     assert_eq!(enroll(&s, &a, "dev-0001", None, &tok).status, 200);
     let r = s.req("DELETE", "/api/status", &[(reqauth::HEADER, &sig)], b"");
     assert_eq!((r.status, r.text()), (401, "replayed request".into()));
+}
+
+/// The device nonce map is bounded: 20 requests signed by a uuid's pinned key a minute (then
+/// `429`, nothing kept), and a global maximum of live nonces (then `503`), so a pinned key cannot
+/// grow it.
+#[test]
+fn device_nonces_are_bounded() {
+    let admin = generate_key();
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_DEVICE_NONCES_MAX", "30")]);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    let (a, b) = (generate_key(), generate_key());
+    assert_eq!(enroll(&s, &a, "dev-0001", None, &tok).status, 200);
+    for i in 0..20 {
+        assert_eq!(signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    let r = signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"");
+    assert_eq!((r.status, r.header("Retry-After")), (429, Some("60".into())), "{}", r.text());
+    // The pinned key enrolling again counts too (a new key's enrolment counts per IP); another
+    // device is not affected.
+    assert_eq!(enroll(&s, &a, "dev-0001", None, &tok).status, 429);
+    assert_eq!(enroll(&s, &b, "dev-0002", None, &tok).status, 200);
+    for i in 0..8 {
+        assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    // 30 live nonces kept: the map is full.
+    let r = signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"");
+    assert_eq!((r.status, r.header("Retry-After")), (503, Some("60".into())), "{}", r.text());
+}
+
+/// At the nonce cap only uuids enrolled within the last hour, or holding 16 live nonces, are
+/// refused: a device enrolled long ago still reports while new ones fill the map.
+#[test]
+fn at_the_nonce_cap_an_established_device_still_reports() {
+    let (admin, dir) = (generate_key(), new_dir());
+    let (a, b) = (generate_key(), generate_key());
+    prep_device(&dir, "dev-0001", &a, now() - 7200, 5);
+    let s = spawn_env(dir, &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_DEVICE_NONCES_MAX", "10")]);
+    let tok = status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0;
+    assert_eq!(enroll(&s, &b, "dev-0002", None, &tok).status, 200);
+    for i in 0..9 {
+        assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    assert_eq!(signed(&s, &b, "dev-0002", "DELETE", "/api/status/sbom", b"").status, 503, "full: a new device is refused");
+    let r = signed(&s, &a, "dev-0001", "POST", "/api/status", heartbeat("dev-0001", 6).as_bytes());
+    assert_eq!(r.status, 200, "{}", r.text());
+    for i in 1..16 {
+        assert_eq!(signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    let r = signed(&s, &a, "dev-0001", "DELETE", "/api/status/sbom", b"");
+    assert_eq!(r.status, 503, "16 live nonces: refused too");
+}
+
+/// A new key's enrolment keeps no nonce until it succeeded: refused ones (an ID hbbs does not
+/// know) cannot fill the nonce map.
+#[test]
+fn refused_enrolments_keep_no_nonce() {
+    let (admin, tether) = (generate_key(), generate_key());
+    let (url, _) = hbbs_knowing(TID, &tether);
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("HBBS_PEER_URL", &url), ("TETHER_TEST_DEVICE_NONCES_MAX", "5")]);
+    let (g, _) = grant(&admin, None);
+    for i in 0..8 {
+        let k = generate_key();
+        let u = format!("dev-{i:04}");
+        let r = enroll_proof(&s, &k, &u, Some("987654321"), &g, Some(&proof(&tether, "987654321", &u, &k)));
+        assert_eq!(r.status, 409, "{}", r.text());
+    }
+    let (b, tok) = (generate_key(), status::make_token("t", now() + 3600, None, None, false, &admin).unwrap().0);
+    assert_eq!(enroll(&s, &b, "dev-0100", None, &tok).status, 200);
+    assert_eq!(signed(&s, &b, "dev-0100", "DELETE", "/api/status/sbom", b"").status, 204);
+}
+
+/// A new key's enrolment attempt counts per address (30 a minute) before hbbs is asked, so
+/// parallel attempts cannot all pass while the lookups run (also those refused because 4 lookups
+/// are running).
+#[test]
+fn parallel_enrolments_from_one_address_are_limited() {
+    let (admin, tether) = (generate_key(), generate_key());
+    let (url, hits) = stub_hbbs(|_| {
+        std::thread::sleep(Duration::from_millis(500));
+        http("404 Not Found", "not found\n")
+    });
+    let s = spawn_env(new_dir(), &key_to_b64(&admin.verifying_key()), &[("HBBS_PEER_URL", &url)]);
+    let (g, _) = grant(&admin, None);
+    let attempt = |i: u32| {
+        let k = generate_key();
+        let u = format!("dev-{i:04}");
+        let r = enroll_proof(&s, &k, &u, Some(TID), &g, Some(&proof(&tether, TID, &u, &k)));
+        (r.status, r.text())
+    };
+    let mut got: Vec<(u16, String)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..40).map(|i| sc.spawn(move || attempt(i))).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    // The test server refuses some parallel connections `busy` before any route: more until 31
+    // reached the route.
+    for i in 40.. {
+        if got.iter().filter(|(_, t)| t != "busy").count() > 30 {
+            break;
+        }
+        got.push(attempt(i));
+    }
+    let passed = got.iter().filter(|(c, t)| *c == 409 || t == "tether proof unavailable").count();
+    assert_eq!(passed, 30, "{got:?}");
+    assert!(got.iter().any(|(c, _)| *c == 429) && hits.load(Ordering::SeqCst) <= 30, "{got:?}");
+}
+
+/// A software list's nonce counts per device like any device request (`SIGNED_PER_MIN`).
+#[test]
+fn a_software_list_counts_as_a_signed_request() {
+    let (s, _, k) = sbom_server(1, &[], |_| {});
+    for i in 0..20 {
+        assert_eq!(signed(&s, &k[0], "dev-0001", "DELETE", "/api/status/sbom", b"").status, 204, "request {i}");
+    }
+    assert_eq!(sbom_put(&s, &k[0], "dev-0001", &sbom_doc(100, 'a')).status, 429);
 }
 
 /// The pins `keys.jsonl` holds, replayed.
@@ -2089,6 +2228,31 @@ fn sbom_budget_is_not_held_by_requests_without_the_key() {
     }
     assert_eq!(from(&k[2], "dev-0003", "192.0.2.3").status, 204, "another device still uploads");
     assert_eq!(from(&k[1], "dev-0002", "192.0.2.2").status, 204, "the victim's hour is untouched");
+}
+
+/// A forged upload naming a pinned uuid whose body is still arriving holds no budget slot: the
+/// budget is taken only once a list's signature verified, so a genuine upload in the same second
+/// gets through.
+#[test]
+fn sbom_budget_is_not_held_by_a_forged_upload_in_flight() {
+    let (s, _admin, k) = sbom_server(2, &[("STATUS_SBOM_RPS", "1")], |_| {});
+    let doc = sbom_doc(5000, 'p'); // over tiny_http's own 1 KiB read: the request is handled before its body
+    // At the start of a second, so both prechecks fall into it.
+    while SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_millis() > 100 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sig = reqauth::sign_device_request(&generate_key(), "dev-0001", RELAY, "PUT", PUT_SBOM, &doc, now());
+    let mut held = TcpStream::connect(&s.addr).unwrap();
+    held.write_all(format!("PUT {PUT_SBOM} HTTP/1.1\r\nHost: t\r\nContent-Length: {}\r\nX-Forwarded-For: 203.0.113.5\r\n{}: {sig}\r\n\r\n", doc.len(), reqauth::HEADER).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let sig = reqauth::sign_device_request(&k[1], "dev-0002", RELAY, "PUT", PUT_SBOM, &doc, now());
+    let r = s.req("PUT", PUT_SBOM, &[(reqauth::HEADER, &sig), ("X-Forwarded-For", "192.0.2.2")], &doc);
+    assert_eq!((r.status, r.text()), (204, String::new()), "the genuine upload");
+    // The forged body arrives: refused, the address has its failure.
+    held.write_all(&doc).unwrap();
+    let mut raw = Vec::new();
+    let _ = held.read_to_end(&mut raw);
+    assert!(String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 401"), "{}", String::from_utf8_lossy(&raw));
 }
 
 #[test]

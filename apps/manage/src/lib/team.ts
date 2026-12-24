@@ -29,11 +29,11 @@ export async function fingerprint(raw: Uint8Array): Promise<string> {
   return hex.match(/.{4}/g)!.join("-");
 }
 
-/** Why a name is not accepted (server: 1–64 characters, no control characters), or null. */
+/** Why a name is not accepted (server: 1–64 characters, no control, format or line separator characters), or null. */
 export function nameProblem(name: string): string | null {
   const n = [...name].length;
   if (name.trim() !== name || n < 1 || n > 64) return "1–64 characters, no spaces at the start or end.";
-  if (/\p{Cc}/u.test(name)) return "No control characters.";
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) return "No control characters or invisible characters (direction marks, zero-width, line separators).";
   return null;
 }
 

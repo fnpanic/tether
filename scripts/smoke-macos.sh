@@ -13,6 +13,9 @@ mkdir -p "$OUT"
 work=$(mktemp -d)
 tar -xzf "$SRC"/Tether_*_universal.app.tar.gz -C "$work"
 ditto -x -k "$SRC"/TetherQS-*-universal.zip "$work"
+# tccutil finds an app only through LaunchServices; one started by its binary from a temp folder is not there yet.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$lsregister" -f "$work/Tether.app" "$work/TetherQS.app"
 
 # On-screen windows as "owner<TAB>title<TAB>layer"; owner names need no Screen Recording permission.
 cat >"$work/windows.swift" <<'EOF'
