@@ -928,6 +928,161 @@ fn test_reassembly_queue_forward_tsn_for_unordered_fragments() -> Result<()> {
     Ok(())
 }
 
+// Numbers all over the number space, as FORWARD-TSN can leave them in a queue, have no order to
+// keep. They must only do no harm.
+#[test]
+fn test_reassembly_queue_takes_numbers_of_any_distance() {
+    let numbers = (1..=2000u32).map(|i| i.wrapping_mul(0x9E37_79B1));
+    for unordered in [false, true] {
+        let mut rq = ReassemblyQueue::new(0);
+        for (i, n) in numbers.clone().enumerate() {
+            rq.next_ssn = (n >> 16) as u16;
+            rq.push(ChunkPayloadData {
+                unordered,
+                beginning_fragment: i % 3 == 0,
+                ending_fragment: i % 2 == 0,
+                tsn: n,
+                stream_sequence_number: rq.next_ssn.wrapping_add((i % 5) as u16),
+                user_data: Bytes::from_static(&[0]),
+                ..Default::default()
+            });
+            match i % 50 {
+                10 => rq.forward_tsn_for_ordered((n >> 8) as u16),
+                20 => rq.forward_tsn_for_unordered(n ^ 0x5555_5555),
+                30 => drop(rq.read(&mut [0])),
+                _ => {}
+            }
+        }
+        let sets = rq.ordered.iter().chain(&rq.unordered);
+        let chunks: Vec<_> = sets
+            .flat_map(|s| &s.chunks)
+            .chain(&rq.unordered_chunks)
+            .collect();
+        assert!(!chunks.is_empty());
+        assert_eq!(rq.get_num_chunks(), chunks.len());
+        assert_eq!(rq.get_num_bytes(), chunks.len(), "one byte each");
+    }
+}
+
+#[test]
+fn test_reassembly_queue_keeps_order_across_the_wrap() {
+    // 1000 numbers, 499 of them below zero, in a mixed order
+    let numbers = (0..1000u32).map(|i| (i * 7 % 1000).wrapping_sub(499));
+    let chunk = |n: u32| ChunkPayloadData {
+        tsn: n,
+        user_data: Bytes::from_static(&[0]),
+        ..Default::default()
+    };
+    let sorted: Vec<u32> = (0..1000).map(|i: u32| i.wrapping_sub(499)).collect();
+    let in_order = |n: Vec<u32>| n == sorted;
+
+    let mut rq = ReassemblyQueue::new(0);
+    for n in numbers.clone() {
+        rq.push(chunk(n));
+        rq.push(ChunkPayloadData {
+            unordered: true,
+            ..chunk(n)
+        });
+    }
+    assert!(in_order(
+        rq.ordered[0].chunks.iter().map(|c| c.tsn).collect()
+    ));
+    assert!(in_order(
+        rq.unordered_chunks.iter().map(|c| c.tsn).collect()
+    ));
+
+    let mut rq = ReassemblyQueue::new(0);
+    rq.next_ssn = 0u16.wrapping_sub(499);
+    for n in numbers {
+        rq.push(ChunkPayloadData {
+            stream_sequence_number: n as u16,
+            ..chunk(n)
+        });
+    }
+    let ssns = rq.ordered.iter().map(|s| s.ssn as i16 as u32).collect();
+    assert!(in_order(ssns));
+}
+
+#[test]
+fn test_reassembly_queue_counts_a_duplicate_once() {
+    let mut rq = ReassemblyQueue::new(0);
+    for _ in 0..2 {
+        rq.push(ChunkPayloadData {
+            beginning_fragment: true,
+            tsn: 1,
+            user_data: Bytes::from_static(b"ABC"),
+            ..Default::default()
+        });
+    }
+    assert_eq!((rq.get_num_bytes(), rq.get_num_chunks()), (3, 1));
+    rq.forward_tsn_for_ordered(0);
+    assert_eq!((rq.get_num_bytes(), rq.get_num_chunks()), (0, 0));
+}
+
+#[test]
+fn test_reassembly_queue_work_grows_with_the_number_of_chunks() {
+    // The chunk at place `i` of `n`
+    type Make = fn(u32, u32) -> ChunkPayloadData;
+    let fragments: Make = |i, n| ChunkPayloadData {
+        beginning_fragment: i == 0,
+        ending_fragment: i == n - 1,
+        ..Default::default()
+    };
+    let unordered_fragments: Make = |i, n| ChunkPayloadData {
+        unordered: true,
+        beginning_fragment: i == 0,
+        ending_fragment: i == n - 1,
+        ..Default::default()
+    };
+    let ends: Make = |i, _| ChunkPayloadData {
+        beginning_fragment: i == 0,
+        ending_fragment: i > 0,
+        ..Default::default()
+    };
+    let messages: Make = |i, _| ChunkPayloadData {
+        beginning_fragment: true,
+        ending_fragment: true,
+        stream_sequence_number: i as u16,
+        ..Default::default()
+    };
+
+    let run = |make: Make, descending: bool, n: u32| {
+        let start = std::time::Instant::now();
+        let mut rq = ReassemblyQueue::new(0);
+        for i in 0..n {
+            let i = if descending { n - 1 - i } else { i };
+            let mut chunk = make(i, n);
+            chunk.tsn = i;
+            chunk.user_data = Bytes::from_static(&[0]);
+            rq.push(chunk);
+            // The association asks for both with every chunk.
+            std::hint::black_box((rq.is_readable(), rq.get_num_chunks()));
+        }
+        let mut buf = vec![0; n as usize];
+        while rq.read(&mut buf).is_ok() {}
+        assert_eq!(rq.get_num_chunks(), 0, "everything was complete");
+        start.elapsed()
+    };
+
+    for (name, make) in [
+        ("fragments", fragments),
+        ("unordered fragments", unordered_fragments),
+        ("fragments with an end", ends),
+        ("messages", messages),
+    ] {
+        for descending in [false, true] {
+            let time = |n| (0..5).map(|_| run(make, descending, n)).min().unwrap();
+            let (few, many) = (time(1000), time(32_000));
+            // 32 times the chunks: about 32 times the time, and 1024 times if every chunk costs
+            // a look at all others.
+            assert!(
+                many < few * 150,
+                "{name}, descending {descending}: {few:?} for 1000, {many:?} for 32000"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_chunk_set_empty_chunk_set() -> Result<()> {
     let cset = ChunkSet::new(0, PayloadProtocolIdentifier::default());
@@ -958,7 +1113,7 @@ fn test_chunk_set_incomplete_chunk_set_no_beginning() -> Result<()> {
     let cset = ChunkSet {
         ssn: 0,
         ppi: PayloadProtocolIdentifier::default(),
-        chunks: vec![],
+        chunks: vec![].into(),
     };
     assert!(
         !cset.is_complete(),
@@ -987,7 +1142,8 @@ fn test_chunk_set_incomplete_chunk_set_no_contiguous_tsn() -> Result<()> {
                 ending_fragment: true,
                 ..Default::default()
             },
-        ],
+        ]
+        .into(),
     };
     assert!(
         !cset.is_complete(),

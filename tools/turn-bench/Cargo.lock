@@ -1382,7 +1382,7 @@ dependencies = [
 [[package]]
 name = "interceptor"
 version = "0.14.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2330,7 +2330,7 @@ dependencies = [
 [[package]]
 name = "rtcp"
 version = "0.13.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "bytes",
  "thiserror 1.0.69",
@@ -2340,7 +2340,7 @@ dependencies = [
 [[package]]
 name = "rtp"
 version = "0.13.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "bytes",
  "memchr",
@@ -2508,7 +2508,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sdp"
 version = "0.8.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "rand 0.8.8",
  "substring",
@@ -2591,9 +2591,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -2760,7 +2760,7 @@ checksum = "8ea5119cdb4c55b55d432abb513a0429384878c15dde60cc77b1c99de1a95a6a"
 [[package]]
 name = "stun"
 version = "0.8.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "base64 0.22.1",
  "crc",
@@ -3137,7 +3137,7 @@ dependencies = [
 [[package]]
 name = "turn"
 version = "0.10.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3407,7 +3407,7 @@ dependencies = [
 [[package]]
 name = "webrtc"
 version = "0.13.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -3450,7 +3450,7 @@ dependencies = [
 [[package]]
 name = "webrtc-data"
 version = "0.11.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "bytes",
  "log",
@@ -3464,7 +3464,7 @@ dependencies = [
 [[package]]
 name = "webrtc-dtls"
 version = "0.12.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3500,7 +3500,7 @@ dependencies = [
 [[package]]
 name = "webrtc-ice"
 version = "0.13.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -3525,7 +3525,7 @@ dependencies = [
 [[package]]
 name = "webrtc-mdns"
 version = "0.9.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "log",
  "socket2 0.5.10",
@@ -3537,7 +3537,7 @@ dependencies = [
 [[package]]
 name = "webrtc-media"
 version = "0.10.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "byteorder",
  "bytes",
@@ -3565,7 +3565,7 @@ dependencies = [
 [[package]]
 name = "webrtc-srtp"
 version = "0.15.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "aead",
  "aes",
@@ -3587,7 +3587,7 @@ dependencies = [
 [[package]]
 name = "webrtc-util"
 version = "0.11.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 dependencies = [
  "async-trait",
  "bitflags 1.3.2",
@@ -4193,4 +4193,4 @@ dependencies = [
 [[patch.unused]]
 name = "webrtc-sctp"
 version = "0.12.0"
-source = "git+https://github.com/rustdesk-org/webrtc?rev=49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63#49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63"
+source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"

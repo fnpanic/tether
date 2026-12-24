@@ -1877,6 +1877,39 @@ async fn test_assoc_reset_close_one_way() -> Result<()> {
     Ok(())
 }
 
+// Our own reset, sent in answer to the peer's, is repeated like any other.
+#[tokio::test]
+async fn test_assoc_reset_in_an_answer_is_repeated() -> Result<()> {
+    const SI: u16 = 1;
+    // Loses the server's first RECONFIG chunk with an Outgoing SSN Reset Request.
+    let lost = AtomicBool::new(false);
+    let filter = move |raw: &Bytes| {
+        raw[12] != 130 || raw[16..18] != [0, 13] || lost.swap(true, Ordering::SeqCst)
+    };
+    let (br, ca, cb) = Bridge::new(0, None, Some(Box::new(filter)));
+    let (a0, mut a1) =
+        create_new_association_pair(&br, Arc::new(ca), Arc::new(cb), AckMode::NoDelay, 0).await?;
+    let (s0, _s1) = establish_session_pair(&br, &a0, &mut a1, SI).await?;
+
+    s0.shutdown(Shutdown::Both).await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // The identifier is taken until the server's reset arrives.
+        while a0
+            .open_stream(SI, PayloadProtocolIdentifier::Binary)
+            .await
+            .is_err()
+        {
+            br.process().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the reset arrives");
+
+    close_association_pair(&br, a0, a1).await;
+    Ok(())
+}
+
 //use std::io::Write;
 
 #[tokio::test]

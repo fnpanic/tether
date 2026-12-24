@@ -240,6 +240,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       servers,
       data_dir: "C:\\Users\\you\\AppData\\Roaming\\Tether-Manage",
       signin,
+      source: "https://github.com/fnpanic/tether",
     }),
     signin_status: () => signin,
     signin_start: () => (signin = signedIn("policy-editor")),

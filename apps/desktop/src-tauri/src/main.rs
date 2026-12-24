@@ -39,7 +39,22 @@ fn instance_id_salt(name: &str) -> u64 {
     name.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)) | 1
 }
 
+/// Windows: libraries loaded later by name also come from System32 only, not from the folder of the
+/// exe or the current one (those it is linked to: apps/build_common.rs). The core does the same,
+/// but later and in release builds only.
+#[cfg(windows)]
+fn system_dlls_only() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    system_dlls_only();
     // Release builds abort on panic (0xc0000409, no message anywhere): log it first.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

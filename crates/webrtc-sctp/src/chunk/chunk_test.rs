@@ -750,3 +750,18 @@ fn test_select_ack_chunk_followed_by_a_payload_data_chunk() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn test_chunk_payload_data_small_user_data_does_not_keep_the_packet() -> Result<()> {
+    for (len, copied) in [(20, true), (1000, false)] {
+        let chunk = ChunkPayloadData {
+            user_data: Bytes::from(vec![7; len]),
+            ..Default::default()
+        };
+        let raw = chunk.marshal()?;
+        let user_data = ChunkPayloadData::unmarshal(&raw)?.user_data;
+        assert_eq!(user_data, chunk.user_data);
+        assert_eq!(!raw.as_ptr_range().contains(&user_data.as_ptr()), copied);
+    }
+    Ok(())
+}

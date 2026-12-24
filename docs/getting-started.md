@@ -101,6 +101,11 @@ cd ../quick && npm ci && npx tauri build                       # TetherQS.exe (p
 
 macOS: `bash scripts/build-macos.sh` on a Mac ([macos.md](macos.md)).
 
+The apps and the download page link to the source code at the commit they were built from (the AGPL
+asks for this). If you changed the code, set `TETHER_SOURCE_URL=https://…` to your own public
+repository before you build and push the commit there. `TETHER_SOURCE_COMMIT` names the commit when
+you build from a copy without git; without either the link goes to the repository.
+
 Without your own build machine: fork the repository, store the four values as Actions secrets
 with the same names and run the `desktop` workflow.
 

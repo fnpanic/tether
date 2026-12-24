@@ -72,6 +72,19 @@ pub(crate) const NO_CC_MAX_INFLIGHT_CHUNKS: usize = 1024;
 /// late ack from its resend's, so a chunk whose acks keep arriving late would otherwise be resent
 /// for as long as chunks sent after it are acked.
 pub(crate) const NO_CC_FAST_RETRANS_LIMIT: u32 = 5;
+/// Furthest TSN past the cumulative one that is taken: four times what a sender without a
+/// congestion window has in flight.
+pub(crate) const MAX_TSN_AHEAD: u32 = 4 * NO_CC_MAX_INFLIGHT_CHUNKS as u32;
+/// Least a received chunk takes from the receive window, which bounds how many small ones are
+/// kept. Low enough that a reader that pauses for seconds does not close the window: opening it
+/// again takes a T3-rtx of the sender.
+pub(crate) const MIN_CHUNK_WINDOW_COST: usize = 64;
+/// Most stream reset requests kept, the peer's waiting for data and our answers waiting for a
+/// response each; RFC 6525 has one outstanding at a time.
+pub(crate) const MAX_RECONFIG_REQUESTS: usize = 64;
+/// Most packets waiting to be sent before answers to the peer are dropped. It repeats what it
+/// needs an answer to, and our own reset requests are repeated by T-reconfig.
+pub(crate) const MAX_CONTROL_PACKETS: usize = 256;
 pub(crate) const COMMON_HEADER_SIZE: u32 = 12;
 pub(crate) const DATA_CHUNK_HEADER_SIZE: u32 = 16;
 pub(crate) const DEFAULT_MAX_MESSAGE_SIZE: u32 = 65536;

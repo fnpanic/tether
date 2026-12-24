@@ -229,7 +229,8 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
 pub fn file_off_closes(clients: &[Value], id: i32) -> Vec<i32> {
     let Some(c) = clients.iter().find(|c| c["id"] == id) else { return vec![] };
     if c["is_file_transfer"] == true {
-        return vec![id];
+        // One still waiting is left to Accept or Dismiss.
+        return if c["authorized"] == true { vec![id] } else { vec![] };
     }
     let ft = |x: &&Value| x["is_file_transfer"] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
     clients.iter().filter(ft).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
@@ -355,6 +356,7 @@ mod tests {
         assert_eq!(file_off_closes(&c, 1), [2]);
         // On a file transfer's own card: that one.
         assert_eq!(file_off_closes(&c, 4), [4]);
+        assert!(file_off_closes(&c, 3).is_empty());
         assert!(file_off_closes(&c, 9).is_empty());
     }
 }
@@ -377,5 +379,58 @@ mod rgba_tests {
         assert!(admit_rgba(None, t));
         assert!(!admit_rgba(Some(t), t + Duration::from_millis(200)));
         assert!(admit_rgba(Some(t), t + RGBA_ACK_TIMEOUT));
+    }
+}
+
+#[cfg(test)]
+mod windows_session_tests {
+    use super::*;
+    use base::message_proto::{PeerInfo, WindowsSession, WindowsSessions};
+    use librustdesk::ui::{InvokeUiSession, TauriHandler};
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<(String, Value)>>);
+    impl UiSink for Events {
+        fn session_event(&self, _: &str, name: &str, payload: Value) {
+            self.0.lock().unwrap().push((name.to_owned(), payload));
+        }
+        fn video(&self, _: &str, _: Vec<u8>) {}
+        fn cm_event(&self, _: &str, _: Value) {}
+    }
+
+    #[test]
+    fn what_the_core_tells_the_window() {
+        let events = Arc::new(Events::default());
+        librustdesk::ui::set_sink(events.clone());
+        let ui = TauriHandler::default();
+        let windows = |sessions: Vec<(u32, String)>, current_sid| {
+            let sessions = sessions.into_iter().map(|(sid, name)| WindowsSession { sid, name, ..Default::default() }).collect();
+            ui.set_peer_info(&PeerInfo {
+                windows_sessions: Some(WindowsSessions { sessions, current_sid, ..Default::default() }).into(),
+                ..Default::default()
+            });
+            let (name, mut payload) = events.0.lock().unwrap().pop().unwrap();
+            assert_eq!(name, "peer_info");
+            payload["windows"].take()
+        };
+        assert_eq!(
+            windows(vec![(1, "Console: anna".into()), (3, "RDP: ben (running)".into())], 3),
+            serde_json::json!({
+                "sessions": [{ "sid": 1, "name": "Console: anna" }, { "sid": 3, "name": "RDP: ben (running)" }],
+                "current": 3,
+            })
+        );
+        assert_eq!(windows(vec![], 2), serde_json::json!({ "sessions": [], "current": 2 }), "not asked");
+        // A host that sends too much.
+        let w = windows((0..1000).map(|i| (i, "\u{e9}".repeat(1000))).collect(), 0);
+        assert_eq!(w["sessions"].as_array().unwrap().len(), 64);
+        assert_eq!(w["sessions"][0]["name"].as_str().unwrap().chars().count(), 128);
+
+        // A reconnect lifts the "control is off" notice (here: one sink per process, one test).
+        // Nothing listens there; only what is told before connecting counts.
+        librustdesk::ui::session_start("c0de", "127.0.0.1:1", "", "default", false, None, None);
+        librustdesk::ui::session_close("c0de");
+        let on = ("permission".to_owned(), serde_json::json!({ "name": "keyboard", "value": true }));
+        assert!(events.0.lock().unwrap().contains(&on));
     }
 }

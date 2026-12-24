@@ -178,6 +178,7 @@ export function Modal({
   width = 420,
   label,
   alert,
+  outside = true,
   className = "p-8",
 }: {
   children: ReactNode;
@@ -185,6 +186,8 @@ export function Modal({
   width?: number | string;
   label?: string;
   alert?: boolean;
+  /** A click outside asks to close too. */
+  outside?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -215,7 +218,7 @@ export function Modal({
         if (d && !d.open) onClose ? onClose() : d.showModal();
       }}
       // Only the backdrop has the dialog itself as target (the content fills it).
-      onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
+      onMouseDown={(e) => outside && e.target === e.currentTarget && onClose?.()}
     >
       <div className={className}>{children}</div>
     </dialog>

@@ -120,29 +120,31 @@ impl Packet {
                 return Err(Error::ErrParseSctpChunkNotEnoughData);
             }
 
-            let ct = ChunkType(raw[offset]);
-            let c: Box<dyn Chunk + Send + Sync> = match ct {
-                CT_INIT => Box::new(ChunkInit::unmarshal(&raw.slice(offset..))?),
-                CT_INIT_ACK => Box::new(ChunkInit::unmarshal(&raw.slice(offset..))?),
-                CT_ABORT => Box::new(ChunkAbort::unmarshal(&raw.slice(offset..))?),
-                CT_COOKIE_ECHO => Box::new(ChunkCookieEcho::unmarshal(&raw.slice(offset..))?),
-                CT_COOKIE_ACK => Box::new(ChunkCookieAck::unmarshal(&raw.slice(offset..))?),
-                CT_HEARTBEAT => Box::new(ChunkHeartbeat::unmarshal(&raw.slice(offset..))?),
-                CT_PAYLOAD_DATA => Box::new(ChunkPayloadData::unmarshal(&raw.slice(offset..))?),
-                CT_SACK => Box::new(ChunkSelectiveAck::unmarshal(&raw.slice(offset..))?),
-                CT_RECONFIG => Box::new(ChunkReconfig::unmarshal(&raw.slice(offset..))?),
-                CT_FORWARD_TSN => Box::new(ChunkForwardTsn::unmarshal(&raw.slice(offset..))?),
-                CT_ERROR => Box::new(ChunkError::unmarshal(&raw.slice(offset..))?),
-                CT_SHUTDOWN => Box::new(ChunkShutdown::unmarshal(&raw.slice(offset..))?),
-                CT_SHUTDOWN_ACK => Box::new(ChunkShutdownAck::unmarshal(&raw.slice(offset..))?),
-                CT_SHUTDOWN_COMPLETE => {
-                    Box::new(ChunkShutdownComplete::unmarshal(&raw.slice(offset..))?)
-                }
-                _ => Box::new(ChunkUnknown::unmarshal(&raw.slice(offset..))?),
+            // A parser gets its own chunk only: lengths it takes from the end of its input must not
+            // reach into the chunks bundled behind it.
+            let rest = raw.slice(offset..);
+            let header = ChunkHeader::unmarshal(&rest)?;
+            let chunk_len = CHUNK_HEADER_SIZE + header.value_length();
+            let chunk = rest.slice(..chunk_len);
+            let c: Box<dyn Chunk + Send + Sync> = match header.typ {
+                CT_INIT => Box::new(ChunkInit::unmarshal(&chunk)?),
+                CT_INIT_ACK => Box::new(ChunkInit::unmarshal(&chunk)?),
+                CT_ABORT => Box::new(ChunkAbort::unmarshal(&chunk)?),
+                CT_COOKIE_ECHO => Box::new(ChunkCookieEcho::unmarshal(&chunk)?),
+                CT_COOKIE_ACK => Box::new(ChunkCookieAck::unmarshal(&chunk)?),
+                CT_HEARTBEAT => Box::new(ChunkHeartbeat::unmarshal(&chunk)?),
+                CT_PAYLOAD_DATA => Box::new(ChunkPayloadData::unmarshal(&chunk)?),
+                CT_SACK => Box::new(ChunkSelectiveAck::unmarshal(&chunk)?),
+                CT_RECONFIG => Box::new(ChunkReconfig::unmarshal(&chunk)?),
+                CT_FORWARD_TSN => Box::new(ChunkForwardTsn::unmarshal(&chunk)?),
+                CT_ERROR => Box::new(ChunkError::unmarshal(&chunk)?),
+                CT_SHUTDOWN => Box::new(ChunkShutdown::unmarshal(&chunk)?),
+                CT_SHUTDOWN_ACK => Box::new(ChunkShutdownAck::unmarshal(&chunk)?),
+                CT_SHUTDOWN_COMPLETE => Box::new(ChunkShutdownComplete::unmarshal(&chunk)?),
+                _ => Box::new(ChunkUnknown::unmarshal(&chunk)?),
             };
 
-            let chunk_value_padding = get_padding_size(c.value_length());
-            offset += CHUNK_HEADER_SIZE + c.value_length() + chunk_value_padding;
+            offset += chunk_len + get_padding_size(chunk_len);
             chunks.push(c);
         }
 
@@ -287,6 +289,34 @@ mod test {
         Packet::unmarshal(&raw_chunk)?;
 
         Ok(())
+    }
+
+    #[test]
+    fn test_packet_unmarshal_keeps_each_chunk_to_its_own_length() {
+        let chunks: [(&str, &[u8]); 4] = [
+            ("FORWARD-TSN without a TSN", &[192, 0, 0, 4, 0, 0, 0, 1]),
+            ("FORWARD-TSN with half a TSN", &[192, 0, 0, 6, 0, 0, 0, 0]),
+            ("SHUTDOWN without a TSN", &[7, 0, 0, 4, 0, 0, 0, 1]),
+            (
+                "INIT whose last parameter has an odd length",
+                &[
+                    1, 0, 0, 25, 0, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, // fixed part
+                    0x80, 0xff, 0, 5, 1, 0, 0, 0, // parameter of 5 bytes, padding
+                    0, 0, 0, 0,
+                ],
+            ),
+        ];
+        for (name, chunk) in chunks {
+            let mut raw = vec![0x13, 0x88, 0x13, 0x88, 0, 0, 0, 0, 0, 0, 0, 0];
+            raw.extend_from_slice(chunk);
+            let checksum = generate_packet_checksum(&Bytes::from(raw.clone()));
+            raw[8..12].copy_from_slice(&checksum.to_le_bytes());
+            let result = Packet::unmarshal(&Bytes::from(raw));
+            assert!(
+                !matches!(result, Ok(_) | Err(Error::ErrChecksumMismatch)),
+                "{name}: {result:?}"
+            );
+        }
     }
 
     #[test]

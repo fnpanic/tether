@@ -283,20 +283,20 @@ a viewer identity:
   - When the new connection is authorised, a connection of the same session that still runs is
     closed ("resumed on a newer connection", `resume_register`): a session never runs on two.
   - Not after either side ended the session on purpose: Disconnect on the host
-    (`send_close_reason_no_retry`), the host's connection window going away (closed with its X or
-    Alt+F4, its process ended: `CmErr` through `cm_lost`; on Linux `CmWindowClosed`, also at a
-    logout) and a close reason from the viewer (any but `kcp`) forget the ticket (`resume_forget`).
-    macOS, not verified on a Mac: the core sends `CmErr` on Windows only and the Tauri connection
-    window sends no `CmWindowClosed`, so if closing the window ends the `--cm` process there, the
-    session is not ended by it at all (it runs on without a window until the viewer ends it or it
-    drops); no end with a live ticket on that path, but the window is no way to end the session.
+    (`send_close_reason_no_retry`), the host's connection window going away (closed with its X,
+    Alt+F4 or Cmd+Q, its process ended: `CmErr` through `cm_lost` on Windows and macOS;
+    `CmWindowClosed` on Linux, also at a logout) and a close reason from the viewer (any but
+    `kcp`) forget the ticket (`resume_forget`). Checked on a Mac on 2026-12-24 by ending the
+    `--cm` process: the session ends, and the viewer's reconnect needs a valid password or Accept.
   - The resumed connection keeps the permissions the host user last set (`resume_set_perms`,
     `apply_resume_perms`).
   - A released (older) viewer that reloads its session window is asked again by a host with
     this change.
 - **File-transfer companion:** a file-transfer connection with the same session key and
   `companion_secret` as a running authorised remote session whose file permission is on is
-  admitted the same way (`is_file_transfer_of_authed_session`, `companion_register`).
+  admitted the same way (`is_file_transfer_of_authed_session`, `companion_register`). With that
+  permission off it needs Accept, whatever password it brings; a host that takes passwords only
+  refuses it (`is_file_transfer_of_session_with_files_off`).
 - **Trusted-device token:** after a correct permanent password, a valid token skips 2FA
   (`src/server/connection/trusted_devices.rs:9-35`).
 - **Recent session (upstream):** within 30 s of the last activity of an authenticated session with

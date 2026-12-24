@@ -169,6 +169,20 @@ mod tests {
     }
 
     #[test]
+    fn deeply_nested_json_is_refused() {
+        use hbb_common::base64::{prelude::BASE64_STANDARD, Engine};
+        use serde_json::Value;
+        let mut s = "0".to_owned();
+        for _ in 0..12 {
+            s = format!("{}{{\"$serde_json::private::RawValue\":{}}}{}", "[".repeat(120), Value::from(s), "]".repeat(120));
+        }
+        assert!(!hbb_common::webrtc::WebRTCStream::endpoint_declares_all_ice(&format!("webrtc://{}", BASE64_STANDARD.encode(&s))));
+        // PeerInfo.platform_additions, parsed as the core does (client/io_loop.rs set_peer_info).
+        let additions = format!("{{\"is_installed\":{s}}}");
+        assert!(serde_json::from_str::<std::collections::HashMap<String, Value>>(&additions).is_err());
+    }
+
+    #[test]
     fn policy_applies() {
         apply_policy();
         assert_eq!(OVERWRITE_SETTINGS.read().unwrap().get("enable-check-update").map(String::as_str), Some("N"));

@@ -1,6 +1,6 @@
 [package]
 name = "tether-quick"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "TetherQS: portable customer module for Tether remote support"
@@ -48,9 +48,9 @@ custom-protocol = ["tauri/custom-protocol"]
 [patch.crates-io]
 libxdo-sys = { path = "../../../vendor/rustdesk/libs/libxdo-sys-stub" }
 tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "efce47e5364f00a63302cf07ab1fb13ded478914" }
-webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
-webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
-webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d30e6e62e4c1a96cee38fdc11f79ef63" }
+webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
+webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "4d90f48a4531dbb78a05709949c1377422c9b83f" }
 
 [profile.release]
 opt-level = "s"

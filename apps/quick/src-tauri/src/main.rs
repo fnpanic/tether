@@ -35,7 +35,22 @@ const PRE_ELEVATE: &str = "pre-elevate-service";
 /// Mixed into the MAC-derived ID (hbb_common `Config::auto_id_from_mac`); never change it.
 const ID_SALT: u64 = u64::from_le_bytes(*b"TetherQS");
 
+/// Windows: libraries loaded later by name also come from System32 only, not from the folder of the
+/// exe or the current one (those it is linked to: apps/build_common.rs). The core does the same,
+/// but later and in release builds only.
+#[cfg(windows)]
+fn system_dlls_only() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    system_dlls_only();
     *hbb_common::config::APP_NAME.write().unwrap() = APP_NAME.to_owned();
     // Debug builds: a separate identity (config, logs, IPC) for tests, as the technician app's TETHER_PROFILE.
     #[cfg(debug_assertions)]

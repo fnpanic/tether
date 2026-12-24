@@ -203,7 +203,7 @@ export function Team() {
           <RefreshCw size={16} />
         </IconButton>
         {can("sign") ? (
-          <Button variant="primary" disabled={!dirty || !!problem} onClick={() => setSheet("publish")} title={problem ?? undefined}>
+          <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => setSheet("publish")} title={problem ?? undefined}>
             Sign and publish…
           </Button>
         ) : (
@@ -421,6 +421,9 @@ export function Team() {
           }
         >
           <TeamChangeList changes={changes} />
+          {loaded?.differ.map((s) => (
+            <p key={s} className="text-caption">{host(s)}: its different roster is replaced by this one</p>
+          ))}
           {mustTick && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
