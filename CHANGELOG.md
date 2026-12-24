@@ -32,6 +32,14 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   8 KiB (the apps send less than 1 KiB).
 - hbbr: two sides that arrive at the same moment always meet, and a pairing id used again keeps its
   full waiting time.
+- **The session audit history can no longer be pushed out**: days inside the retention are never
+  deleted to make room. A day may use half of the free space, an address a tenth of that; refused
+  records are counted (`tether_api_audit_refused_total`, alert `AuditRecordsRefused`).
+  `AUDIT_MAX_MB` is 1000 by default (was 50).
+- **TURN: at most 16 peers and 16 channels per allocation** are stored; addresses the relay never
+  sends to take no place. Two sessions to one host started in the same second keep their relayed
+  path (each offer has its own credential). Bad datagrams no longer fill the log.
+- Caddy 2.11.9 (security fixes since 2.10.2) in the installer, the Helm chart and the rollout.
 - `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
   `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
   `restore.sh` per run. Relays report the build they run.

@@ -46,14 +46,18 @@ grep -q "HBBR=1" <<<"$out" || fail "no hint at HBBR=1: $out"
 out=$(HBBR=1 run) || fail "first rollout: $out"
 one=$(state)
 sleep 1; bundle two
+printf '#!/bin/sh\n# new caddy\n' > "$W/repo/dist/linux-relay/bin/caddy"
+(cd "$W/repo/dist" && find ./linux-relay -type f -exec /usr/bin/sha256sum -b {} + > SHA256SUMS)
 out=$(HBBR=1 run) || fail "second rollout: $out"
 [ "$(state)" != "$one" ] || fail "second rollout changed nothing"
 grep -q "restart tether-api tether-hbbs tether-hbbr" "$LOG" || fail "services not restarted"
 back=$(sed -n 's/^Rollback: //p' <<<"$out")
+grep -q "new caddy" /usr/local/bin/caddy || fail "caddy of the bundle not installed"
 out=$(HBBR=1 run) || fail "repeated rollout: $out"
 grep -q "replaced no file" <<<"$out" && ! grep -q "^Rollback" <<<"$out" || fail "a repeated run offers a rollback to itself: $out"
 eval "$back"
 [ "$(state)" = "$one" ] || fail "rollback did not restore the first rollout"
+! grep -q "new caddy" /usr/local/bin/caddy || fail "rollback left the new caddy"
 echo one > /etc/systemd/system/tether-ddns.service; touch "$HOME/ddns"   # a ddns unit exists and its update fails (the fake journal is empty)
 out=$(HBBR=1 run) || fail "rollout with failing ddns: $out"
 grep -q "old unit restored" <<<"$out" && grep -qx one /etc/systemd/system/tether-ddns.service || fail "ddns unit not restored: $out"

@@ -13,6 +13,12 @@ use crate::error::*;
 
 pub trait AuthHandler {
     fn auth_handle(&self, username: &str, realm: &str, src_addr: SocketAddr) -> Result<Vec<u8>>;
+
+    /// Tether: whether an allocation may relay to `peer`. A request for another one is answered
+    /// with success, but nothing is stored for it (a client offers its private candidates too).
+    fn peer_allowed(&self, _peer: SocketAddr) -> bool {
+        true
+    }
 }
 
 /// `generate_long_term_credentials()` can be used to create credentials valid for `duration` time/

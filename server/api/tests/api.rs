@@ -933,13 +933,13 @@ fn audit_retention_and_cap() {
     let since = s.admin(&k, "GET", &format!("/api/admin/audit?since={}", now() - 86_400), b"").json();
     assert_eq!(since.as_array().unwrap().len(), 0);
 
-    // Size cap: older days go first; today alone over the cap is refused (507) rather than grown.
+    // Size cap: a new record is refused (507), an earlier day inside the retention stays.
     let s = start_env(&keys, &[("AUDIT_MAX_MB", "0")], |dir| {
         std::fs::create_dir_all(dir.join("audit")).unwrap();
         std::fs::write(dir.join(format!("audit/{recent}.jsonl")), line(3)).unwrap();
     });
     assert_eq!(s.req("POST", "/api/audit/conn", &[], conn_close(1, "c-1").as_bytes()).status, 507);
-    assert!(!s.dir.join(format!("audit/{recent}.jsonl")).exists());
+    assert!(s.dir.join(format!("audit/{recent}.jsonl")).exists());
 
     // Retention 0: accepted (no client noise) but not stored.
     let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "0")], |_| {});

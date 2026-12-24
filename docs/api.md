@@ -133,9 +133,12 @@ when present: `session_id` (string, u64), `ip` (technician address as the host s
 `two_factor`, `ref`, `path`, `is_file`, `num`, `files`, `typ`, `info`.
 
 Retention (`/etc/tether/api.env`, read at start): `AUDIT_RETENTION_DAYS` (default 90; whole UTC
-days; `0` = accept and store nothing), `AUDIT_MAX_MB` (default 50; above it the oldest days are
-deleted, never today's; if today's file alone reaches the cap, new records get `507`). Applied at
-start and every minute.
+days; `0` = accept and store nothing), `AUDIT_MAX_MB` (default 1000). Days inside the
+retention are never deleted to make room, because anyone can post: one day may take half of the
+space that the other days leave (then `507`), one address (IPv6: its /64) a tenth of that (then
+`429`), so a flood costs at most the rest of its own day. Both are counted in
+`tether_api_audit_refused_total`. A log that is always full needs a larger `AUDIT_MAX_MB`
+([scaling.md](scaling.md)). Applied at start and every minute.
 
 ## Admin endpoints (signed requests)
 

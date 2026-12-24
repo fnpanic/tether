@@ -112,13 +112,15 @@ Every host reports its incoming connections to the first relay of its build
 - **Not authenticated.** Hosts have no device key, so a post is unauthenticated device telemetry
   like the heartbeat: anyone who can reach a relay can add records under any ID, or fill the log
   within the limits (8 KiB per record, 120/min per IP with an IPv6 client counted by its /64,
-  60/min per device, size cap). Records are
+  60/min per device; one address a tenth of a day's space, one day half of what the other days
+  leave). Someone with many addresses can so keep the rest of that day out of the log, but not
+  remove earlier days, and the refusals are counted and alerted. Records are
   never used for anything else (no device, policy or access decision); read them as a log of what
   hosts reported, not as proof. A host that cannot reach the first relay within 120 s drops the
   record (its log says "Audit post dropped").
 - **Privacy and retention**: names, IP addresses and file paths are personal data. Files are
   `0600` under `/var/lib/tether-api/audit/`, readable only with an admin-signed request, kept 90
-  days or 50 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB`; `AUDIT_RETENTION_DAYS=0` stores nothing).
+  days within 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB`; `AUDIT_RETENTION_DAYS=0` stores nothing).
   CSV exports leave the relay: handle them like the records. One query answers at most about
   8 MiB of records and sets `X-Audit-Truncated: 1` when it cut; the Sessions page of Tether
   Manage then names the relay.

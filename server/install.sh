@@ -13,7 +13,7 @@
 set -euo pipefail
 HOST="${1:?usage: install.sh <public-host-name> [bin-dir]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CADDY_VERSION="${CADDY_VERSION:-2.10.2}"
+CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
 # nginx-prometheus-exporter (PROXY=nginx): official release, SHA-256 from its checksums file.
 NGX_EXPORTER_VERSION=1.5.3
 declare -A NGX_EXPORTER_SUM=(

@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
 # Roll the relay bundle dist/linux-relay out to ONE running relay (docs/deployment.md, "Updating a
-# relay"): hbbs, tether-api, their units, the Caddyfile and the ddns unit. Backup relay first; the
-# next relay only after this one has been checked.
+# relay"): hbbs, tether-api, their units, the Caddyfile, the ddns unit, and Caddy when the bundle has
+# bin/caddy. Backup relay first; the next relay only after this one has been checked.
 #   bash scripts/deploy-relay-update.sh <user@host> <ssh key file>
 #   HBBR=1 bash scripts/deploy-relay-update.sh ...   # hbbr too: its restart ends the relayed
 #                                                    # sessions on that node (they reconnect)
 # Stops when the bundle holds another hbbr than the relay and HBBR=1 is not set. Every run keeps the
 # files it replaces in /var/backups/tether/<time>, with the restore.sh that puts them back.
 set -euo pipefail
-[ $# = 2 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# = 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2; }
 r=$1 key=$2
 cd "$(dirname "$0")/../dist"
 B=linux-relay
-for f in bin/hbbs bin/hbbr bin/tether-api; do   # the bundle is the one that was tested
+caddy=; [ ! -e $B/bin/caddy ] || caddy=bin/caddy
+for f in bin/hbbs bin/hbbr bin/tether-api $caddy; do   # the bundle is the one that was tested
   grep -q " \*\./$B/$f\$" SHA256SUMS || { echo "$B/$f is not in dist/SHA256SUMS"; exit 1; }
 done
 grep " \*\./$B/" SHA256SUMS | sha256sum -c --quiet -
 
 echo "== $r"
 ssh -i "$key" "$r" 'rm -rf ~/tether-update && install -d -m 0700 ~/tether-update'
-scp -q -i "$key" $B/bin/hbbs $B/bin/hbbr $B/bin/tether-api $B/systemd/tether-hbbs.service \
+scp -q -i "$key" $B/bin/hbbs $B/bin/hbbr $B/bin/tether-api ${caddy:+$B/$caddy} $B/systemd/tether-hbbs.service \
   $B/systemd/tether-hbbr.service $B/systemd/tether-api.service $B/systemd/tether-ddns.service \
   $B/caddy/Caddyfile "$r:tether-update/"
 ssh -i "$key" "$r" HBBR="${HBBR:-0}" 'bash -s' <<'EOF'
@@ -32,7 +33,8 @@ sudo -u tether test -r /var/lib/tether/id_ed25519 || { echo "tether cannot read 
 # nginx relays use the same unit name; their front end is configured by install.sh only.
 if sudo grep -q '^PROXY="\?nginx' /etc/tether/server.env; then echo "nginx relay: update it by hand"; exit 1; fi
 systemctl is-active -q tether-https || { echo "tether-https (Caddy) is not active"; exit 1; }
-sudo RELAY_HOST="$RELAY_HOST" /usr/local/bin/caddy validate --config Caddyfile --adapter caddyfile >/dev/null
+C=/usr/local/bin/caddy; [ ! -e caddy ] || { chmod +x caddy; C=./caddy; }
+sudo RELAY_HOST="$RELAY_HOST" $C validate --config Caddyfile --adapter caddyfile >/dev/null
 if [ "$HBBR" != 1 ] && ! cmp -s hbbr /usr/local/bin/hbbr; then
   echo "hbbr differs from the running one: run again with HBBR=1 (ends relayed sessions on this relay)"; exit 1
 fi
@@ -67,6 +69,7 @@ rollback() {
 trap rollback EXIT
 put tether-api /usr/local/bin/tether-api 0755
 put tether-api.service $U/tether-api.service 0644
+[ ! -e caddy ] || put caddy /usr/local/bin/caddy 0755
 put Caddyfile /etc/tether/Caddyfile 0644
 put hbbs /usr/local/bin/hbbs 0755
 put tether-hbbs.service $U/tether-hbbs.service 0644
@@ -101,6 +104,7 @@ for b in hbbs hbbr tether-api; do
   pid=$(systemctl show -p MainPID --value "tether-${b#tether-}")
   [ "$(sudo sha256sum "/proc/$pid/exe" | cut -d' ' -f1)" = "$(sha256sum $b | cut -d' ' -f1)" ] || { echo "$b: another file is running"; exit 1; }
 done
+[ ! -e caddy ] || cmp -s caddy /usr/local/bin/caddy || { echo "caddy was not replaced"; exit 1; }
 if sudo journalctl -u tether-api -n 20 --no-pager | grep -q "RELAY_HOST is not set"; then echo "tether-api did not get RELAY_HOST"; exit 1; fi
 curl -fsS localhost:21122/readyz >/dev/null
 curl -fsS localhost:21121/readyz >/dev/null

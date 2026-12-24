@@ -1062,10 +1062,17 @@ impl App {
         self.check_space(audit::LIMIT)?;
         rec.insert("ts".into(), t.into());
         rec.insert("src".into(), src.into());
-        match self.audit.append(nonce, &rec, t) {
+        match self.audit.append(nonce, rate_ip(rq), &rec, t) {
             Ok(()) => Ok(empty(204)),
-            Err(None) => Err(text(507, "audit log full")),
-            Err(Some(e)) => Err(internal(format!("audit log: {e}"))),
+            Err(audit::Refused::Full) => {
+                metrics::AUDIT_REFUSED[0].fetch_add(1, Ordering::Relaxed);
+                Err(text(507, "audit log full"))
+            }
+            Err(audit::Refused::Source) => {
+                metrics::AUDIT_REFUSED[1].fetch_add(1, Ordering::Relaxed);
+                Err(text(429, "too many audit records from this address today"))
+            }
+            Err(audit::Refused::Io(e)) => Err(internal(format!("audit log: {e}"))),
         }
     }
 
@@ -1563,7 +1570,7 @@ impl App {
         self.q_hits.retain(|_, (start, _)| t < *start + 60);
         self.audit_ip_hits.retain(|_, (start, _)| t < *start + 60);
         self.audit_dev_hits.retain(|_, (start, _)| t < *start + 60);
-        self.audit.prune(t, 0);
+        self.audit.prune(t);
         self.team.maintain(t);
         let n = self.nonces.len();
         self.nonces.retain(|_, seen| t < *seen + reqauth::NONCE_TTL_SECS);
@@ -1751,7 +1758,7 @@ fn main() {
     if sig_relay().hosts.is_empty() {
         eprintln!("warning: RELAY_HOST is not set; v2 request signatures (current apps) are refused");
     }
-    // AUDIT_RETENTION_DAYS (default 90, 0 = do not store) and AUDIT_MAX_MB (default 50), api.env.
+    // AUDIT_RETENTION_DAYS (default 90, 0 = do not store) and AUDIT_MAX_MB (default 1000), api.env.
     let env_num = |k: &str, d: u64| match std::env::var(k) {
         Ok(v) if !v.trim().is_empty() => v.trim().parse().unwrap_or_else(|_| {
             eprintln!("{k}: not a number");
@@ -1759,7 +1766,7 @@ fn main() {
         }),
         _ => d,
     };
-    let (audit_days, audit_max) = (env_num("AUDIT_RETENTION_DAYS", 90), env_num("AUDIT_MAX_MB", 50).saturating_mul(1 << 20));
+    let (audit_days, audit_max) = (env_num("AUDIT_RETENTION_DAYS", 90), env_num("AUDIT_MAX_MB", 1000).saturating_mul(1 << 20));
     let mut app = App::open(data.clone(), keys, audit_days, audit_max).unwrap_or_else(|e| {
         eprintln!("data dir: {e}");
         std::process::exit(1);

@@ -5,7 +5,9 @@
 //! reported, not proof (SECURITY.md). They feed nothing else in tether-api.
 //!
 //! Stored as one JSON line per record in `audit/<YYYY-MM-DD>.jsonl` (UTC day of the server
-//! timestamp), files older than the retention dropped, oldest days dropped first above the size cap.
+//! timestamp), files older than the retention dropped. Younger ones are never dropped to make room:
+//! anyone can post, so a flood may cost the rest of its own day, not the history. One day takes at
+//! most half of the space that is left, one address a tenth of that.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
@@ -28,6 +30,8 @@ const DAY: u64 = 86_400;
 /// Longer than the client's retry window (120 s), so a retried post is stored once.
 const NONCE_TTL: u64 = 600;
 const NONCES_MAX: usize = 50_000;
+/// Addresses counted one by one per day; the ones after them share one budget.
+const SOURCES_MAX: usize = 50_000;
 
 const CONN_TYPES: [&str; 5] = ["remote", "file_transfer", "port_forward", "view_camera", "terminal"];
 
@@ -227,34 +231,46 @@ pub struct Log {
     /// 0: records are accepted and dropped (audit log off).
     pub retention_days: u64,
     max_bytes: u64,
-    total: u64,
+    /// The day being written, its size and the size of all others.
+    day: String,
+    today: u64,
+    others: u64,
+    /// Bytes stored today per source address. shortcut: a restart forgets them.
+    sources: HashMap<String, u64>,
     nonces: HashMap<String, u64>,
+}
+
+/// Why a record was not stored.
+#[derive(Debug)]
+pub enum Refused {
+    /// Today has used its share of the log.
+    Full,
+    /// This address has used its share of today.
+    Source,
+    Io(io::Error),
 }
 
 impl Log {
     pub fn open(dir: PathBuf, retention_days: u64, max_bytes: u64) -> io::Result<Self> {
-        let mut l = Log { dir, retention_days, max_bytes, total: 0, nonces: HashMap::new() };
-        l.total = files(&l.dir).iter().map(|(_, n)| n).sum();
-        Ok(l)
+        Ok(Log { dir, retention_days, max_bytes, day: String::new(), today: 0, others: 0, sources: HashMap::new(), nonces: HashMap::new() })
     }
 
-    /// Retention and size cap: whole days, oldest first, never `today`.
-    pub fn prune(&mut self, t: u64, need: u64) {
+    /// Retention: whole days, never `today`.
+    pub fn prune(&mut self, t: u64) {
         let cutoff = date(t.saturating_sub(self.retention_days.saturating_mul(DAY)));
         let today = date(t);
-        let mut total: u64 = 0;
-        let files = files(&self.dir);
-        let mut over = files.iter().map(|(_, n)| n).sum::<u64>() + need;
-        for (day, n) in files {
-            if day != today && (day < cutoff || over > self.max_bytes) {
-                if fs::remove_file(self.dir.join(format!("{day}.jsonl"))).is_ok() {
-                    over -= n;
-                    continue;
-                }
+        (self.today, self.others) = (0, 0);
+        for (day, n) in files(&self.dir) {
+            if day == today {
+                self.today = n;
+            } else if day >= cutoff || fs::remove_file(self.dir.join(format!("{day}.jsonl"))).is_err() {
+                self.others += n;
             }
-            total += n;
         }
-        self.total = total;
+        if self.day != today {
+            self.day = today;
+            self.sources.clear();
+        }
         self.nonces.retain(|_, seen| t < *seen + NONCE_TTL);
     }
 
@@ -263,23 +279,31 @@ impl Log {
         self.nonces.contains_key(nonce)
     }
 
-    /// Appends one record. `Err(None)`: log full (today alone is over the cap).
-    pub fn append(&mut self, nonce: String, rec: &Map<String, Value>, t: u64) -> Result<(), Option<io::Error>> {
+    /// Appends one record posted from `source`.
+    pub fn append(&mut self, nonce: String, source: String, rec: &Map<String, Value>, t: u64) -> Result<(), Refused> {
         if self.retention_days == 0 {
             return Ok(());
         }
-        let mut line = serde_json::to_vec(rec).map_err(|e| Some(io::Error::other(e)))?;
+        let mut line = serde_json::to_vec(rec).map_err(|e| Refused::Io(io::Error::other(e)))?;
         line.push(b'\n');
-        if self.total + line.len() as u64 > self.max_bytes {
-            self.prune(t, line.len() as u64);
-            if self.total + line.len() as u64 > self.max_bytes {
-                return Err(None);
-            }
+        if self.day != date(t) {
+            self.prune(t);
         }
-        let p = self.dir.join(format!("{}.jsonl", date(t)));
-        let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(p).map_err(Some)?;
-        f.write_all(&line).map_err(Some)?;
-        self.total += line.len() as u64;
+        let n = line.len() as u64;
+        let day_max = self.max_bytes.saturating_sub(self.others) / 2;
+        if self.today + n > day_max {
+            return Err(Refused::Full);
+        }
+        let source = if self.sources.len() < SOURCES_MAX || self.sources.contains_key(&source) { source } else { String::new() };
+        let used = self.sources.entry(source).or_default();
+        if *used + n > day_max / 10 {
+            return Err(Refused::Source);
+        }
+        let p = self.dir.join(format!("{}.jsonl", self.day));
+        let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(p).map_err(Refused::Io)?;
+        f.write_all(&line).map_err(Refused::Io)?;
+        *used += n;
+        self.today += n;
         if self.nonces.len() < NONCES_MAX {
             self.nonces.insert(nonce, t);
         }
@@ -380,6 +404,47 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400), "2000-02-29");
         assert_eq!(date(1_794_009_599), "2026-11-06");
+    }
+
+    /// Twenty addresses that post without end cost the day they do it on, not the days before, and
+    /// one address alone not even that; the next day takes records again.
+    #[test]
+    fn a_flood_costs_only_its_own_day() {
+        let dir = std::env::temp_dir().join(format!("tether-audit-flood-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let t = 1_794_009_599;
+        let earlier = "genuine\n".repeat(1000);
+        for d in [1, 89] {
+            fs::write(dir.join(format!("{}.jsonl", date(t - d * DAY))), &earlier).unwrap();
+        }
+        fs::write(dir.join(format!("{}.jsonl", date(t - 91 * DAY))), "past the retention\n").unwrap();
+        let max = 1 << 20;
+        let mut l = Log::open(dir.clone(), 90, max).unwrap();
+        let Value::Object(rec) = json!({"ts": t, "info": "x".repeat(900)}) else { unreachable!() };
+        let mut n = 0;
+        let mut post = |l: &mut Log, from: String, t: u64| {
+            n += 1;
+            l.append(n.to_string(), from, &rec, t)
+        };
+        let flood = |l: &mut Log, post: &mut dyn FnMut(&mut Log, String, u64) -> Result<(), Refused>, from: &str| loop {
+            if let Err(e) = post(l, from.to_owned(), t) {
+                return e;
+            }
+        };
+        assert!(matches!(flood(&mut l, &mut post, "flood-0"), Refused::Source));
+        post(&mut l, "device".into(), t).expect("one address took the whole day");
+        for i in 1..20 {
+            flood(&mut l, &mut post, &format!("flood-{i}"));
+        }
+        assert!(matches!(post(&mut l, "device".into(), t), Err(Refused::Full)));
+        for d in [1, 89] {
+            assert_eq!(fs::read_to_string(dir.join(format!("{}.jsonl", date(t - d * DAY)))).unwrap(), earlier);
+        }
+        assert!(!dir.join(format!("{}.jsonl", date(t - 91 * DAY))).exists());
+        post(&mut l, "device".into(), t + DAY).expect("the next day is full too");
+        assert!(files(&dir).iter().map(|(_, n)| n).sum::<u64>() <= max);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

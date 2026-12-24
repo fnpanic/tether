@@ -15,7 +15,7 @@ hbbr:
   # Short enough to watch a drain end in the test; production default is 3600.
   drainSeconds: 90
 proxy:
-  image: caddy:2.10.2
+  image: caddy:2.11.9
   replicas: 2
   service:
     type: NodePort

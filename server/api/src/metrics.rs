@@ -31,6 +31,8 @@ pub static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 pub static BUSY_REJECTED: AtomicU64 = AtomicU64::new(0);
 /// Request bodies that failed to arrive in time.
 pub static BODY_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+/// Session audit records not stored: the day is full, the address used up its share.
+pub static AUDIT_REFUSED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 #[derive(Default)]
 struct Hist {
@@ -161,6 +163,10 @@ pub fn render(now: &Now, data_dir: &Path) -> String {
     ] {
         header(&mut o, name, typ, help);
         let _ = writeln!(o, "{name} {v}");
+    }
+    header(&mut o, "tether_api_audit_refused_total", "counter", "Session audit records not stored since start: today's share of AUDIT_MAX_MB is used up (full), or that of one address (source).");
+    for (reason, n) in ["full", "source"].iter().zip(&AUDIT_REFUSED) {
+        let _ = writeln!(o, "tether_api_audit_refused_total{{reason=\"{reason}\"}} {}", n.load(Relaxed));
     }
     header(&mut o, "tether_api_release_generation", "gauge", "Release generation G (bumped by every release index or latest.json change; hbbs pushes it).");
     let _ = writeln!(o, "tether_api_release_generation {}", now.release_generation);

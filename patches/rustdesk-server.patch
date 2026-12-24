@@ -6266,10 +6266,10 @@ index dff45eb..136337e 100644
 +}
 diff --git a/src/turn.rs b/src/turn.rs
 new file mode 100644
-index 0000000..f8be936
+index 0000000..4ca9991
 --- /dev/null
 +++ b/src/turn.rs
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1134 @@
 +//! Tether: a TURN server (RFC 5766, UDP) inside hbbs, on hbbs's own UDP port (21116), so a
 +//! WebRTC session that cannot form a direct pair is relayed over UDP instead of hbbr's
 +//! TCP/WebSocket leg. The core's WebRTC data channel (KCP-style SCTP, see
@@ -6301,6 +6301,7 @@ index 0000000..f8be936
 +use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 +use std::sync::{Arc, Mutex};
 +use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++use turn::allocation::MAX_PEERS;
 +use turn::auth::{generate_auth_key, AuthHandler};
 +use turn::relay::RelayAddressGenerator;
 +use turn::server::config::{ConnConfig, ServerConfig};
@@ -6312,8 +6313,6 @@ index 0000000..f8be936
 +/// After expiry the allocation made with a credential may keep refreshing (same client address
 +/// only) this long, so a session outlives its credential.
 +const SESSION_MAX: u64 = 12 * 3600;
-+/// Peers one allocation may send to (a session needs the other side's few candidates).
-+const MAX_PEERS: usize = 16;
 +const QUEUE: usize = 512;
 +/// Unauthenticated TURN requests (the first Allocate of each session) per second, all clients.
 +const UNAUTH_PER_SEC: usize = 50;
@@ -6496,9 +6495,15 @@ index 0000000..f8be936
 +    }
 +}
 +
-+impl AuthHandler for RestAuth {
++struct Auth(Arc<Turn>);
++
++impl AuthHandler for Auth {
++    fn peer_allowed(&self, peer: SocketAddr) -> bool {
++        self.0.allowed(peer)
++    }
++
 +    fn auth_handle(&self, username: &str, realm: &str, src: SocketAddr) -> Result<Vec<u8>, turn::Error> {
-+        match self.check(username, src, now_secs()) {
++        match self.0.auth.check(username, src, now_secs()) {
 +            Ok(pass) => Ok(generate_auth_key(username, realm, &pass)),
 +            Err(e) => {
 +                log::debug!("TURN auth from {src} refused: {e}");
@@ -6586,7 +6591,7 @@ index 0000000..f8be936
 +    per_ip: Mutex<HashMap<IpAddr, usize>>,
 +    /// Peer address -> (allocation id, its queue, last sent to).
 +    peers: Mutex<HashMap<SocketAddr, (u64, Tx, Instant)>>,
-+    auth: Arc<RestAuth>,
++    auth: RestAuth,
 +    live: AtomicUsize,
 +    next_id: AtomicU64,
 +    server: Mutex<Option<Server>>,
@@ -6606,7 +6611,6 @@ index 0000000..f8be936
 +    pub async fn start(cfg: TurnConfig) -> Result<Arc<Self>, turn::Error> {
 +        let secret = hex(&sodiumoxide::randombytes::randombytes(32));
 +        let (control, rx) = mpsc::channel(QUEUE);
-+        let auth = Arc::new(RestAuth::new(secret.clone()));
 +        let t = Arc::new(Self {
 +            public_ip: AtomicU32::new(cfg.public_ip.map_or(0, u32::from)),
 +            cfg,
@@ -6617,7 +6621,7 @@ index 0000000..f8be936
 +            handling: Mutex::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
 +            per_ip: Default::default(),
 +            peers: Default::default(),
-+            auth: auth.clone(),
++            auth: RestAuth::new(secret),
 +            live: AtomicUsize::new(0),
 +            next_id: AtomicU64::new(1),
 +            server: Default::default(),
@@ -6629,7 +6633,7 @@ index 0000000..f8be936
 +                relay_addr_generator: Box::new(Relays(t.clone())),
 +            }],
 +            realm: REALM.to_owned(),
-+            auth_handler: auth,
++            auth_handler: Arc::new(Auth(t.clone())),
 +            channel_bind_timeout: Duration::from_secs(600),
 +            alloc_close_notify: None,
 +        })
@@ -6709,6 +6713,8 @@ index 0000000..f8be936
 +            return String::new();
 +        }
 +        let tag: String = tag.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
++        // Unique: two sessions with one credential would count as one client address (`first_use`).
++        let tag = tag + &hex(&sodiumoxide::randombytes::randombytes(4));
 +        turn_url(&self.cfg.host, self.cfg.port, &self.secret, &tag)
 +    }
 +
@@ -7087,7 +7093,53 @@ index 0000000..f8be936
 +        assert_eq!(stun_attr(&signed, 0x0008).map(|(at, v)| (at, v.len())), Some((28, 20)));
 +    }
 +
-+    async fn roundtrip(allow_private: bool) -> bool {
++    #[tokio::test(flavor = "multi_thread")]
++    async fn peers_per_allocation_are_limited() {
++        // Allowed peers: MAX_PEERS, which keep working. Peers never relayed to take no place.
++        for (allow_private, answered) in [(true, MAX_PEERS), (false, 60)] {
++            let (t, client, relay, hbbs_loop) = session(allow_private).await;
++            let mut ok = 0;
++            for i in 1..=60 {
++                ok += relay.send_to(b"x", format!("127.0.1.{i}:9").parse().unwrap()).await.is_ok() as usize;
++            }
++            assert_eq!(ok, answered);
++            relay.send_to(b"x", "127.0.1.1:9".parse().unwrap()).await.expect("an accepted peer was dropped");
++            relay.close().await.unwrap();
++            client.close().await.unwrap();
++            t.close().await;
++            hbbs_loop.abort();
++        }
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn permissions_and_channels_of_an_allocation_are_limited() {
++        use turn::allocation::{channel_bind::ChannelBind, permission::Permission, Allocation};
++        let sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
++        let addr = sock.local_addr().unwrap();
++        let a = Allocation::new(sock.clone(), sock, addr, Default::default(), Default::default(), Default::default(), None);
++        let peer = |i: u32| SocketAddr::new(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)), 1);
++        let (mut permissions, mut channels) = (0, 0);
++        for i in 0..1000 {
++            permissions += a.add_permission(Permission::new(peer(i))).await as usize;
++        }
++        for i in 0..1000 {
++            let one_ip = SocketAddr::new(peer(0).ip(), 1000 + i);
++            channels += a.add_channel_bind(ChannelBind::new(turn::proto::channum::ChannelNumber(0x4000 + i), one_ip), Duration::from_secs(60)).await.is_ok() as usize;
++        }
++        assert_eq!((permissions, channels), (MAX_PEERS, MAX_PEERS));
++        assert!(a.add_permission(Permission::new(peer(3))).await, "a refresh at the limit");
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn two_offers_in_one_second_have_their_own_credentials() {
++        let t = lab_turn().await;
++        t.set_socket(&UdpSocket::bind("127.0.0.1:0").await.unwrap());
++        assert_ne!(t.url("123456789"), t.url("123456789"));
++        t.close().await;
++    }
++
++    /// A TURN server with a client that has an allocation.
++    async fn session(allow_private: bool) -> (Arc<Turn>, turn::client::Client, impl Conn, tokio::task::JoinHandle<()>) {
 +        let hbbs = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 +        let port = hbbs.local_addr().unwrap().port();
 +        let t = Turn::start(TurnConfig {
@@ -7135,6 +7187,12 @@ index 0000000..f8be936
 +        assert_eq!(t.live.load(Ordering::SeqCst), 1);
 +        // The client's MESSAGE-INTEGRITY verified in dispatch (same check as the TURN crate's).
 +        assert!(t.auth.first_use.lock().unwrap().contains_key(&username));
++        (t, client, relay, hbbs_loop)
++    }
++
++    async fn roundtrip(allow_private: bool) -> bool {
++        let (t, client, relay, hbbs_loop) = session(allow_private).await;
++        let port = t.cfg.port;
 +        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 +        relay.send_to(b"hi", peer.local_addr().unwrap()).await.unwrap();
 +        let mut buf = [0u8; 64];

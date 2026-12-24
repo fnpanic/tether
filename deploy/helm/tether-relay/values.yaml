@@ -60,7 +60,7 @@ proxy:
   # Caddy: routes /ws/id/<n>, /ws/relay/<n> to the pods, /api and /download to tether-api.
   # Disable to bring your own ingress (see examples/ingress-nginx.yaml).
   enabled: true
-  image: caddy:2.10.2
+  image: caddy:2.11.9
   replicas: 2
   service:
     type: ClusterIP   # LoadBalancer in the cloud, NodePort for kind
