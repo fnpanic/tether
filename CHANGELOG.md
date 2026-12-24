@@ -7,6 +7,42 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 0.7.0 (in work)
+
+#### File transfer
+- A lost connection is shown and the window reconnects by itself. Interrupted transfers are queued
+  again, and a file that arrived in part goes on where it stopped. A file that replaces an existing
+  one starts again from its beginning. Overwrite answers are kept.
+- Files that did not arrive are named (in use, no permission, a read error half way, a link, a file
+  you chose to keep); the other files of the folder still arrive. A full disk ends the transfer with its
+  reason. The green check means that every file arrived.
+- With a remote device on 0.6.x a download still ends at the first file the host cannot read, and the
+  green check can appear although a file was left out: update the remote device.
+- Hidden files and empty folders inside a copied folder are copied too.
+- A slow connection no longer ends a transfer after 3 seconds without an answer.
+- Deleting many files reads the folder once, and what could not be deleted is named. Delete dialogs
+  start on Cancel and show the full path and the computer. Folders with thousands of files open
+  quickly.
+- Copy and paste of files to a Mac: a paste that could not be completed is reported and leaves no
+  incomplete file.
+- Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
+
+#### Tether Manage
+- A policy or team document that another key holder published since you reviewed yours is no longer
+  replaced unseen: the review shows your changes against the new version. Relays with different
+  documents are named.
+- The policy draft no longer starts empty when a relay does not answer or the draft cannot be read.
+- Warns when a minimum version is above what the update channel offers.
+- Refuses a release file that does not match its version, other bytes under a published version, and an
+  index signed by an unknown key. A version lower than the published one needs a tick.
+- Importing a key backup keeps the previous keys as a file and says first what the backup lacks.
+
+#### Development
+- One result, `checks`, for every pull request; new: browser tests, layout audit, Rust tests on macOS,
+  SCTP and TURN crates, Helm chart, alert rules, and the relay against the last release
+  ([docs/ci.md](docs/ci.md)). A weekly check for known advisories, a monthly one for upstream releases.
+- The workflows use no signing keys, and every action is pinned to a commit.
+
 ### 0.6.4 (2026-12-24; files in dist/, ready to publish; frozen)
 
 #### Security
