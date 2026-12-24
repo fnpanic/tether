@@ -18,7 +18,7 @@ const familyName = (f: string) => FAMILY[f] ?? f;
 const byVersion = (a: string, b: string) => compareVersion(b, a);
 
 export function Devices() {
-  const { draft, setDraft, live } = useApp();
+  const { draft, setDraft, draftReady, live } = useApp();
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [failed, setFailed] = useState<string[]>([]);
   const [q, setQ] = useState("");
@@ -185,7 +185,7 @@ export function Devices() {
                 <Sub mono>{d.ip}</Sub>
               </td>
               <td>
-                <Select className="min-w-36" aria-label={`Group of ${d.id || d.uuid}`} value={draft.assignments[d.uuid] ?? ""} onChange={(e) => assign(d.uuid, e.target.value)}>
+                <Select className="min-w-36" disabled={!draftReady} aria-label={`Group of ${d.id || d.uuid}`} value={draft.assignments[d.uuid] ?? ""} onChange={(e) => assign(d.uuid, e.target.value)}>
                   <option value="">No group</option>
                   {groups.map(([name]) => (
                     <option key={name}>{name}</option>

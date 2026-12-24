@@ -99,6 +99,81 @@ pub fn index_v2(v1: &Index, live: Option<&Index>, new: Option<(&str, &Entry)>) -
     ix
 }
 
+/// The platforms on which app `kind` cannot reach `minimum` by updating, each with what is there.
+pub fn out_of_reach(ix: Option<&Index>, kind: &str, minimum: &str) -> Vec<String> {
+    [(WINDOWS, "Windows"), (MAC, "macOS")]
+        .into_iter()
+        .filter_map(|(platform, os)| match ix.and_then(|i| i.releases.get(&index_key(kind, platform))) {
+            None => Some(format!("{os}: no release")),
+            Some(e) if tether_trust::version::below_minimum(&e.version, minimum) => Some(format!("{os}: {}", e.version)),
+            Some(e) if e.halted => Some(format!("{os}: {}, halted", e.version)),
+            Some(_) => None,
+        })
+        .collect()
+}
+
+/// The `ProductVersion` texts in the resources of a Windows program (Tauri writes the app's version
+/// into the app and its installer). Only the resource section is searched: a program can carry
+/// other programs elsewhere.
+fn product_versions(exe: &[u8]) -> Vec<String> {
+    let num = |at: usize, n: usize| exe.get(at..at.checked_add(n)?).map(|b| b.iter().rev().fold(0usize, |v, x| v << 8 | *x as usize));
+    let resources = || {
+        let pe = num(0x3c, 4)?;
+        if exe.get(pe..pe + 4)? != b"PE\0\0" {
+            return None;
+        }
+        let table = pe + 24 + num(pe + 20, 2)?;
+        let s = (0..num(pe + 6, 2)?).map(|i| table + i * 40).find(|s| exe.get(*s..s + 8) == Some(b".rsrc\0\0\0"))?;
+        let from = num(s + 20, 4)?;
+        exe.get(from..from + num(s + 16, 4)?)
+    };
+    let utf16 = |b: &[u8]| b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<u16>>();
+    // Resource data starts at a multiple of 4, so every text in it is aligned.
+    let words = utf16(resources().unwrap_or_default());
+    let key: Vec<u16> = "ProductVersion\0".encode_utf16().collect();
+    words
+        .windows(key.len())
+        .enumerate()
+        .filter(|(_, w)| *w == key)
+        .map(|(i, _)| String::from_utf16_lossy(&words[i + key.len()..].iter().copied().skip_while(|c| *c == 0).take_while(|c| *c != 0).take(64).collect::<Vec<_>>()).trim().to_owned())
+        .collect()
+}
+
+/// Refuses a file that is not the build the form names, by its file name and, for Windows, the
+/// version inside it. A build signed as another version is offered to the devices that installed it
+/// again and again.
+pub fn check_file(kind: &str, platform: &str, version: &str, file: &str, data: &[u8]) -> Result<(), String> {
+    let same = |v: &str| tether_trust::version::compare(v, version) == Some(std::cmp::Ordering::Equal);
+    let named = build_of(file);
+    if let Some((k, p, v)) = &named {
+        if (*k, *p) != (kind, platform) || !same(v) {
+            return Err(format!("{file} is the {k} app {v} for {p}, not {kind} {version} for {platform}. Nothing was published: choose the right file or correct the form."));
+        }
+    }
+    let inside = if platform == WINDOWS { product_versions(data) } else { Vec::new() };
+    if !inside.is_empty() && !inside.iter().any(|v| same(v)) {
+        return Err(format!("{file} is version {} inside, not {version}. Nothing was published: choose the right file or correct the version.", inside[0]));
+    }
+    if named.is_none() && inside.is_empty() {
+        return Err(format!("The version of {file} cannot be told from the file. Nothing was published: use the file name the build gave it."));
+    }
+    Ok(())
+}
+
+/// Refuses other bytes under the version `live` already publishes, and a lower version unless the
+/// admin confirmed it or the published one is halted.
+pub fn check_published(live: &Entry, version: &str, data: &[u8], allow_lower: bool) -> Result<(), String> {
+    match tether_trust::version::compare(version, &live.version) {
+        Some(std::cmp::Ordering::Equal) if live.sha256 != rel::sha256_hex(data) => {
+            Err(format!("{version} is already published with other bytes. Nothing was published: devices check the published file's hash, so build this one with a higher version."))
+        }
+        Some(std::cmp::Ordering::Less) if !allow_lower && !live.halted => {
+            Err(format!("{version} is lower than the published {}. Nothing was published: confirm the lower version in the review, or halt {} first.", live.version, live.version))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Platform {
     pub signature: String,
@@ -461,6 +536,63 @@ footer a{{color:inherit}}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Windows program with `version` in its resources and `9.9.9` in another section.
+    pub(crate) fn exe(version: &str) -> Vec<u8> {
+        let text = |v: &str| format!("ProductVersion\0\0{v}\0").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let (data, rsrc) = (text("9.9.9"), text(version));
+        let mut b = vec![0u8; 0x40];
+        b[0x3c] = 0x40;
+        b.extend(b"PE\0\0");
+        b.extend([0x64, 0x86, 2, 0]);
+        b.extend([0; 16]); // header rest; no optional header
+        let start = b.len() + 80;
+        for (name, at, len) in [(b".rdata\0\0", start, data.len()), (b".rsrc\0\0\0", start + data.len(), rsrc.len())] {
+            b.extend(name);
+            b.extend([0; 8]);
+            b.extend((len as u32).to_le_bytes());
+            b.extend((at as u32).to_le_bytes());
+            b.extend([0; 16]);
+        }
+        b.extend(data);
+        b.extend(rsrc);
+        b
+    }
+
+    #[test]
+    fn a_file_must_match_the_version_it_is_published_as() {
+        let ok = |k, p, v, f: &str, d: &[u8]| check_file(k, p, v, f, d);
+        ok("technician", WINDOWS, "0.7.0", "Tether_0.7.0_x64-setup.exe", &exe("0.7.0")).unwrap();
+        ok("customer", WINDOWS, "0.7.0", "TetherQS.exe", &exe("0.7.0")).unwrap();
+        ok("customer", MAC, "0.7.0", "TetherQS-0.7.0-universal.zip", b"zip").unwrap();
+        assert!(ok("technician", WINDOWS, "0.7.0", "Tether_0.6.3_x64-setup.exe", &exe("0.6.3")).unwrap_err().contains("0.6.3"));
+        assert!(ok("customer", MAC, "0.7.0", "TetherQS-0.7.0.exe", &exe("0.7.0")).is_err(), "another platform");
+        // The name says nothing, or was changed: the version inside counts.
+        for f in ["TetherQS.exe", "TetherQS-0.7.0.exe"] {
+            assert!(ok("customer", WINDOWS, "0.7.0", f, &exe("0.6.3")).unwrap_err().contains("0.6.3 inside"), "{f}");
+        }
+        assert!(ok("customer", WINDOWS, "0.7.0", "x.exe", b"MZ").unwrap_err().contains("cannot be told"));
+        assert!(ok("customer", WINDOWS, "0.7.0", "x.exe", &exe("0.7.0")[..100]).is_err(), "a cut file");
+    }
+
+    #[test]
+    fn a_published_version_keeps_its_bytes() {
+        let m = Manifest { version: "0.7.0".into(), notes: String::new(), pub_date: String::new(), platforms: BTreeMap::new(), mandatory: false, minimum_version: String::new(), forced: false };
+        let mut e = entry("stable", "technician/windows-x86_64", "f", b"build", "S", None, None, &m, false, rollout("now", 0).unwrap());
+        check_published(&e, "0.7.0", b"build", false).unwrap();
+        check_published(&e, "0.7.1", b"other", false).unwrap();
+        assert!(check_published(&e, "0.7.0", b"other", true).unwrap_err().contains("other bytes"));
+        assert!(check_published(&e, "0.6.4", b"other", false).unwrap_err().contains("lower than the published 0.7.0"));
+        check_published(&e, "0.6.4", b"other", true).unwrap();
+        // What a minimum version can count on: Windows has 0.7.0, macOS nothing.
+        let ix = |e: &Entry| next_index(None, "stable", 1, 0, |r| { r.insert("technician/windows-x86_64".into(), e.clone()); Ok(()) }).unwrap();
+        assert_eq!(out_of_reach(Some(&ix(&e)), "technician", "0.7.0"), ["macOS: no release"]);
+        assert_eq!(out_of_reach(Some(&ix(&e)), "technician", "0.7.1"), ["Windows: 0.7.0", "macOS: no release"]);
+        e.halted = true;
+        assert_eq!(out_of_reach(Some(&ix(&e)), "technician", "0.7.0"), ["Windows: 0.7.0, halted", "macOS: no release"]);
+        check_published(&e, "0.6.4", b"other", false).unwrap();
+        assert!(check_published(&e, "0.7.0", b"other", false).is_err());
+    }
 
     #[test]
     fn manifest_matches_api_doc() {

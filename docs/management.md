@@ -56,7 +56,8 @@ the same way:
    `GET /api/admin/status`. If a relay does not answer, Publish stays disabled until you tick
    "Publish to the others anyway".
 2. **Publish** to every relay. With "Publish to the others anyway" ticked, the relays that did
-   not answer the check are left out (nothing is sent to them, not even a read) and their result
+   not answer the check are left out (nothing is written to them; a policy, a team document and a
+   new release are still compared with what they serve, if they answer after all) and their result
    says **skipped (not reachable)**; this holds for policy, server keys, releases (both sheets and
    Publish to missing relays), the download page, custom apps and the team roster.
 3. **Result per relay:** ✓ with what is live now, or the error. A relay that failed can be brought
@@ -136,12 +137,13 @@ when what those relays serve changed since the proposal was made. **Review…** 
 the proposal as the draft; the publish sheet then lists its changes against what is live now, not
 against what the proposer saw. **Security-relevant changes come first**, marked "security": for a
 policy the relay servers (`servers.list`), `settings.server`, `security.*`, `health.*`,
-`update.channel`, `update.enabled`, `permission.tunnel`, `customer.elevate`, `connect.incoming` and
+`update.channel`, `update.enabled`, `update.minimum-version`, `permission.tunnel`, `customer.elevate`, `connect.incoming` and
 the recording upload target and token; for a team document the sign-in settings, `oidc_only`, the
 deny list, every role with a Tether Manage role, any role or entry that gains `write`, `sbom`,
 `agent`, `*` or a customer, and service switches. Publishing then needs a tick: for a policy that
-changes `servers.list` or `settings.server` "I checked the relay servers above: the devices of this
-policy connect through them."; for a team document that changes the sign-in settings or a
+changes `servers.list`, `settings.server` or `update.minimum-version` "I checked the relay servers
+and the minimum version above: devices connect through these servers, and versions below the
+minimum cannot start or accept sessions."; for a team document that changes the sign-in settings or a
 KeyHolder mapping "I checked the sign-in settings and the KeyHolder mapping above: they decide who
 can sign in and who signs for the organisation." After the publish, Tether Manage removes the
 proposal from the relays. **Remove** deletes one (its author, a key holder, or the admin key).
@@ -169,7 +171,9 @@ Keys, settings, the policy draft and local copies of published policies live in
 | `keys.json` | Admin key, updater key and server keys generated for a rotation, encrypted with the passphrase |
 | `server-keys/rotation.json`, `server-keys/published/<serial>.json` | Progress of a server key rotation; every key list this PC published |
 | `settings.json` | Relay list (default `https://tether-desk.duckdns.org`), download page texts |
+| `keys-before-import-<time>.tmkeys` | The keys this PC had before an import, still encrypted with their own passphrase. Delete them once the imported keys are known to be the right ones |
 | `policy/draft.json` | The policy being edited |
+| `policy/draft-unreadable-<time>.json` | A draft this version could not read, kept when a new draft was saved |
 | `policy/published/<serial>.json` | Every policy this PC published |
 | `team/published/<serial>.json` | Every team document this PC published: the newest is the floor below which a relay's document counts as rolled back (see [Team](#team)) |
 | `releases/<channel>.serial`, `releases/<channel>.live` | Per channel: the last release index serial this PC signed, and the last one a relay accepted from this PC (see "A relay that may hold a newer index" under [Keys](#keys)) |
@@ -223,8 +227,11 @@ After creating the keys, immediately:
 On later starts, **Unlock** asks for the passphrase. The keys stay in memory until the app closes.
 
 **Import a backup** (first run, or **Keys → Import backup…**) needs the backup file and
-the passphrase it was exported with. It replaces the keys on this PC. Use it to work from a second
-PC or to restore after a reinstall. Importing a backup of *different* keys locks you out of
+the passphrase it was exported with. It replaces the keys on this PC. Before that, the Keys page
+says what differs (another admin or update key, a server key or CDN credentials the backup lacks),
+and the keys that were here are kept in the data folder as `keys-before-import-<time>.tmkeys`:
+import that file with its passphrase to go back. Use an import to work from a second PC or to
+restore after a reinstall. Importing a backup of *different* keys locks you out of
 existing clients until their public keys are deployed.
 
 ## Keys
@@ -446,15 +453,34 @@ through. The machine policy layer is not part of the preview.
 **Publish…** (top bar) opens the review sheet: the list of changes, the relays with a reachability
 check, and a warning if the policy names a relay that is not in the relay list. **Publish** then:
 
-1. validates the draft and signs it with the admin key;
-2. gives it a new serial: the highest serial of every policy a relay serves that verifies with this
+1. reads the live policy of every relay again and refuses when it is not the one the changes were
+   compared with ("Not published: the live policy is not the one you reviewed …"), for example
+   because another key holder published in the meantime. The sheet then shows the changes against
+   the new live policy: what the other publish changed is listed as undone by yours. To keep it,
+   make the same change in the draft, or load the live version from [History](#history) and make
+   your own changes again. The same happens when Tether Manage notices the new policy while the
+   sheet is open: Publish waits until you press **I reviewed the changes again**;
+2. validates the draft and signs it with the admin key;
+3. gives it a new serial: the highest serial of every policy a relay serves that verifies with this
    app's admin key and every serial published from this PC, plus one (devices reject a serial lower
    than the last one they accepted). What a relay merely reports (`/api/admin/status`
    `policy_serial`) or serves unsigned or signed by another key does not count, so a malicious
    relay cannot push the serial to its maximum and end publishing for good. A serial that would
    overflow is refused with an error;
-3. uploads it to every relay (`PUT /api/admin/policy`) and reads each relay's `GET /api/policy`
+4. uploads it to every relay (`PUT /api/admin/policy`) and reads each relay's `GET /api/policy`
    back: a relay shows ✓ only when it serves the new serial.
+
+**Minimum version.** The sheet warns when `update.minimum-version` of a profile or group is above
+the release its update channel offers, for Windows and macOS each (no release, a lower version, or a
+halted one): devices below it cannot start or accept sessions until a release reaches it. It is a
+warning only: devices may get their version another way (`update.enabled` = `N`). Publish waits until
+the check has answered (at most about 10 s with a silent relay).
+
+**Different policies with the same serial.** When two key holders publish at the same moment, each
+relay keeps the policy that reached it first. The bar and the Live tab then name the relay that
+serves another policy with the same serial, and **Bring … up to date** is not offered, because
+neither policy is the newer one. **Publish…** works even without changes in the draft: the sheet
+lists the changes compared with each of the policies, and publishing brings every relay to one.
 
 After publishing, the sheet counts how many devices active in the last 24 h already report the new
 serial, refreshed every 30 s for 10 minutes. Devices fetch the policy every
@@ -476,8 +502,12 @@ Versions published from another PC can be loaded too: Tether Manage downloads th
 from the server (`GET /api/admin/policy-history/<serial>`) and only uses it if its signature
 verifies with this PC's admin key. Both PCs must therefore use the same keys (import the backup).
 
-On a new PC with no draft, the editor starts from the policy the server serves, again only if this
-admin key signed it.
+On a new PC with no draft, the editor starts from the newest policy any relay serves, again only if
+this admin key signed it. It starts empty only when every relay answers that nothing is published.
+When the live policy or the draft file cannot be read, the Policy page says why, nothing can be
+edited, and it tries again every 30 seconds. **Start from the live policy** replaces a draft file
+that is not readable; **Start with an empty draft…** asks first, for relays that serve a policy
+signed by a key you no longer have.
 
 ## Health monitoring agent
 
@@ -673,7 +703,10 @@ editor proposes changes (**Propose…**, [Proposals](#proposals)).
 The page loads the document from every relay (`GET /api/admin/team`), checks its signature, shows
 the newest and names a relay that serves an older one ("<relay> serves an older team document.
 Publish to bring every relay to the one below.") or does not answer. Unpublished changes are kept
-while Tether Manage is open; **Reload from the relays** asks before it discards them.
+while Tether Manage is open; **Reload from the relays** asks before it discards them. As with the
+policy, publishing is refused when the relays serve a newer document than the one the changes were
+compared with; the review then lists the changes against that one. A relay that serves another
+document with the same serial is named, and the review lists the changes against that one too.
 
 - **Staff sign-in**: the provider's settings (issuer, tenant, audience, client id, scope) and
   **Sign-in only**; what to enter: [sign-in.md](sign-in.md#the-team-document-in-tether-manage).
@@ -823,13 +856,16 @@ was already writing finishes and is named in the "Too late to cancel" line.
 | Whole transfer | 30 min | a slow link: about 1 Mbit/s for 200 MB |
 | Cloudflare API (CDN) | 30 s to the answer, uploads as above | |
 
-With one silent relay a publish therefore ends after about 40 s (30 s answer limit plus 10 s for
-reading the release index), with that relay's error and the others published. **Publish the latest
-builds** leaves a relay that did not answer for one build (also when the build failed on every
+A relay whose release index cannot be read before signing (no answer, or an error) gets no files,
+because they could not be compared with what it publishes: with one silent relay a publish takes
+about 10 s longer and ends with that relay's error and the others published. One that goes silent
+later costs about 40 s (30 s answer limit, 10 s for reading the release index). An index that no
+trusted admin key verifies on a relay you publish to stops the publish before anything is signed.
+**Publish the latest builds** leaves a relay that did not answer for one build (also when the build failed on every
 relay) out of the next builds and the download page, listed there as "skipped (not reachable)", so
-several builds cost those 40 s once; a left-out relay gets no request at all, also not for the
-custom apps a custom download-page template shows. Ticking "Publish to the others anyway" avoids the
-wait completely.
+several builds cost that wait once. A left-out relay is only asked which version it publishes (at
+most 10 s per build), not for the custom apps a custom download-page template shows. Ticking
+"Publish to the others anyway" leaves only that wait.
 
 **What devices get** lists every channel × app × platform with:
 
@@ -848,8 +884,8 @@ file their relay lacks. If no relay publishes the latest version yet, publish it
 relays did not answer, the error names each of them ("not reachable (…)") instead of "No relay
 publishes …".
 
-When relays were left out of a publish ("Publish to the others anyway"), they get no request at
-all: not the publish, not the download page that follows it, and not **Clean up after each
+When relays were left out of a publish ("Publish to the others anyway"), they get no
+request but the version check before signing: not the publish, not the download page that follows it, and not **Clean up after each
 publish**, which is skipped for that publish ("relays were left out …, so nothing was deleted
 anywhere"), as with a relay that does not answer.
 
@@ -861,7 +897,7 @@ uploads it to every relay. One failing relay does not stop the others; the resul
 | File | Windows: `Tether_<version>_x64-setup.exe` (technician, NSIS) or `TetherQS-<version>.exe` (customer). macOS: `Tether_<version>_universal.app.tar.gz` (technician; the `Tether_<version>_universal.dmg` from the same folder is uploaded with it) or `TetherQS-<version>-universal.zip` (customer). App, platform and version are filled in from the file name. |
 | App | Technician app or customer module |
 | Platform | Windows (`windows-x86_64`) or macOS (`darwin-universal`, Apple silicon and Intel) |
-| Version | Must equal the version built into the file (`0.3.1`, `0.3.1-test`). A wrong version makes clients offer the update again after installing it. |
+| Version | Must equal the version built into the file (`0.3.1`, `0.3.1-test`). A wrong version would make clients offer the update again after installing it, so Tether Manage refuses a file whose name or (Windows) built-in version is another one, and a file that shows none. It also refuses a version that is already published with other bytes, and asks for a tick before it publishes a version lower than the one in the newest release index (not when that one is halted). |
 | Channel | 1–32 lowercase letters, digits or dashes. Devices use the channel from policy `update.channel` (default `stable`). |
 | Release notes | Shown in the update card |
 | Mandatory | Sessions are blocked on older versions until this one is installed |

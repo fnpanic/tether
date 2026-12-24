@@ -64,8 +64,17 @@ export function Keys() {
                 onClick={async () => {
                   const f = await open({ filters: [{ name: "Tether Manage key backup", extensions: ["tmkeys", "json"] }] });
                   if (typeof f !== "string") return;
-                  if (!(await ask("Importing replaces the keys on this PC. Devices only trust the new keys if their public keys are deployed. Continue?", { title: "Replace keys", kind: "warning" }))) return;
-                  run(() => invoke("keys_import", { path: f, passphrase: importPass }).then(() => setImportPass("")), "Keys imported");
+                  setError(null);
+                  try {
+                    const differ = await invoke<string[]>("keys_import_check", { path: f, passphrase: importPass });
+                    if (!(await ask([...differ, "Importing replaces the keys on this PC. Devices only trust the new keys if their public keys are deployed. The current keys are kept as a file in the data folder. Continue?"].join("\n\n"), { title: "Replace keys", kind: "warning" }))) return;
+                    const kept = await invoke<string | null>("keys_import", { path: f, passphrase: importPass });
+                    setImportPass("");
+                    toast(kept ? `Keys imported. The previous keys are kept as ${kept}` : "Keys imported");
+                    await reload();
+                  } catch (e: any) {
+                    setError(e.message);
+                  }
                 }}
               >
                 Import backup…

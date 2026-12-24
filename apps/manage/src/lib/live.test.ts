@@ -4,7 +4,7 @@ import { incomplete, liveLine } from "./live.ts";
 
 const A = "https://a.example", B = "https://b.example";
 const relay = (server: string, o: object = {}) => ({ server, reachable: true, error: null, serial: 4, issued_at: 1, verified: true, note: null, ...o });
-const live = (relays: any[], serial: number | null = 4) => ({ relays, serial, issued_at: 1, effective: {}, unconfigured: [], bundle: null });
+const live = (relays: any[], serial: number | null = 4) => ({ relays, serial, issued_at: 1, effective: {}, unconfigured: [], bundle: null, split: [] as any[] });
 const NO_ANSWER = "No answer from the server in time.";
 
 test("every relay answered", () => {
@@ -28,6 +28,11 @@ test("one relay silent: the serial of the other, behind, asked again", () => {
   const l = live([relay(A), relay(B, { reachable: false, error: NO_ANSWER, serial: null, verified: false, note: NO_ANSWER })]);
   assert.deepEqual(liveLine(l, null), { tone: "warn", text: "Live: serial 4 on 1/2 relays" });
   assert.equal(incomplete(l, null), true);
+});
+
+test("another policy with the same serial does not count as live", () => {
+  const l = { ...live([relay(A), relay(B)]), split: [{ server: B, doc: {} }] };
+  assert.deepEqual(liveLine(l, null), { tone: "warn", text: "Live: serial 4 on 1/2 relays" });
 });
 
 test("first check failed outright, or a later one failed", () => {

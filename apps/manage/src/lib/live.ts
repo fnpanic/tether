@@ -10,10 +10,13 @@ const NO_POLICY = "No policy published";
  *  published" cannot be told from it. */
 export const unread = (r: LiveRelay) => r.serial == null && r.note !== NO_POLICY && r.note != null;
 
-/** Relays that serve the newest verified serial, out of all configured. */
+/** The relay serves another policy with the live serial. */
+export const isSplit = (live: Live | null, server: string) => !!live?.split.some((s) => s.server === server);
+
+/** Relays that serve the newest verified policy, out of all configured. */
 export function liveCount(live: Live | null) {
   const relays = live?.relays ?? [];
-  return { on: relays.filter((r) => r.verified && r.serial === live?.serial).length, of: relays.length };
+  return { on: relays.filter((r) => r.verified && r.serial === live?.serial && !isSplit(live, r.server)).length, of: relays.length };
 }
 
 /** Why the check is not complete ("host: reason; …"), or null when every relay answered. */

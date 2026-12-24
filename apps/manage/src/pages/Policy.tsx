@@ -8,7 +8,7 @@ import { ChangeList } from "../components/publish";
 import { Proposals, useProposals } from "../components/proposals";
 import { GrantRow, PendingLines } from "../components/grant";
 import { GRANT, layerKey, type GrantsInfo } from "../lib/grants";
-import { liveCount, unchecked } from "../lib/live";
+import { isSplit, liveCount, unchecked } from "../lib/live";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, SELECTED, Segmented, Select, StatusDot, Table, TextField } from "../components/ui";
 
 type Scope = { kind: "profile"; name: string } | { kind: "group"; name: string };
@@ -99,7 +99,7 @@ function LiveView({ features, lang }: { features: Feature[]; lang: Lang }) {
               </td>
               <td>
                 {r.serial ?? "–"}{" "}
-                {r.serial != null && r.serial === live.serial && r.verified ? <Badge tone="ok">Live</Badge> : live.serial != null && <Badge tone="warn">Behind</Badge>}
+                {isSplit(live, r.server) ? <Badge tone="warn">Different policy</Badge> : r.serial != null && r.serial === live.serial && r.verified ? <Badge tone="ok">Live</Badge> : live.serial != null && <Badge tone="warn">Behind</Badge>}
               </td>
               <td>{when(r.issued_at)}</td>
               <td className="max-w-[320px]">{r.verified ? <Badge tone="ok">Verified</Badge> : <span className="text-caption text-warn">{r.note ?? "–"}</span>}</td>
@@ -195,7 +195,36 @@ function History() {
   );
 }
 
+/** The page without a draft: nothing to edit, so nothing empty can be saved or published. */
+function NoDraft() {
+  const { draftError, resetDraft } = useApp();
+  const empty = async () => {
+    if (await ask("Start with an empty draft? It has none of the live policy's rules, groups and device assignments: publishing it removes them all.", { title: "Empty draft", kind: "warning", okLabel: "Start empty" })) resetDraft(true);
+  };
+  return (
+    <>
+      <PageHeader title="Policy" sub={draftError ? "The draft could not be loaded. It is tried again every 30 seconds." : "Loading the draft…"} />
+      {draftError && (
+        <Card>
+          <ErrorText error={draftError} />
+          <p className="mt-3 text-caption text-muted">If a relay is gone for good, take it out of the list on Status and relays. A draft file that is not readable is kept beside the new one.</p>
+          <div className="mt-4 flex gap-2">
+            <Button variant="primary" onClick={() => resetDraft()}>
+              Start from the live policy
+            </Button>
+            <Button onClick={empty}>Start with an empty draft…</Button>
+          </div>
+        </Card>
+      )}
+    </>
+  );
+}
+
 export function Policy() {
+  return useApp().draftReady ? <Editor /> : <NoDraft />;
+}
+
+function Editor() {
   const { draft, setDraft, live, invalid, dirty, changes, toast, can, reviewing, setReviewing, state } = useApp();
   const proposals = useProposals("policy", can("read-proposals-policy"));
   const [features, setFeatures] = useState<Feature[]>([]);
