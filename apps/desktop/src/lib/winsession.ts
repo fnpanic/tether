@@ -34,6 +34,8 @@ export function describe(s: WinSession): { type: string; user: string } {
   return m ? { type: TYPES[m[1]], user: m[2] } : { type: plain(s.name), user: "" };
 }
 
+type Choice = WinSession & { until: number };
+
 const label = (s: WinSession) => {
   const { type, user } = describe(s);
   return user ? `${type} (${user})` : type;
@@ -41,6 +43,7 @@ const label = (s: WinSession) => {
 
 /** The user of a session, as `peer_info` names it: without the host's mark for equal names; nobody at the logon screen. */
 const userOf = (name: string) => name.replace(/ ?\(sid = \d+\)$/, "").replace(/^SYSTEM$/, "");
+const sameUser = (a: WinSession, user: string) => userOf(describe(a).user) === user;
 
 /**
  * The Windows session the technician chose in this window, over all its connections. While `held`,
@@ -50,21 +53,26 @@ const userOf = (name: string) => name.replace(/ ?\(sid = \d+\)$/, "").replace(/^
 export class WinGate {
   held: null | "asking" | "switching" = null;
   /** `until`: up to when the choice is answered again without asking; no limit once it was shown. */
-  private choice: (WinSession & { until: number }) | null = null;
+  constructor(private choice: Choice | null = null, private save: (c: Choice) => void = () => {}) {}
   private q: WinQuestion = { sessions: [], current: 0 };
+
+  /** The chosen session, if any. */
+  get sid(): number | undefined {
+    return this.choice?.sid;
+  }
 
   /** A connection is up. Returns the question for the technician, or the session to tell the host. */
   login(p: WinPeer, now: number): { ask?: WinQuestion; select?: number } {
     const { sessions, current } = p.windows ?? { sessions: [], current: 0 };
     const c = this.choice;
     if (sessions.length) {
-      // Same name too: Windows reuses session ids.
-      const s = c && sessions.find((s) => s.sid === c.sid && plain(s.name) === c.name);
+      // Same user too: Windows reuses session ids. The rest of the name changes (console or RDP, "(sid = 3)").
+      const s = c && sessions.find((s) => s.sid === c.sid && sameUser(c, userOf(describe(s).user)));
       if (s && (s.sid === current || now < c.until)) return this.answer(s, { sessions, current }, Math.min(c.until, now + SWITCH_MS));
       return this.ask({ sessions, current }, c && (s ? `The remote computer did not switch to ${label(c)}.` : `${label(c)} is no longer available there.`));
     }
     const user = userOf(p.username ?? "");
-    if (!c || ((!current || !c.sid || current === c.sid) && userOf(describe(c).user) === user)) {
+    if (!c || ((!current || !c.sid || current === c.sid) && sameUser(c, user))) {
       this.held = null;
       return {};
     }
@@ -79,21 +87,41 @@ export class WinGate {
   /** A picture or a listing arrived. A host up to 0.6.3 shows its current session when it cannot switch: ask again. */
   data(): WinQuestion | undefined {
     if (this.held === "switching") return this.ask(this.q, `The remote computer did not switch to ${label(this.choice!)}.`).ask;
-    if (!this.held && this.choice) this.choice.until = Infinity;
+    if (!this.held && this.choice && this.choice.until !== Infinity) this.choose({ ...this.choice, until: Infinity });
   }
 
   private ask(q: WinQuestion, note: string | null) {
     this.held = "asking";
     // Kept, but no longer answered by itself: an unanswered question must not turn into a yes.
-    if (this.choice) this.choice.until = 0;
+    if (this.choice) this.choose({ ...this.choice, until: 0 });
     this.q = { ...q, note: note ?? undefined };
     return { ask: this.q };
   }
 
   private answer(s: WinSession, q: WinQuestion, until: number) {
-    this.choice = { sid: s.sid, name: plain(s.name), until };
+    this.choose({ sid: s.sid, name: plain(s.name), until });
     this.q = q;
     this.held = s.sid === q.current ? null : "switching";
     return q.shown ? {} : { select: s.sid };
   }
+
+  private choose(c: Choice) {
+    this.choice = c;
+    this.save(c);
+  }
+}
+
+/** The gate of a window. Its choice survives a reload (F5), which continues the same session. */
+export function windowGate(key: string): WinGate {
+  const k = `windows-${key}`;
+  let c: Choice | null = null;
+  try {
+    c = JSON.parse(sessionStorage.getItem(k) ?? "null");
+  } catch {}
+  // JSON has no Infinity: null.
+  return new WinGate(c && { ...c, until: c.until ?? Infinity }, (c) => {
+    try {
+      sessionStorage.setItem(k, JSON.stringify(c));
+    } catch {}
+  });
 }

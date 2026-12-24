@@ -225,6 +225,7 @@ fn session_start(
     password: Option<String>,
     conn: Option<String>,
     force_relay: Option<bool>,
+    windows_sid: Option<u32>,
     webcodecs: Vec<String>,
     video: Channel<InvokeResponseBody>,
 ) -> R<()> {
@@ -258,6 +259,7 @@ fn session_start(
         conn,
         force_relay.unwrap_or(false),
         login_from.as_deref(),
+        windows_sid,
     );
     core::session_set_webcodecs(&key, &webcodecs);
     Ok(())
@@ -372,6 +374,13 @@ fn session_switch_display(key: String, display: i32) -> R<()> {
 #[tauri::command]
 fn session_select_windows_session(key: String, sid: u32) -> R<()> {
     with_session(&key, |s| s.send_selected_session_id(sid.to_string()))
+}
+
+/// Whether the window waits for the technician's word on the host's Windows session: no clipboard,
+/// copied files or sound meanwhile.
+#[tauri::command]
+fn session_windows_held(key: String, held: bool) {
+    core::session_windows_held(&key, held);
 }
 
 #[tauri::command]
@@ -704,6 +713,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_elevate,
         session_switch_display,
         session_select_windows_session,
+        session_windows_held,
         session_refresh,
         session_quality,
         session_fps,

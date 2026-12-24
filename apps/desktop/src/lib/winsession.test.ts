@@ -1,5 +1,5 @@
-import { describe as group, expect, it } from "vitest";
-import { describe, WinGate } from "./winsession";
+import { describe as group, expect, it, vi } from "vitest";
+import { describe, windowGate, WinGate } from "./winsession";
 
 const T = 1_000_000;
 const both = (current: number, others = [{ sid: 1, name: "Console: anna" }, { sid: 3, name: "RDP: ben" }]) => ({
@@ -61,6 +61,36 @@ group("Windows sessions of the host", () => {
     expect(onBen().login(both(1, [anna, { sid: 4, name: "RDP: carl" }]), T).ask?.note).toContain("no longer available");
     // Also when the host already runs there.
     expect(onBen().login(both(3, [anna, { sid: 3, name: "RDP: carl" }]), T).ask).toBeDefined();
+  });
+
+  it("keeps the choice when only the label of the session changes", () => {
+    const anna = { sid: 1, name: "Console: anna" };
+    for (const [chosen, now] of [["RDP: ben (sid = 3)", "RDP: ben"], ["Console: ben", "RDP: ben"], ["RDP: ben", "Console: ben"], ["Console", "Console: SYSTEM"]]) {
+      const g = new WinGate();
+      g.login(both(1, [anna, { sid: 3, name: chosen }]), T);
+      g.pick({ sid: 3, name: chosen }, T);
+      expect(g.login(both(3, [anna, { sid: 3, name: now }]), T), `${chosen} -> ${now}`).toEqual({ select: 3 });
+      expect(g.held).toBeNull();
+    }
+  });
+
+  it("keeps the choice over a reload of the window", () => {
+    const kept: Record<string, string> = {};
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => (kept[k] = v) });
+    const g = windowGate("a");
+    expect(g.sid).toBeUndefined();
+    g.login(both(1), T);
+    g.pick(both(1).windows.sessions[1], T);
+    g.login(both(3), T);
+    g.data();
+    expect(windowGate("b").login(alone(1, "anna"), T)).toEqual({});
+    // Much later: switched to without a question; another session without the host's question: said.
+    expect(windowGate("a").sid).toBe(3);
+    expect(windowGate("a").login(both(1), T + 1e9)).toEqual({ select: 3 });
+    expect(windowGate("a").login(alone(1, "anna"), T).ask?.note).toContain("not Remote Desktop (ben)");
+    // The question was open when the window reloaded: that is not a yes.
+    expect(windowGate("a").login(both(1), T).ask).toBeDefined();
+    vi.unstubAllGlobals();
   });
 
   it("says so when the host shows another session without asking", () => {

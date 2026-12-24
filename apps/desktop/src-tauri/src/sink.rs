@@ -428,7 +428,7 @@ mod windows_session_tests {
 
         // A reconnect lifts the "control is off" notice (here: one sink per process, one test).
         // Nothing listens there; only what is told before connecting counts.
-        librustdesk::ui::session_start("c0de", "127.0.0.1:1", "", "default", false, None);
+        librustdesk::ui::session_start("c0de", "127.0.0.1:1", "", "default", false, None, None);
         librustdesk::ui::session_close("c0de");
         let on = ("permission".to_owned(), serde_json::json!({ "name": "keyboard", "value": true }));
         assert!(events.0.lock().unwrap().contains(&on));

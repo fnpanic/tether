@@ -1737,7 +1737,7 @@ index c55bc8c..b7d8185 100644
      pub fn CGDisplayStreamCreateWithDispatchQueue(
          display: u32,
 diff --git a/src/client.rs b/src/client.rs
-index ea71ca4..fad142a 100644
+index ea71ca4..83b102a 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -28,7 +28,7 @@ use uuid::Uuid;
@@ -2403,7 +2403,7 @@ index ea71ca4..fad142a 100644
          true
      } else if err == LOGIN_MSG_2FA_WRONG || err == REQUIRE_2FA {
          let enabled = lc.read().unwrap().get_option("trust-this-device") == "Y";
-@@ -5035,6 +5399,10 @@ pub trait Interface: Send + Clone + 'static + Sized {
+@@ -5035,6 +5399,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
  #[derive(Clone)]
  pub enum Data {
      Close,
@@ -2411,10 +2411,14 @@ index ea71ca4..fad142a 100644
 +    /// forgets a session the viewer closed (`resume_forget`), which the reload continues.
 +    #[cfg(feature = "tauri")]
 +    Replaced,
++    /// Tether: the window waits for the technician's word on the host's Windows session (`true`),
++    /// or it is settled (`Remote::windows_held`).
++    #[cfg(feature = "tauri")]
++    WindowsHeld(bool),
      RejectInsecureConnection,
      Login((String, String, String, bool)),
      Message(Message),
-@@ -5071,6 +5439,19 @@ pub async fn confirm_insecure_connection(
+@@ -5071,6 +5443,19 @@ pub async fn confirm_insecure_connection(
      interface: &impl Interface,
      receiver: &mut UnboundedReceiver<Data>,
  ) -> bool {
@@ -2434,7 +2438,7 @@ index ea71ca4..fad142a 100644
      interface.msgbox(
          "insecure-connection-nocancel-hasclose",
          "Insecure Connection",
-@@ -5082,6 +5463,8 @@ pub async fn confirm_insecure_connection(
+@@ -5082,6 +5467,8 @@ pub async fn confirm_insecure_connection(
              Data::ContinueInsecureConnection => return true,
              Data::RejectInsecureConnection => return false,
              Data::Close => return false,
@@ -2443,7 +2447,7 @@ index ea71ca4..fad142a 100644
              _ => {}
          }
      }
-@@ -5590,6 +5973,69 @@ async fn udp_nat_connect(
+@@ -5590,6 +5977,69 @@ async fn udp_nat_connect(
      Ok((res.1, Some(res.0), typ))
  }
  
@@ -2513,7 +2517,7 @@ index ea71ca4..fad142a 100644
  #[cfg(test)]
  mod webrtc_race_tests {
      use super::race_transports_prefer_webrtc;
-@@ -5628,6 +6074,7 @@ mod webrtc_race_tests {
+@@ -5628,6 +6078,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "relay")],
              60_000,
              |result| *result == "direct",
@@ -2521,7 +2525,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5641,6 +6088,7 @@ mod webrtc_race_tests {
+@@ -5641,6 +6092,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -2529,7 +2533,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5656,6 +6104,7 @@ mod webrtc_race_tests {
+@@ -5656,6 +6108,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "direct")],
              60_000,
              |tag| *tag == "direct",
@@ -2537,7 +2541,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5670,6 +6119,7 @@ mod webrtc_race_tests {
+@@ -5670,6 +6123,7 @@ mod webrtc_race_tests {
              vec![err_after(50, "punch failed")],
              60_000,
              NOT_P2P,
@@ -2545,7 +2549,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5684,6 +6134,7 @@ mod webrtc_race_tests {
+@@ -5684,6 +6138,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              1_000,
              |t| *t == "ipv6",
@@ -2553,7 +2557,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5700,6 +6151,7 @@ mod webrtc_race_tests {
+@@ -5700,6 +6155,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -2561,7 +2565,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5714,6 +6166,7 @@ mod webrtc_race_tests {
+@@ -5714,6 +6170,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              150,
              NOT_P2P,
@@ -2569,7 +2573,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5729,6 +6182,7 @@ mod webrtc_race_tests {
+@@ -5729,6 +6186,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -2577,7 +2581,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5743,6 +6197,7 @@ mod webrtc_race_tests {
+@@ -5743,6 +6201,7 @@ mod webrtc_race_tests {
              vec![ok_after(100, "relay")],
              60_000,
              NOT_P2P,
@@ -2585,7 +2589,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5756,12 +6211,31 @@ mod webrtc_race_tests {
+@@ -5756,12 +6215,31 @@ mod webrtc_race_tests {
              vec![err_after(10, "relay dead")],
              50,
              NOT_P2P,
@@ -2617,7 +2621,7 @@ index ea71ca4..fad142a 100644
      #[tokio::test]
      async fn p2p_transport_committed_immediately() {
          let start = Instant::now();
-@@ -5770,6 +6244,7 @@ mod webrtc_race_tests {
+@@ -5770,6 +6248,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -2625,7 +2629,7 @@ index ea71ca4..fad142a 100644
          )
          .await
          .unwrap();
-@@ -5787,6 +6262,7 @@ mod webrtc_race_tests {
+@@ -5787,6 +6266,7 @@ mod webrtc_race_tests {
                  vec![err_after(fallback_ms, "Remote desktop is offline")],
                  60_000,
                  NOT_P2P,
@@ -2633,7 +2637,7 @@ index ea71ca4..fad142a 100644
              )
              .await
              .unwrap_err();
-@@ -5921,6 +6397,7 @@ mod kx_tests {
+@@ -5921,6 +6401,7 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -2641,7 +2645,7 @@ index ea71ca4..fad142a 100644
      #[tokio::test]
      async fn test_a_peer_without_versions_gets_version_0() {
          let (seen, decrypted) = handshake(0, Some(0)).await;
-@@ -5928,6 +6405,23 @@ mod kx_tests {
+@@ -5928,6 +6409,23 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -2665,7 +2669,7 @@ index ea71ca4..fad142a 100644
      #[tokio::test]
      async fn test_a_pick_lowered_in_transit_decrypts_nothing() {
          // The controlled side takes 0 from a controller without versions, so a lowered pick is
-@@ -5937,3 +6431,21 @@ mod kx_tests {
+@@ -5937,3 +6435,21 @@ mod kx_tests {
          assert!(!seen.decrypted && !decrypted);
      }
  }
@@ -2688,7 +2692,7 @@ index ea71ca4..fad142a 100644
 +    }
 +}
 diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
-index 1b197a8..77a6aaa 100644
+index 1b197a8..59096d9 100644
 --- a/src/client/io_loop.rs
 +++ b/src/client/io_loop.rs
 @@ -14,6 +14,9 @@ use crate::{
@@ -2701,7 +2705,30 @@ index 1b197a8..77a6aaa 100644
  const KCP_CLOSE_REASON_FLUSH_DELAY: Duration = Duration::from_millis(30);
  // Deadline for the parting close-reason send once the peer is presumed gone; KCP waits for send
  // capacity with no deadline of its own.
-@@ -230,7 +233,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -86,6 +89,9 @@ pub struct Remote<T: InvokeUiSession> {
+     last_update_jobs_status: (Instant, HashMap<i32, u64>),
+     // Set after PeerInfo for this round, not when the transport connects.
+     is_connected: bool,
++    // Tether: the host may show another Windows session than the chosen one, so no clipboard, copied
++    // files or sound, either way. A round of a session with a choice starts held; the window compares.
++    windows_held: bool,
+     // Whether the scheduled initial snapshot may still be sent.
+     // The connection loop clears this when handling its result or a live clipboard update.
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+@@ -129,8 +135,12 @@ impl<T: InvokeUiSession> Remote<T> {
+         receiver: mpsc::UnboundedReceiver<Data>,
+         sender: mpsc::UnboundedSender<Data>,
+     ) -> Self {
++        let windows_held = cfg!(feature = "tauri")
++            && handler.is_default()
++            && handler.lc.read().unwrap().selected_windows_session_id.is_some();
+         Self {
+             handler,
++            windows_held,
+             audio_sender: crate::client::start_audio_thread(),
+             receiver,
+             sender,
+@@ -230,7 +240,10 @@ impl<T: InvokeUiSession> Remote<T> {
                  // Only WebRTC needs refining: its label names the transport that won the race,
                  // not the family ICE ended up nominating, and it is the one path where the two
                  // can disagree with the address the rendezvous observed.
@@ -2713,7 +2740,7 @@ index 1b197a8..77a6aaa 100644
                      "WebRTC/IPv6"
                  } else {
                      stream_type
-@@ -288,6 +294,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -288,6 +301,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  let mut last_recv_time = Instant::now();
                  let mut webrtc_suspect_since: Option<Instant> = None;
                  let mut last_rx_progress = peer.rx_progress();
@@ -2723,7 +2750,7 @@ index 1b197a8..77a6aaa 100644
                  let mut peer_gone = false;
  
                  loop {
-@@ -360,6 +369,27 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -360,6 +376,27 @@ impl<T: InvokeUiSession> Remote<T> {
                              // given one, so they are inert here.
                              let progressed = rx_progress != last_rx_progress;
                              last_rx_progress = rx_progress;
@@ -2751,16 +2778,55 @@ index 1b197a8..77a6aaa 100644
                              if peer.webrtc_disconnected() && !progressed {
                                  webrtc_suspect_since.get_or_insert_with(Instant::now);
                              } else {
-@@ -760,6 +790,8 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -506,8 +543,8 @@ impl<T: InvokeUiSession> Remote<T> {
+                     self.handler.msgbox(&r#type, &title, &text, "");
+                 }
+                 // File-data responses bypass is_stopping_allowed, but still require login.
+-                _ if !self.is_connected => {
+-                    log::debug!("Discarding local file clipboard message before login");
++                _ if !self.is_connected || self.windows_held => {
++                    log::debug!("Discarding local file clipboard message before login or the Windows session is settled");
+                 }
+                 _ => {
+                     let is_stopping_allowed = clip.is_stopping_allowed();
+@@ -760,6 +797,17 @@ impl<T: InvokeUiSession> Remote<T> {
                  self.send_close_reason(peer, "").await;
                  return false;
              }
 +            #[cfg(feature = "tauri")]
 +            Data::Replaced => return false,
++            #[cfg(feature = "tauri")]
++            Data::WindowsHeld(held) => {
++                // Before this round's login it is the word on the round before.
++                self.windows_held = held || (self.windows_held && !self.is_connected);
++                // As at a login (`sync_init_clipboard`).
++                if !self.windows_held && self.initial_clipboard_pending {
++                    self.start_initial_clipboard_sync();
++                }
++            }
              Data::Login((os_username, os_password, password, remember)) => {
                  self.handler
                      .handle_login_from_ui(
-@@ -1315,6 +1347,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -779,7 +827,7 @@ impl<T: InvokeUiSession> Remote<T> {
+             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+             Data::InitialClipboard(generation, msg) => {
+                 // A live update supersedes any initial snapshot still being prepared.
+-                if !self.initial_clipboard_pending {
++                if !self.initial_clipboard_pending || self.windows_held {
+                     return true;
+                 }
+                 self.initial_clipboard_pending = false;
+@@ -799,6 +847,9 @@ impl<T: InvokeUiSession> Remote<T> {
+             }
+             Data::Message(msg) => {
+                 let msg = self.trusted_device.outgoing(msg);
++                if self.windows_held && is_clipboard_or_sound(&msg) {
++                    return true;
++                }
+                 // The Flutter clipboard broadcast is process-wide, so a clipboard can reach this
+                 // round's queue before the round has logged in; it is dropped here, on the round
+                 // itself.
+@@ -1315,6 +1366,20 @@ impl<T: InvokeUiSession> Remote<T> {
                  }
              }
              Data::RecordScreen(start) => {
@@ -2781,7 +2847,21 @@ index 1b197a8..77a6aaa 100644
                  self.handler.lc.write().unwrap().record_state = start;
                  self.update_record_state();
              }
-@@ -1704,8 +1750,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1695,6 +1760,13 @@ impl<T: InvokeUiSession> Remote<T> {
+ 
+     async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
+         if let Ok(msg_in) = Message::parse_from_bytes(&data) {
++            if self.windows_held && is_clipboard_or_sound(&msg_in) {
++                #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
++                if let Some(msg) = crate::clipboard_file::refused_file_data(msg_in.cliprdr()) {
++                    allow_err!(peer.send(&msg).await);
++                }
++                return true;
++            }
+             match msg_in.union {
+                 Some(message::Union::VideoFrame(vf)) => {
+                     if !self.first_frame {
+@@ -1704,8 +1776,16 @@ impl<T: InvokeUiSession> Remote<T> {
                          self.send_toggle_virtual_display_msg(peer).await;
                          self.send_toggle_privacy_mode_msg(peer).await;
                      }
@@ -2798,7 +2878,7 @@ index 1b197a8..77a6aaa 100644
                      let display = vf.display as usize;
                      if !self.video_threads.contains_key(&display) {
                          self.new_video_thread(display);
-@@ -1858,7 +1912,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1858,7 +1938,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::Clipboard(cb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -2809,7 +2889,7 @@ index 1b197a8..77a6aaa 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1896,7 +1952,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1896,7 +1978,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::MultiClipboards(_mcb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -2820,7 +2900,7 @@ index 1b197a8..77a6aaa 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -2805,6 +2863,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2805,6 +2889,20 @@ impl<T: InvokeUiSession> Remote<T> {
              log::debug!("Discarding incoming file clipboard message before login");
              return;
          }
@@ -2841,10 +2921,21 @@ index 1b197a8..77a6aaa 100644
          log::debug!("handling cliprdr msg from server peer");
          #[cfg(feature = "flutter")]
          if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
-@@ -3151,6 +3223,32 @@ struct VideoThread {
+@@ -3151,6 +3249,155 @@ struct VideoThread {
      fps_control: FpsControl,
  }
  
++/// What waits for the Windows session (`Remote::windows_held`).
++fn is_clipboard_or_sound(msg: &Message) -> bool {
++    matches!(
++        msg.union,
++        Some(message::Union::Clipboard(_))
++            | Some(message::Union::MultiClipboards(_))
++            | Some(message::Union::Cliprdr(_))
++            | Some(message::Union::AudioFrame(_))
++    )
++}
++
 +/// Whether this side offers its clipboard files to the host (`handle_local_clipboard_msg`), so also
 +/// whether it serves the host's requests for them.
 +#[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -2868,6 +2959,118 @@ index 1b197a8..77a6aaa 100644
 +        lc.view_only.v = false;
 +        lc.enable_file_copy_paste.v = false;
 +        assert!(!offers_clipboard_files(&lc, true), "file copy off");
++    }
++}
++
++#[cfg(test)]
++#[cfg(all(windows, feature = "tauri"))]
++mod windows_held_tests {
++    use super::*;
++    use crate::ui::TauriHandler;
++
++    async fn round(chosen: Option<u32>) -> (Remote<TauriHandler>, Stream, Stream) {
++        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false).await.unwrap();
++        let addr = listener.local_addr().unwrap();
++        let (peer, accepted) = tokio::join!(
++            hbb_common::socket_client::connect_tcp(addr.to_string(), 3000),
++            listener.accept()
++        );
++        let (accepted, far_addr) = accepted.unwrap();
++        let far = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, far_addr));
++        let session = Session::<TauriHandler>::default();
++        {
++            let mut lc = session.lc.write().unwrap();
++            lc.selected_windows_session_id = chosen;
++            lc.config.enable_file_copy_paste.v = true;
++        }
++        *session.server_file_transfer_enabled.write().unwrap() = true;
++        let (sender, receiver) = mpsc::unbounded_channel::<Data>();
++        (Remote::new(session, receiver, sender), peer.unwrap(), far)
++    }
++
++    async fn arrived(far: &mut Stream) -> Option<Message> {
++        match hbb_common::timeout(300, far.next()).await {
++            Ok(Some(Ok(bytes))) => Message::parse_from_bytes(&bytes).ok(),
++            _ => None,
++        }
++    }
++
++    fn text(s: &str) -> Clipboard {
++        Clipboard { content: s.as_bytes().to_vec().into(), ..Default::default() }
++    }
++
++    /// Everything this side sends by itself while the technician reads the question.
++    fn outgoing(s: &str) -> Vec<Message> {
++        let mut msgs = vec![Message::new(), Message::new(), Message::new()];
++        msgs[0].set_clipboard(text(s));
++        msgs[1].set_multi_clipboards(MultiClipboards { clipboards: vec![text(s)], ..Default::default() });
++        msgs[2].set_audio_frame(AudioFrame::new());
++        msgs
++    }
++
++    fn files() -> clipboard::ClipboardFile {
++        clipboard::ClipboardFile::FormatList { format_list: vec![(1, "FileGroupDescriptorW".to_owned())] }
++    }
++
++    #[tokio::test]
++    async fn no_clipboard_files_or_sound_until_the_windows_session_is_settled() {
++        let (mut remote, mut peer, mut far) = round(Some(3)).await;
++        let (audio, heard) = std::sync::mpsc::channel();
++        remote.audio_sender = audio;
++        let mut frame = Message::new();
++        frame.set_audio_frame(AudioFrame::new());
++        let frame = frame.write_to_bytes().unwrap();
++        let mut format = Misc::new();
++        format.set_audio_format(AudioFormat::new());
++        let mut format_msg = Message::new();
++        format_msg.set_misc(format);
++
++        // The word on the round before does not count for this one.
++        assert!(remote.handle_msg_from_ui(Data::WindowsHeld(false), &mut peer).await);
++        remote.is_connected = true;
++        for msg in outgoing("held") {
++            assert!(remote.handle_msg_from_ui(Data::Message(msg), &mut peer).await);
++        }
++        remote.handle_local_clipboard_msg(&mut peer, Some(files())).await;
++        assert!(arrived(&mut far).await.is_none(), "sent before the session was settled");
++
++        assert!(remote.handle_msg_from_peer(&frame, &mut peer).await);
++        assert!(heard.try_recv().is_err(), "sound of a session nobody accepted");
++        // The host names the format only once.
++        assert!(remote.handle_msg_from_peer(&format_msg.write_to_bytes().unwrap(), &mut peer).await);
++        assert!(matches!(heard.try_recv(), Ok(MediaData::AudioFormat(_))));
++
++        // The host asks for files copied here: refused, so its paste does not hang.
++        let ask = crate::clipboard_file::clip_2_msg(clipboard::ClipboardFile::FormatDataRequest { requested_format_id: 1 });
++        assert!(remote.handle_msg_from_peer(&ask.write_to_bytes().unwrap(), &mut peer).await);
++        let answer = arrived(&mut far).await.expect("no answer");
++        assert_eq!(answer.cliprdr().format_data_response().msg_flags, 2);
++
++        assert!(remote.handle_msg_from_ui(Data::WindowsHeld(false), &mut peer).await);
++        assert!(arrived(&mut far).await.is_none(), "what was copied before is not sent afterwards");
++        assert!(remote.handle_msg_from_peer(&frame, &mut peer).await);
++        assert!(matches!(heard.try_recv(), Ok(MediaData::AudioFrame(_))));
++        for msg in outgoing("settled") {
++            assert!(remote.handle_msg_from_ui(Data::Message(msg.clone()), &mut peer).await);
++            assert_eq!(arrived(&mut far).await, Some(msg));
++        }
++
++        // The dialog opens later: a 0.6.3 host that did not switch.
++        assert!(remote.handle_msg_from_ui(Data::WindowsHeld(true), &mut peer).await);
++        for msg in outgoing("held again") {
++            assert!(remote.handle_msg_from_ui(Data::Message(msg), &mut peer).await);
++        }
++        assert!(arrived(&mut far).await.is_none());
++    }
++
++    #[tokio::test]
++    async fn a_session_without_a_choice_never_waits() {
++        let (mut remote, mut peer, mut far) = round(None).await;
++        remote.is_connected = true;
++        for msg in outgoing("copied") {
++            assert!(remote.handle_msg_from_ui(Data::Message(msg), &mut peer).await);
++            assert!(arrived(&mut far).await.is_some());
++        }
 +    }
 +}
 +
@@ -8696,10 +8899,10 @@ index 0000000..8911df8
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..03437ce
+index 0000000..9184ae6
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,487 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -8890,6 +9093,7 @@ index 0000000..03437ce
 +/// `login_from`: key of a live session to the same peer whose login (the salted password hash the
 +/// core keeps in `lc.password`) the new connection reuses, so e.g. file transfer opened from a
 +/// remote session does not ask for the password again.
++/// `windows_sid`: the Windows session chosen in this window before it was reloaded.
 +pub fn session_start(
 +    key: &str,
 +    peer_id: &str,
@@ -8897,8 +9101,10 @@ index 0000000..03437ce
 +    conn_type: &str,
 +    force_relay: bool,
 +    login_from: Option<&str>,
++    windows_sid: Option<u32>,
 +) {
 +    let session = remote::new_session(key, peer_id, password, conn_type, force_relay);
++    session.lc.write().unwrap().selected_windows_session_id = windows_sid;
 +    // Without `from`: a reloaded window (same key) continues its own session, and a file transfer
 +    // (window reloaded after its pending login was used, or opened from Home) joins a remote
 +    // session to this peer. The host then lets it in without asking again.
@@ -8942,6 +9148,13 @@ index 0000000..03437ce
 +        if cur.as_ref().map(|c| c.ui_handler.key() == key).unwrap_or(false) {
 +            *cur = None;
 +        }
++    }
++}
++
++/// Whether the window waits for the technician's word on the host's Windows session.
++pub fn session_windows_held(key: &str, held: bool) {
++    if let Some(s) = session(key) {
++        s.send(crate::client::Data::WindowsHeld(held));
 +    }
 +}
 +
@@ -9179,10 +9392,10 @@ index 0000000..03437ce
 +}
 diff --git a/src/tauri_ui/remote.rs b/src/tauri_ui/remote.rs
 new file mode 100644
-index 0000000..39f9bab
+index 0000000..3c53517
 --- /dev/null
 +++ b/src/tauri_ui/remote.rs
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,457 @@
 +use std::{
 +    collections::HashMap,
 +    sync::{
@@ -9604,6 +9817,14 @@ index 0000000..39f9bab
 +        flags.iter().for_each(|f| *f.write().unwrap() = false);
 +        s.reconnect(false);
 +        assert!(flags.iter().all(|f| *f.read().unwrap()));
++    }
++
++    #[test]
++    fn a_reloaded_window_hands_over_its_windows_session() {
++        crate::ui::session_start("reload-test", "127.0.0.1:1", "", "default", false, None, Some(3));
++        let chosen = crate::ui::session("reload-test").unwrap().lc.read().unwrap().selected_windows_session_id;
++        crate::ui::session_close("reload-test");
++        assert_eq!(chosen, Some(3));
 +    }
 +}
 +

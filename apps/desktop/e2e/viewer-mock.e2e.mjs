@@ -72,6 +72,8 @@ async function windowsSessions(browser, name) {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await p.addInitScript(() => (window.__mockCalls = []));
     const open = async (query = "wts=1") => {
+      // A new window: only a reload keeps the choice.
+      if (p.url().startsWith("http")) await p.evaluate(() => sessionStorage.clear());
       await p.goto("about:blank");
       await p.goto(`http://localhost:${PORT}/?${query}#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
     };
@@ -105,10 +107,20 @@ async function windowsSessions(browser, name) {
     await p.keyboard.press("Enter");
     check(tag("Tab, Enter: the host restarts in the other session, which then shows, asked once"), (await shows(3)) && !(await dialog.isVisible()) && String(await chosen()) === "3,3", String(await chosen()));
 
+    const held = async () => (await calls("session_windows_held")).map((a) => a.held);
+    if (conn === "default") check(tag("clipboard and sound wait for the choice"), String(await held()) === "true,true,false", String(await held()));
+
+    // F5: the mock host starts in the console session again.
+    await p.reload();
+    check(tag("a reload keeps the choice"), (await until(async () => String(await chosen()) === "3,3", 5000)) && (await shows(3)) && !(await dialog.isVisible()), String(await chosen()));
+    if (conn === "default") check(tag("and the core knows it from the start"), (await calls("session_start")).at(-1).windowsSid === 3);
+
     // A host that shows another session than the chosen one without asking.
     await login("anna", 1);
     check(tag("another session without a question: said, not shown"), (await until(() => dialog.getByRole("alert").isVisible(), 2000)) && /not Remote Desktop \(ben\)/.test(await dialog.getByRole("alert").innerText()));
+    if (conn === "default") check(tag("clipboard and sound wait while it is said"), (await held()).at(-1) === true);
     await dialog.getByRole("button", { name: /^Windows session\s*anna\s*Current$/ }).click();
+    if (conn === "default") check(tag("and flow once accepted"), await until(async () => (await held()).at(-1) === false, 1000));
     check(tag("accepted: shown, the host is not asked to switch"), (await until(async () => !(await dialog.isVisible()), 2000)) && String(await chosen()) === "3,3", String(await chosen()));
 
     await open("wts=stays");

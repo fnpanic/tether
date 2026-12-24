@@ -5,7 +5,7 @@ import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../compone
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, onFailure, type Series } from "../lib/reconnect";
-import { SWITCH_LIMIT_MIN, WinGate, type WinQuestion, type WinSession } from "../lib/winsession";
+import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { clickSelect, emptySelection, moveSelect, selectAll } from "../lib/selection";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { DRIVES, join, parent } from "../lib/paths";
@@ -82,7 +82,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [jobs, setJobs] = useState<Job[]>([]);
   const [hostname, setHostname] = useState("");
   const [winQuestion, setWinQuestion] = useState<WinQuestion | null>(null);
-  const gate = useRef(new WinGate()).current;
+  const [gate] = useState(() => windowGate(key));
   const series = useRef<Series | null>(null);
   const retryTimer = useRef(0);
   const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {

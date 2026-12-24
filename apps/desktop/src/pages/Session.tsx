@@ -33,7 +33,7 @@ import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
 import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
-import { SWITCH_LIMIT_MIN, WinGate, type WinQuestion, type WinSession } from "../lib/winsession";
+import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { ADMIN_ON, elevationError, hostNote, NOTE_TEXT, UAC_SETTLE_MS, uacOutcome, type HostNote } from "../lib/elevation";
 
@@ -190,11 +190,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const retryTimer = useRef(0);
   const restoreView = useRef(false);
   const limitMin = useRef(10);
-  const gate = useRef(new WinGate()).current;
+  const [gate] = useState(() => windowGate(key));
   /** The monitor to go back to, once the Windows session is settled. */
   const monitor = useRef<number | null>(null);
   /** After a login or an answer: the dialog, the wait for the host's switch, or the session itself. */
   const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
+    // First: with the answer the clipboard and the sound of that session start.
+    act(invoke("session_windows_held", { key, held: !!gate.held }));
     if (select !== undefined) act(invoke("session_select_windows_session", { key, sid: select }));
     if (ask) return setPhase({ kind: "windows-sessions", q: ask });
     if (gate.held) return setPhase({ kind: "connecting", text: "Switching to the chosen Windows session…" });
@@ -400,7 +402,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         if (ask) enter({ ask });
         pipe.push(buf);
       });
-      await invoke("session_start", { key, peer, webcodecs: formats, video: ch });
+      await invoke("session_start", { key, peer, windowsSid: gate.sid, webcodecs: formats, video: ch });
       // The core keeps view-only per peer, saved. A view-only session that did not end cleanly
       // (app quit, crash) left it on, and every later normal session to that peer was silently
       // view-only: the host dropped all input (2026-11-08). Tether has no other switch for it, so

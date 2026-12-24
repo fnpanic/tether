@@ -59,7 +59,8 @@ Screenshots (host, `C:\vms\svcfix\`):
    seconds; the viewer reconnects by itself, and later reconnects of that window use the same choice while that
    session exists. Until the choice the host sends no picture, sound or clipboard and ignores input. If the host
    cannot switch, or a reconnect lands in another session or with another user than the chosen one, the viewer
-   says so and waits for an answer before it shows anything. A 0.6.3 host tells only the user name when it does
+   says so and waits for an answer before it shows anything; clipboard, copied files and sound wait too, both
+   ways. Reloading the window (F5) keeps the choice. A 0.6.3 host tells only the user name when it does
    not ask: two sessions of the same user look the same then. A one-time password does not survive the switch:
    use the permanent password.
 
