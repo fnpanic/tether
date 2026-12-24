@@ -517,3 +517,15 @@ have the hashes above, no warnings in the journal, a client registered again, `/
 `/readyz/relay`, `/rendezvous/pubkey`, `releases.json` 200, `/ws/id` and `/ws/relay` upgrade 101.
 Not checked: a session between two apps through the public relays, TURN, TetherQS and Tether Manage
 against the new build.
+
+## Second relay update of the day (2026-12-24)
+
+Build `v0.6.3-6-g491fd2e`: hbbs `891a352baf8d4217`, hbbr `add231f7c0fb3ac8`, tether-api
+`2712c634388100ab` (UDP answers only to callers that asked, limits for the hbbs handshake and for
+connection offers, pairing race in hbbr; CHANGELOG [Unreleased] › Relay hotfix). Same way and order,
+no relayed session open. Restore points `20261224-160648` (Oracle) and `20261224-170734` (Hetzner).
+
+Checks before: `scripts/test-relay.sh` (hbbs 44, hbbr 21, tether-api 57 with 2 ignored, backup
+failover) and `relay-gate-e2e.mjs` with two released 0.6.3 apps on these binaries (all passed). After,
+on both: hashes as above, services active without restarts, no errors in the journal, a client
+registered again, the same public answers as before. Not checked: as for the first update.
