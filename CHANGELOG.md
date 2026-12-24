@@ -7,6 +7,29 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### Relay hotfix (2026-12-24, from the 0.6.3 sources; no new app needed)
+
+- **One message could stop hbbs or hbbr**: 64 KB of nested groups overflowed the stack in the
+  protobuf library, without any login (RUSTSEC-2024-0437; protobuf 3.7.2).
+- **hbbr passes frames on piece by piece** instead of putting each together in memory, so one client
+  paired with itself can no longer make it hold gigabytes (200 pairs with 16 MiB frames that nobody
+  reads: 48 MB in all). Both directions now run at the same time. Limits for data before pairing,
+  connections per address (`MAX_CONN_PER_IP`) and receivers that stopped reading: numbers in
+  [SECURITY.md](SECURITY.md); new metric `hbbr_limited_total`; `MemoryMax=70%` in both units.
+- **hbbs refuses ids, uuids and keys over 256 bytes.** It stored them in memory and on disk, up to
+  512 KB each, from anyone.
+- **A caller can no longer set the permissions of a relayed session**: hbbs passed
+  `control_permissions` from the caller on to the host, which applied them. This also protects hosts
+  that are not updated.
+- **hbbs keeps its UDP socket** when an answer cannot be sent. One datagram naming port 0 made it
+  open a new socket and lose everything queued on the old one (registrations, STUN, TURN).
+- **tether-api keeps accepting** after running out of file descriptors or threads; before, it stayed
+  up and answered nobody until it was restarted.
+- tether-api limits the request head (8 KiB per line, 100 headers, 64 KiB in all), Caddy 32 KB.
+- `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
+  `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
+  `restore.sh` per run. Relays report the build they run.
+
 ### 0.6.3 (2026-11-23; files in dist/, ready to publish; frozen)
 
 Six files in `dist/` (Windows setup and TetherQS signed; Mac files universal, as built by the

@@ -19,7 +19,7 @@ fake() { printf '#!/bin/bash\n%s\n' "$2" > "$W/fake/$1"; chmod +x "$W/fake/$1"; 
 fake ssh 'shift 3; cd; exec bash -c "$*"'
 fake scp 'shift 3; t=${@: -1}; cp "${@:1:$#-1}" "$HOME/${t#*:}"'
 fake sudo '[ "$1" = -u ] && shift 2; exec env "$@"'
-fake systemctl 'case $1 in show) echo "$FAKE_PID";; cat) exit 1;; restart) echo "$*" >> "$LOG";; esac'
+fake systemctl 'case $1 in show) echo "$FAKE_PID";; cat) [ -e "$HOME/ddns" ];; restart) echo "$*" >> "$LOG";; esac'
 fake journalctl :
 fake curl 'case "$*" in *http_code*) printf 200;; esac'
 fake restorecon :
@@ -49,8 +49,18 @@ sleep 1; bundle two
 out=$(HBBR=1 run) || fail "second rollout: $out"
 [ "$(state)" != "$one" ] || fail "second rollout changed nothing"
 grep -q "restart tether-api tether-hbbs tether-hbbr" "$LOG" || fail "services not restarted"
-eval "$(sed -n 's/^Rollback: //p' <<<"$out")"
+back=$(sed -n 's/^Rollback: //p' <<<"$out")
+out=$(HBBR=1 run) || fail "repeated rollout: $out"
+grep -q "replaced no file" <<<"$out" && ! grep -q "^Rollback" <<<"$out" || fail "a repeated run offers a rollback to itself: $out"
+eval "$back"
 [ "$(state)" = "$one" ] || fail "rollback did not restore the first rollout"
+echo one > /etc/systemd/system/tether-ddns.service; touch "$HOME/ddns"   # a ddns unit exists and its update fails (the fake journal is empty)
+out=$(HBBR=1 run) || fail "rollout with failing ddns: $out"
+grep -q "old unit restored" <<<"$out" && grep -qx one /etc/systemd/system/tether-ddns.service || fail "ddns unit not restored: $out"
+cp "$W/repo/dist/linux-relay/systemd/tether-ddns.service" /etc/systemd/system/
+out=$(HBBR=1 run) || fail "failing ddns with an unchanged unit stopped the checks: $out"
+grep -q "^ok: " <<<"$out" || fail "no final ok: $out"
+one=$(state)
 echo PROXY=nginx >> /etc/tether/server.env
 out=$(HBBR=1 run) && fail "ran on an nginx relay"
 [ "$(state)" = "$one" ] || fail "changed an nginx relay"

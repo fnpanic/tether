@@ -418,7 +418,9 @@ above 0, or `Transfer-Encoding`) and any request with `Connection: upgrade` gets
 (these, `503 busy`, a refused upload, `413`) is answered with `Connection: close` and the rest of
 the body is not read. `/metrics` reads no body.
 
-The patched `tiny_http` (`server/api/patched/tiny_http`) gives every accepted connection a 30 s
+The patched `tiny_http` keeps accepting connections after an error, such as running out of file
+descriptors (upstream stopped for good); should its accept thread end all the same, `tether-api` exits
+and systemd starts it again. It (`server/api/patched/tiny_http`) gives every accepted connection a 30 s
 read timeout: a client that stalls in the request head or in a small body, and an idle kept-alive
 connection, are dropped after 30 s (the proxy reconnects). It also starts a thread for every
 connection of a burst at once and really sends `Connection: close` (upstream dropped that header).

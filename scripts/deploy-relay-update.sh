@@ -40,6 +40,7 @@ fi
 BAK=/var/backups/tether/$(date +%Y%m%d-%H%M%S)
 sudo install -d -m 0700 "$BAK"
 put() { # file target mode
+  if cmp -s "$1" "$2"; then return; fi
   local old; old=$BAK/$(basename "$2")
   if [ -e "$2" ]; then
     sudo cp -p "$2" "$old"
@@ -53,7 +54,17 @@ U=/etc/systemd/system
 units="tether-api tether-hbbs"
 [ "$HBBR" = 1 ] && units="$units tether-hbbr"
 echo "set -e" | sudo tee "$BAK/restore.sh" >/dev/null
-echo "Rollback: sudo bash $BAK/restore.sh && sudo systemctl daemon-reload && sudo systemctl restart $units tether-https"
+# Also when a check fails below. Nothing replaced (a repeated run): the restore points are older.
+rollback() {
+  cd /
+  if [ "$(sudo cat "$BAK/restore.sh" | wc -l)" -gt 1 ]; then
+    echo "Rollback: sudo bash $BAK/restore.sh && sudo systemctl daemon-reload && sudo systemctl restart $units tether-https"
+  else
+    echo "This run replaced no file."; sudo rm -r "$BAK"
+  fi
+  echo "Restore points, newest first (undo them in this order):"; sudo ls -1r /var/backups/tether
+}
+trap rollback EXIT
 put tether-api /usr/local/bin/tether-api 0755
 put tether-api.service $U/tether-api.service 0644
 put Caddyfile /etc/tether/Caddyfile 0644
@@ -71,9 +82,15 @@ if systemctl cat tether-ddns.service >/dev/null 2>&1; then
   sudo systemctl daemon-reload
   # DynamicUser under SELinux is untested: put the old unit back if the update does not run.
   sudo systemctl start tether-ddns.service && sudo journalctl -u tether-ddns -n 4 --no-pager | grep -q "duckdns: OK" || {
-    echo "ddns unit failed: old unit restored"
-    sudo cp -a "$BAK/tether-ddns.service" $U/tether-ddns.service; sudo restorecon $U/tether-ddns.service || true
-    sudo systemctl daemon-reload
+    # The address changes rarely: go on to the checks below.
+    if sudo test -e "$BAK/tether-ddns.service"; then
+      sudo install -m 0644 "$BAK/tether-ddns.service" $U/tether-ddns.service
+      if command -v restorecon >/dev/null; then sudo restorecon $U/tether-ddns.service; fi
+      sudo systemctl daemon-reload
+      echo "ddns update failed: old unit restored"
+    else
+      echo "ddns update failed (unit unchanged): see journalctl -u tether-ddns"
+    fi
   }
 fi
 
@@ -87,8 +104,8 @@ done
 if sudo journalctl -u tether-api -n 20 --no-pager | grep -q "RELAY_HOST is not set"; then echo "tether-api did not get RELAY_HOST"; exit 1; fi
 curl -fsS localhost:21122/readyz >/dev/null
 curl -fsS localhost:21121/readyz >/dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' "https://$RELAY_HOST/api/policy")
+code=$(curl -s -o /dev/null -w '%{http_code}' "https://$RELAY_HOST/api/policy" || true)
 case $code in 200|404) ;; *) echo "https://$RELAY_HOST/api/policy answered $code"; exit 1;; esac
-rm -rf ~/tether-update
+cd /; rm -rf ~/tether-update
 echo "ok: $RELAY_HOST runs $(/usr/local/bin/hbbs --version)"
 EOF

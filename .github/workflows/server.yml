@@ -1,7 +1,7 @@
 name: server
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
     paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, .github/workflows/server.yml]
   workflow_dispatch:
 
@@ -22,6 +22,8 @@ jobs:
         run: bash scripts/build-relay.sh "$RUNNER_TEMP/relay"
       - name: Test rustdesk-server, tether-api, backup relay failover
         run: bash scripts/test-relay.sh "$RUNNER_TEMP/relay"
+      - name: Test the rollout script
+        run: bash scripts/test-deploy-relay.sh
       - name: Test tether-trust
         working-directory: crates/tether-trust
         run: cargo test --release

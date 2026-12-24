@@ -1792,11 +1792,16 @@ fn main() {
             Ok(Some(rq)) => {
                 busy.fetch_add(1, Ordering::SeqCst);
                 let (app, data, busy) = (app.clone(), data.clone(), busy.clone());
-                std::thread::spawn(move || {
-                    metrics::ACTIVE.fetch_add(1, Ordering::Relaxed);
-                    let _slot = WorkerSlot(busy);
+                metrics::ACTIVE.fetch_add(1, Ordering::Relaxed);
+                let slot = WorkerSlot(busy);
+                let started = std::thread::Builder::new().spawn(move || {
+                    let _slot = slot;
                     serve(&app, &data, rq);
                 });
+                // The request and its slot were dropped; the next one may get a thread again.
+                if let Err(e) = started {
+                    eprintln!("request thread: {e}");
+                }
             }
             Ok(None) => {}
             Err(e) => {

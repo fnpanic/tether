@@ -102,6 +102,7 @@ Not measured: lock wait times (not cheap to do without touching every lock site)
 | `hbbr_relayed_bytes_total` | counter | | relayed bytes; each byte is received from one side and sent to the other once, so in = out (rate: `rate(...[5m]) * 8` bit/s) |
 | `hbbr_downgrades_total` | counter | | sessions slowed to `LIMIT_SPEED` by the bandwidth limiter |
 | `hbbr_blocked_total` | counter | | connections or sessions closed for a blocklisted IP |
+| `hbbr_limited_total` | counter | `limit` = `address` / `stalled` | connections closed by a limit ([SECURITY.md](../SECURITY.md)): more than `MAX_CONN_PER_IP` open from one public address; the receiver took nothing for a minute |
 | `hbbr_draining` | gauge | | 1 while draining (stopping) |
 
 ### tether-api (127.0.0.1:21120/metrics)

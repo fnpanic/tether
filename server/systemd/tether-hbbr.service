@@ -18,7 +18,7 @@ ExecStart=/usr/local/bin/hbbr -k _
 Restart=always
 RestartSec=3
 LimitNOFILE=1000000
-# Backstop: hbbr itself keeps large frames below half of the memory (conn_limit.rs).
+# Backstop. A relayed session costs hbbr about 100 KB whatever its clients send (relay_stream.rs).
 MemoryMax=70%
 NoNewPrivileges=true
 ProtectSystem=strict
