@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index f018be6..9c0f0ad 100644
+index f018be6..4e53f9e 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -508,7 +508,7 @@ dependencies = [
@@ -140,6 +140,54 @@ index f018be6..9c0f0ad 100644
  [[package]]
  name = "ppv-lite86"
  version = "0.2.16"
+@@ -2000,9 +2061,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a3a7c64d9bf75b1b8d981124c14c179074e8caa7dfe7b6a12e6222ddcd0c8f72"
++checksum = "d65a1d4ddae7d8b5de68153b48f6aa3bba8cb002b243dbdbc55a5afbc98f99f4"
+ dependencies = [
+  "bytes",
+  "once_cell",
+@@ -2012,9 +2073,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-codegen"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e26b833f144769a30e04b1db0146b2aaa53fd2fd83acf10a6b5f996606c18144"
++checksum = "5d3976825c0014bbd2f3b34f0001876604fe87e0c86cd8fa54251530f1544ace"
+ dependencies = [
+  "anyhow",
+  "once_cell",
+@@ -2027,9 +2088,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-parse"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "322330e133eab455718444b4e033ebfac7c6528972c784fcde28d2cc783c6257"
++checksum = "b4aeaa1f2460f1d348eeaeed86aea999ce98c1bded6f089ff8514c9d9dbdc973"
+ dependencies = [
+  "anyhow",
+  "indexmap 2.7.0",
+@@ -2043,9 +2104,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-support"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b088fd20b938a875ea00843b6faf48579462630015c3788d397ad6a786663252"
++checksum = "3e36c2f31e0a47f9280fb347ef5e461ffcd2c52dd520d8e216b52f93b0b0d7d6"
+ dependencies = [
+  "thiserror",
+ ]
 @@ -2255,16 +2316,16 @@ dependencies = [
  
  [[package]]
@@ -1724,10 +1772,42 @@ index 0000000..b660d01
 +    }
 +}
 diff --git a/src/common.rs b/src/common.rs
-index 9c76f41..79c08d7 100644
+index 9c76f41..8bc00ff 100644
 --- a/src/common.rs
 +++ b/src/common.rs
-@@ -105,11 +105,33 @@ pub fn now() -> u64 {
+@@ -1,15 +1,20 @@
+ use clap::App;
+ use hbb_common::{
+-    allow_err, anyhow::{Context, Result}, get_version_number, log, tokio, ResultType
++    allow_err, anyhow::{Context as _, Result}, get_version_number, log, timeout,
++    tokio::{self, io::{AsyncRead, AsyncWrite, ReadBuf}, net::TcpStream},
++    ResultType,
+ };
+ use ini::Ini;
+ use sodiumoxide::crypto::sign;
+ use std::{
+     io::prelude::*,
+-    io::Read,
++    io::{Error, ErrorKind, Read},
+     net::SocketAddr,
++    pin::Pin,
++    task::{ready, Context, Poll},
+     time::{Instant, SystemTime},
+ };
++use tokio_tungstenite::tungstenite::handshake::server::Callback;
+ 
+ #[allow(dead_code)]
+ pub(crate) fn get_expired_time() -> Instant {
+@@ -55,7 +60,7 @@ fn arg_name(name: &str) -> String {
+ #[allow(dead_code)]
+ pub fn init_args(args: &str, name: &str, about: &str) {
+     let matches = App::new(name)
+-        .version(crate::version::VERSION)
++        .version(BUILD)
+         .author("Purslane Ltd. <info@rustdesk.com>")
+         .about(about)
+         .args_from_usage(args)
+@@ -105,11 +110,33 @@ pub fn now() -> u64 {
  }
  
  pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
@@ -1763,7 +1843,7 @@ index 9c76f41..79c08d7 100644
          let mut contents = String::new();
          if file.read_to_string(&mut contents).is_ok() {
              let contents = contents.trim();
-@@ -142,6 +164,12 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
+@@ -142,6 +169,12 @@ pub fn gen_sk(wait: u64) -> (String, Option<sign::SecretKey>) {
          if let Ok(mut f) = std::fs::File::create(&pub_file) {
              f.write_all(pk.as_bytes()).ok();
              if let Ok(mut f) = std::fs::File::create(sk_file) {
@@ -1776,7 +1856,7 @@ index 9c76f41..79c08d7 100644
                  let s = base64::encode(&sk);
                  if f.write_all(s.as_bytes()).is_ok() {
                      log::info!("Private/public key written to {}/{}", sk_file, pub_file);
-@@ -215,4 +243,402 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
+@@ -215,4 +248,451 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
         log::info!("new version is available: {}", latest_release_version);
      }
      Ok(())
@@ -1823,6 +1903,13 @@ index 9c76f41..79c08d7 100644
 +/// endpoint), so Tether Manage can check that a relay switched during a key rotation
 +/// (docs/key-rotation.md). Unset in hbbr and in an hbbs without a private key.
 +pub static SIGNING_PUB_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++
++/// The build shown by `--version` and `tether_build_info`: `git describe` of the Tether checkout,
++/// set by scripts/build-relay.sh.
++pub const BUILD: &str = match option_env!("TETHER_BUILD") {
++    Some(v) => v,
++    None => crate::version::VERSION,
++};
 +
 +/// Address of the WebSocket listeners (hbbs 21118, hbbr 21119): `WS_BIND`, default 127.0.0.1.
 +/// They take the client IP from X-Forwarded-For / X-Real-IP, which only the reverse proxy in
@@ -2181,14 +2268,57 @@ index 9c76f41..79c08d7 100644
 +        std::env::remove_var("WS_BIND");
 +    }
 +}
++
++const MAX_HANDSHAKE: usize = 64 << 10;
++const HANDSHAKE_MS: u64 = if cfg!(test) { 1_000 } else { 10_000 };
++
++/// The server side of a WebSocket handshake, limited in size and time. The caller reads the frames
++/// from `stream` itself: a client that sends data before the answer is refused.
++#[allow(dead_code)]
++pub async fn accept_ws<C: Callback + Unpin>(stream: &mut TcpStream, callback: C) -> ResultType<()> {
++    let stream = Handshake { stream, left: MAX_HANDSHAKE };
++    timeout(HANDSHAKE_MS, tokio_tungstenite::accept_hdr_async(stream, callback)).await??;
++    Ok(())
++}
++
++/// The socket during the handshake; the library reads request headers of any length.
++struct Handshake<'a> {
++    stream: &'a mut TcpStream,
++    left: usize,
++}
++
++impl AsyncRead for Handshake<'_> {
++    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
++        let before = buf.filled().len();
++        ready!(Pin::new(&mut *self.stream).poll_read(cx, buf))?;
++        match self.left.checked_sub(buf.filled().len() - before) {
++            Some(left) => self.left = left,
++            None => return Poll::Ready(Err(Error::new(ErrorKind::InvalidData, "handshake too long"))),
++        }
++        Poll::Ready(Ok(()))
++    }
++}
++
++impl AsyncWrite for Handshake<'_> {
++    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
++        Pin::new(&mut *self.stream).poll_write(cx, buf)
++    }
++    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        Pin::new(&mut *self.stream).poll_flush(cx)
++    }
++    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        Pin::new(&mut *self.stream).poll_shutdown(cx)
++    }
++}
 diff --git a/src/hbbr.rs b/src/hbbr.rs
-index 4c8a784..8c9408c 100644
+index 4c8a784..3cb82ac 100644
 --- a/src/hbbr.rs
 +++ b/src/hbbr.rs
-@@ -1,11 +1,16 @@
+@@ -1,11 +1,17 @@
  use clap::App;
  mod common;
  mod relay_server;
++mod relay_stream;
 +mod metrics;
  use flexi_logger::*;
  use hbb_common::{config::RELAY_PORT, ResultType};
@@ -2202,6 +2332,15 @@ index 4c8a784..8c9408c 100644
  fn main() -> ResultType<()> {
      let _logger = Logger::try_with_env_or_str("info")?
          .log_to_stdout()
+@@ -18,7 +24,7 @@ fn main() -> ResultType<()> {
+         ",
+     );
+     let matches = App::new("hbbr")
+-        .version(version::VERSION)
++        .version(common::BUILD)
+         .author("Purslane Ltd. <info@rustdesk.com>")
+         .about("RustDesk Relay Server")
+         .args_from_usage(&args)
 diff --git a/src/lib.rs b/src/lib.rs
 index 8da29a2..5c72db5 100644
 --- a/src/lib.rs
@@ -2217,10 +2356,10 @@ index 8da29a2..5c72db5 100644
  mod version;
 diff --git a/src/metrics.rs b/src/metrics.rs
 new file mode 100644
-index 0000000..7425639
+index 0000000..92a0eb9
 --- /dev/null
 +++ b/src/metrics.rs
-@@ -0,0 +1,553 @@
+@@ -0,0 +1,560 @@
 +//! Tether: Prometheus metrics of hbbs and hbbr (text exposition format 0.0.4), served on
 +//! `METRICS_ADDR`:`METRICS_PORT` (default 127.0.0.1, hbbs 21123, hbbr 21124; port 0 = off).
 +//! Labels come from fixed sets only (no peer IDs, IPs or keys); the one exception is the relay
@@ -2515,6 +2654,9 @@ index 0000000..7425639
 +pub static DOWNGRADES: Counter = Counter::new();
 +/// Connections or sessions closed because the IP is on the blocklist.
 +pub static BLOCKED: Counter = Counter::new();
++/// Connections closed by a limit (LIMITS; relay_stream.rs).
++pub static LIMITED: [Counter; 2] = [Counter::new(), Counter::new()];
++const LIMITS: [&str; 2] = ["address", "stalled"];
 +
 +pub fn render_hbbr(draining: bool) -> String {
 +    let mut o = String::new();
@@ -2536,6 +2678,10 @@ index 0000000..7425639
 +    sample(&mut o, "hbbr_downgrades_total", "", DOWNGRADES.get() as f64);
 +    header(&mut o, "hbbr_blocked_total", "counter", "Connections or sessions closed for a blocklisted IP.");
 +    sample(&mut o, "hbbr_blocked_total", "", BLOCKED.get() as f64);
++    header(&mut o, "hbbr_limited_total", "counter", "Connections closed by a limit: too many from one address, receiver stalled.");
++    for (n, limit) in LIMITED.iter().zip(LIMITS) {
++        sample(&mut o, "hbbr_limited_total", &format!("limit=\"{limit}\""), n.get() as f64);
++    }
 +    header(&mut o, "hbbr_draining", "gauge", "1 while hbbr drains (stopping, takes no new sessions).");
 +    sample(&mut o, "hbbr_draining", "", draining as u8 as f64);
 +    common(&mut o);
@@ -2558,7 +2704,7 @@ index 0000000..7425639
 +
 +fn common(o: &mut String) {
 +    header(o, "tether_build_info", "gauge", "Build version.");
-+    sample(o, "tether_build_info", &format!("version=\"{}\"", crate::version::VERSION), 1.);
++    sample(o, "tether_build_info", &format!("version=\"{}\"", crate::common::BUILD), 1.);
 +    process(o);
 +}
 +
@@ -2798,10 +2944,52 @@ index 4ca87cf..7efd9c5 100644
      pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
          self.map.read().await.contains_key(id)
 diff --git a/src/relay_server.rs b/src/relay_server.rs
-index 0ec190a..b93a1c7 100644
+index 0ec190a..bd06c92 100644
 --- a/src/relay_server.rs
 +++ b/src/relay_server.rs
-@@ -42,12 +42,19 @@ static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in m
+@@ -2,13 +2,11 @@ use async_speed_limit::Limiter;
+ use async_trait::async_trait;
+ use hbb_common::{
+     allow_err, bail,
+-    bytes::{Bytes, BytesMut},
+-    futures_util::{sink::SinkExt, stream::StreamExt},
+     log,
+     protobuf::Message as _,
+     rendezvous_proto::*,
+     sleep,
+-    tcp::{listen_any, FramedStream},
++    tcp::listen_any,
+     timeout,
+     tokio::{
+         self,
+@@ -23,18 +21,23 @@ use sodiumoxide::crypto::sign;
+ use std::{
+     collections::{HashMap, HashSet},
+     io::prelude::*,
+-    io::Error,
+     net::SocketAddr,
+-    sync::atomic::{AtomicUsize, Ordering},
++    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
++    time::Instant,
+ };
+ 
++use crate::relay_stream::{self, admit, Side, Traffic};
++
+ type Usage = (usize, usize, usize, usize);
+ 
+ lazy_static::lazy_static! {
+-    static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
++    /// The first side of each pair, with a number: a uuid can be used again.
++    static ref PEERS: Mutex<HashMap<String, (usize, Side)>> = Default::default();
+     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
+     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
+     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
++    /// Open connections per public address (IPv6: per /64). A session behind one NAT needs two.
++    static ref MAX_CONN_PER_IP: usize = std::env::var("MAX_CONN_PER_IP").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
+ }
+ 
+ static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
+@@ -42,12 +45,19 @@ static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in m
  static LIMIT_SPEED: AtomicUsize = AtomicUsize::new(32 * 1024 * 1024); // in bit/s
  static TOTAL_BANDWIDTH: AtomicUsize = AtomicUsize::new(1024 * 1024 * 1024); // in bit/s
  static SINGLE_BANDWIDTH: AtomicUsize = AtomicUsize::new(128 * 1024 * 1024); // in bit/s
@@ -2821,7 +3009,7 @@ index 0ec190a..b93a1c7 100644
      if let Ok(mut file) = std::fs::File::open(BLACKLIST_FILE) {
          let mut contents = String::new();
          if file.read_to_string(&mut contents).is_ok() {
-@@ -81,14 +88,18 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
+@@ -81,14 +91,18 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
      let port: u16 = port.parse()?;
      log::info!("Listening on tcp :{}", port);
      let port2 = port + 2;
@@ -2843,7 +3031,7 @@ index 0ec190a..b93a1c7 100644
      tokio::select!(
          res = main_task => res,
          res = listen_signal => res,
-@@ -381,6 +392,7 @@ async fn handle_connection(
+@@ -381,6 +395,7 @@ async fn handle_connection(
      let ip = ip.to_string();
      if BLOCKLIST.read().await.get(&ip).is_some() {
          log::info!("{} blocked", ip);
@@ -2851,95 +3039,364 @@ index 0ec190a..b93a1c7 100644
          return;
      }
      let key = key.to_owned();
-@@ -427,7 +439,7 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
-     if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
-         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
-             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
--                if !key.is_empty() && rf.licence_key != key {
-+                if !crate::common::key_accepted(key, &rf.licence_key) {
-                     log::warn!("Relay authentication failed from {} - invalid key", addr);
-                     return;
-                 }
-@@ -442,18 +454,32 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
-                             stream.set_raw();
-                             log::info!("Both are raw");
-                         }
-+                        let t = (stream.is_ws() || peer.is_ws()) as usize;
-+                        crate::metrics::PAIRED[t].inc();
-+                        let _open = crate::metrics::Open::new(&crate::metrics::RELAY_SESSIONS[t]);
-+                        SESSIONS.fetch_add(1, Ordering::SeqCst);
-                         if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone()).await
-                         {
-                             log::info!("Relay of {} closed: {}", addr, err);
-                         } else {
-                             log::info!("Relay of {} closed", addr);
-                         }
-+                        SESSIONS.fetch_sub(1, Ordering::SeqCst);
-                         USAGE.write().await.remove(&id);
-+                    } else if refuse_new_pairs() {
-+                        // Draining: the client asks hbbs again and gets another relay.
-+                        log::info!("Draining, refused new relay request {} from {}", rf.uuid, addr);
-+                        crate::metrics::PAIR_REFUSED_DRAINING.inc();
-                     } else {
-                         log::info!("New relay request {} from {}", rf.uuid, addr);
-                         PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
--                        sleep(30.).await;
--                        PEERS.lock().await.remove(&rf.uuid);
-+                        {
-+                            let _waiting = crate::metrics::Open::new(&crate::metrics::PAIR_WAITING);
-+                            sleep(30.).await;
-+                        }
-+                        if PEERS.lock().await.remove(&rf.uuid).is_some() {
-+                            crate::metrics::PAIR_TIMEOUTS.inc();
-+                        }
-                     }
-                 }
+@@ -390,8 +405,11 @@ async fn handle_connection(
+     });
+ }
+ 
++/// Seconds the first side waits for the other.
++const PAIR_WAIT: f32 = if cfg!(test) { 3. } else { 30. };
++
+ async fn make_pair(
+-    stream: TcpStream,
++    mut stream: TcpStream,
+     mut addr: SocketAddr,
+     key: &str,
+     limiter: Limiter,
+@@ -414,155 +432,209 @@ async fn make_pair(
              }
-@@ -497,6 +523,7 @@ async fn relay(
-                     total_limiter.consume(nb).await;
-                     total += nb;
-                     total_s += nb;
-+                    crate::metrics::RELAY_BYTES.add(bytes.len() as u64);
-                     if !bytes.is_empty() {
-                         stream.send_raw(bytes.into()).await?;
-                     }
-@@ -516,6 +543,7 @@ async fn relay(
-                     total_limiter.consume(nb).await;
-                     total += nb;
-                     total_s += nb;
-+                    crate::metrics::RELAY_BYTES.add(bytes.len() as u64);
-                     if !bytes.is_empty() {
-                         peer.send_raw(bytes.into()).await?;
-                     }
-@@ -534,6 +562,7 @@ async fn relay(
-         if n >= 1_000 {
-             if BLOCKLIST.read().await.get(&ip).is_some() {
-                 log::info!("{} blocked", ip);
-+                crate::metrics::BLOCKED.inc();
-                 break;
-             }
-             blacked = BLACKLIST.read().await.get(&ip).is_some();
-@@ -553,6 +582,7 @@ async fn relay(
-                 && total > elapsed * downgrade_threshold
-             {
-                 downgrade = true;
-+                crate::metrics::DOWNGRADES.inc();
-                 log::info!(
-                     "Downgrade {}, exceed downgrade threshold {}bit/ms in {}ms",
-                     id,
-@@ -565,6 +595,11 @@ async fn relay(
+             Ok(response)
+         };
+-        let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+-        make_pair_(ws_stream, addr, key, limiter).await;
+-    } else {
+-        make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;
++        // Only the handshake: the frames after it are read by relay_stream.rs.
++        crate::common::accept_ws(&mut stream, callback).await?;
+     }
++    let Some(admitted) = admit(addr.ip(), *MAX_CONN_PER_IP) else {
++        crate::metrics::LIMITED[0].inc();
++        log::debug!("{} refused: {} connections open", addr, *MAX_CONN_PER_IP);
++        return Ok(());
++    };
++    make_pair_(Side::new(stream, ws, admitted), addr, key, limiter).await;
      Ok(())
  }
  
+-async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limiter: Limiter) {
+-    let mut stream = stream;
+-    if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
+-        if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
+-            if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
+-                if !key.is_empty() && rf.licence_key != key {
+-                    log::warn!("Relay authentication failed from {} - invalid key", addr);
+-                    return;
+-                }
+-                if !rf.uuid.is_empty() {
+-                    let mut peer = PEERS.lock().await.remove(&rf.uuid);
+-                    if let Some(peer) = peer.as_mut() {
+-                        log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
+-                        let id = format!("{}:{}", addr.ip(), addr.port());
+-                        USAGE.write().await.insert(id.clone(), Default::default());
+-                        if !stream.is_ws() && !peer.is_ws() {
+-                            peer.set_raw();
+-                            stream.set_raw();
+-                            log::info!("Both are raw");
+-                        }
+-                        if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone()).await
+-                        {
+-                            log::info!("Relay of {} closed: {}", addr, err);
+-                        } else {
+-                            log::info!("Relay of {} closed", addr);
+-                        }
+-                        USAGE.write().await.remove(&id);
+-                    } else {
+-                        log::info!("New relay request {} from {}", rf.uuid, addr);
+-                        PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
+-                        sleep(30.).await;
+-                        PEERS.lock().await.remove(&rf.uuid);
+-                    }
+-                }
+-            }
++async fn make_pair_(mut stream: Side, addr: SocketAddr, key: &str, limiter: Limiter) {
++    let Ok(Ok(Some(bytes))) = timeout(30_000, stream.first()).await else { return };
++    let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) else { return };
++    let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union else { return };
++    if !crate::common::key_accepted(key, &rf.licence_key) {
++        log::warn!("Relay authentication failed from {} - invalid key", addr);
++        return;
++    }
++    if rf.uuid.is_empty() {
++        return;
++    }
++    static NEXT: AtomicUsize = AtomicUsize::new(0);
++    let me = NEXT.fetch_add(1, Ordering::Relaxed);
++    // One lock for "is the other side here" and "then I wait": two that arrive together must meet.
++    let mut peers = PEERS.lock().await;
++    let peer = peers.remove(&rf.uuid);
++    let draining = peer.is_none() && refuse_new_pairs();
++    if peer.is_none() && !draining {
++        peers.insert(rf.uuid.clone(), (me, stream));
++        drop(peers);
++        log::info!("New relay request {} from {}", rf.uuid, addr);
++        {
++            let _waiting = crate::metrics::Open::new(&crate::metrics::PAIR_WAITING);
++            sleep(PAIR_WAIT).await;
++        }
++        let mut peers = PEERS.lock().await;
++        if peers.get(&rf.uuid).map_or(false, |p| p.0 == me) {
++            peers.remove(&rf.uuid);
++            crate::metrics::PAIR_TIMEOUTS.inc();
+         }
++        return;
++    }
++    drop(peers);
++    if let Some((_, mut peer)) = peer {
++        log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
++        let id = format!("{}:{}", addr.ip(), addr.port());
++        USAGE.write().await.insert(id.clone(), Default::default());
++        let t = (stream.ws || peer.ws) as usize;
++        if t == 0 {
++            log::info!("Both are raw");
++        }
++        crate::metrics::PAIRED[t].inc();
++        let _open = crate::metrics::Open::new(&crate::metrics::RELAY_SESSIONS[t]);
++        SESSIONS.fetch_add(1, Ordering::SeqCst);
++        if let Err(err) = relay(addr, &mut stream, &mut peer, limiter, id.clone()).await {
++            log::info!("Relay of {} closed: {}", addr, err);
++        } else {
++            log::info!("Relay of {} closed", addr);
++        }
++        SESSIONS.fetch_sub(1, Ordering::SeqCst);
++        USAGE.write().await.remove(&id);
++    } else {
++        // Draining: the client asks hbbs again and gets another relay.
++        log::info!("Draining, refused new relay request {} from {}", rf.uuid, addr);
++        crate::metrics::PAIR_REFUSED_DRAINING.inc();
+     }
+ }
+ 
+-async fn relay(
+-    addr: SocketAddr,
+-    stream: &mut impl StreamTrait,
+-    peer: &mut Box<dyn StreamTrait>,
+-    total_limiter: Limiter,
++/// Limits and statistics of one session.
++struct Session {
++    ip: String,
+     id: String,
+-) -> ResultType<()> {
+-    let ip = addr.ip().to_string();
+-    let mut tm = std::time::Instant::now();
+-    let mut elapsed = 0;
+-    let mut total = 0;
+-    let mut total_s = 0;
+-    let mut highest_s = 0;
+-    let mut downgrade: bool = false;
+-    let mut blacked: bool = false;
+-    let sb = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
+-    let limiter = <Limiter>::new(sb);
+-    let blacklist_limiter = <Limiter>::new(LIMIT_SPEED.load(Ordering::SeqCst) as _);
+-    let downgrade_threshold =
+-        (sb * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100. / 1000.) as usize; // in bit/ms
+-    let mut timer = interval(Duration::from_secs(3));
+-    let mut last_recv_time = std::time::Instant::now();
+-    loop {
+-        tokio::select! {
+-            res = peer.recv() => {
+-                if let Some(Ok(bytes)) = res {
+-                    last_recv_time = std::time::Instant::now();
+-                    let nb = bytes.len() * 8;
+-                    if blacked || downgrade {
+-                        blacklist_limiter.consume(nb).await;
+-                    } else {
+-                        limiter.consume(nb).await;
+-                    }
+-                    total_limiter.consume(nb).await;
+-                    total += nb;
+-                    total_s += nb;
+-                    if !bytes.is_empty() {
+-                        stream.send_raw(bytes.into()).await?;
+-                    }
+-                } else {
+-                    break;
+-                }
+-            },
+-            res = stream.recv() => {
+-                if let Some(Ok(bytes)) = res {
+-                    last_recv_time = std::time::Instant::now();
+-                    let nb = bytes.len() * 8;
+-                    if blacked || downgrade {
+-                        blacklist_limiter.consume(nb).await;
+-                    } else {
+-                        limiter.consume(nb).await;
+-                    }
+-                    total_limiter.consume(nb).await;
+-                    total += nb;
+-                    total_s += nb;
+-                    if !bytes.is_empty() {
+-                        peer.send_raw(bytes.into()).await?;
+-                    }
+-                } else {
+-                    break;
+-                }
+-            },
+-            _ = timer.tick() => {
+-                if last_recv_time.elapsed().as_secs() > 30 {
+-                    bail!("Timeout");
+-                }
++    limiter: Limiter,
++    blacklist_limiter: Limiter,
++    total_limiter: Limiter,
++    downgrade_threshold: usize, // in bit/ms
++    start: Instant,
++    last_ms: AtomicU64,
++    writes: AtomicUsize,
++    speed: Mutex<Speed>,
++}
++
++struct Speed {
++    since: Instant,
++    elapsed: usize,
++    total: usize,
++    recent: usize,
++    highest: usize,
++    downgrade: bool,
++    blacked: bool,
++}
++
++impl Session {
++    fn touch(&self) {
++        self.last_ms.store(self.start.elapsed().as_millis() as u64, Ordering::Relaxed);
++    }
++
++    /// Ends when nothing came in for 30 s. A write still under way has its own limit.
++    async fn idle(&self) -> ResultType<()> {
++        let mut timer = interval(Duration::from_secs(3));
++        loop {
++            timer.tick().await;
++            let quiet = self.start.elapsed().as_millis() as u64 - self.last_ms.load(Ordering::Relaxed);
++            if quiet > 30_000 && self.writes.load(Ordering::Relaxed) == 0 {
++                bail!("Timeout");
+             }
+         }
++    }
++}
+ 
+-        let n = tm.elapsed().as_millis() as usize;
+-        if n >= 1_000 {
+-            if BLOCKLIST.read().await.get(&ip).is_some() {
+-                log::info!("{} blocked", ip);
+-                break;
+-            }
+-            blacked = BLACKLIST.read().await.get(&ip).is_some();
+-            tm = std::time::Instant::now();
+-            let speed = total_s / n;
+-            if speed > highest_s {
+-                highest_s = speed;
+-            }
+-            elapsed += n;
+-            USAGE.write().await.insert(
+-                id.clone(),
+-                (elapsed as _, total as _, highest_s as _, speed as _),
++#[async_trait]
++impl Traffic for Session {
++    async fn received(&self, n: usize) -> ResultType<()> {
++        self.touch();
++        let nb = n * 8;
++        let slow = {
++            let s = self.speed.lock().await;
++            s.blacked || s.downgrade
++        };
++        if slow {
++            self.blacklist_limiter.consume(nb).await;
++        } else {
++            self.limiter.consume(nb).await;
++        }
++        self.total_limiter.consume(nb).await;
++        crate::metrics::RELAY_BYTES.add(n as u64);
++        let mut s = self.speed.lock().await;
++        s.total += nb;
++        s.recent += nb;
++        let ms = s.since.elapsed().as_millis() as usize;
++        if ms < 1_000 {
++            return Ok(());
++        }
++        if BLOCKLIST.read().await.get(&self.ip).is_some() {
++            crate::metrics::BLOCKED.inc();
++            bail!("{} blocked", self.ip);
++        }
++        s.blacked = BLACKLIST.read().await.get(&self.ip).is_some();
++        s.since = Instant::now();
++        let speed = s.recent / ms;
++        s.highest = s.highest.max(speed);
++        s.elapsed += ms;
++        s.recent = 0;
++        USAGE.write().await.insert(self.id.clone(), (s.elapsed, s.total, s.highest, speed));
++        if s.elapsed > DOWNGRADE_START_CHECK.load(Ordering::SeqCst)
++            && !s.downgrade
++            && s.total > s.elapsed * self.downgrade_threshold
++        {
++            s.downgrade = true;
++            crate::metrics::DOWNGRADES.inc();
++            log::info!(
++                "Downgrade {}, exceed downgrade threshold {}bit/ms in {}ms",
++                self.id,
++                self.downgrade_threshold,
++                s.elapsed
+             );
+-            total_s = 0;
+-            if elapsed > DOWNGRADE_START_CHECK.load(Ordering::SeqCst)
+-                && !downgrade
+-                && total > elapsed * downgrade_threshold
+-            {
+-                downgrade = true;
+-                log::info!(
+-                    "Downgrade {}, exceed downgrade threshold {}bit/ms in {}ms",
+-                    id,
+-                    downgrade_threshold,
+-                    elapsed
+-                );
+-            }
++        }
++        Ok(())
++    }
++
++    fn writing(&self, on: bool) {
++        self.touch();
++        if on {
++            self.writes.fetch_add(1, Ordering::Relaxed);
++        } else {
++            self.writes.fetch_sub(1, Ordering::Relaxed);
+         }
+     }
+-    Ok(())
++}
++
++async fn relay(addr: SocketAddr, stream: &mut Side, peer: &mut Side, total_limiter: Limiter, id: String) -> ResultType<()> {
++    let sb = SINGLE_BANDWIDTH.load(Ordering::SeqCst) as f64;
++    let session = Session {
++        ip: addr.ip().to_string(),
++        id,
++        limiter: <Limiter>::new(sb),
++        blacklist_limiter: <Limiter>::new(LIMIT_SPEED.load(Ordering::SeqCst) as _),
++        total_limiter,
++        downgrade_threshold: (sb * DOWNGRADE_THRESHOLD_100.load(Ordering::SeqCst) as f64 / 100. / 1000.) as usize,
++        start: Instant::now(),
++        last_ms: Default::default(),
++        writes: Default::default(),
++        speed: Mutex::new(Speed {
++            since: Instant::now(),
++            elapsed: 0,
++            total: 0,
++            recent: 0,
++            highest: 0,
++            downgrade: false,
++            blacked: false,
++        }),
++    };
++    tokio::select! {
++        r = relay_stream::relay(peer, stream, &session) => r,
++        r = session.idle() => r,
++    }
++}
++
 +/// Draining relays complete pairs already waiting but start no new ones (after a short window).
 +fn refuse_new_pairs() -> bool {
 +    crate::common::draining_for().map_or(false, |d| d.as_millis() > DRAIN_ACCEPT_MS)
-+}
-+
+ }
+ 
  fn get_server_sk(key: &str) -> String {
-     let mut key = key.to_owned();
-     if let Ok(sk) = base64::decode(&key) {
-@@ -576,6 +611,7 @@ fn get_server_sk(key: &str) -> String {
+@@ -576,6 +648,7 @@ fn get_server_sk(key: &str) -> String {
  
      if key == "-" || key == "_" {
          let (pk, _) = crate::common::gen_sk(300);
@@ -2947,11 +3404,751 @@ index 0ec190a..b93a1c7 100644
          key = pk;
      }
  
+@@ -586,62 +659,242 @@ fn get_server_sk(key: &str) -> String {
+     key
+ }
+ 
+-#[async_trait]
+-trait StreamTrait: Send + Sync + 'static {
+-    async fn recv(&mut self) -> Option<Result<BytesMut, Error>>;
+-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()>;
+-    fn is_ws(&self) -> bool;
+-    fn set_raw(&mut self);
+-}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::relay_stream::{MAX_FRAME, STALL_MS};
++    use hbb_common::{futures_util::{SinkExt, StreamExt}, tcp::FramedStream};
++    use tokio_tungstenite::{client_async_with_config, tungstenite::Message as WsMsg, WebSocketStream};
+ 
+-#[async_trait]
+-impl StreamTrait for FramedStream {
+-    async fn recv(&mut self) -> Option<Result<BytesMut, Error>> {
+-        self.next().await
++    /// The relay's TCP and WebSocket listener. Not through `handle_connection`, which takes plain
++    /// TCP from loopback for its admin commands.
++    async fn relay() -> (SocketAddr, SocketAddr) {
++        let mut addrs = Vec::new();
++        for ws in [false, true] {
++            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++            addrs.push(listener.local_addr().unwrap());
++            tokio::spawn(async move {
++                while let Ok((s, addr)) = listener.accept().await {
++                    tokio::spawn(async move { make_pair(s, addr, "", <Limiter>::new(f64::INFINITY), ws).await });
++                }
++            });
++        }
++        (addrs[0], addrs[1])
+     }
+ 
+-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
+-        self.send_bytes(bytes).await
++    fn request(uuid: &str) -> Vec<u8> {
++        let mut m = RendezvousMessage::new();
++        m.set_request_relay(RequestRelay { uuid: uuid.into(), ..Default::default() });
++        m.write_to_bytes().unwrap()
+     }
+ 
+-    fn is_ws(&self) -> bool {
+-        false
++    async fn ws(addr: SocketAddr) -> WebSocketStream<TcpStream> {
++        let s = TcpStream::connect(addr).await.unwrap();
++        client_async_with_config("ws://relay/", s, None).await.unwrap().0
+     }
+ 
+-    fn set_raw(&mut self) {
+-        self.set_raw();
++    /// A TCP and a WebSocket client paired with each other.
++    async fn mixed(a: (SocketAddr, SocketAddr), uuid: &str) -> (FramedStream, WebSocketStream<TcpStream>) {
++        let mut t = FramedStream::from(TcpStream::connect(a.0).await.unwrap(), a.0);
++        t.send_raw(request(uuid)).await.unwrap();
++        sleep(0.2).await;
++        let mut w = ws(a.1).await;
++        w.send(WsMsg::Binary(request(uuid))).await.unwrap();
++        sleep(0.2).await;
++        (t, w)
+     }
+-}
+ 
+-#[async_trait]
+-impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
+-    async fn recv(&mut self) -> Option<Result<BytesMut, Error>> {
+-        if let Some(msg) = self.next().await {
+-            match msg {
+-                Ok(msg) => {
+-                    match msg {
+-                        tungstenite::Message::Binary(bytes) => {
+-                            Some(Ok(bytes[..].into())) // to-do: poor performance
++    /// Whether the relay ends the connection (within 5 s).
++    async fn closed(w: &mut WebSocketStream<TcpStream>) -> bool {
++        matches!(timeout(5_000, w.next()).await, Ok(None | Some(Err(_)) | Some(Ok(WsMsg::Close(_)))))
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn frames_up_to_the_limit_pass_in_both_directions() {
++        let (mut t, mut w) = mixed(relay().await, "both-ways").await;
++        for n in [1, 125, 126, 16_383, 16_384, 65_535, 65_536, 70_000, 5 << 20, MAX_FRAME] {
++            let data: Vec<u8> = (0..n).map(|i| (i * 7 + i / 251) as u8).collect();
++            let (sent, got) = tokio::join!(t.send_raw(data.clone()), w.next());
++            sent.unwrap();
++            assert!(got.unwrap().unwrap().into_data() == data, "{n} bytes TCP -> WebSocket");
++            let (sent, got) = tokio::join!(w.send(WsMsg::Binary(data.clone())), t.next());
++            sent.unwrap();
++            assert!(got.unwrap().unwrap()[..] == data[..], "{n} bytes WebSocket -> TCP");
++        }
++    }
++
++    /// The path of all released apps, with fragments, pings (also inside a message) and both
++    /// directions busy at once.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn websocket_pair_keeps_messages_and_answers_pings() {
++        let a = relay().await.1;
++        let (mut x, mut y) = (ws(a).await, ws(a).await);
++        x.send(WsMsg::Binary(request("ws-ws"))).await.unwrap();
++        sleep(0.2).await;
++        y.send(WsMsg::Binary(request("ws-ws"))).await.unwrap();
++        let messages: Vec<Vec<u8>> = (0..300usize).map(|i| (0..(i * i * 7) % 90_000 + 1).map(|j| (i + j * 3) as u8).collect()).collect();
++        let run = |s: WebSocketStream<TcpStream>| {
++            let want = messages.clone();
++            async move {
++                let (mut tx, mut rx) = s.split();
++                let send = async {
++                    for (i, m) in want.iter().enumerate() {
++                        if i % 10 == 0 {
++                            tx.send(WsMsg::Ping(vec![i as u8; 5])).await.unwrap();
++                            tx.send(WsMsg::Binary(Vec::new())).await.unwrap();
++                            tx.send(WsMsg::Text("not for the peer".into())).await.unwrap();
+                         }
+-                        _ => Some(Ok(BytesMut::new())),
++                        tx.send(WsMsg::Binary(m.clone())).await.unwrap();
+                     }
+-                }
+-                Err(err) => Some(Err(Error::new(std::io::ErrorKind::Other, err.to_string()))),
++                    tx.send(WsMsg::Ping(b"last".to_vec())).await.unwrap();
++                };
++                let recv = async {
++                    let (mut got, mut last) = (0, false);
++                    while got < want.len() || !last {
++                        match timeout(20_000, rx.next()).await.expect("stuck").unwrap().unwrap() {
++                            WsMsg::Binary(b) => { assert!(b == want[got], "message {got} differs"); got += 1; }
++                            WsMsg::Pong(p) => last = p == b"last",
++                            m => panic!("unexpected {m:?}"),
++                        }
++                    }
++                };
++                tokio::join!(send, recv);
++                (tx, rx)
+             }
+-        } else {
+-            None
++        };
++        let (_x, y) = tokio::join!(run(x), run(y));
++
++        // Fragments by hand, a ping between them: the receiver gets one message.
++        let (mut raw, mut z) = (TcpStream::connect(a).await.unwrap(), ws(a).await);
++        client_async_with_config("ws://relay/", &mut raw, None).await.unwrap();
++        let frame = |b0: u8, p: &[u8]| {
++            let mut f = vec![b0, 0x80 | p.len() as u8, 1, 2, 3, 4];
++            f.extend(p.iter().enumerate().map(|(i, b)| b ^ [1, 2, 3, 4][i % 4]));
++            f
++        };
++        raw.write_all(&frame(0x82, &request("frag"))).await.unwrap();
++        sleep(0.2).await;
++        z.send(WsMsg::Binary(request("frag"))).await.unwrap();
++        for f in [frame(0x02, b"one "), frame(0x89, b"p"), frame(0x00, b"two "), frame(0x80, b"three")] {
++            raw.write_all(&f).await.unwrap();
++            sleep(0.05).await;
++        }
++        assert_eq!(timeout(5_000, z.next()).await.unwrap().unwrap().unwrap().into_data(), b"one two three");
++        let mut pong = [0; 3];
++        raw.read_exact(&mut pong).await.unwrap();
++        assert_eq!(pong, [0x8a, 1, b'p']);
++        drop(y);
++    }
++
++    /// The timer of a side that was paired must not end a later one with the same uuid.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn reused_uuid_keeps_its_own_waiting_time() {
++        let a = relay().await;
++        let (t, w) = mixed(a, "reused").await;
++        drop((t, w));
++        sleep(PAIR_WAIT - 1.).await;
++        let mut first = ws(a.1).await;
++        first.send(WsMsg::Binary(request("reused"))).await.unwrap();
++        sleep(PAIR_WAIT - 1.).await; // the first timer has run out by now
++        let mut second = ws(a.1).await;
++        second.send(WsMsg::Binary(request("reused"))).await.unwrap();
++        second.send(WsMsg::Binary(b"hello".to_vec())).await.unwrap();
++        let got = timeout(5_000, first.next()).await.expect("not paired").unwrap().unwrap();
++        assert_eq!(got.into_data(), b"hello");
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn sides_that_arrive_together_meet() {
++        let a = relay().await.1;
++        for round in 0..40 {
++            let uuid = format!("together-{round}");
++            let (mut x, mut y) = (ws(a).await, ws(a).await);
++            let (p, q) = tokio::join!(x.send(WsMsg::Binary(request(&uuid))), y.send(WsMsg::Binary(request(&uuid))));
++            p.unwrap();
++            q.unwrap();
++            x.send(WsMsg::Binary(b"hello".to_vec())).await.unwrap();
++            let got = timeout(2_000, y.next()).await.expect("both sides wait").unwrap().unwrap();
++            assert_eq!(got.into_data(), b"hello");
+         }
+     }
+ 
+-    async fn send_raw(&mut self, bytes: Bytes) -> ResultType<()> {
+-        Ok(self
+-            .send(tungstenite::Message::Binary(bytes.to_vec()))
+-            .await?) // to-do: poor performance
++    #[tokio::test(flavor = "multi_thread")]
++    async fn tcp_pair_is_copied_unchanged() {
++        let a = relay().await.0;
++        let (mut x, mut y) = (TcpStream::connect(a).await.unwrap(), TcpStream::connect(a).await.unwrap());
++        let r = request("raw");
++        let head = [&[(r.len() << 2) as u8][..], &r].concat();
++        x.write_all(&head).await.unwrap();
++        sleep(0.2).await;
++        // Bytes right behind the request belong to the session.
++        y.write_all(&[&head[..], b"early"].concat()).await.unwrap();
++        let mut b = [0; 5];
++        x.read_exact(&mut b).await.unwrap();
++        assert_eq!(&b, b"early");
++        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i * 31 >> 3) as u8).collect();
++        let mut got = vec![0; data.len()];
++        let (s, r) = tokio::join!(x.write_all(&data), y.read_exact(&mut got));
++        s.and(r.map(drop)).unwrap();
++        assert!(got == data);
+     }
+ 
+-    fn is_ws(&self) -> bool {
+-        true
++    #[tokio::test(flavor = "multi_thread")]
++    async fn too_large_frames_end_the_pair() {
++        let a = relay().await;
++        let (mut t, mut w) = mixed(a, "one-gib").await;
++        t.set_raw();
++        let head = ((1u32 << 30) - 1) << 2 | 3; // BytesCodec: a frame of 1 GiB follows
++        t.send_raw(head.to_le_bytes().to_vec()).await.unwrap();
++        assert!(closed(&mut w).await, "1 GiB frame accepted");
++
++        // Before pairing.
++        let mut w = ws(a.1).await;
++        w.send(WsMsg::Binary(vec![0; (64 << 10) + 1])).await.ok();
++        assert!(closed(&mut w).await, "large first message accepted");
++        let mut s = TcpStream::connect(a.1).await.unwrap();
++        s.write_all(b"GET / HTTP/1.1\r\nX: ").await.unwrap();
++        s.write_all(&vec![b'a'; 128 << 10]).await.ok();
++        assert!(matches!(timeout(5_000, s.read(&mut [0; 64])).await, Ok(Ok(0) | Err(_))), "endless header accepted");
++    }
++
++    /// protobuf 3.7.1 recursed once per byte of this message and overflowed the thread's stack,
++    /// which aborts the process (RUSTSEC-2024-0437).
++    #[tokio::test(flavor = "multi_thread")]
++    async fn nested_groups_do_not_abort() {
++        let a = relay().await;
++        let bad = vec![0x7b; 65_000];
++        assert!(RendezvousMessage::parse_from_bytes(&bad).is_err());
++        ws(a.1).await.send(WsMsg::Binary(bad.clone())).await.unwrap();
++        FramedStream::from(TcpStream::connect(a.0).await.unwrap(), a.0).send_raw(bad).await.unwrap();
++        let (mut t, mut w) = mixed(a, "still-here").await;
++        t.send_raw(b"hi".to_vec()).await.unwrap();
++        assert_eq!(w.next().await.unwrap().unwrap().into_data(), b"hi");
+     }
+ 
+-    fn set_raw(&mut self) {}
++    #[tokio::test(flavor = "multi_thread")]
++    async fn stalled_receiver_is_dropped_and_slow_one_kept() {
++        let a = relay().await;
++        let limit = Duration::from_millis(STALL_MS);
++        let (mut t, w) = mixed(a, "stalled").await;
++        let start = std::time::Instant::now();
++        // The relay holds next to nothing of the frame, so sending it ends with the connection.
++        let sent = timeout(30_000, t.send_raw(vec![1; MAX_FRAME])).await.expect("stalled receiver kept");
++        assert!(sent.is_err() || matches!(timeout(30_000, t.next()).await, Ok(None | Some(Err(_)))), "stalled receiver kept");
++        assert!(start.elapsed() + Duration::from_secs(1) > limit);
++        drop(w);
++
++        // Takes three times the limit for one frame, but never stops.
++        let (mut t, mut w) = mixed(a, "slow").await;
++        tokio::spawn(async move { t.send_raw(vec![1; MAX_FRAME]).await.unwrap(); t.next().await });
++        let s = w.get_mut();
++        let (mut got, mut buf) = (0, vec![0; 256 << 10]);
++        let start = std::time::Instant::now();
++        while got < MAX_FRAME {
++            let n = s.read(&mut buf).await.unwrap();
++            assert!(n > 0, "slow receiver dropped after {got} bytes");
++            got += n;
++            let due = limit.mul_f64(3. * got as f64 / MAX_FRAME as f64);
++            sleep(due.saturating_sub(start.elapsed()).as_secs_f32()).await;
++        }
++    }
+ }
+diff --git a/src/relay_stream.rs b/src/relay_stream.rs
+new file mode 100644
+index 0000000..ebfc839
+--- /dev/null
++++ b/src/relay_stream.rs
+@@ -0,0 +1,452 @@
++//! Tether: hbbr's side of a client connection. Frames are passed on piece by piece through a fixed
++//! buffer, so what a session costs does not depend on the frame sizes its clients announce (the
++//! server key is public: anyone can pair two connections of their own). Upstream put every frame
++//! together in memory, and let a TCP client announce one of 1 GiB.
++//!
++//! TCP clients use BytesCodec (1-4 byte length), WebSocket clients one binary message per frame.
++//! A pair of two TCP clients is copied without looking at the frames.
++use hbb_common::{
++    bail, timeout,
++    tokio::{
++        self,
++        io::{AsyncReadExt, AsyncWriteExt},
++        net::{
++            tcp::{OwnedReadHalf, OwnedWriteHalf},
++            TcpStream,
++        },
++    },
++    ResultType,
++};
++use std::{
++    collections::HashMap,
++    net::IpAddr,
++    sync::Mutex,
++};
++
++/// A client's first message (its RelayRequest).
++const MAX_FIRST: usize = 64 << 10;
++/// What the clients' WebSocket library accepts; larger frames never got through.
++pub const MAX_FRAME: usize = 16 << 20;
++const BUF: usize = 32 << 10;
++const FIRST_BUF: usize = 4 << 10;
++/// A receiver is dropped after this long without progress. The kernel reports progress in steps of
++/// about 1 MB, so on loopback (Caddy) that is below some 15 kB/s.
++pub const STALL_MS: u64 = if cfg!(test) { 2_000 } else { 60_000 };
++
++// ---- connections per address ----
++
++static OPEN: Mutex<Option<HashMap<IpAddr, usize>>> = Mutex::new(None);
++
++/// One counted connection of an address.
++pub struct Admitted(Option<IpAddr>);
++
++/// None: the address has `max` connections open.
++pub fn admit(ip: IpAddr, max: usize) -> Option<Admitted> {
++    let Some(ip) = group(ip) else { return Some(Admitted(None)) };
++    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
++    let n = open.get_or_insert_with(Default::default).entry(ip).or_default();
++    if *n >= max {
++        return None;
++    }
++    *n += 1;
++    Some(Admitted(Some(ip)))
++}
++
++impl Drop for Admitted {
++    fn drop(&mut self) {
++        let Some(ip) = self.0 else { return };
++        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
++        let open = open.get_or_insert_with(Default::default);
++        if let Some(n) = open.get_mut(&ip) {
++            *n -= 1;
++            if *n == 0 {
++                open.remove(&ip);
++            }
++        }
++    }
++}
++
++/// IPv6 counts per /64. None: not counted. Loopback, private and carrier-NAT addresses can be a
++/// proxy or load balancer that hides the clients'.
++fn group(ip: IpAddr) -> Option<IpAddr> {
++    match ip {
++        IpAddr::V4(a) => {
++            let cgnat = a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64;
++            (!(a.is_loopback() || a.is_private() || a.is_link_local() || cgnat)).then_some(ip)
++        }
++        IpAddr::V6(a) => {
++            if let Some(v4) = a.to_ipv4_mapped() {
++                return group(v4.into());
++            }
++            let s = a.segments();
++            let local = a.is_loopback() || s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfe80;
++            (!local).then(|| [s[0], s[1], s[2], s[3], 0, 0, 0, 0].into())
++        }
++    }
++}
++
++// ---- frames ----
++
++/// Told of all traffic of a session: limits, statistics, idle time.
++#[async_trait::async_trait]
++pub trait Traffic: Sync {
++    /// `n` payload bytes came in and are about to be passed on. An error ends the session.
++    async fn received(&self, n: usize) -> ResultType<()>;
++    /// A write started (true) or ended (false).
++    fn writing(&self, on: bool);
++}
++
++pub struct Side {
++    pub ws: bool,
++    rd: Reader,
++    wr: Writer,
++    _admitted: Admitted,
++}
++
++struct Reader {
++    s: OwnedReadHalf,
++    buf: Vec<u8>,
++    at: usize,
++    end: usize,
++}
++
++struct Writer {
++    s: tokio::sync::Mutex<OwnedWriteHalf>,
++    /// Answer to the last ping, for the next gap between two frames.
++    pong: Mutex<Option<Vec<u8>>>,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Kind {
++    Data,
++    Continuation,
++    Text,
++    Ping,
++    Pong,
++    Close,
++}
++
++#[derive(Clone, Copy)]
++struct Head {
++    kind: Kind,
++    fin: bool,
++    len: usize,
++    mask: [u8; 4],
++}
++
++impl Reader {
++    /// At least `n` bytes in `buf[at..end]`; false: the connection ended before.
++    async fn fill(&mut self, n: usize) -> ResultType<bool> {
++        while self.end - self.at < n {
++            if self.at > 0 && (self.at == self.end || self.at + n > self.buf.len()) {
++                self.buf.copy_within(self.at..self.end, 0);
++                self.end -= self.at;
++                self.at = 0;
++            }
++            if self.buf.len() < n {
++                self.buf.resize(n, 0);
++            }
++            let got = self.s.read(&mut self.buf[self.end..]).await?;
++            if got == 0 {
++                return Ok(false);
++            }
++            self.end += got;
++        }
++        Ok(true)
++    }
++
++    async fn head(&mut self, ws: bool) -> ResultType<Option<Head>> {
++        let first = if ws { 2 } else { 1 };
++        if !self.fill(first).await? {
++            return Ok(None);
++        }
++        let b = &self.buf[self.at..];
++        if !ws {
++            let size = (b[0] & 3) as usize + 1;
++            if !self.fill(size).await? {
++                return Ok(None);
++            }
++            let mut n = [0; 4];
++            n[..size].copy_from_slice(&self.buf[self.at..self.at + size]);
++            self.at += size;
++            return Ok(Some(Head { kind: Kind::Data, fin: true, len: (u32::from_le_bytes(n) >> 2) as usize, mask: [0; 4] }));
++        }
++        let (b0, b1) = (b[0], b[1]);
++        if b0 & 0x70 != 0 || b1 & 0x80 == 0 {
++            bail!("invalid WebSocket frame");
++        }
++        let kind = match b0 & 0xf {
++            0 => Kind::Continuation,
++            1 => Kind::Text,
++            2 => Kind::Data,
++            8 => Kind::Close,
++            9 => Kind::Ping,
++            10 => Kind::Pong,
++            _ => bail!("invalid WebSocket frame"),
++        };
++        let ext = match b1 & 0x7f { 126 => 2, 127 => 8, _ => 0 };
++        if !self.fill(2 + ext + 4).await? {
++            return Ok(None);
++        }
++        let b = &self.buf[self.at + 2..];
++        let len = if ext == 0 { (b1 & 0x7f) as u64 } else { b[..ext].iter().fold(0, |n, x| n << 8 | *x as u64) };
++        let mask = [b[ext], b[ext + 1], b[ext + 2], b[ext + 3]];
++        let fin = b0 & 0x80 != 0;
++        if matches!(kind, Kind::Ping | Kind::Pong | Kind::Close) && (len > 125 || !fin) {
++            bail!("invalid WebSocket control frame");
++        }
++        if len > MAX_FRAME as u64 {
++            bail!("frame of {len} bytes");
++        }
++        self.at += 2 + ext + 4;
++        Ok(Some(Head { kind, fin, len: len as usize, mask }))
++    }
++
++    /// The next piece of a payload of which `left` bytes are missing, unmasked; empty: ended.
++    async fn piece(&mut self, left: usize, mask: &mut [u8; 4]) -> ResultType<&[u8]> {
++        if left == 0 || !self.fill(1).await? {
++            return Ok(&[]);
++        }
++        let n = left.min(self.end - self.at);
++        let b = &mut self.buf[self.at..self.at + n];
++        self.at += n;
++        if *mask != [0; 4] {
++            for c in b.chunks_mut(4) {
++                for (x, m) in c.iter_mut().zip(mask.iter()) {
++                    *x ^= m;
++                }
++            }
++            mask.rotate_left(n % 4);
++        }
++        Ok(b)
++    }
++
++    /// A whole small payload.
++    async fn small(&mut self, h: Head) -> ResultType<Option<Vec<u8>>> {
++        let (mut out, mut mask) = (Vec::with_capacity(h.len), h.mask);
++        while out.len() < h.len {
++            let b = self.piece(h.len - out.len(), &mut mask).await?;
++            if b.is_empty() {
++                return Ok(None);
++            }
++            out.extend_from_slice(b);
++        }
++        Ok(Some(out))
++    }
++}
++
++/// Every write that takes a byte is progress: a limit per frame would cut slow receivers.
++async fn write(s: &mut OwnedWriteHalf, mut b: &[u8]) -> ResultType<()> {
++    while !b.is_empty() {
++        match timeout(STALL_MS, s.write(b)).await {
++            Ok(Ok(0)) => bail!("closed while sending"),
++            Ok(n) => b = &b[n?..],
++            Err(_) => {
++                crate::metrics::LIMITED[1].inc();
++                bail!("receiver stalled");
++            }
++        }
++    }
++    Ok(())
++}
++
++impl Writer {
++    async fn pong(&self, payload: Vec<u8>) -> ResultType<()> {
++        *self.pong.lock().unwrap_or_else(|e| e.into_inner()) = Some(payload);
++        self.send_pong().await
++    }
++
++    /// Sends a waiting pong unless a frame is being written; whoever writes it calls this after.
++    async fn send_pong(&self) -> ResultType<()> {
++        if let Ok(mut s) = self.s.try_lock() {
++            let payload = self.pong.lock().unwrap_or_else(|e| e.into_inner()).take();
++            if let Some(p) = payload {
++                write(&mut s, &[&[0x8a, p.len() as u8], &p[..]].concat()).await?;
++            }
++        }
++        Ok(())
++    }
++}
++
++fn put_head(out: &mut Vec<u8>, ws: bool, h: Head) {
++    let n = h.len;
++    if ws {
++        out.push((h.fin as u8) << 7 | if h.kind == Kind::Continuation { 0 } else { 2 });
++        match n {
++            0..=125 => out.push(n as u8),
++            126..=0xffff => {
++                out.push(126);
++                out.extend_from_slice(&(n as u16).to_be_bytes());
++            }
++            _ => {
++                out.push(127);
++                out.extend_from_slice(&(n as u64).to_be_bytes());
++            }
++        }
++    } else {
++        let size = match n { 0..=0x3f => 1, 0x40..=0x3fff => 2, 0x4000..=0x3f_ffff => 3, _ => 4 };
++        out.extend_from_slice(&((n as u32) << 2 | (size as u32 - 1)).to_le_bytes()[..size]);
++    }
++}
++
++impl Side {
++    pub fn new(stream: TcpStream, ws: bool, admitted: Admitted) -> Self {
++        let (r, w) = stream.into_split();
++        Self {
++            ws,
++            rd: Reader { s: r, buf: vec![0; FIRST_BUF], at: 0, end: 0 },
++            wr: Writer { s: tokio::sync::Mutex::new(w), pong: Default::default() },
++            _admitted: admitted,
++        }
++    }
++
++    /// The client's first message.
++    pub async fn first(&mut self) -> ResultType<Option<Vec<u8>>> {
++        while let Some(h) = self.rd.head(self.ws).await? {
++            match h.kind {
++                Kind::Data if h.fin && h.len <= MAX_FIRST => return self.rd.small(h).await,
++                Kind::Ping => match self.rd.small(h).await? {
++                    Some(p) => self.wr.pong(p).await?,
++                    None => return Ok(None),
++                },
++                Kind::Pong => { self.rd.small(h).await?; }
++                _ => bail!("unexpected first message"),
++            }
++        }
++        Ok(None)
++    }
++}
++
++/// Passes frames on in both directions until one side ends.
++pub async fn relay(a: &mut Side, b: &mut Side, t: &impl Traffic) -> ResultType<()> {
++    let raw = !a.ws && !b.ws;
++    tokio::select! {
++        r = pump(&mut a.rd, a.ws, &a.wr, b.ws, &b.wr, raw, t) => r,
++        r = pump(&mut b.rd, b.ws, &b.wr, a.ws, &a.wr, raw, t) => r,
++    }
++}
++
++async fn send(t: &impl Traffic, s: &mut OwnedWriteHalf, b: &[u8]) -> ResultType<()> {
++    t.writing(true);
++    let r = write(s, b).await;
++    t.writing(false);
++    r
++}
++
++/// From one side (`rd`, answers to its pings on `back`) to the other.
++async fn pump(rd: &mut Reader, ws: bool, back: &Writer, to_ws: bool, to: &Writer, raw: bool, t: &impl Traffic) -> ResultType<()> {
++    if rd.buf.len() < BUF {
++        rd.buf.resize(BUF, 0);
++    }
++    if raw {
++        let mut s = to.s.lock().await;
++        loop {
++            let b = rd.piece(usize::MAX, &mut [0; 4]).await?;
++            if b.is_empty() {
++                return Ok(());
++            }
++            t.received(b.len()).await?;
++            send(t, &mut s, b).await?;
++        }
++    }
++    let mut out = Vec::with_capacity(BUF);
++    let mut open = None; // kind of the message whose continuations follow
++    while let Some(h) = rd.head(ws).await? {
++        let kind = match h.kind {
++            Kind::Ping | Kind::Pong | Kind::Close => {
++                let Some(p) = rd.small(h).await? else { return Ok(()) };
++                t.received(0).await?;
++                match h.kind {
++                    Kind::Ping => back.pong(p).await?,
++                    Kind::Close => {
++                        if let Ok(mut s) = back.s.try_lock() {
++                            write(&mut s, &[&[0x88, p.len().min(2) as u8], &p[..p.len().min(2)]].concat()).await?;
++                        }
++                        return Ok(());
++                    }
++                    _ => {}
++                }
++                continue;
++            }
++            Kind::Continuation => match open { Some(k) => k, None => bail!("continuation of nothing") },
++            k if open.is_none() => k,
++            _ => bail!("message inside another one"),
++        };
++        let alone = open.is_none() && h.fin;
++        open = (!h.fin).then_some(kind);
++        // Text is no Tether message, and an empty frame is a client's heartbeat to the relay.
++        let pass = kind == Kind::Data && !(alone && h.len == 0);
++        if h.len > MAX_FRAME || (pass && !to_ws && !alone) {
++            bail!("frame of {} bytes cannot be passed on", h.len);
++        }
++        let (mut left, mut mask) = (h.len, h.mask);
++        if !pass {
++            t.received(0).await?;
++            while left > 0 {
++                let n = rd.piece(left, &mut mask).await?.len();
++                if n == 0 {
++                    return Ok(());
++                }
++                left -= n;
++            }
++            continue;
++        }
++        // The first piece goes out together with the head, in one packet.
++        out.clear();
++        put_head(&mut out, to_ws, h);
++        let b = rd.piece(left, &mut mask).await?;
++        if b.is_empty() && left > 0 {
++            return Ok(());
++        }
++        out.extend_from_slice(b);
++        left -= b.len();
++        t.received(b.len()).await?;
++        let mut s = to.s.lock().await;
++        send(t, &mut s, &out).await?;
++        while left > 0 {
++            let b = rd.piece(left, &mut mask).await?;
++            if b.is_empty() {
++                return Ok(());
++            }
++            left -= b.len();
++            t.received(b.len()).await?;
++            send(t, &mut s, b).await?;
++        }
++        drop(s);
++        to.send_pong().await?;
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn addresses_are_grouped_and_counted() {
++        let g = |s: &str| group(s.parse().unwrap()).map(|a| a.to_string());
++        for s in ["127.0.0.1", "10.1.2.3", "100.64.0.1", "::ffff:192.168.0.1", "fd00::1", "fe80::1"] {
++            assert_eq!(g(s), None, "{s}");
++        }
++        assert_eq!(g("::ffff:198.51.100.9").as_deref(), Some("198.51.100.9"));
++        assert_eq!(g("2001:db8:1:2:3:4:5:6").as_deref(), Some("2001:db8:1:2::"));
++
++        let ip = "198.51.100.77".parse().unwrap();
++        let open: Vec<_> = (0..3).map(|_| admit(ip, 3).unwrap()).collect();
++        assert!(admit(ip, 3).is_none());
++        assert!(admit("198.51.100.78".parse().unwrap(), 3).is_some());
++        drop(open);
++        assert!(admit(ip, 1).is_some(), "closed connections still count");
++    }
++
++    #[test]
++    fn tcp_heads_match_the_codec() {
++        use hbb_common::{bytes::{Bytes, BytesMut}, bytes_codec::BytesCodec, tokio_util::codec::Encoder};
++        for n in [1, 0x3f, 0x40, 0x3fff, 0x4000, 0x3f_ffff, 0x40_0000] {
++            let (mut want, mut got) = (BytesMut::new(), Vec::new());
++            BytesCodec::new().encode(Bytes::from(vec![0; n]), &mut want).unwrap();
++            put_head(&mut got, false, Head { kind: Kind::Data, fin: true, len: n, mask: [0; 4] });
++            assert_eq!(got[..], want[..want.len() - n], "{n}");
++        }
++    }
++}
 diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
-index dff45eb..32e06bd 100644
+index dff45eb..a7a9293 100644
 --- a/src/rendezvous_server.rs
 +++ b/src/rendezvous_server.rs
-@@ -44,10 +44,23 @@ use std::{
+@@ -44,10 +44,30 @@ use std::{
  enum Data {
      Msg(Box<RendezvousMessage>, SocketAddr),
      RelayServers0(String),
@@ -2964,10 +4161,17 @@ index dff45eb..32e06bd 100644
  const REG_TIMEOUT: i64 = 30_000;
 +/// A JSON ICE candidate is ~200 bytes; anything far larger is not one.
 +const MAX_ICE_CANDIDATE_LEN: usize = 2048;
-+/// The client's WebRTC offer/answer is under 1 KiB without candidates and a few KiB with them.
-+const MAX_SDP_LEN: usize = 64 << 10;
++/// A WebRTC offer or answer. Every released app sends below 1 KiB (candidates travel separately).
++const MAX_SDP_LEN: usize = 8 << 10;
++/// How long after a request for a UDP punch the host's answer is passed on, and for how many.
++const UDP_PUNCH_WAIT: Duration = Duration::from_secs(30);
++const UDP_PUNCH_MAX: usize = 10_000;
 +/// A relay address or wss:// URL.
 +const MAX_RELAY_SERVER_LEN: usize = 1024;
++/// A device id, machine uuid or public key. Real ones are below 100 bytes.
++const MAX_ID_LEN: usize = 256;
++/// A connection ends after a frame above this: its read buffer would keep that size.
++const MAX_KEPT_FRAME: usize = 128 << 10;
 +/// Largest message taken from a rendezvous client (TCP and WebSocket); the largest real one is an
 +/// online query for MAX_ONLINE_QUERY ids, below 200 KiB.
 +const MAX_FRAME: usize = 512 << 10;
@@ -2976,7 +4180,7 @@ index dff45eb..32e06bd 100644
  type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
  type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
  enum Sink {
-@@ -57,17 +70,87 @@ enum Sink {
+@@ -57,17 +77,87 @@ enum Sink {
  type Sender = mpsc::UnboundedSender<Data>;
  type Receiver = mpsc::UnboundedReceiver<Data>;
  static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -3065,13 +4269,15 @@ index dff45eb..32e06bd 100644
  
  #[derive(Clone)]
  struct Inner {
-@@ -81,10 +164,11 @@ struct Inner {
+@@ -81,10 +171,13 @@ struct Inner {
  
  #[derive(Clone)]
  pub struct RendezvousServer {
 -    tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
 +    /// Punch sockets of controllers waiting for an answer: the queue of each one's writer task.
 +    tcp_punch: Arc<Mutex<HashMap<SocketAddr, TcpPeerTx>>>,
++    /// Controllers that asked for a UDP punch, and when: only to them goes a host's UDP answer.
++    udp_punch: Arc<Mutex<HashMap<SocketAddr, Instant>>>,
      pm: PeerMap,
      tx: Sender,
 -    relay_servers: Arc<RelayServers>,
@@ -3079,7 +4285,7 @@ index dff45eb..32e06bd 100644
      relay_servers0: Arc<RelayServers>,
      rendezvous_servers: Arc<Vec<String>>,
      inner: Arc<Inner>,
-@@ -101,6 +185,17 @@ impl RendezvousServer {
+@@ -101,6 +194,17 @@ impl RendezvousServer {
      #[tokio::main(flavor = "multi_thread")]
      pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
          let (key, sk) = Self::get_server_sk(key);
@@ -3097,7 +4303,7 @@ index dff45eb..32e06bd 100644
          let nat_port = port - 1;
          let ws_port = port + 2;
          let pm = PeerMap::new().await?;
-@@ -108,8 +203,15 @@ impl RendezvousServer {
+@@ -108,8 +212,15 @@ impl RendezvousServer {
          let rendezvous_servers = get_servers(&get_arg("rendezvous-servers"), "rendezvous-servers");
          log::info!("Listening on tcp/udp :{}", port);
          log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
@@ -3114,7 +4320,15 @@ index dff45eb..32e06bd 100644
          let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
          let software_url = get_arg("software-url");
          let version = hbb_common::get_version_from_url(&software_url);
-@@ -147,9 +249,11 @@ impl RendezvousServer {
+@@ -129,6 +240,7 @@ impl RendezvousServer {
+         };
+         let mut rs = Self {
+             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
++            udp_punch: Default::default(),
+             pm,
+             tx: tx.clone(),
+             relay_servers: Default::default(),
+@@ -147,9 +259,11 @@ impl RendezvousServer {
          log::info!("local-ip: {:?}", rs.inner.local_ip);
          std::env::set_var("PORT_FOR_API", port.to_string());
          rs.parse_relay_servers(&get_arg("relay-servers"));
@@ -3127,7 +4341,7 @@ index dff45eb..32e06bd 100644
          let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
          if std::env::var("ALWAYS_USE_RELAY")
              .unwrap_or_default()
-@@ -216,12 +320,32 @@ impl RendezvousServer {
+@@ -216,12 +330,32 @@ impl RendezvousServer {
                      }
                      LoopFailure::Listener3 => {
                          drop(listener3);
@@ -3162,7 +4376,7 @@ index dff45eb..32e06bd 100644
          tokio::select!(
              res = main_task => res,
              res = listen_signal => res,
-@@ -237,10 +361,14 @@ impl RendezvousServer {
+@@ -237,10 +371,14 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> LoopFailure {
@@ -3177,7 +4391,7 @@ index dff45eb..32e06bd 100644
                      if self.relay_servers0.len() > 1 {
                          let rs = self.relay_servers0.clone();
                          let tx = self.tx.clone();
-@@ -251,9 +379,25 @@ impl RendezvousServer {
+@@ -251,17 +389,34 @@ impl RendezvousServer {
                  }
                  Some(data) = rx.recv() => {
                      match data {
@@ -3205,7 +4419,18 @@ index dff45eb..32e06bd 100644
                      }
                  }
                  res = socket.next() => {
-@@ -321,10 +465,24 @@ impl RendezvousServer {
+                     match res {
+                         Some(Ok((bytes, addr))) => {
++                            // One datagram's answer could not be sent (its sender chose the
++                            // target): the socket is fine, and a new one would lose its queue.
+                             if let Err(err) = self.handle_udp(&bytes, addr.into(), socket, key).await {
+-                                log::error!("udp failure: {}", err);
+-                                return LoopFailure::UdpSocket;
++                                log::debug!("udp answer not sent: {}", err);
+                             }
+                         }
+                         Some(Err(err)) => {
+@@ -321,10 +476,26 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> ResultType<()> {
@@ -3215,7 +4440,9 @@ index dff45eb..32e06bd 100644
 +        }
 +        if let Some(res) = stun_binding_response(bytes, addr) {
 +            if let FramedSocket::Direct(f) = socket {
-+                allow_err!(f.send((Bytes::from(res), addr)).await);
++                if let Err(err) = f.get_ref().send_to(&res, addr).await {
++                    log::debug!("STUN answer not sent: {}", err);
++                }
 +            }
 +            return Ok(());
 +        }
@@ -3230,15 +4457,13 @@ index dff45eb..32e06bd 100644
                      if !rp.id.is_empty() {
                          log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
                          self.update_addr(rp.id, addr, socket).await?;
-@@ -340,89 +498,9 @@ impl RendezvousServer {
+@@ -340,89 +511,9 @@ impl RendezvousServer {
                      }
                  }
                  Some(rendezvous_message::Union::RegisterPk(rk)) => {
 -                    if rk.uuid.is_empty() || rk.pk.is_empty() {
 -                        return Ok(());
-+                    if let Some(msg_out) = self.register_pk(rk, addr, true).await {
-+                        socket.send(&msg_out, addr).await?
-                     }
+-                    }
 -                    let id = rk.id;
 -                    let ip = addr.ip().to_string();
 -                    if id.len() < 6 {
@@ -3312,7 +4537,9 @@ index dff45eb..32e06bd 100644
 -                    }
 -                    if changed {
 -                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
--                    }
++                    if let Some(msg_out) = self.register_pk(rk, addr, true).await {
++                        socket.send(&msg_out, addr).await?
+                     }
 -                    let mut msg_out = RendezvousMessage::new();
 -                    msg_out.set_register_pk_response(RegisterPkResponse {
 -                        result: register_pk_response::Result::OK.into(),
@@ -3322,7 +4549,18 @@ index dff45eb..32e06bd 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                      // UDP PunchHoleRequest is intentionally unsupported.
-@@ -479,13 +557,41 @@ impl RendezvousServer {
+@@ -431,8 +522,8 @@ impl RendezvousServer {
+                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
+                     self.handle_hole_sent(phs, addr, Some(socket)).await?;
+                 }
+-                Some(rendezvous_message::Union::LocalAddr(la)) => {
+-                    self.handle_local_addr(la, addr, Some(socket)).await?;
++                Some(rendezvous_message::Union::LocalAddr(_)) => {
++                    // Hosts send it over TCP. Answering here would send to any address it names.
+                 }
+                 Some(rendezvous_message::Union::ConfigureUpdate(mut cu)) => {
+                     if try_into_v4(addr).ip().is_loopback() && cu.serial > self.inner.serial {
+@@ -479,13 +570,41 @@ impl RendezvousServer {
          addr: SocketAddr,
          key: &str,
          ws: bool,
@@ -3365,7 +4603,7 @@ index dff45eb..32e06bd 100644
                      }
                      allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                      return true;
-@@ -493,7 +599,7 @@ impl RendezvousServer {
+@@ -493,11 +612,16 @@ impl RendezvousServer {
                  Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                      // there maybe several attempt, so sink can be none
                      if let Some(sink) = sink.take() {
@@ -3374,7 +4612,16 @@ index dff45eb..32e06bd 100644
                      }
                      if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                          let mut msg_out = RendezvousMessage::new();
-@@ -521,8 +627,18 @@ impl RendezvousServer {
+                         rf.socket_addr = AddrMangle::encode(addr).into();
++                        // Tether: only a server that checked them may set these; here they are
++                        // whatever the caller wrote, and hosts apply them to the session.
++                        rf.control_permissions = Default::default();
++                        rf.controlled_context = Default::default();
++                        rf.token.clear();
+                         msg_out.set_request_relay(rf);
+                         let peer_addr = peer.read().await.socket_addr;
+                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+@@ -521,14 +645,24 @@ impl RendezvousServer {
                              rr.relay_server = self.get_relay_server(addr.ip(), addr_b.ip());
                          }
                      }
@@ -3394,7 +4641,14 @@ index dff45eb..32e06bd 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
                      allow_err!(self.handle_hole_sent(phs, addr, None).await);
-@@ -545,14 +661,31 @@ impl RendezvousServer {
+                 }
+                 Some(rendezvous_message::Union::LocalAddr(la)) => {
+-                    allow_err!(self.handle_local_addr(la, addr, None).await);
++                    allow_err!(self.handle_local_addr(la, addr).await);
+                 }
+                 Some(rendezvous_message::Union::TestNatRequest(tar)) => {
+                     let mut msg_out = RendezvousMessage::new();
+@@ -545,14 +679,31 @@ impl RendezvousServer {
                      msg_out.set_test_nat_response(res);
                      Self::send_to_sink(sink, msg_out).await;
                  }
@@ -3434,7 +4688,7 @@ index dff45eb..32e06bd 100644
                  }
                  _ => {}
              }
-@@ -567,7 +700,19 @@ impl RendezvousServer {
+@@ -567,7 +718,19 @@ impl RendezvousServer {
          socket_addr: SocketAddr,
          socket: &mut FramedSocket,
      ) -> ResultType<()> {
@@ -3454,7 +4708,7 @@ index dff45eb..32e06bd 100644
              let mut old = old.write().await;
              let ip = socket_addr.ip();
              let ip_change = if old.socket_addr.port() != 0 {
-@@ -576,7 +721,7 @@ impl RendezvousServer {
+@@ -576,7 +739,7 @@ impl RendezvousServer {
                  ip.to_string() != old.info.ip
              } && !ip.is_loopback();
              let request_pk = old.pk.is_empty() || ip_change;
@@ -3463,7 +4717,7 @@ index dff45eb..32e06bd 100644
                  old.socket_addr = socket_addr;
                  old.last_reg_time = Instant::now();
              }
-@@ -601,7 +746,128 @@ impl RendezvousServer {
+@@ -601,7 +764,128 @@ impl RendezvousServer {
              request_pk,
              ..Default::default()
          });
@@ -3593,7 +4847,7 @@ index dff45eb..32e06bd 100644
      }
  
      #[inline]
-@@ -620,17 +886,25 @@ impl RendezvousServer {
+@@ -620,18 +904,29 @@ impl RendezvousServer {
              &addr
          );
          let mut msg_out = RendezvousMessage::new();
@@ -3613,14 +4867,40 @@ index dff45eb..32e06bd 100644
          }
          msg_out.set_punch_hole_response(p);
 -        if let Some(socket) = socket {
+-            socket.send(&msg_out, addr_a).await?;
 +        if webrtc {
 +            // The controller keeps this socket for trickled ICE candidates.
 +            self.send_to_tcp_keep(msg_out, addr_a).await;
 +        } else if let Some(socket) = socket {
-             socket.send(&msg_out, addr_a).await?;
++            let asked = self.udp_punch.lock().await.get(&addr_a).map_or(false, |t| t.elapsed() < UDP_PUNCH_WAIT);
++            if asked {
++                socket.send(&msg_out, addr_a).await?;
++            }
          } else {
              self.send_to_tcp(msg_out, addr_a).await;
-@@ -658,6 +932,7 @@ impl RendezvousServer {
+         }
+@@ -639,34 +934,21 @@ impl RendezvousServer {
+     }
+ 
+     #[inline]
+-    async fn handle_local_addr<'a>(
+-        &mut self,
+-        la: LocalAddr,
+-        addr: SocketAddr,
+-        socket: Option<&'a mut FramedSocket>,
+-    ) -> ResultType<()> {
++    async fn handle_local_addr(&mut self, la: LocalAddr, addr: SocketAddr) -> ResultType<()> {
+         // relay local addrs of B to A
+         let addr_a = AddrMangle::decode(&la.socket_addr);
+-        log::debug!(
+-            "{} local addrs response to {:?} from {:?}",
+-            if socket.is_none() { "TCP" } else { "UDP" },
+-            &addr_a,
+-            &addr
+-        );
++        log::debug!("local addrs response to {:?} from {:?}", &addr_a, &addr);
+         let mut msg_out = RendezvousMessage::new();
+         let mut p = PunchHoleResponse {
              socket_addr: la.local_addr.clone(),
              pk: self.get_pk(&la.version, la.id).await,
              relay_server: la.relay_server,
@@ -3628,7 +4908,17 @@ index dff45eb..32e06bd 100644
              ..Default::default()
          };
          p.set_is_local(true);
-@@ -679,8 +954,9 @@ impl RendezvousServer {
+         msg_out.set_punch_hole_response(p);
+-        if let Some(socket) = socket {
+-            socket.send(&msg_out, addr_a).await?;
+-        } else {
+-            self.send_to_tcp(msg_out, addr_a).await;
+-        }
++        self.send_to_tcp(msg_out, addr_a).await;
+         Ok(())
+     }
+ 
+@@ -679,8 +961,9 @@ impl RendezvousServer {
          ws: bool,
      ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
          let mut ph = ph;
@@ -3639,7 +4929,7 @@ index dff45eb..32e06bd 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
-@@ -700,6 +976,7 @@ impl RendezvousServer {
+@@ -700,6 +983,7 @@ impl RendezvousServer {
                  (r.last_reg_time.elapsed().as_millis() as i64, r.socket_addr)
              };
              if elapsed >= REG_TIMEOUT {
@@ -3647,7 +4937,7 @@ index dff45eb..32e06bd 100644
                  let mut msg_out = RendezvousMessage::new();
                  msg_out.set_punch_hole_response(PunchHoleResponse {
                      failure: punch_hole_response::Failure::OFFLINE.into(),
-@@ -721,7 +998,12 @@ impl RendezvousServer {
+@@ -721,7 +1005,12 @@ impl RendezvousServer {
                          break;
                      }
                  }
@@ -3661,15 +4951,17 @@ index dff45eb..32e06bd 100644
              }
  
              let mut msg_out = RendezvousMessage::new();
-@@ -744,6 +1026,7 @@ impl RendezvousServer {
+@@ -743,7 +1032,8 @@ impl RendezvousServer {
+                         _ => false,
                      }
                  });
-             let socket_addr = AddrMangle::encode(addr).into();
+-            let socket_addr = AddrMangle::encode(addr).into();
++            let socket_addr: Bytes = AddrMangle::encode(addr).into();
 +            crate::metrics::PUNCH[if same_intranet { crate::metrics::PUNCH_LAN } else { crate::metrics::PUNCH_OK }].inc();
              if same_intranet {
                  log::debug!(
                      "Fetch local addr {:?} {:?} request from {:?}",
-@@ -754,6 +1037,7 @@ impl RendezvousServer {
+@@ -754,6 +1044,7 @@ impl RendezvousServer {
                  msg_out.set_fetch_local_addr(FetchLocalAddr {
                      socket_addr,
                      relay_server,
@@ -3677,7 +4969,7 @@ index dff45eb..32e06bd 100644
                      ..Default::default()
                  });
              } else {
-@@ -763,15 +1047,29 @@ impl RendezvousServer {
+@@ -763,15 +1054,39 @@ impl RendezvousServer {
                      peer_addr,
                      addr
                  );
@@ -3686,6 +4978,16 @@ index dff45eb..32e06bd 100644
 +                    Some(t) if !ph.webrtc_sdp_offer.is_empty() => t.url(&id),
 +                    _ => String::new(),
 +                };
++                if ph.udp_port > 0 {
++                    let mut asked = self.udp_punch.lock().await;
++                    if asked.len() >= UDP_PUNCH_MAX {
++                        asked.retain(|_, t| t.elapsed() < UDP_PUNCH_WAIT);
++                    }
++                    if asked.len() < UDP_PUNCH_MAX {
++                        // As the host's answer will name it.
++                        asked.insert(AddrMangle::decode(&socket_addr), Instant::now());
++                    }
++                }
 +                // Tether: carry the direct-path fields of the newer protocol (WebRTC offer, IPv6
 +                // address, UDP punch port); the host decides what it can use.
                  msg_out.set_punch_hole(PunchHole {
@@ -3707,7 +5009,7 @@ index dff45eb..32e06bd 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::ID_NOT_EXIST.into(),
-@@ -787,6 +1085,13 @@ impl RendezvousServer {
+@@ -787,6 +1102,13 @@ impl RendezvousServer {
          stream: &mut FramedStream,
          peers: Vec<String>,
      ) -> ResultType<()> {
@@ -3721,7 +5023,7 @@ index dff45eb..32e06bd 100644
          let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
          for (i, peer_id) in peers.iter().enumerate() {
              if let Some(peer) = self.pm.get_in_memory(peer_id).await {
-@@ -805,32 +1110,82 @@ impl RendezvousServer {
+@@ -805,32 +1127,82 @@ impl RendezvousServer {
              states: states.into(),
              ..Default::default()
          });
@@ -3821,7 +5123,7 @@ index dff45eb..32e06bd 100644
          }
      }
  
-@@ -840,8 +1195,7 @@ impl RendezvousServer {
+@@ -840,8 +1212,7 @@ impl RendezvousServer {
          msg: RendezvousMessage,
          addr: SocketAddr,
      ) -> ResultType<()> {
@@ -3831,7 +5133,7 @@ index dff45eb..32e06bd 100644
          Ok(())
      }
  
-@@ -880,6 +1234,17 @@ impl RendezvousServer {
+@@ -880,6 +1251,17 @@ impl RendezvousServer {
          Ok(())
      }
  
@@ -3849,7 +5151,7 @@ index dff45eb..32e06bd 100644
      async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
          let mut lock = IP_BLOCKER.lock().await;
          let now = Instant::now();
-@@ -887,7 +1252,8 @@ impl RendezvousServer {
+@@ -887,7 +1269,8 @@ impl RendezvousServer {
              let counter = &mut old.0;
              if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
                  counter.0 = 0;
@@ -3859,7 +5161,7 @@ index dff45eb..32e06bd 100644
                  return false;
              }
              counter.0 += 1;
-@@ -897,7 +1263,10 @@ impl RendezvousServer {
+@@ -897,7 +1280,10 @@ impl RendezvousServer {
              let is_new = counter.0.get(id).is_none();
              if counter.1.elapsed().as_secs() > DAY_SECONDS {
                  counter.0.clear();
@@ -3871,7 +5173,7 @@ index dff45eb..32e06bd 100644
                  return !is_new;
              }
              if is_new {
-@@ -905,25 +1274,55 @@ impl RendezvousServer {
+@@ -905,25 +1291,55 @@ impl RendezvousServer {
              }
              counter.1 = now;
          } else {
@@ -3936,7 +5238,7 @@ index dff45eb..32e06bd 100644
      }
  
      async fn check_cmd(&self, cmd: &str) -> String {
-@@ -948,8 +1347,9 @@ impl RendezvousServer {
+@@ -948,8 +1364,9 @@ impl RendezvousServer {
                  if let Some(rs) = fds.next() {
                      self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
                  } else {
@@ -3948,7 +5250,7 @@ index dff45eb..32e06bd 100644
                      }
                  }
              }
-@@ -1110,6 +1510,7 @@ impl RendezvousServer {
+@@ -1110,6 +1527,7 @@ impl RendezvousServer {
          let stream = FramedStream::from(stream, addr);
          tokio::spawn(async move {
              let mut stream = stream;
@@ -3956,7 +5258,7 @@ index dff45eb..32e06bd 100644
              if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                  if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
                      match msg_in.union {
-@@ -1148,43 +1549,136 @@ impl RendezvousServer {
+@@ -1148,43 +1566,138 @@ impl RendezvousServer {
          key: &str,
          ws: bool,
      ) -> ResultType<()> {
@@ -3994,7 +5296,9 @@ index dff45eb..32e06bd 100644
 +                max_frame_size: Some(MAX_FRAME),
 +                ..Default::default()
 +            };
-+            let ws_stream = tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(config)).await?;
++            let mut stream = stream;
++            crate::common::accept_ws(&mut stream, callback).await?;
++            let ws_stream = tokio_tungstenite::WebSocketStream::from_raw_socket(stream, tungstenite::protocol::Role::Server, Some(config)).await;
              let (a, mut b) = ws_stream.split();
              sink = Some(Sink::Ws(a));
 -            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
@@ -4047,7 +5351,7 @@ index dff45eb..32e06bd 100644
 +                            }
 +                        }
 +                        Ok(Some(Ok(tungstenite::Message::Binary(bytes)))) => {
-+                            if !self.handle_tcp(&bytes, &mut sink, addr, key, ws, &peer_tx).await {
++                            if !self.handle_tcp(&bytes, &mut sink, addr, key, ws, &peer_tx).await || bytes.len() > MAX_KEPT_FRAME {
 +                                break;
 +                            }
 +                            let was = registered.is_some();
@@ -4086,7 +5390,7 @@ index dff45eb..32e06bd 100644
 +                tokio::select! {
 +                    r = timeout(30_000, b.next()) => match r {
 +                        Ok(Some(Ok(bytes))) => {
-+                            if !self.handle_tcp(&bytes, &mut sink, addr, key, ws, &peer_tx).await {
++                            if !self.handle_tcp(&bytes, &mut sink, addr, key, ws, &peer_tx).await || bytes.len() > MAX_KEPT_FRAME {
 +                                break;
 +                            }
 +                        }
@@ -4110,7 +5414,7 @@ index dff45eb..32e06bd 100644
          if sink.is_none() {
              self.tcp_punch.lock().await.remove(&try_into_v4(addr));
          }
-@@ -1233,6 +1727,7 @@ impl RendezvousServer {
+@@ -1233,6 +1746,7 @@ impl RendezvousServer {
  
          if key.is_empty() || key == "-" || key == "_" {
              let (pk, sk) = crate::common::gen_sk(0);
@@ -4118,7 +5422,7 @@ index dff45eb..32e06bd 100644
              out_sk = sk;
              if !key.is_empty() {
                  key = pk;
-@@ -1268,24 +1763,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
+@@ -1268,24 +1782,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
      let mut futs = Vec::new();
      let rs = Arc::new(Mutex::new(Vec::new()));
      for x in rs0.iter() {
@@ -4176,13 +5480,29 @@ index dff45eb..32e06bd 100644
      if !rs.is_empty() {
          tx.send(Data::RelayServers(rs)).ok();
      }
-@@ -1329,18 +1851,29 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
+@@ -1329,18 +1870,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
      }
  }
  
 +/// Tether: text fields hbbs passes on between peers, capped like ICE candidates.
 +fn oversized(msg: &RendezvousMessage) -> bool {
 +    use rendezvous_message::Union::*;
++    // hbbs keeps the ids it is given (memory, database), with no key needed to send one.
++    let id = match &msg.union {
++        Some(RegisterPk(m)) => {
++            if m.uuid.len() > MAX_ID_LEN || m.pk.len() > MAX_ID_LEN {
++                return true;
++            }
++            &m.id
++        }
++        Some(RegisterPeer(m)) => &m.id,
++        Some(PunchHoleRequest(m)) => &m.id,
++        Some(RequestRelay(m)) => &m.id,
++        _ => "",
++    };
++    if id.len() > MAX_ID_LEN {
++        return true;
++    }
 +    let (sdp, relay) = match &msg.union {
 +        Some(PunchHoleRequest(m)) => (m.webrtc_sdp_offer.len(), 0),
 +        Some(PunchHoleSent(m)) => (m.webrtc_sdp_answer.len(), m.relay_server.len()),
@@ -4212,7 +5532,7 @@ index dff45eb..32e06bd 100644
  }
  
  async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
-@@ -1361,3 +1894,716 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
+@@ -1361,3 +1929,871 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
      log::debug!("listen on tcp {:?}", s.local_addr());
      Ok(s)
  }
@@ -4368,6 +5688,7 @@ index dff45eb..32e06bd 100644
 +        let (tx, _) = mpsc::unbounded_channel::<Data>();
 +        RendezvousServer {
 +            tcp_punch: Default::default(),
++            udp_punch: Default::default(),
 +            pm,
 +            tx,
 +            relay_servers: Default::default(),
@@ -4478,6 +5799,155 @@ index dff45eb..32e06bd 100644
 +            let mut q = RendezvousMessage::new();
 +            q.set_online_request(OnlineRequest { peers: vec!["x".into(); MAX_ONLINE_QUERY + 1], ..Default::default() });
 +            assert!(!rs.handle_tcp(&q.write_to_bytes().unwrap(), &mut None, host, "", true, &tx).await);
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// Hosts apply `control_permissions` to the session, so a caller must not be able to set them.
++    #[test]
++    fn relay_request_reaches_the_host_without_caller_set_permissions() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-relayreq-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let (out, mut queued) = mpsc::unbounded_channel();
++            rs.tx = out;
++            let host: SocketAddr = "198.51.100.30:40000".parse().unwrap();
++            let caller: SocketAddr = "203.0.113.30:40001".parse().unwrap();
++            let (tx, _h) = mpsc::channel(PEER_QUEUE);
++            rs.handle_tcp(&register_pk("relayreq1", b"rr-uuid", b"rr-pk"), &mut None, host, "", true, &tx).await;
++            let mut m = RendezvousMessage::new();
++            m.set_request_relay(RequestRelay {
++                id: "relayreq1".into(),
++                uuid: "session".into(),
++                relay_server: "relay.example".into(),
++                token: "t".into(),
++                control_permissions: Some(ControlPermissions { permissions: u64::MAX, ..Default::default() }).into(),
++                controlled_context: Some(ControlledContext::default()).into(),
++                ..Default::default()
++            });
++            rs.handle_tcp(&m.write_to_bytes().unwrap(), &mut None, caller, "", true, &tx).await;
++            let Some(Data::Msg(m, to)) = queued.recv().await else { panic!("not forwarded") };
++            assert_eq!(to, host);
++            let rr = m.request_relay();
++            assert_eq!((rr.uuid.as_str(), rr.relay_server.as_str()), ("session", "relay.example"));
++            assert!(rr.control_permissions.is_none() && rr.controlled_context.is_none() && rr.token.is_empty());
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// The sender of a PunchHoleSent names its target. A target nothing can be sent to must cost
++    /// neither the socket nor the datagrams after it.
++    #[test]
++    fn unsendable_udp_answer_leaves_the_socket_working() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-udperr-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let mut socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
++            let FramedSocket::Direct(f) = &socket else { panic!() };
++            let addr = f.get_ref().local_addr().unwrap();
++            let bind = || TcpListener::bind("127.0.0.1:0");
++            let (mut l1, mut l2, mut l3) = (bind().await.unwrap(), bind().await.unwrap(), bind().await.unwrap());
++            let (_tx, mut rx) = mpsc::unbounded_channel();
++            let targets = ["0.0.0.0:0", "198.51.100.1:0", "0.0.0.0:9", "255.255.255.255:9"];
++            for target in targets {
++                rs.udp_punch.lock().await.insert(target.parse().unwrap(), Instant::now());
++            }
++            let client = async {
++                let c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
++                for target in targets {
++                    let to = AddrMangle::encode(target.parse().unwrap());
++                    let mut m = RendezvousMessage::new();
++                    m.set_punch_hole_sent(PunchHoleSent { socket_addr: to.clone().into(), ..Default::default() });
++                    c.send_to(&m.write_to_bytes().unwrap(), addr).await.unwrap();
++                    let mut m = RendezvousMessage::new();
++                    m.set_local_addr(LocalAddr { socket_addr: to.into(), ..Default::default() });
++                    c.send_to(&m.write_to_bytes().unwrap(), addr).await.unwrap();
++                }
++                c.send_to(&register_peer("udperr1"), addr).await.unwrap();
++                let mut b = [0; 1500];
++                let (n, _) = timeout(3_000, c.recv_from(&mut b)).await.expect("no answer").unwrap();
++                assert!(RendezvousMessage::parse_from_bytes(&b[..n]).unwrap().has_register_peer_response());
++            };
++            tokio::select! {
++                _ = rs.io_loop(&mut rx, &mut l1, &mut l2, &mut l3, &mut socket, "") => panic!("the socket was given up"),
++                _ = client => {}
++            }
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// A host's UDP answer goes to a controller that asked for a UDP punch, and to nobody else.
++    #[test]
++    fn udp_answers_go_only_to_controllers_that_asked() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-udpasked-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let mut socket = FramedSocket::new("127.0.0.1:0").await.unwrap();
++            let controller = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
++            let target = controller.local_addr().unwrap();
++            let host: SocketAddr = "198.51.100.7:40000".parse().unwrap();
++            rs.handle_udp(&BytesMut::from(&register_pk("udpasked1", b"host-uuid", b"host-pk")[..]), "127.0.0.2:9".parse().unwrap(), &mut socket, "").await.unwrap();
++            let named = AddrMangle::encode(target);
++            let mut sent = RendezvousMessage::new();
++            sent.set_punch_hole_sent(PunchHoleSent { socket_addr: named.clone().into(), ..Default::default() });
++            let mut local = RendezvousMessage::new();
++            local.set_local_addr(LocalAddr { socket_addr: named.into(), ..Default::default() });
++            let (sent, local) = (sent.write_to_bytes().unwrap(), local.write_to_bytes().unwrap());
++            let mut b = [0; 1500];
++            for asked in [false, true] {
++                if asked {
++                    let ask = PunchHoleRequest { id: "udpasked1".into(), udp_port: 5000, ..Default::default() };
++                    let (msg, to) = rs.handle_punch_hole_request(target, ask, "", true).await.unwrap();
++                    assert!(to.is_some() && msg.has_punch_hole(), "{msg:?}");
++                }
++                rs.handle_udp(&BytesMut::from(&local[..]), host, &mut socket, "").await.unwrap();
++                assert!(timeout(300, controller.recv_from(&mut b)).await.is_err(), "a datagram chose where hbbs sends");
++                rs.handle_udp(&BytesMut::from(&sent[..]), host, &mut socket, "").await.unwrap();
++                assert_eq!(timeout(300, controller.recv_from(&mut b)).await.is_ok(), asked);
++            }
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// A client that does not finish the WebSocket handshake, or sends endless headers, is dropped.
++    #[test]
++    fn unfinished_and_endless_handshakes_end() {
++        use hbb_common::tokio::io::{AsyncReadExt, AsyncWriteExt};
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-handshake-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let rs = server(PeerMap::new().await.unwrap());
++            for endless in [false, true] {
++                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++                let mut c = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
++                let (stream, addr) = listener.accept().await.unwrap();
++                let mut rs = rs.clone();
++                let task = tokio::spawn(async move { rs.handle_listener_inner(stream, addr, "", true).await.is_err() });
++                c.write_all(b"GET /ws/id HTTP/1.1\r\n").await.unwrap();
++                if endless {
++                    let line = [b"X-A: ".as_slice(), &[b'a'; 1000], b"\r\n"].concat();
++                    for _ in 0..200 {
++                        if c.write_all(&line).await.is_err() {
++                            break;
++                        }
++                    }
++                }
++                // The limit is reached at once, the 1 s for an unfinished one not.
++                let ended = timeout(if endless { 700 } else { 5_000 }, task).await;
++                assert!(ended.expect("still open").unwrap(), "endless: {endless}");
++                let _ = c.read(&mut [0; 16]).await;
++            }
 +            let _ = std::fs::remove_file(&db);
 +        });
 +    }
@@ -4792,6 +6262,11 @@ index dff45eb..32e06bd 100644
 +        assert!(!oversized(&msg(MAX_SDP_LEN, MAX_RELAY_SERVER_LEN)));
 +        assert!(oversized(&msg(MAX_SDP_LEN + 1, 0)));
 +        assert!(oversized(&msg(0, MAX_RELAY_SERVER_LEN + 1)));
++        for (id, uuid, refused) in [(9, 64, false), (MAX_ID_LEN + 1, 64, true), (9, MAX_ID_LEN + 1, true)] {
++            let mut m = RendezvousMessage::new();
++            m.set_register_pk(RegisterPk { id: "x".repeat(id), uuid: vec![0; uuid].into(), pk: vec![0; 32].into(), ..Default::default() });
++            assert_eq!(oversized(&m), refused);
++        }
 +        let mut m = RendezvousMessage::new();
 +        m.set_punch_hole_request(PunchHoleRequest { webrtc_sdp_offer: "x".repeat(MAX_SDP_LEN + 1), ..Default::default() });
 +        assert!(oversized(&m));
@@ -4931,10 +6406,10 @@ index dff45eb..32e06bd 100644
 +}
 diff --git a/src/turn.rs b/src/turn.rs
 new file mode 100644
-index 0000000..f8be936
+index 0000000..4ca9991
 --- /dev/null
 +++ b/src/turn.rs
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1134 @@
 +//! Tether: a TURN server (RFC 5766, UDP) inside hbbs, on hbbs's own UDP port (21116), so a
 +//! WebRTC session that cannot form a direct pair is relayed over UDP instead of hbbr's
 +//! TCP/WebSocket leg. The core's WebRTC data channel (KCP-style SCTP, see
@@ -4966,6 +6441,7 @@ index 0000000..f8be936
 +use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 +use std::sync::{Arc, Mutex};
 +use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++use turn::allocation::MAX_PEERS;
 +use turn::auth::{generate_auth_key, AuthHandler};
 +use turn::relay::RelayAddressGenerator;
 +use turn::server::config::{ConnConfig, ServerConfig};
@@ -4977,8 +6453,6 @@ index 0000000..f8be936
 +/// After expiry the allocation made with a credential may keep refreshing (same client address
 +/// only) this long, so a session outlives its credential.
 +const SESSION_MAX: u64 = 12 * 3600;
-+/// Peers one allocation may send to (a session needs the other side's few candidates).
-+const MAX_PEERS: usize = 16;
 +const QUEUE: usize = 512;
 +/// Unauthenticated TURN requests (the first Allocate of each session) per second, all clients.
 +const UNAUTH_PER_SEC: usize = 50;
@@ -5161,9 +6635,15 @@ index 0000000..f8be936
 +    }
 +}
 +
-+impl AuthHandler for RestAuth {
++struct Auth(Arc<Turn>);
++
++impl AuthHandler for Auth {
++    fn peer_allowed(&self, peer: SocketAddr) -> bool {
++        self.0.allowed(peer)
++    }
++
 +    fn auth_handle(&self, username: &str, realm: &str, src: SocketAddr) -> Result<Vec<u8>, turn::Error> {
-+        match self.check(username, src, now_secs()) {
++        match self.0.auth.check(username, src, now_secs()) {
 +            Ok(pass) => Ok(generate_auth_key(username, realm, &pass)),
 +            Err(e) => {
 +                log::debug!("TURN auth from {src} refused: {e}");
@@ -5251,7 +6731,7 @@ index 0000000..f8be936
 +    per_ip: Mutex<HashMap<IpAddr, usize>>,
 +    /// Peer address -> (allocation id, its queue, last sent to).
 +    peers: Mutex<HashMap<SocketAddr, (u64, Tx, Instant)>>,
-+    auth: Arc<RestAuth>,
++    auth: RestAuth,
 +    live: AtomicUsize,
 +    next_id: AtomicU64,
 +    server: Mutex<Option<Server>>,
@@ -5271,7 +6751,6 @@ index 0000000..f8be936
 +    pub async fn start(cfg: TurnConfig) -> Result<Arc<Self>, turn::Error> {
 +        let secret = hex(&sodiumoxide::randombytes::randombytes(32));
 +        let (control, rx) = mpsc::channel(QUEUE);
-+        let auth = Arc::new(RestAuth::new(secret.clone()));
 +        let t = Arc::new(Self {
 +            public_ip: AtomicU32::new(cfg.public_ip.map_or(0, u32::from)),
 +            cfg,
@@ -5282,7 +6761,7 @@ index 0000000..f8be936
 +            handling: Mutex::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
 +            per_ip: Default::default(),
 +            peers: Default::default(),
-+            auth: auth.clone(),
++            auth: RestAuth::new(secret),
 +            live: AtomicUsize::new(0),
 +            next_id: AtomicU64::new(1),
 +            server: Default::default(),
@@ -5294,7 +6773,7 @@ index 0000000..f8be936
 +                relay_addr_generator: Box::new(Relays(t.clone())),
 +            }],
 +            realm: REALM.to_owned(),
-+            auth_handler: auth,
++            auth_handler: Arc::new(Auth(t.clone())),
 +            channel_bind_timeout: Duration::from_secs(600),
 +            alloc_close_notify: None,
 +        })
@@ -5374,6 +6853,8 @@ index 0000000..f8be936
 +            return String::new();
 +        }
 +        let tag: String = tag.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
++        // Unique: two sessions with one credential would count as one client address (`first_use`).
++        let tag = tag + &hex(&sodiumoxide::randombytes::randombytes(4));
 +        turn_url(&self.cfg.host, self.cfg.port, &self.secret, &tag)
 +    }
 +
@@ -5752,7 +7233,53 @@ index 0000000..f8be936
 +        assert_eq!(stun_attr(&signed, 0x0008).map(|(at, v)| (at, v.len())), Some((28, 20)));
 +    }
 +
-+    async fn roundtrip(allow_private: bool) -> bool {
++    #[tokio::test(flavor = "multi_thread")]
++    async fn peers_per_allocation_are_limited() {
++        // Allowed peers: MAX_PEERS, which keep working. Peers never relayed to take no place.
++        for (allow_private, answered) in [(true, MAX_PEERS), (false, 60)] {
++            let (t, client, relay, hbbs_loop) = session(allow_private).await;
++            let mut ok = 0;
++            for i in 1..=60 {
++                ok += relay.send_to(b"x", format!("127.0.1.{i}:9").parse().unwrap()).await.is_ok() as usize;
++            }
++            assert_eq!(ok, answered);
++            relay.send_to(b"x", "127.0.1.1:9".parse().unwrap()).await.expect("an accepted peer was dropped");
++            relay.close().await.unwrap();
++            client.close().await.unwrap();
++            t.close().await;
++            hbbs_loop.abort();
++        }
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn permissions_and_channels_of_an_allocation_are_limited() {
++        use turn::allocation::{channel_bind::ChannelBind, permission::Permission, Allocation};
++        let sock = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
++        let addr = sock.local_addr().unwrap();
++        let a = Allocation::new(sock.clone(), sock, addr, Default::default(), Default::default(), Default::default(), None);
++        let peer = |i: u32| SocketAddr::new(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)), 1);
++        let (mut permissions, mut channels) = (0, 0);
++        for i in 0..1000 {
++            permissions += a.add_permission(Permission::new(peer(i))).await as usize;
++        }
++        for i in 0..1000 {
++            let one_ip = SocketAddr::new(peer(0).ip(), 1000 + i);
++            channels += a.add_channel_bind(ChannelBind::new(turn::proto::channum::ChannelNumber(0x4000 + i), one_ip), Duration::from_secs(60)).await.is_ok() as usize;
++        }
++        assert_eq!((permissions, channels), (MAX_PEERS, MAX_PEERS));
++        assert!(a.add_permission(Permission::new(peer(3))).await, "a refresh at the limit");
++    }
++
++    #[tokio::test(flavor = "multi_thread")]
++    async fn two_offers_in_one_second_have_their_own_credentials() {
++        let t = lab_turn().await;
++        t.set_socket(&UdpSocket::bind("127.0.0.1:0").await.unwrap());
++        assert_ne!(t.url("123456789"), t.url("123456789"));
++        t.close().await;
++    }
++
++    /// A TURN server with a client that has an allocation.
++    async fn session(allow_private: bool) -> (Arc<Turn>, turn::client::Client, impl Conn, tokio::task::JoinHandle<()>) {
 +        let hbbs = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 +        let port = hbbs.local_addr().unwrap().port();
 +        let t = Turn::start(TurnConfig {
@@ -5800,6 +7327,12 @@ index 0000000..f8be936
 +        assert_eq!(t.live.load(Ordering::SeqCst), 1);
 +        // The client's MESSAGE-INTEGRITY verified in dispatch (same check as the TURN crate's).
 +        assert!(t.auth.first_use.lock().unwrap().contains_key(&username));
++        (t, client, relay, hbbs_loop)
++    }
++
++    async fn roundtrip(allow_private: bool) -> bool {
++        let (t, client, relay, hbbs_loop) = session(allow_private).await;
++        let port = t.cfg.port;
 +        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 +        relay.send_to(b"hi", peer.local_addr().unwrap()).await.unwrap();
 +        let mut buf = [0u8; 64];

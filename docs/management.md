@@ -604,7 +604,7 @@ shown (UTC times; cells a spreadsheet would run as a formula are prefixed with `
 
 The records are posted without a device key: anyone who can reach a relay can add rows. Read
 them as a log of what hosts reported, not as proof (SECURITY.md). Retention on the relays: 90 days
-or 50 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
+and 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
 
 ## Team activity
 

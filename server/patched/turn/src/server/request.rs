@@ -758,11 +758,26 @@ impl Request {
                         peer_address.port
                     );
 
-                    a.add_permission(Permission::new(SocketAddr::new(
-                        peer_address.ip,
-                        peer_address.port,
-                    )))
-                    .await;
+                    let peer = SocketAddr::new(peer_address.ip, peer_address.port);
+                    if self.auth_handler.peer_allowed(peer)
+                        && !a.add_permission(Permission::new(peer)).await
+                    {
+                        let msg = build_msg(
+                            m.transaction_id,
+                            MessageType::new(METHOD_CREATE_PERMISSION, CLASS_ERROR_RESPONSE),
+                            vec![Box::new(ErrorCodeAttribute {
+                                code: CODE_INSUFFICIENT_CAPACITY,
+                                reason: vec![],
+                            })],
+                        )?;
+                        return build_and_send_err(
+                            &self.conn,
+                            self.src_addr,
+                            msg,
+                            Error::ErrTooManyPeers,
+                        )
+                        .await;
+                    }
                     add_count += 1;
                 }
             }
@@ -905,12 +920,12 @@ impl Request {
                 peer_addr.port,
             );
 
-            let result = {
-                a.add_channel_bind(
-                    ChannelBind::new(channel, SocketAddr::new(peer_addr.ip, peer_addr.port)),
-                    self.channel_bind_timeout,
-                )
-                .await
+            let peer = SocketAddr::new(peer_addr.ip, peer_addr.port);
+            let result = if self.auth_handler.peer_allowed(peer) {
+                a.add_channel_bind(ChannelBind::new(channel, peer), self.channel_bind_timeout)
+                    .await
+            } else {
+                Ok(())
             };
             if let Err(err) = result {
                 return build_and_send_err(&self.conn, self.src_addr, bad_request_msg, err).await;

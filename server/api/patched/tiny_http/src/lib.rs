@@ -299,7 +299,7 @@ impl Server {
                         // stopped sending kept the thread for good (threads are not capped).
                         // tether-api sets its own timeouts once it has the request.
                         sock.set_read_timeout(Some(std::time::Duration::from_secs(30))).ok();
-                        let (read_closable, write_closable) = match ssl {
+                        let halves = match ssl {
                             None => RefinedTcpStream::new(sock),
                             #[cfg(any(feature = "ssl-openssl", feature = "ssl-rustls"))]
                             Some(ref ssl) => {
@@ -316,7 +316,7 @@ impl Server {
                             Some(ref _ssl) => unreachable!(),
                         };
 
-                        Ok(ClientConnection::new(write_closable, read_closable))
+                        halves.map(|(read, write)| ClientConnection::new(write, read))
                     }
                     Err(e) => Err(e),
                 };
@@ -344,9 +344,10 @@ impl Server {
                     }
 
                     Err(e) => {
+                        // Tether: upstream stopped accepting for good, also when the process was
+                        // only out of file descriptors for a moment.
                         log::error!("Error accepting new client: {}", e);
-                        inside_messages.push(e.into());
-                        break;
+                        thread::sleep(std::time::Duration::from_millis(100));
                     }
                 }
             }

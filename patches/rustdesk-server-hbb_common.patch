@@ -233,3 +233,21 @@ index c85338d..31b9a8d 100644
  
  pub async fn new_listener<T: ToSocketAddrs>(addr: T, reuse: bool) -> ResultType<TcpListener> {
      if !reuse {
+diff --git a/src/udp.rs b/src/udp.rs
+index fbdf332..faabc0c 100644
+--- a/src/udp.rs
++++ b/src/udp.rs
+@@ -100,7 +100,12 @@ impl FramedSocket {
+         match self {
+             Self::Direct(f) => {
+                 if let TargetAddr::Ip(addr) = addr {
+-                    f.send((send_data, addr)).await?
++                    // Tether: past the framed sink, which keeps a datagram it could not send and
++                    // tries it again before every later one.
++                    if addr.port() == 0 || addr.ip().is_unspecified() {
++                        return Err(anyhow!("no such UDP target: {addr}"));
++                    }
++                    f.get_ref().send_to(&send_data, addr).await?;
+                 }
+             }
+             Self::ProxySocks(f) => f.send((send_data, addr)).await?,

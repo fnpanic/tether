@@ -13,6 +13,12 @@ pub const ENDPOINTS: [&str; 14] = [
     "policy", "server_keys", "heartbeat", "audit_conn", "audit_file", "audit_alarm", "diag_upload", "custom_download", "admin",
     "metrics", "other", "release_index", "status", "team",
 ];
+/// The build shown in Manage and `tether_build_info`: `git describe` of the checkout, set by
+/// scripts/build-relay.sh.
+pub const BUILD: &str = match option_env!("TETHER_BUILD") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 /// `tether_api_devices_by_version` series at most (largest groups; the rest is `version="other"`).
 pub const MAX_VERSION_SERIES: usize = 30;
 pub const METRICS: usize = 9;
@@ -25,6 +31,8 @@ pub static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 pub static BUSY_REJECTED: AtomicU64 = AtomicU64::new(0);
 /// Request bodies that failed to arrive in time.
 pub static BODY_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+/// Session audit records not stored: the day is full, the address used up its share.
+pub static AUDIT_REFUSED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 #[derive(Default)]
 struct Hist {
@@ -178,6 +186,10 @@ pub fn render(now: &Now, data_dir: &Path) -> String {
         header(&mut o, name, typ, help);
         let _ = writeln!(o, "{name} {v}");
     }
+    header(&mut o, "tether_api_audit_refused_total", "counter", "Session audit records not stored since start: today's share of AUDIT_MAX_MB is used up (full), or that of one address (source).");
+    for (reason, n) in ["full", "source"].iter().zip(&AUDIT_REFUSED) {
+        let _ = writeln!(o, "tether_api_audit_refused_total{{reason=\"{reason}\"}} {}", n.load(Relaxed));
+    }
     header(&mut o, "tether_api_release_generation", "gauge", "Release generation G (bumped by every release index or latest.json change; hbbs pushes it).");
     let _ = writeln!(o, "tether_api_release_generation {}", now.release_generation);
     header(&mut o, "tether_api_release_index_serial", "gauge", "Serial of the stored signed release index, by channel.");
@@ -227,7 +239,7 @@ pub fn render(now: &Now, data_dir: &Path) -> String {
         let _ = writeln!(o, "{name} {v}");
     }
     header(&mut o, "tether_build_info", "gauge", "Build version.");
-    let _ = writeln!(o, "tether_build_info{{version=\"{}\"}} 1", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(o, "tether_build_info{{version=\"{}\"}} 1", BUILD);
     process(&mut o);
     o
 }

@@ -161,29 +161,36 @@ Rollback per relay: `sudo install -m 0755 /usr/local/bin/hbbs.bak-0.5 /usr/local
 Clients from 0.5.x keep working with the new hbbs (they send no offer); new clients against the
 old hbbs stay on the relay (see [relay-ha.md](relay-ha.md#ipv6-and-nat-hole-punching-webrtcice)).
 
-## Update: review fixes (hbbs, tether-api, Caddyfile, ddns unit)
+## Updating a relay
 
-Rolled out on 2026-11-10 to Oracle relay 2 (backup) and then Hetzner (primary), see [relay-ha.md](relay-ha.md). The bundle `dist/linux-relay` is built with
-`scripts/build-relay.sh` and tested with `scripts/test-relay.sh`; `dist/SHA256SUMS` lists it.
-`scripts/deploy-relay-update.sh` rolls it out, one relay at a time, the backup first (its `RELAYS` default names both nodes and their SSH keys):
+The bundle `dist/linux-relay` is built with `scripts/build-relay.sh` and tested with
+`scripts/test-relay.sh`; `dist/SHA256SUMS` lists it. `scripts/deploy-relay-update.sh` rolls it out to
+**one** relay per run. Take the backup relay first, check it, then run it for the primary:
 
 ```bash
-# from the PC, Git Bash, in C:\install
-emote-support
-bash scripts/deploy-relay-update.sh            # HBBR=1 also replaces hbbr (ends relayed sessions on that node)
+# from the PC, Git Bash, in the repository
+HBBR=1 bash scripts/deploy-relay-update.sh <user>@<backup relay> ~/.ssh/<key>
 ```
 
-Per relay it checks first (stops without changing anything when a check fails): the `tether` user
-can read `/var/lib/tether/id_ed25519` (the new hbbs and hbbr exit otherwise), `RELAY_HOST` is in
-`/etc/tether/server.env` (tether-api needs it for the request signatures of current apps), Caddy
-is the front end, and the new Caddyfile validates. Then it installs tether-api with its unit (the
-unit now also reads `server.env`), the Caddyfile (request buffers, 20 s keep-alive to tether-api)
-and hbbs, restarts tether-api, tether-hbbs and tether-https, replaces the ddns unit where one
-exists (and puts the old one back if the update does not answer OK), and checks that all four
-services are active, that tether-api got `RELAY_HOST`, `localhost:21122/readyz` and
-`https://<host>/api/policy`. Hosts re-register within seconds; WebSockets through Caddy reconnect.
-Relayed sessions keep running unless `HBBR=1`. The replaced files stay beside the new ones as
-`*.bak-review`; the rollback commands are at the end of the script.
+Without `HBBR=1` it stops when the bundle's hbbr differs from the installed one, so a relay is never
+left half updated without notice. With it hbbr restarts too: open relayed sessions get up to 300 s to
+end (`DRAIN_TIMEOUT`), the rest reconnect.
+
+It checks first and stops without changing anything when a check fails: the bundle matches
+`dist/SHA256SUMS`, the `tether` user can read `/var/lib/tether/id_ed25519` (hbbs and hbbr exit
+otherwise), `RELAY_HOST` is in `/etc/tether/server.env` (tether-api needs it for the request
+signatures of current apps), Caddy is the front end (nginx relays are updated by hand), and the new
+Caddyfile validates. Then it installs tether-api, hbbs, hbbr and their units, the Caddyfile and, where
+one exists, the ddns unit (the old one comes back if the update does not answer OK), and restarts
+them. At the end all four services must be active, the *running* programs must be the bundle's
+(SHA-256 of `/proc/<pid>/exe`), and `/readyz` of hbbs and hbbr and `https://<host>/api/policy` must
+answer. Hosts re-register within seconds.
+
+Every run keeps the files it replaced in `/var/backups/tether/<time>/` and prints the command that
+puts them back (`restore.sh` in that folder, then a restart). `scripts/test-deploy-relay.sh` tests two
+rollouts and a rollback against a fake relay. Which build runs: `hbbs --version`, the metric
+`tether_build_info`, and the relay table in Tether Manage show `git describe` of the checkout it was
+built from.
 
 After both relays: update Tether Manage and the apps, and when every Manage and technician app is
 updated set `TETHER_SIG_V1=off` in `/etc/tether/api.env` and restart tether-api

@@ -19,9 +19,9 @@ prom node_exporter 1.12.1
 prom blackbox_exporter 0.29.1
 if [ ! -x "$T/dl-caddy/caddy" ]; then
   mkdir -p "$T/dl-caddy" && cd "$T/dl-caddy"
-  f=caddy_2.10.2_linux_amd64.tar.gz
-  curl -fsSLO "https://github.com/caddyserver/caddy/releases/download/v2.10.2/$f"
-  curl -fsSL https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_checksums.txt | grep " $f\$" | sha512sum -c -
+  f=caddy_2.11.9_linux_amd64.tar.gz
+  curl -fsSLO "https://github.com/caddyserver/caddy/releases/download/v2.11.9/$f"
+  curl -fsSL https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_checksums.txt | grep " $f\$" | sha512sum -c -
   tar xzf "$f" caddy && rm "$f"
 fi
 if [ ! -d "$T/dl-grafana/grafana-13.3.0" ]; then

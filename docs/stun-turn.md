@@ -58,7 +58,7 @@ Abuse limits (TURN is a classic open-relay/SSRF vector, see the coturn CVEs abov
   that sent an authenticated request (the 10 000 most recent ones; at the limit the address
   heard of longest ago goes, so a new authenticated client always gets in, `Turn::client`);
 - `TURN_MAX_ALLOCATIONS` (64) in total and `TURN_MAX_ALLOCATIONS_PER_IP` (16) allocations per
-  client IP (an office NAT is one IP), 16 peers per allocation, `TURN_BANDWIDTH_MBPS` (32) per allocation and direction, extra
+  client IP (an office NAT is one IP), 16 peers per allocation (more get `508`; private addresses are answered but take no place), `TURN_BANDWIDTH_MBPS` (32) per allocation and direction, extra
   datagrams dropped;
 - IPv4 relays only, UDP only.
 

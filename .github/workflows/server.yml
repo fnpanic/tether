@@ -1,11 +1,11 @@
 name: server
 on:
   push:
-    branches: [main]
-    paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
+    branches: [main, "release/**"]
+    paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, tools/oidc-mock/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
   # Pull requests that touch the relay, the device-status tools or the shared crates.
   pull_request:
-    paths: [server/**, crates/**, scripts/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
+    paths: [server/**, vendor/**, crates/**, patches/**, scripts/**, tools/macbuild/**, tools/oidc-mock/**, tools/monitor-publish/**, tools/load/**, apps/manage/src-tauri/src/keys.rs, .github/workflows/server.yml]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,8 @@ jobs:
         run: bash scripts/build-relay.sh "$RUNNER_TEMP/relay"
       - name: Test rustdesk-server, tether-api, backup relay failover
         run: bash scripts/test-relay.sh "$RUNNER_TEMP/relay"
+      - name: Test the rollout script
+        run: bash scripts/test-deploy-relay.sh
       - name: Test tether-trust
         working-directory: crates/tether-trust
         run: cargo test --release

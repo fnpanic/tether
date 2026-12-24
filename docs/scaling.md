@@ -102,8 +102,8 @@ All devices use the **first** reachable relay API (`tether-desk`). Per device ev
 | update manifests (`update.check-hours` 6, served by Caddy) | 0.5 |
 | session audit posts (~4 per session) | ~7 |
 
-Audit volume: ~7 records/s × ~450 B ≈ 120 MB per busy day, so the default `AUDIT_MAX_MB=50` keeps
-less than a day. For 90 days set `AUDIT_MAX_MB=12000` in `/etc/tether/api.env` (12 GB disk;
+Audit volume: ~7 records/s × ~450 B ≈ 120 MB per busy day, so the default `AUDIT_MAX_MB=1000` is
+full after a few days and new records are refused. For 90 days set `AUDIT_MAX_MB=12000` in `/etc/tether/api.env` (12 GB disk;
 the admin audit view reads files linearly, so keep `since` narrow).
 
 Device status (`/api/status`): the relay paces devices to `STATUS_TARGET_RPS` (10 posts/s) by
