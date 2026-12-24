@@ -1,0 +1,21 @@
+{
+  "when": "2026-12-24T23:39:25.014Z",
+  "results": [
+    {
+      "name": "unplugged: the technician sees Reconnecting",
+      "ok": true,
+      "ms": 4773
+    },
+    {
+      "name": "plugged in: back by itself, no password, no Accept",
+      "ok": true,
+      "ms": 9715,
+      "asked": null,
+      "active": true
+    },
+    {
+      "name": "Disconnect on TetherQS still ends it for good",
+      "ok": true
+    }
+  ]
+}

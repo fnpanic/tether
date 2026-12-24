@@ -45,6 +45,17 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ### 0.6.4 (2026-12-24; files in dist/, ready to publish; frozen)
 
+### 0.6.5 (2026-12-25; files built, frozen)
+
+#### Fixed
+- Sessions to a Mac no longer show a second, late mouse pointer in the picture: only your own is
+  left. Newer macOS versions drew the pointer into the picture although Tether asked for one without
+  it. From macOS 15 on Tether captures the screen with ScreenCaptureKit, which leaves it out. The Mac
+  needs the update; the computer you connect from does not.
+- Mac: **Stop Sharing** in the menu bar ends the sessions. They do not reconnect by themselves.
+
+### 0.6.4 (published 2026-12-24; this number is closed)
+
 #### Security
 - Deeply nested JSON from another computer or in a diagnostics upload is refused with an error
   (serde_json 1.0.157).

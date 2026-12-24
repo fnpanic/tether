@@ -25,3 +25,9 @@
 | 2026-12-24 22:56 | Tether_0.6.4_universal.app.tar.gz | `a173aab7e5933d93` | CLEAN | 0 malicious, 0 suspicious, 62 undetected | - |
 | 2026-12-24 23:02 | TetherQS-0.6.4-universal.zip | `11c869275a05d4e8` | CLEAN | 0 malicious, 0 suspicious, 64 undetected | - |
 | 2026-12-24 23:03 | Tether Manage 0.6.4.exe | `b0fd4f23f44c957a` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: suspicious.low.ml.score |
+| 2026-12-25 00:21 | Tether_0.6.5_universal.dmg | `0f8e9ca8f938c897` | CLEAN | 0 malicious, 0 suspicious, 62 undetected | - |
+| 2026-12-25 00:23 | Tether_0.6.5_universal.app.tar.gz | `5780f5c58f285633` | CLEAN | 0 malicious, 0 suspicious, 62 undetected | - |
+| 2026-12-25 00:27 | TetherQS-0.6.5-universal.zip | `cbea171336532a44` | CLEAN | 0 malicious, 0 suspicious, 65 undetected | - |
+| 2026-12-25 00:37 | Tether_0.6.5_x64-setup.exe | `8083ac3c73c83eba` | WARN | 1 malicious, 0 suspicious, 69 undetected | Sophos: Generic ML PUA (PUA) |
+| 2026-12-25 00:43 | TetherQS-0.6.5.exe | `a3725be971573337` | FLAGGED | 2 malicious, 0 suspicious, 66 undetected | Microsoft: Trojan:Win32/Wacatac.B!ml; Trapmine: malicious.moderate.ml.score |
+| 2026-12-25 00:45 | Tether Manage 0.6.5.exe | `7e3eb5e25f657ab6` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: suspicious.low.ml.score |
