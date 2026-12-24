@@ -14,6 +14,11 @@ work=$(mktemp -d)
 tar -xzf "$SRC"/Tether_*_universal.app.tar.gz -C "$work"
 ditto -x -k "$SRC"/TetherQS-*-universal.zip "$work"
 
+# tccutil only knows bundle ids that LaunchServices has registered; Finder does that on a user's Mac.
+for app in Tether.app TetherQS.app; do
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$work/$app"
+done
+
 # On-screen windows as "owner<TAB>title<TAB>layer"; owner names need no Screen Recording permission.
 cat >"$work/windows.swift" <<'EOF'
 import CoreGraphics
