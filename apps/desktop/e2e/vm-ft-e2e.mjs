@@ -58,7 +58,7 @@ async function main() {
   const qsB = await until("TetherQS devtools in the VM", () => chromium.connectOverCDP(QS_CDP), 60000, 1000);
   const qs = await until("TetherQS page", () => pages(qsB).find((p) => p.url().includes("index.html") || p.url().startsWith("tauri") || p.url().startsWith("http")), 20000);
   await until("TetherQS ready", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 90000, 1000);
-  const id = (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "");
+  const id = await until("the ID", async () => (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "").match(/^\d{9,}$/)?.[0]);
 
   await check("QS diagnostics list every server, each checked", async () => {
     const d = await ipc(qs, "diagnostics");

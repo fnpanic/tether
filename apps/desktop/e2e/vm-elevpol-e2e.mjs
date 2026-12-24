@@ -43,11 +43,11 @@ async function session() {
   const qsB = await until("TetherQS devtools in the VM", () => chromium.connectOverCDP(QS_CDP), 60000, 1000);
   const qs = await until("TetherQS page", () => pages(qsB).find((p) => !p.url().startsWith("devtools")), 20000);
   await until("TetherQS ready", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 90000, 1000);
-  const id = (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "");
+  const id = await until("the ID", async () => (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "").match(/^\d{9,}$/)?.[0]);
   const pw = await until("one-time password", () => qs.locator('[data-testid="qs-password"]').getAttribute("data-password"), 20000);
   killTech();
   const env = { ...process.env, TETHER_PROFILE: "elevpol-tech", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`, TETHER_E2E_PW: pw };
-  execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HIDDEN, "-Exe", TECH, "-Args", `--connect ${id} --password-env TETHER_E2E_PW`], { env, stdio: "ignore" });
+  console.log("started technician", execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HIDDEN, "-Exe", TECH, "-Args", `--connect ${id} --password-env TETHER_E2E_PW`], { env, encoding: "utf8" }).trim(), `for ${id}, password of ${pw.length}`);
   const vB = await until("technician devtools", () => chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`), 120000, 500);
   const v = await until("session window", () => pages(vB).find((p) => p.url().includes("/session/")), 40000);
   await until("session active", async () => {
@@ -88,8 +88,10 @@ async function main() {
   broker("vm-uac-key.ps1", "-Action", "no");
   const declined = await until("declined toast", async () => (await s.body()).match(/Admin access was declined[^\n]*/)?.[0], 30000);
   results.push({ step: "policy on", uac_prompt_opened: opened, toast: declined, session_alive: await s.alive() });
+  if (!results.every((r) => r.session_alive)) throw new Error(JSON.stringify(results));
   killTech();
   writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), tech: TECH, results }, null, 1));
   console.log(JSON.stringify(results, null, 1));
+  console.log("PASS  policy off: refused with the reason, no UAC prompt\nPASS  policy on: the UAC prompt opens; declined, the session goes on");
 }
-main().then(() => process.exit(0), (e) => { console.error("FAIL", e.message); killTech(); process.exit(1); });
+main().then(() => process.exit(0), (e) => { console.log(`FAIL  ${e.message}`); killTech(); process.exit(1); });

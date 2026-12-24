@@ -29,4 +29,9 @@ public static class HiddenDesk {
   }
 }
 '@
-[HiddenDesk]::Run($Desktop, $Exe, $Args, $Show)
+$id = [HiddenDesk]::Run($Desktop, $Exe, $Args, $Show)
+# The desktop lives as long as somebody uses it: leaving before the app has attached to it ends the app
+# (seen on a busy PC). WaitForInputIdle throws for a program without a window: nothing to wait for then.
+$p = Get-Process -Id $id -ErrorAction SilentlyContinue
+try { [void]$p.WaitForInputIdle(15000) } catch { Start-Sleep 2 }
+$id

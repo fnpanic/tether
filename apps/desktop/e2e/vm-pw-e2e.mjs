@@ -30,7 +30,7 @@ try {
   const qsB = await until("TetherQS devtools", () => chromium.connectOverCDP(`http://${VM_IP}:9334`), 60000, 1000);
   const qs = pages(qsB)[0];
   await until("TetherQS ready", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 90000, 1000);
-  const id = (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "");
+  const id = await until("the ID", async () => (await qs.locator('[data-testid="qs-id"]').innerText()).replace(/\s/g, "").match(/^\d{9,}$/)?.[0]);
   const pw = await until("one-time password", () => qs.locator('[data-testid="qs-password"]').getAttribute("data-password"), 20000);
   if (!pw) throw new Error("no one-time password shown (approve mode click?)");
   broker("-Connect", id, "-Password", pw);

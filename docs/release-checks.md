@@ -19,11 +19,12 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
 | `vm-noremote-e2e` | The technician cannot operate Tether's own windows |
 | `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
+| `vm-host-e2e` (on its own, see its header) | Installed host with service: silent update from the last version keeps ID and password, old and new version connect both ways, silent uninstall |
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
 
 `--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
-shell. Not covered, check by hand: an installed host (service, lock screen, choice of Windows session),
-the update from the last version, and a Mac on either side.
+shell. Not covered, check by hand: the lock screen and the choice of Windows session on an installed host, and
+a Mac on either side.
 
 ## Malware scanners
 
