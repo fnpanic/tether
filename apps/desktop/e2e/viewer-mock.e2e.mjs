@@ -1,4 +1,4 @@
-// Session window in mock mode (no Tauri, no network): the toolbar reveal and mouse drags, in
+// Session window in mock mode (no Tauri, no network): the toolbar reveal, mouse drags and the file transfer, in
 // Chromium and WebKit (the engine of the macOS app). Starts its own Vite dev server.
 //
 //   node e2e/viewer-mock.e2e.mjs                 both engines
@@ -186,6 +186,168 @@ async function windowsSessions(browser, name) {
   }
 }
 
+/** The file transfer window: how jobs end, a lost connection, overwrite answers, deletes, big folders. */
+async function fileTransfers(browser, name) {
+  const tag = (s) => `[${name}] file transfer: ${s}`;
+  const p = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+  await p.addInitScript(() => (window.__mockCalls = []));
+  await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=file-transfer`, { timeout: 120000 });
+  const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+  const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  const count = async (cmd, n, timeout = 3000) => until(async () => (await calls(cmd)).length === n, timeout);
+  const clear = () => p.evaluate(() => (window.__mockCalls.length = 0));
+  const entries = (n) => Array.from({ length: n }, (_, i) => ({ name: `file-${i}.txt`, type: 4, size: 10, modified: 0 }));
+  const listing = (path, es) => emit("folder_files", { id: 0, path, is_local: false, only_count: false, entries: es });
+  const login = () => emit("peer_info", { hostname: "FILES-01", username: "anna", platform: "Windows", displays: [], current_display: 0 });
+  const job = (n) => p.getByTestId("ft-job").filter({ hasText: n });
+  const right = p.getByRole("listbox").nth(1);
+  const row = (n) => right.getByRole("option", { name: n });
+  const download = async (n) => {
+    await row(n).dblclick();
+    return until(() => job(n).isVisible(), 2000);
+  };
+
+  await count("session_start", 1, 10000);
+  await sleep(700); // the mock's own login
+  await listing("C:\\work", entries(8));
+
+  // ---- An error stays an error.
+  await download("file-1.txt");
+  await count("fs_transfer", 1);
+  const [t1] = await calls("fs_transfer");
+  check(tag("hidden files are taken along, a new job does not resume"), t1?.hidden === true && t1.resume === false && t1.isRemote === true, JSON.stringify(t1));
+  await emit("job_error", { id: t1.id, file_num: 0, err: "file-1.txt: The disk is full" });
+  await emit("job_done", { id: t1.id, file_num: 0 });
+  await sleep(100);
+  const failed = await job("file-1.txt").innerText();
+  check(tag("a late done does not hide the error, which is shown in full"), /Failed/.test(failed) && /The disk is full/.test(failed), failed);
+
+  // ---- An answer for one file holds; files the user kept are named.
+  await download("file-2.txt");
+  await count("fs_transfer", 2);
+  const t2 = (await calls("fs_transfer"))[1];
+  const ask = (id, file_num, to, is_identical = false) => emit("override_file", { id, file_num, to, is_upload: false, is_identical });
+  await ask(t2.id, 0, "C:\\Users\\demo\\kept.txt");
+  await p.getByRole("button", { name: "Skip" }).click();
+
+  // ---- The connection is lost: said, tried again, the job goes on.
+  await clear();
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true });
+  await sleep(50);
+  check(tag("a lost connection is said and shown at the job"), (await p.getByText("The connection to the remote device was lost. Reconnecting").isVisible()) && /Connection lost/.test(await job("file-2.txt").innerText()));
+  check(tag("it reconnects by itself, no job starts meanwhile"), (await count("session_reconnect", 1)) && (await calls("fs_transfer")).length === 0);
+  await login();
+  await count("fs_transfer", 1);
+  const [again] = await calls("fs_transfer");
+  check(tag("the job is queued again and resumes"), again?.id === t2.id && again.resume === true, JSON.stringify(again));
+  await clear();
+  await listing("C:\\Users\\anna", []);
+  check(tag("the folder shown before is opened again"), (await count("fs_remote_dir", 1)) && (await calls("fs_remote_dir"))[0].path === "C:\\work" && (await row("file-3.txt").isVisible()));
+  await listing("C:\\work", entries(8));
+  await ask(t2.id, 0, "C:\\Users\\demo\\kept.txt");
+  await ask(t2.id, 1, "C:\\Users\\demo\\arrived.txt", true);
+  await count("fs_override", 2);
+  check(tag("files answered or arrived before are not asked again"), (await calls("fs_override")).every((c) => c.needOverride === false) && !(await p.getByRole("dialog").isVisible()));
+  await emit("job_done", { id: t2.id, file_num: 1 });
+  await until(async () => /skipped/.test(await job("file-2.txt").innerText()), 1000);
+  const kept = await job("file-2.txt").innerText();
+  check(tag("done names the file the user kept, not the one that had arrived"), /Done, 1 skipped/.test(kept) && /kept\.txt/.test(kept) && !/arrived/.test(kept), kept);
+
+  // ---- The other session is not back yet: wait for it instead of asking for a password.
+  await p.evaluate(async () => ((await import("/src/lib/mock.ts")).ft.parent = "waiting"));
+  await clear();
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true });
+  await sleep(1500);
+  check(tag("waits for the session it was opened from"), (await calls("session_parent")).length >= 2 && (await calls("session_reconnect")).length === 0);
+  await p.evaluate(async () => ((await import("/src/lib/mock.ts")).ft.parent = "ready"));
+  check(tag("and joins it once it is back"), await count("session_reconnect", 1));
+  await emit("msgbox", { type: "input-password", title: "", text: "", retry: false });
+  check(tag("not let in at once: tries once more"), await count("session_reconnect", 2, 5000));
+  await emit("msgbox", { type: "input-password", title: "", text: "", retry: false });
+  check(tag("then asks for the password"), await until(() => p.getByLabel("Password", { exact: true }).isVisible(), 5000));
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Timeout", retry: true });
+  check(tag("nobody answers: a Reconnect button, no more attempts"), (await until(() => p.getByRole("button", { name: "Reconnect" }).isVisible(), 1000)) && (await calls("session_reconnect")).length === 2);
+  await p.getByRole("button", { name: "Reconnect" }).click();
+  check(tag("the button connects"), await count("session_reconnect", 3));
+  await login();
+  await listing("C:\\work", entries(8));
+
+  // ---- Delete: Enter must not delete; a refusal is shown; the folder is read once.
+  await row("file-0.txt").click();
+  await clear();
+  await p.keyboard.press("Delete");
+  const dialog = p.getByRole("dialog");
+  await dialog.waitFor({ timeout: 2000 });
+  check(tag("delete: names the path and the computer"), /C:\\work\\file-0\.txt[\s\S]*FILES-01/.test(await dialog.innerText()));
+  await p.keyboard.press("Enter");
+  await sleep(200);
+  check(tag("delete: Enter cancels"), !(await dialog.isVisible()) && (await calls("fs_remove")).length === 0);
+  await right.focus();
+  await p.keyboard.press("Control+a");
+  await p.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await count("fs_remove", 8);
+  const removes = await calls("fs_remove");
+  for (const [i, r] of removes.entries()) await emit(i === 3 ? "job_error" : "job_done", { id: r.id, file_num: r.fileNum, err: i === 3 ? "Access is denied" : undefined });
+  await sleep(800);
+  check(tag("delete: one reload for all files"), (await calls("fs_remote_dir")).length === 1, `${(await calls("fs_remote_dir")).length}`);
+  check(tag("delete: the file that is left is named"), await p.getByText("Not deleted: file-3.txt (Access is denied)").isVisible());
+  // A folder: its files, then the folders, answered one by one.
+  await listing("C:\\work", [{ name: "old", type: 0, size: 0, modified: 0 }]);
+  await row("old").click();
+  await clear();
+  await p.keyboard.press("Delete");
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await count("fs_remove", 1);
+  const [{ id }] = await calls("fs_remove");
+  await emit("folder_files", { id, path: "C:\\work\\old", is_local: false, only_count: false, entries: entries(100) });
+  await count("fs_remove_empty_dirs", 1);
+  const sent = (await calls("fs_remove")).slice(1);
+  for (const r of sent) await emit("job_done", { id, file_num: r.fileNum });
+  await emit("job_done", { id, file_num: 0 });
+  await sleep(800);
+  check(tag("delete: one reload for a folder of 100 files"), sent.length === 100 && (await calls("fs_remote_dir")).length === 1, `${sent.length}, ${(await calls("fs_remote_dir")).length}`);
+
+  // ---- The connection is lost while a dialog is open: nothing can be asked for that nobody answers.
+  const lose = () => emit("msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true });
+  for (const [what, open] of [
+    ["the delete dialog", async () => (await row("old").click(), p.keyboard.press("Delete"))],
+    ["the New folder dialog", () => p.getByRole("button", { name: "New folder" }).first().click()],
+  ]) {
+    await listing("C:\\work", [{ name: "old", type: 0, size: 0, modified: 0 }]);
+    await open();
+    await dialog.waitFor({ timeout: 2000 });
+    await lose();
+    check(tag(`a lost connection closes ${what}`), await until(async () => !(await dialog.isVisible()), 1000));
+    check(tag(`no New folder button while reconnecting (${what})`), (await p.getByRole("button", { name: "New folder" }).count()) === 0);
+    await login();
+    await sleep(100);
+    check(tag(`${what} does not come back by itself`), !(await dialog.isVisible()));
+  }
+  await listing("C:\\work", entries(8));
+  await clear();
+  await download("file-5.txt");
+  await count("fs_transfer", 1);
+  await lose();
+  await job("file-5.txt").getByRole("button", { name: "Cancel file-5.txt" }).click();
+  const part = await job("file-5.txt").innerText();
+  check(tag("cancelled while the connection is lost: says that a part may be left"), /Cancelled/.test(part) && /\.download/.test(part), part);
+  await login();
+  await listing("C:\\work", entries(8));
+
+  // ---- Big folder: only the rows in view are in the page; the keyboard reaches all.
+  await listing("C:\\big", entries(10000));
+  await until(() => row("file-0.txt").isVisible());
+  const shown = await right.getByRole("option").count();
+  check(tag("10,000 files: rows are drawn on demand"), shown > 5 && shown < 60, `${shown}`);
+  await right.focus();
+  await p.keyboard.press("ArrowUp"); // from no cursor: the last row
+  check(tag("the last row by keyboard"), (await until(() => row("file-9999.txt").isVisible(), 1000)) && (await row("file-9999.txt").getAttribute("aria-posinset")) === "10000");
+  await p.keyboard.press("Control+a");
+  check(tag("all are selected, also those not drawn"), await p.getByRole("button", { name: "Delete 10000 items" }).isVisible());
+  await p.close();
+}
+
 const vite = spawn(process.execPath, [resolve(ROOT, "node_modules/vite/bin/vite.js"), "--port", String(PORT), "--strictPort"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
 const ready = new Promise((ok) => vite.stdout.on("data", (d) => String(d).includes("Local") && ok()));
 
@@ -193,6 +355,7 @@ async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
   await windowsSessions(browser, name);
+  await fileTransfers(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));
   await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571`, { timeout: 120000 }); // first Vite transform is slow on a busy PC

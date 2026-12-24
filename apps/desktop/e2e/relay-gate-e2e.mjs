@@ -94,7 +94,7 @@ async function main() {
   writeFileSync(src, randomBytes(n));
   for (const [what, id, path, to, isRemote] of [["upload", 9001, src, up, false], ["download", 9002, up, back, true]]) {
     const r0 = await relayed(), t0 = Date.now();
-    await ipc(ft, "fs_transfer", { key: key(ft), id, path, to, fileNum: 0, hidden: false, isRemote });
+    await ipc(ft, "fs_transfer", { key: key(ft), id, path, to, hidden: false, isRemote, resume: false });
     const done = await until(what, () => existsSync(to) && statSync(to).size === n, 180000).then(() => true, () => false);
     const mbs = (n / 1e6 / ((Date.now() - t0) / 1000)).toFixed(1);
     check(`${what} ${opt.mb} MB, same bytes (${mbs} MB/s)`, done && (await until("content", () => sha(to) === sha(src), 10000).then(() => true, () => false)));

@@ -171,9 +171,9 @@ async function main() {
   writeFileSync(join(dir, "host", "download.bin"), down);
   const ft = await viewer(hostId, " --file-transfer", "conn=file-transfer", async (p) => (await p.getByRole("listbox").count()) === 2 && (await p.getByRole("listbox").nth(1).getByRole("option").count()) > 0);
   const key = ft.page.url().match(/session\/([0-9a-f]{32})/)[1];
-  await ipc(ft.page, "fs_transfer", { key, id: 9001, path: join(dir, "view", "upload.bin"), to: join(dir, "host", "upload.bin"), fileNum: 0, hidden: false, isRemote: false });
+  await ipc(ft.page, "fs_transfer", { key, id: 9001, path: join(dir, "view", "upload.bin"), to: join(dir, "host", "upload.bin"), hidden: false, isRemote: false, resume: false });
   await until("upload on the host side", () => existsSync(join(dir, "host", "upload.bin")) && readFileSync(join(dir, "host", "upload.bin")).equals(up), 30000, 300);
-  await ipc(ft.page, "fs_transfer", { key, id: 9002, path: join(dir, "host", "download.bin"), to: join(dir, "view", "download.bin"), fileNum: 0, hidden: false, isRemote: true });
+  await ipc(ft.page, "fs_transfer", { key, id: 9002, path: join(dir, "host", "download.bin"), to: join(dir, "view", "download.bin"), hidden: false, isRemote: true, resume: false });
   await until("download on the viewer side", () => existsSync(join(dir, "view", "download.bin")) && readFileSync(join(dir, "view", "download.bin")).equals(down), 30000, 300);
   check("file transfer: upload and download arrived byte for byte", true);
   await sleep(2000);

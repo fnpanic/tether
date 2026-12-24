@@ -61,7 +61,7 @@ route.
 
 | Step | Before | Now |
 | --- | --- | --- |
-| Viewer notices a dead relay | TCP close, else 30 s without data | TCP close, else 3 s without the host's once-a-second delay test (`RELAY_SILENCE_LIMIT`) |
+| Viewer notices a dead relay | TCP close, else 30 s without data | TCP close, else 3 s without the host's once-a-second delay test (`RELAY_SILENCE_LIMIT`); a file transfer still 30 s, because its data can hold that test back on a slow line |
 | First retry | after 0.5 s, then 1, 2, 4, 8, 10 s | at once, then 0.25, 0.5, 1, 2, 4, 8, 10 s (`lib/reconnect.ts`) |
 | "Failed to connect via relay…" while the relay is still restarting | core flags it not retryable: the series ended with an error dialog | counts as transient: the series goes on |
 | Host whose relay leg failed | viewer waited 18 s for it | viewer gives up after 5 s (`RELAY_PAIR_TIMEOUT`), host retries its relay dial 4× at 0.3 s |
@@ -84,6 +84,35 @@ new connection drawn on the canvas.
 | Local hbbs/hbbr pairs in WSL, both relays killed | – | median 0.90 s, max 1.00 s (6 runs) |
 | Local, the session's server stopped for good | – | 0.34 s, re-paired through the other server |
 | Local, both hbbs killed (5 restarts) | – | the running session was never interrupted; the host re-registered 0.3–1.7 s after hbbs was listening again |
+
+## File transfers (0.7.0)
+
+- **Connection lost.** The window says so, running transfers show "Connection lost", and it
+  reconnects with the same delays and limit (`connect.reconnect-minutes`) as a session. After the
+  limit, or when the other side ended it, there is a **Reconnect** button. Deletes and new folders
+  under way are not repeated: the window asks to check the folder. An open delete or new folder
+  dialog closes, and neither can be asked for until the connection is back.
+- **Login.** The resume ticket covers only the remote-control session. A file transfer opened from a
+  session waits until that session is back and then joins it without a password; otherwise the host
+  asks for its password or a click on Accept, as at the start.
+- **Resume.** Interrupted transfers are queued again. A file that arrived whole is not sent again, a
+  partial one goes on where it stopped if the receiver still has the partial file of the same
+  version (same size and time) and has not restarted since. Everything else starts at its beginning.
+  A file resumes at 4 GB at most (32-bit field of the protocol). A file that replaces an existing
+  one starts again from its beginning after each lost connection; the **Overwrite** answer holds.
+  Transfers do not survive closing the window.
+- **Partial files.** Data arrives in `<name>.download` with a `<name>.digest` beside it. Cancelling
+  a running transfer removes both. Cancelling one that had lost its connection, or closing the
+  window, can leave them in the destination folder; the window says so when a transfer is cancelled.
+- **What did not arrive is named.** A folder copy takes hidden files and empty folders along. Links
+  are not followed. A link, a file in use, one without permission or one whose reading fails half
+  way is named at the transfer and the others go on; a full disk ends it. The green check means that
+  every file arrived.
+- **With a 0.6.x version on the remote device** the window cannot know everything. A download ends
+  at the first file the host cannot read. The green check can also appear although the host left
+  something out without saying so: a link or an unreadable folder of a download, or an uploaded file
+  that could not replace the existing one because it was in use. Update the remote device, or check
+  the folder.
 
 ## Several rendezvous servers
 

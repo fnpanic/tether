@@ -472,7 +472,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <div class="tw"><table>
 <thead><tr><th>Step</th><th>Behaviour</th></tr></thead>
 <tbody>
-<tr><td>Detect a dead relay</td><td>TCP close, or 3 s without the host's once-a-second delay test (<code>RELAY_SILENCE_LIMIT</code>)</td></tr>
+<tr><td>Detect a dead relay</td><td>TCP close, or 3 s without the host's once-a-second delay test (<code>RELAY_SILENCE_LIMIT</code>); file transfers: 30 s</td></tr>
 <tr><td>Retries</td><td>at once, then 0.25, 0.5, 1, 2, 4, 8, 10 s (<code>lib/reconnect.ts</code>) for <code>connect.reconnect-minutes</code> (10)</td></tr>
 <tr><td>“Failed to connect via relay” while it restarts</td><td>treated as transient; the series goes on</td></tr>
 <tr><td>Host answer to a relay request</td><td>WebSocket to hbbs and relay dial at the same time</td></tr>

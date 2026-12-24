@@ -514,6 +514,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     }
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
     if (type === "info" && title === "tether-own-window") return toast.show(text, 4000);
+    // Files copied here or there did not all arrive on the Mac they were pasted on.
+    if (type === "info" && title === "tether-paste-failed") return toast.show(text, 8000);
     if (type === "connecting") return setPhase({ kind: "connecting", text: friendly(text) || "Connecting…" });
     if (type === "success" || type === "info" || type === "nocancel-info") return;
     if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: "Waiting for the person at the remote computer to click Accept…" });

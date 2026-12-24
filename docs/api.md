@@ -102,7 +102,7 @@ The host side of every Tether app (`vendor/rustdesk/src/server/connection.rs`, `
 `post_file_audit` / `post_alarm_audit`, RustDesk Pro shape) posts one record per event to
 `<api-server>/api/audit/<kind>`. `api-server` is `https://<first TETHER_SERVER host>`
 (`netpolicy.rs`), so every host posts to the **first relay of its build**, through Caddy's
-`/api/*` route; Tether Manage reads every relay and merges. Bodies (JSON, ≤ 8 KiB, unknown fields
+`/api/*` route; Tether Manage reads every relay and merges. Bodies (JSON, ≤ 32 KiB, unknown fields
 rejected), all with `"id"` (Tether ID, ≤ 32), `"uuid"` (base64 machine uuid, ≤ 128; not the
 heartbeat install uuid), `"conn_id"` (per-process connection number) and `"nonce"` (unique per
 record, ≤ 64 `[A-Za-z0-9-]`):
@@ -137,6 +137,11 @@ answers `Misc.tether_agent_answer` (tag 1002, `{state, version, installed_by, de
 it only on a logged-in remote-control connection whose keyboard control is on, one at a time per
 connection. The viewer waits 10 s for a `status` answer (none: "too old", a host before 0.7.0 ignores
 the message) and 190 s for an install or remove.
+
+Free text (`path`, file names, the technician's ID and name, `info`, `conn_audit_ref`) never makes a
+record invalid: control characters are stored as `U+FFFD`, and a value over its limit (path 4096
+bytes, file name and `info` 1024, name and `conn_audit_ref` 128, technician ID 32) is cut and ends
+in `…`.
 
 Answers: `204` with an empty body when stored (also when the same `nonce` was stored in the last
 10 minutes: a client retry), `400` invalid (the client drops it), `413` too large, `429` more than

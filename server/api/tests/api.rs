@@ -832,7 +832,7 @@ fn audit_log() {
     assert_eq!(post("conn", &conn_new(9, "x-2").replace(r#""new""#, r#""delete""#)).status, 400);
     assert_eq!(post("conn", &conn_new(9, "x-3").replace("198.51.100.20", "not-an-ip")).status, 400);
     assert_eq!(post("conn", &conn_new(9, "x-4").replace("111222333", "1 2")).status, 400);
-    assert_eq!(post("file", &file_post(9, "x-5").replace("report.pdf", &"r".repeat(9000))).status, 413);
+    assert_eq!(post("file", &file_post(9, "x-5").replace("report.pdf", &"r".repeat(40_000))).status, 413);
     assert_eq!(post("file", &file_post(9, "x-6").replace(r#""type":1"#, r#""type":5"#)).status, 400);
     assert_eq!(post("nope", &conn_new(9, "x-7")).status, 404);
     assert_eq!(s.req("GET", "/api/audit/conn", &ip, b"").status, 404);

@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
-import { classify, onFailure, type Series } from "../lib/reconnect";
+import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { clickSelect, emptySelection, moveSelect, selectAll } from "../lib/selection";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { DRIVES, join, parent } from "../lib/paths";
+import { CANCELLED_PART, cancelled, Deletes, ended, fail, finish, lose, Overwrites, requeue, some, type Existing, type Job } from "../lib/transfers";
 
 interface Entry {
   name: string;
@@ -21,27 +22,6 @@ interface Entry {
 // FileType of the core: Dir 0, DirLink 2, DirDrive 3 (a drive in the drive list), File 4, FileLink 5.
 const isDir = (e: Entry) => e.type < 4;
 
-/** The core's question before it writes over a file that exists (`override_file`). */
-interface Existing {
-  id: number;
-  file_num: number;
-  to: string;
-  is_upload: boolean;
-  is_identical: boolean;
-}
-
-interface Job {
-  id: number;
-  name: string;
-  upload: boolean;
-  from: string;
-  to: string;
-  total: number;
-  done: number;
-  speed: number;
-  state: "queued" | "running" | "done" | "error";
-  err?: string;
-}
 
 function fmtSize(n: number) {
   if (!n) return "—";
@@ -57,9 +37,21 @@ function fmtSize(n: number) {
 let nextJob = 1;
 // Jobs run side by side in the core (it interleaves them); a few at a time keeps each one moving.
 const MAX_RUNNING = 2;
+/** Folders are read again this long after the last change, so many small ones cost one reading. */
+const RELOAD_MS = 300;
+/** How often a lost file transfer looks whether the session it was opened from is back. */
+const PARENT_MS = 1000;
+
+const LOST = "The connection to the remote device was lost.";
+
+/** `lost`: reconnecting; `down`: given up, `failed`: never started (policy, update required). */
+type Link = "connecting" | "up" | "lost" | "down" | "failed";
 
 export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; peer: string }) {
-  const [connected, setConnected] = useState(false);
+  const [link, setLink] = useState<Link>("connecting");
+  const connected = link === "up";
+  /** Why the connection is not up any more. */
+  const [linkText, setLinkText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<null | { wrong: boolean; why: string | null }>(null);
   // A password typed in this window (only then is a rejection "wrong"), and the delayed screen.
@@ -68,42 +60,61 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [pw, setPw] = useState("");
   const [remember, setRemember] = useState(false);
   const [existing, setExisting] = useState<Existing[]>([]);
+  const [overwrites] = useState(() => new Overwrites());
   const [newFolder, setNewFolder] = useState<{ remote: boolean; name: string } | null>(null);
-  // Folder creations under way: a refusal (no permission, name taken) has no job row to show it.
-  const creates = useRef(new Set<number>());
+  // Folder creations under way (job id -> on the remote side): a refusal (no permission, name taken) has no job row to show it.
+  const creates = useRef(new Map<number, boolean>());
   const [waiting, setWaiting] = useState(false);
-  // The session could not start (policy, update required): no listing will come.
-  const [failed, setFailed] = useState(false);
   const [remoteSep, setRemoteSep] = useState("/");
   const localSep = navigator.userAgent.includes("Windows") ? "\\" : "/";
   const [local, setLocal] = useState<{ path: string; entries: Entry[] }>({ path: "", entries: [] });
   const [remote, setRemote] = useState<{ path: string; entries: Entry[] }>({ path: "", entries: [] });
   const [toDelete, setToDelete] = useState<Entry[] | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
   const [hostname, setHostname] = useState("");
   const [winQuestion, setWinQuestion] = useState<WinQuestion | null>(null);
   const [gate] = useState(() => windowGate(key));
   const series = useRef<Series | null>(null);
   const retryTimer = useRef(0);
+  const everConnected = useRef(false);
+  const limitMin = useRef(10);
+  // This series let the host be asked once more, because the session it joins was itself just lost.
+  const joinTried = useRef(false);
+  /** Somebody has to act: the technician at the password screen, or the person at the remote computer. */
+  const asking = useRef(false);
   const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
     if (select !== undefined) invoke("session_select_windows_session", { key, sid: select }).catch((e) => setError(errorText(e)));
     setWinQuestion(ask ?? null);
-    setConnected(!gate.held);
-    if (gate.held) setRemote({ path: "", entries: [] });
+    setLink(gate.held ? "connecting" : "up");
+    if (gate.held) {
+      back.current = null;
+      setRemote({ path: "", entries: [] });
+    } else setJobs(requeue);
   };
   const chooseWindows = (s: WinSession, q: WinQuestion) => {
     enter(gate.pick(s, Date.now()));
     if (q.shown) loadRemote(""); // the listing that came while the dialog was open was not shown
   };
+  // The folder each side shows or is about to show; `remoteShown` the one it shows.
+  const localPathRef = useRef("");
   const remotePathRef = useRef("");
-  // Remote folders being deleted: job id -> [folder path, separator].
-  const dirDeletes = useRef(new Map<number, [string, string]>());
+  const remoteShown = useRef("");
+  /** The remote folder to go back to after a reconnect: the host lists its home folder first. */
+  const back = useRef<string | null>(null);
+  const [deletes] = useState(() => new Deletes());
 
   const loadLocal = useCallback(async (path: string) => {
+    const before = localPathRef.current;
+    localPathRef.current = path;
     try {
       const r = await invoke<{ path: string; entries: Entry[] }>("fs_local_dir", { path, hidden: false });
-      setLocal({ path: r.path || path, entries: sortEntries(r.entries) });
+      if (localPathRef.current !== path) return;
+      localPathRef.current = r.path || path;
+      setLocal({ path: localPathRef.current, entries: sortEntries(r.entries) });
     } catch (e) {
+      if (localPathRef.current === path) localPathRef.current = before;
       setError(errorText(e));
     }
   }, []);
@@ -114,6 +125,79 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     },
     [key],
   );
+  const reloads = useRef({ remote: 0, local: 0 });
+  const reload = useCallback(
+    (side: "remote" | "local") => {
+      clearTimeout(reloads.current[side]);
+      reloads.current[side] = window.setTimeout(() => (side === "remote" ? loadRemote(remotePathRef.current) : loadLocal(localPathRef.current)), RELOAD_MS);
+    },
+    [loadLocal, loadRemote],
+  );
+
+  /** One reconnect attempt. The host lets this window back in by itself only through the session it
+   *  was opened from: wait for that one first, for as long as the series may last. */
+  const attempt = async (forceRelay: boolean) => {
+    const s = series.current;
+    const parent = await invoke<string>("session_parent", { key }).catch(() => "none");
+    if (!s || series.current !== s) return;
+    if (parent === "waiting" && Date.now() - s.startedAt < limitMin.current * 60_000) retryTimer.current = window.setTimeout(() => attempt(forceRelay), PARENT_MS);
+    else invoke("session_reconnect", { key, forceRelay }).catch((e) => down(errorText(e)));
+  };
+  const down = (text: string) => {
+    series.current = null;
+    clearTimeout(retryTimer.current);
+    clearTimeout(pwTimer.current);
+    setPassword(null);
+    setLinkText(text);
+    setLink("down");
+  };
+  const onLost = (p: { type: string; title: string; text: string; retry?: boolean }) => {
+    clearTimeout(pwTimer.current);
+    setWinQuestion(null);
+    setWaiting(false);
+    // The core reports nothing for what the connection took with it.
+    setJobs(lose);
+    setExisting([]);
+    // What is asked for now would be lost without a word.
+    setToDelete(null);
+    setNewFolder(null);
+    creates.current.clear();
+    clearTimeout(reloads.current.remote);
+    if (deletes.lose()) setError("The connection was lost while deleting. Check what is left in the folder.");
+    // The host also ends the connection to start again in the chosen Windows session.
+    const limit = (everConnected.current && limitMin.current) || (gate.held === "switching" ? SWITCH_LIMIT_MIN : 0);
+    // Nobody answered: no reconnecting only to ask again.
+    const step = onFailure(series.current, asking.current ? "fatal" : classify(p), Date.now(), limit);
+    asking.current = false;
+    if (step.kind === "give-up") return down(everConnected.current ? `${LOST} ${p.text}` : p.text);
+    if (!series.current) {
+      joinTried.current = false;
+      if (!gate.held) back.current = remoteShown.current;
+    }
+    series.current = step.series;
+    setLink("lost");
+    clearTimeout(retryTimer.current);
+    retryTimer.current = window.setTimeout(() => attempt(step.forceRelay), step.delayMs);
+  };
+  const reconnect = () => {
+    series.current = { attempt: 1, startedAt: Date.now() };
+    joinTried.current = false;
+    setLink(everConnected.current ? "lost" : "connecting");
+    attempt(false);
+  };
+  /** The host wants a password or a click. While reconnecting that can mean that it did not see the
+   *  other session's new connection yet: try once more before asking the technician. */
+  const askLogin = async (show: () => void) => {
+    const s = series.current;
+    if (s && !joinTried.current) {
+      joinTried.current = true;
+      const parent = await invoke<string>("session_parent", { key }).catch(() => "none");
+      if (series.current !== s) return;
+      if (parent === "ready" || parent === "waiting") return attempt(false);
+    }
+    series.current = null;
+    show();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -124,86 +208,119 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           // The host lists its home folder by itself right after login (`folder_files`). A
           // password prompt the core showed while the customer could still click Accept is over.
           clearTimeout(pwTimer.current);
+          asking.current = false;
           setPassword(null);
-          enter(gate.login(p, Date.now()));
+          setWaiting(false);
+          everConnected.current = true;
           series.current = null;
+          enter(gate.login(p, Date.now()));
           setHostname(p.hostname);
           const win = (p.platform ?? "").toLowerCase().includes("win");
           setRemoteSep(win ? "\\" : "/");
           break;
         }
-        case "folder_files":
+        case "folder_files": {
           // A job's own file list (id = job id) gives its total size; listings come with id 0.
-          if (dirDeletes.current.has(p.id)) {
+          const del = deletes.listing(p.id, (p.entries ?? []).map((f: Entry) => f.name));
+          if (del) {
             // The folder's files (names relative to it): remove each, then the emptied folders.
-            const [dir, sep] = dirDeletes.current.get(p.id)!;
-            dirDeletes.current.delete(p.id);
-            const files: Entry[] = p.entries ?? [];
-            Promise.all(files.map((f) => invoke("fs_remove", { key, id: p.id, path: join(dir, f.name, sep), isRemote: true, isDir: false })))
-              .then(() => invoke("fs_remove_empty_dirs", { key, id: p.id, path: dir, isRemote: true }))
+            Promise.all(del.paths.map((path, i) => invoke("fs_remove", { key, id: p.id, path, fileNum: i + 1, isRemote: true, isDir: false })))
+              .then(() => invoke("fs_remove_empty_dirs", { key, id: p.id, path: del.dir, isRemote: true }))
               .catch((e) => setError(errorText(e)));
           } else if (p.id) setJobs((js) => js.map((j) => (j.id === p.id && p.total_size ? { ...j, total: p.total_size } : j)));
           else if (!p.is_local && !p.only_count) {
             const ask = gate.data();
             if (ask) enter({ ask });
             if (gate.held) break;
-            remotePathRef.current = p.path;
+            const to = back.current;
+            back.current = null;
+            if (to && to !== p.path) {
+              loadRemote(to);
+              break;
+            }
+            remotePathRef.current = remoteShown.current = p.path;
             setRemote({ path: p.path, entries: sortEntries(p.entries ?? []) });
           }
           break;
+        }
         case "job_progress":
           setJobs((js) => js.map((j) => (j.id === p.id ? { ...j, done: p.finished_size, speed: p.speed } : j)));
           break;
         case "job_done":
-          creates.current.delete(p.id);
-          setJobs((js) => js.map((j) => (j.id === p.id ? { ...j, state: "done", done: j.total || j.done } : j)));
-          loadRemote(remotePathRef.current);
-          setLocal((l) => (loadLocal(l.path), l));
+        case "job_error": {
+          const err: string | undefined = e.name === "job_error" ? errorText(p.err) : undefined;
+          if (deletes.answer(p.id, p.file_num, err)) {
+            const left = deletes.result();
+            if (left !== null) reload("remote");
+            if (left) setError(left);
+          } else if (!p.id) {
+            // No job: the remote refused to list a folder (e.g. Tether's own files there) or to create an empty one of a transfer.
+            if (err) {
+              remotePathRef.current = remoteShown.current;
+              setError(err);
+            }
+          } else if (creates.current.has(p.id)) {
+            if (err) setError(err);
+            else reload(creates.current.get(p.id) ? "remote" : "local");
+            creates.current.delete(p.id);
+          } else {
+            const skipped = overwrites.skipped(p.id);
+            setJobs((js) => (err === undefined ? finish(js, p.id, skipped) : fail(js, p.id, err, skipped)));
+            const j = jobsRef.current.find((x) => x.id === p.id);
+            if (j) reload(j.upload ? "remote" : "local");
+          }
           break;
-        case "job_error":
-          // No job: the remote refused to list a folder (e.g. Tether's own files there).
-          if (!p.id || creates.current.delete(p.id)) setError(errorText(p.err));
-          setJobs((js) => js.map((j) => (j.id === p.id ? { ...j, state: "error", err: p.err } : j)));
-          break;
-        case "override_file":
+        }
+        case "override_file": {
           // Never overwritten without asking; the job waits for the answer.
-          setExisting((q) => [...q, p]);
+          const yes = overwrites.known(p, !!jobsRef.current.find((j) => j.id === p.id)?.resume);
+          if (yes === undefined) setExisting((q) => [...q, p]);
+          else override(p, yes);
           break;
+        }
         case "msgbox":
           if (p.type === "input-password" || p.type === "re-input-password") {
-            const why = passwordWhy(p.text, false) ?? (p.type === "re-input-password" && !typed.current ? "The password of your session does not work here any more (a one-time password changes after each login)." : null);
-            const show = () => setPassword({ wrong: p.type === "re-input-password" && typed.current, why });
+            const why = passwordWhy(p.text, everConnected.current) ?? (p.type === "re-input-password" && !typed.current ? "The password of your session does not work here any more (a one-time password changes after each login)." : null);
+            const show = () => {
+              series.current = null;
+              asking.current = true;
+              setPassword({ wrong: p.type === "re-input-password" && typed.current, why });
+            };
             clearTimeout(pwTimer.current);
             // Opened from a session: the core asks first, then the host lets it join without a password.
-            if (p.type === "input-password" && !p.text) pwTimer.current = window.setTimeout(show, RESUME_GRACE_MS);
+            if (p.type === "input-password" && !p.text) pwTimer.current = window.setTimeout(() => askLogin(show), RESUME_GRACE_MS);
             else show();
           }
-          else if (p.type.startsWith("wait")) setWaiting(true);
-          else if (p.type === "error") {
-            setWinQuestion(null);
-            // The host ends the connection to start again in the chosen Windows session.
-            const step = onFailure(series.current, classify(p), Date.now(), gate.held === "switching" ? SWITCH_LIMIT_MIN : 0);
-            if (step.kind === "give-up") return setError(p.text);
-            series.current = step.series;
-            setConnected(false);
-            clearTimeout(retryTimer.current);
-            retryTimer.current = window.setTimeout(() => invoke("session_reconnect", { key, forceRelay: step.forceRelay }), step.delayMs);
+          else if (p.type.startsWith("wait")) {
+            clearTimeout(pwTimer.current);
+            const show = () => {
+              asking.current = true;
+              setWaiting(true);
+              setLink("connecting");
+            };
+            if (series.current) pwTimer.current = window.setTimeout(() => askLogin(show), RESUME_GRACE_MS);
+            else show();
           }
+          else if (p.type === "error" || p.type.startsWith("restarting")) onLost(p);
           break;
       }
     });
     (async () => {
       loadLocal(await invoke<string>("fs_home_dir"));
+      limitMin.current = reconnectMinutes(await invoke<string>("session_policy_get", { id: "connect.reconnect-minutes" }).catch(() => ""));
       await sub.ready;
       // StrictMode's discarded first run must not start (and consume the pending login of) a session.
       if (!alive) return;
       await invoke("session_start", { key, peer, conn: "file-transfer", webcodecs: [], video: videoChannel(() => {}) });
-    })().catch((e) => alive && (setFailed(true), setError(errorText(e))));
+    })().catch((e) => alive && (setLink("failed"), setError(errorText(e))));
     return () => {
       alive = false;
       sub.off();
+      series.current = null;
       clearTimeout(pwTimer.current);
       clearTimeout(retryTimer.current);
+      clearTimeout(reloads.current.remote);
+      clearTimeout(reloads.current.local);
       invoke("session_close", { key });
     };
   }, [key, peer, loadLocal, loadRemote]);
@@ -226,27 +343,32 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
 
   // Start queued jobs (oldest first) while fewer than MAX_RUNNING run.
   useEffect(() => {
+    if (!connected) return;
     const free = MAX_RUNNING - jobs.filter((j) => j.state === "running").length;
     const start = jobs.filter((j) => j.state === "queued").reverse().slice(0, Math.max(0, free));
     if (!start.length) return;
     const ids = new Set(start.map((j) => j.id));
     setJobs((js) => js.map((j) => (ids.has(j.id) ? { ...j, state: "running" } : j)));
     for (const j of start) {
-      invoke("fs_transfer", { key, id: j.id, path: j.from, to: j.to, fileNum: 0, hidden: false, isRemote: !j.upload }).catch((err) =>
-        setJobs((js) => js.map((x) => (x.id === j.id ? { ...x, state: "error", err: errorText(err) } : x))),
-      );
+      invoke("fs_transfer", { key, id: j.id, path: j.from, to: j.to, hidden: true, isRemote: !j.upload, resume: !!j.resume }).catch((err) => setJobs((js) => fail(js, j.id, errorText(err))));
     }
-  }, [jobs, key]);
+  }, [jobs, key, connected]);
 
   const cancel = (j: Job) => {
     // The core reports nothing for a cancelled job: end it here so the queue moves on.
     if (j.state === "running") invoke("fs_cancel", { key, id: j.id }).catch((e) => setError(errorText(e)));
-    setJobs((js) => js.map((x) => (x.id === j.id ? { ...x, state: "error", err: "Cancelled" } : x)));
+    setJobs((js) => js.map((x) => (x.id === j.id && !ended(x) ? cancelled(x) : x)));
+    setExisting((q) => q.filter((x) => x.id !== j.id));
+    if (j.state !== "queued") reload(j.upload ? "remote" : "local");
   };
 
+  const override = (x: Existing, overwrite: boolean) => {
+    invoke("fs_override", { key, id: x.id, fileNum: x.file_num, needOverride: overwrite, remember: false, isUpload: x.is_upload }).catch((e) => setError(errorText(e)));
+  };
   const answerExisting = (x: Existing, overwrite: boolean, rest: boolean) => {
+    overwrites.answer(x, overwrite, rest);
     setExisting((q) => q.filter((y) => y !== x));
-    invoke("fs_override", { key, id: x.id, fileNum: x.file_num, needOverride: overwrite, remember: rest, isUpload: x.is_upload }).catch((e) => setError(errorText(e)));
+    override(x, overwrite);
   };
 
   const removeRemote = (es: Entry[]) => {
@@ -255,12 +377,10 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
       es.map((e) => {
         const id = nextJob++;
         const path = join(remote.path, e.name, remoteSep);
-        if (isDir(e)) dirDeletes.current.set(id, [path, remoteSep]);
-        return invoke("fs_remove", { key, id, path, isRemote: true, isDir: isDir(e) });
+        deletes.add(id, e.name, isDir(e) ? [path, remoteSep] : undefined);
+        return invoke("fs_remove", { key, id, path, fileNum: 0, isRemote: true, isDir: isDir(e) });
       }),
-    )
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setTimeout(() => loadRemote(remote.path), 300));
+    ).catch((e) => setError(errorText(e)));
   };
 
   if (password) {
@@ -271,6 +391,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           onSubmit={(e) => {
             e.preventDefault();
             typed.current = true;
+            asking.current = false;
             invoke("session_login", { key, password: pw, remember }).catch((e) => setError(errorText(e)));
             setPassword(null);
             setPw("");
@@ -303,6 +424,16 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           </button>
         </div>
       )}
+      {(link === "lost" || link === "down") && (
+        <div role="status" className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
+          <XCircle size={15} className="shrink-0" /> {link === "lost" ? `${LOST} Reconnecting…` : linkText}
+          {link === "down" && (
+            <Button size="sm" className="ml-auto shrink-0" onClick={reconnect}>
+              Reconnect
+            </Button>
+          )}
+        </div>
+      )}
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 px-4">
         <Pane
           title="This computer"
@@ -312,12 +443,12 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           onOpen={(e) => loadLocal(join(local.path, e.name, localSep))}
           onUp={() => loadLocal(parent(local.path, localSep))}
           onRefresh={() => loadLocal(local.path)}
-          onNewFolder={local.path && local.path !== DRIVES ? () => setNewFolder({ remote: false, name: "" }) : undefined}
+          onNewFolder={connected && local.path && local.path !== DRIVES ? () => setNewFolder({ remote: false, name: "" }) : undefined}
           onTransfer={(es) => transfer("local", es)}
           transferIcon={<ArrowUpFromLine size={15} />}
           transferLabel="Upload"
           onDropFrom="remote"
-          onDrop={(names) => transfer("remote", remote.entries.filter((x) => names.includes(x.name)))}
+          onDrop={(names) => transfer("remote", named(remote.entries, names))}
         />
         <Pane
           title={hostname || "Remote"}
@@ -325,21 +456,21 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           path={remote.path}
           entries={remote.entries}
           loading={!connected}
-          loadingText={failed ? "Not connected." : waiting ? "Waiting for the person at the remote computer to click Accept…" : "Connecting…"}
+          loadingText={link === "failed" || link === "down" ? "Not connected." : link === "lost" ? "Reconnecting…" : waiting ? "Waiting for the person at the remote computer to click Accept…" : "Connecting…"}
           onOpen={(e) => loadRemote(join(remote.path, e.name, remoteSep))}
           onUp={() => loadRemote(parent(remote.path, remoteSep))}
           onRefresh={() => loadRemote(remote.path)}
           onTransfer={(es) => transfer("remote", es)}
           transferIcon={<ArrowDownToLine size={15} />}
           transferLabel="Download"
-          onNewFolder={remote.path && remote.path !== DRIVES ? () => setNewFolder({ remote: true, name: "" }) : undefined}
-          onDelete={setToDelete}
+          onNewFolder={connected && remote.path && remote.path !== DRIVES ? () => setNewFolder({ remote: true, name: "" }) : undefined}
+          onDelete={connected ? setToDelete : undefined}
           onDropFrom="local"
-          onDrop={(names) => transfer("local", local.entries.filter((x) => names.includes(x.name)))}
+          onDrop={(names) => transfer("local", named(local.entries, names))}
         />
       </div>
-      <Jobs jobs={jobs} onCancel={cancel} onClear={() => setJobs((js) => js.filter((j) => j.state === "running" || j.state === "queued"))} />
-      {newFolder !== null && (
+      <Jobs jobs={jobs} onCancel={cancel} onClear={() => setJobs((js) => js.filter((j) => !ended(j)))} />
+      {connected && newFolder !== null && (
         <Modal width={360} onClose={() => setNewFolder(null)}>
           <form
             onSubmit={(e) => {
@@ -353,7 +484,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
               if (/[\\/]/.test(n) || n === "." || n === "..") return setError("A folder name cannot contain / or \\.");
               if (here.some((e) => e.name.toLowerCase() === n.toLowerCase())) return setError(`"${n}" already exists here.`);
               const id = nextJob++;
-              creates.current.add(id);
+              creates.current.set(id, newFolder.remote);
               const path = newFolder.remote ? join(remote.path, n, remoteSep) : join(local.path, n, localSep);
               // The listing is read again when the job reports done (`job_done`).
               invoke("fs_create_dir", { key, id, path, isRemote: newFolder.remote }).catch((e) => setError(errorText(e)));
@@ -374,18 +505,21 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
         </Modal>
       )}
       {winQuestion && <WindowsSessions q={winQuestion} onChoose={(s) => chooseWindows(s, winQuestion)} />}
-      {existing[0] && <Overwrite key={`${existing[0].id}:${existing[0].file_num}`} x={existing[0]} onAnswer={(o, rest) => answerExisting(existing[0], o, rest)} />}
-      {toDelete && (
+      {!winQuestion && existing[0] && <Overwrite key={`${existing[0].id}:${existing[0].file_num}`} x={existing[0]} onAnswer={(o, rest) => answerExisting(existing[0], o, rest)} />}
+      {connected && toDelete && (
         <Modal width={360} onClose={() => setToDelete(null)}>
           <h2 className="text-headline font-semibold">{toDelete.length === 1 ? `Delete "${toDelete[0].name}"?` : `Delete ${toDelete.length} items?`}</h2>
+          <p className="mt-2 break-all font-mono text-caption">{toDelete.length === 1 ? join(remote.path, toDelete[0].name, remoteSep) : remote.path}</p>
           <p className="mt-2 text-callout text-muted">
-            {toDelete.length === 1 ? "It is" : "They are"} deleted on the remote device{toDelete.some(isDir) ? ", folders with everything in them" : ""}. This cannot be undone.
+            {toDelete.length === 1 ? "It is" : "They are"} deleted on the remote device{hostname ? ` ${hostname}` : ""}
+            {toDelete.some(isDir) ? ", folders with everything in them" : ""}. This cannot be undone.
           </p>
           <div className="mt-6 flex gap-2">
+            {/* First button: it has the focus, so Enter does not delete. */}
             <Button className="flex-1" onClick={() => setToDelete(null)}>
               Cancel
             </Button>
-            <Button variant="danger" className="flex-1" data-autofocus onClick={() => removeRemote(toDelete)}>
+            <Button variant="danger" className="flex-1" onClick={() => removeRemote(toDelete)}>
               Delete
             </Button>
           </div>
@@ -422,8 +556,14 @@ function Overwrite({ x, onAnswer }: { x: Existing; onAnswer: (overwrite: boolean
   );
 }
 
+const byName = new Intl.Collator(undefined, { numeric: true });
 function sortEntries(e: Entry[]) {
-  return [...e].sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return [...e].sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || byName.compare(a.name, b.name));
+}
+
+function named(es: Entry[], names: string[]) {
+  const s = new Set(names);
+  return es.filter((e) => s.has(e.name));
 }
 
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
@@ -458,13 +598,41 @@ interface PaneProps {
   onDrop: (names: string[]) => void;
 }
 
+// Rows of one height, only those in view in the page (as in components/hosts/HostTable.tsx).
+const ROW = 32;
+const OVERSCAN = 8;
+
 function Pane(p: PaneProps) {
   const [over, setOver] = useState(false);
   const [sel, setSel] = useState(emptySelection);
-  useEffect(() => setSel(emptySelection), [p.path]);
-  const names = p.entries.map((e) => e.name);
-  const selected = p.entries.filter((e) => sel.names.includes(e.name));
+  const list = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const [height, setHeight] = useState(600);
+  // Before the new folder is drawn: a key pressed at once must not act on the old selection.
+  useLayoutEffect(() => {
+    setSel(emptySelection);
+    list.current!.scrollTop = 0;
+  }, [p.path]);
+  useLayoutEffect(() => {
+    const el = list.current!;
+    const ro = new ResizeObserver(() => setHeight(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const names = useMemo(() => p.entries.map((e) => e.name), [p.entries]);
+  const chosen = useMemo(() => new Set(sel.names), [sel]);
+  const selected = useMemo(() => p.entries.filter((e) => chosen.has(e.name)), [p.entries, chosen]);
   const n = selected.length;
+  // Keep the cursor's row in view when the keyboard moves it.
+  useEffect(() => {
+    const el = list.current!;
+    const y = sel.cursor === null ? -1 : names.indexOf(sel.cursor) * ROW;
+    if (y < 0) return;
+    if (y < el.scrollTop) el.scrollTop = y;
+    else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight;
+  }, [sel.cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const first = Math.max(0, Math.min(Math.floor(top / ROW), names.length) - OVERSCAN);
+  const last = Math.ceil((top + height) / ROW) + OVERSCAN;
   const onKey = (ev: React.KeyboardEvent) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") setSel(selectAll(names, sel));
     else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") setSel(moveSelect(names, sel, ev.key === "ArrowDown" ? 1 : -1, ev.shiftKey));
@@ -522,42 +690,48 @@ function Pane(p: PaneProps) {
         </div>
       </div>
       <div
+        ref={list}
         role="listbox"
         aria-multiselectable
         aria-label={p.title}
         tabIndex={0}
         onKeyDown={onKey}
-        className="min-h-0 flex-1 select-none overflow-y-auto py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/30"
+        onScroll={(e) => setTop(e.currentTarget.scrollTop)}
+        className="min-h-0 flex-1 select-none overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/30"
       >
         {p.loading ? (
           <div className="grid h-full place-items-center px-4 text-center text-caption text-muted">{p.loadingText ?? "Connecting…"}</div>
         ) : p.entries.length === 0 ? (
           <div className="grid h-full place-items-center text-caption text-muted">Empty folder</div>
         ) : (
-          p.entries.map((e) => (
-            <div
-              key={e.name}
-              role="option"
-              aria-selected={sel.names.includes(e.name)}
-              ref={sel.cursor === e.name ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-              draggable
-              onDragStart={(ev) => {
-                // Dragging a selected row takes the whole selection, any other row only itself.
-                const drag = sel.names.includes(e.name) ? sel.names : [e.name];
-                if (drag.length === 1) setSel(clickSelect(names, sel, e.name));
-                ev.dataTransfer.setData(`x-tether/${p.onDropFrom === "local" ? "remote" : "local"}`, JSON.stringify(drag));
-              }}
-              onClick={(ev) => setSel(clickSelect(names, sel, e.name, { toggle: ev.ctrlKey || ev.metaKey, range: ev.shiftKey }))}
-              onDoubleClick={() => (isDir(e) ? p.onOpen(e) : p.onTransfer([e]))}
-              className={`mx-1 flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-caption ${sel.names.includes(e.name) ? "bg-accent/15" : "hover:bg-parchment"}`}
-            >
-              {isDir(e) ? <Folder size={16} className="shrink-0 text-accent" /> : <File size={16} className="shrink-0 text-muted" />}
-              <span className="min-w-0 flex-1 truncate" title={e.name}>
-                {e.name}
-              </span>
-              <span className="w-20 shrink-0 text-right font-mono text-footnote text-muted">{isDir(e) ? "" : fmtSize(e.size)}</span>
-            </div>
-          ))
+          <div role="presentation" className="relative" style={{ height: names.length * ROW }}>
+            {p.entries.slice(first, last).map((e, i) => (
+              <div
+                key={e.name}
+                role="option"
+                aria-selected={chosen.has(e.name)}
+                aria-setsize={names.length}
+                aria-posinset={first + i + 1}
+                style={{ height: ROW, transform: `translateY(${(first + i) * ROW}px)` }}
+                draggable
+                onDragStart={(ev) => {
+                  // Dragging a selected row takes the whole selection, any other row only itself.
+                  const drag = chosen.has(e.name) ? sel.names : [e.name];
+                  if (drag.length === 1) setSel(clickSelect(names, sel, e.name));
+                  ev.dataTransfer.setData(`x-tether/${p.onDropFrom === "local" ? "remote" : "local"}`, JSON.stringify(drag));
+                }}
+                onClick={(ev) => setSel(clickSelect(names, sel, e.name, { toggle: ev.ctrlKey || ev.metaKey, range: ev.shiftKey }))}
+                onDoubleClick={() => (isDir(e) ? p.onOpen(e) : p.onTransfer([e]))}
+                className={`absolute inset-x-1 top-0 flex cursor-default items-center gap-2.5 rounded-lg px-2.5 text-caption ${chosen.has(e.name) ? "bg-accent/15" : "hover:bg-parchment"}`}
+              >
+                {isDir(e) ? <Folder size={16} className="shrink-0 text-accent" /> : <File size={16} className="shrink-0 text-muted" />}
+                <span className="min-w-0 flex-1 truncate" title={e.name}>
+                  {e.name}
+                </span>
+                <span className="w-20 shrink-0 text-right font-mono text-footnote text-muted">{isDir(e) ? "" : fmtSize(e.size)}</span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>
@@ -566,7 +740,7 @@ function Pane(p: PaneProps) {
 
 function Jobs({ jobs, onCancel, onClear }: { jobs: Job[]; onCancel: (j: Job) => void; onClear: () => void }) {
   if (!jobs.length) return <div className="h-4" />;
-  const finished = jobs.filter((j) => j.state === "done" || j.state === "error").length;
+  const finished = jobs.filter(ended).length;
   const total = jobs.reduce((a, j) => a + j.total, 0);
   const done = jobs.reduce((a, j) => a + (j.state === "done" ? j.total : Math.min(j.done, j.total)), 0);
   return (
@@ -584,8 +758,10 @@ function Jobs({ jobs, onCancel, onClear }: { jobs: Job[]; onCancel: (j: Job) => 
       </div>
       {jobs.map((j) => {
         const pct = j.total ? Math.min(100, (j.done / j.total) * 100) : j.state === "done" ? 100 : 0;
+        const short = j.err === "Cancelled" || j.err === "Skipped";
+        const kept = j.state === "done" ? (j.skipped ?? []) : [];
         return (
-          <div key={j.id} className="flex items-center gap-3 border-t border-hairline px-3 py-2 text-caption">
+          <div key={j.id} data-testid="ft-job" className="flex flex-wrap items-center gap-x-3 border-t border-hairline px-3 py-2 text-caption">
             {j.upload ? <ArrowUpFromLine size={14} className="text-muted" /> : <ArrowDownToLine size={14} className="text-muted" />}
             <span className="w-48 truncate" title={j.name}>
               {j.name}
@@ -593,14 +769,16 @@ function Jobs({ jobs, onCancel, onClear }: { jobs: Job[]; onCancel: (j: Job) => 
             <div role="progressbar" aria-label={j.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} className="h-1.5 flex-1 overflow-hidden rounded-full bg-parchment">
               <div className={`h-full origin-left transition-transform ${j.state === "error" ? "bg-danger" : "bg-accent"}`} style={{ transform: `scaleX(${pct / 100})` }} />
             </div>
-            <span className="w-24 text-right font-mono text-footnote text-muted">
-              {j.state === "queued" ? "Queued" : j.state === "running" ? `${fmtSize(j.speed)}/s` : j.state === "done" ? <CheckCircle2 size={15} className="ml-auto text-ok" /> : <span className="text-danger">{j.err ?? "failed"}</span>}
+            <span className="w-32 text-right font-mono text-footnote text-muted">
+              {j.state === "queued" ? "Queued" : j.state === "running" ? `${fmtSize(j.speed)}/s` : j.state === "lost" ? <span className="text-danger">Connection lost</span> : j.state === "error" ? <span className="text-danger">{short ? j.err : j.err === CANCELLED_PART ? "Cancelled" : "Failed"}</span> : kept.length ? `Done, ${kept.length} skipped` : <CheckCircle2 size={15} aria-label="Done" className="ml-auto text-ok" />}
             </span>
-            {(j.state === "running" || j.state === "queued") && (
+            {!ended(j) && (
               <button aria-label={`Cancel ${j.name}`} className="text-muted hover:text-danger" onClick={() => onCancel(j)}>
                 <XCircle size={15} />
               </button>
             )}
+            {j.state === "error" && !short && <p className="w-full select-text break-words text-footnote text-danger">{j.err}</p>}
+            {kept.length > 0 && <p className="w-full select-text break-words text-footnote text-muted">Skipped: {some(kept)}</p>}
           </div>
         );
       })}

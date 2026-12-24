@@ -195,7 +195,7 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
             <Button variant="pearl" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button variant={ask === "link" ? "primary" : "danger"} data-autofocus={ask === "link" ? undefined : true} disabled={busy} onClick={what[ask].go}>
+            <Button variant={ask === "link" ? "primary" : "danger"} disabled={busy} onClick={what[ask].go}>
               {what[ask].button}
             </Button>
           </div>

@@ -82,6 +82,11 @@ were set aside from their file lists. The rest were read against our tree.
 | 16240 | Pasting many files through the clipboard to a Windows receiver: sizes travel in the file list instead of one blocking request per file. |
 | 16974 | libsodium is initialised before first use. |
 
+Taken later in our own form (0.7.0, file transfers): `f2ee984c` (a folder download steps over files
+the host cannot read and names them; same protocol fields `FileTransferError.skipped = 4` and
+`FileTransferSendRequest.skip_unreadable = 6`), `bb87ffe7` and `f271b32d`. Both sides keep working
+with versions that do not know the fields.
+
 Side effects of the pin worth knowing:
 
 - **Windows pipes and versions.** A 1.5.3 client refuses a main or service pipe with the old

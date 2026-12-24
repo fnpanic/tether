@@ -700,7 +700,6 @@ export function Hosts() {
             </Button>
             <Button
               variant="danger"
-              data-autofocus
               onClick={() => {
                 void actions.remove(targets);
                 setSelected(new Set());

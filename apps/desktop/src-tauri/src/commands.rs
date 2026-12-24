@@ -279,6 +279,13 @@ fn session_reconnect(key: String, force_relay: bool) -> R<()> {
     with_session(&key, |s| s.reconnect(force_relay))
 }
 
+/// For a file transfer that lost its connection: "ready" (the remote session it belongs to is
+/// connected, so the host lets it in), "waiting" (that session is not back yet) or "none".
+#[tauri::command]
+fn session_parent(key: String) -> &'static str {
+    core::session_parent(&key)
+}
+
 #[tauri::command]
 fn session_login(key: String, password: String, remember: bool) -> R<()> {
     if password.len() > 128 {
@@ -627,12 +634,12 @@ fn fs_transfer(
     id: i32,
     path: String,
     to: String,
-    file_num: i32,
     hidden: bool,
     is_remote: bool,
+    resume: bool,
 ) -> R<()> {
     with_session(&key, |s| {
-        core::files::send_files(s, id, path, to, file_num, hidden, is_remote)
+        core::files::send_files(s, id, path, to, hidden, is_remote, resume)
     })
 }
 
@@ -647,8 +654,8 @@ fn fs_create_dir(key: String, id: i32, path: String, is_remote: bool) -> R<()> {
 }
 
 #[tauri::command]
-fn fs_remove(key: String, id: i32, path: String, is_remote: bool, is_dir: bool) -> R<()> {
-    with_session(&key, |s| core::files::remove(s, id, path, is_remote, is_dir))
+fn fs_remove(key: String, id: i32, path: String, file_num: i32, is_remote: bool, is_dir: bool) -> R<()> {
+    with_session(&key, |s| core::files::remove(s, id, path, file_num, is_remote, is_dir))
 }
 
 /// A folder delete: `fs_remove` lists its files (`folder_files` with this id), the window removes
@@ -828,6 +835,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_start,
         session_close,
         session_reconnect,
+        session_parent,
         session_login,
         session_mouse,
         session_key,

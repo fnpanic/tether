@@ -67,6 +67,9 @@ function wtsShow() {
   else (wts.args.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180));
 }
 
+/** What `session_parent` says about the session a file transfer was opened from. */
+export const ft = { parent: "none" };
+
 export const mock = {
   async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     const a = args ?? {};
@@ -110,6 +113,8 @@ export const mock = {
       case "session_policy_get":
         // `?rec=always`: policy recording.mode.
         return (a.id === "recording.mode" ? (new URLSearchParams(location.search).get("rec") ?? "") : "") as T;
+      case "session_parent":
+        return ft.parent as T;
       case "session_reconnect":
         if (new URLSearchParams(location.search).has("wts")) setTimeout(wtsLogin, 50);
         return undefined as T;
