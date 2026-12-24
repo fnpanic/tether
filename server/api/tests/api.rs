@@ -114,7 +114,7 @@ fn admin_auth() {
     let (s, k) = admin_server();
     assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").status, 200);
     let st = s.admin(&k, "GET", "/api/admin/status", b"").json();
-    assert_eq!(st["version"], "0.3.0");
+    assert_eq!(st["version"], option_env!("TETHER_BUILD").unwrap_or(env!("CARGO_PKG_VERSION")));
     assert!(st["disk_free"].as_u64().unwrap() > 0);
     assert_eq!(st["devices"], 0);
     assert!(st["policy_serial"].is_null());
@@ -873,6 +873,21 @@ fn audit_log() {
 
     // Devices are not touched.
     assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").json()["devices"], 0);
+}
+
+/// Upstream tiny_http ended its accept loop on the first error, for good.
+#[test]
+fn accepts_again_after_running_out_of_descriptors() {
+    let s = start("");
+    let limit = libc::rlimit { rlim_cur: 40, rlim_max: 40 };
+    assert_eq!(unsafe { libc::prlimit(s.child.id() as i32, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) }, 0);
+    let idle: Vec<_> = (0..60).map(|_| TcpStream::connect(&s.addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let used = std::fs::read_dir(format!("/proc/{}/fd", s.child.id())).unwrap().count();
+    assert!(used >= 38, "descriptors not exhausted: {used}");
+    drop(idle);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404);
 }
 
 #[test]

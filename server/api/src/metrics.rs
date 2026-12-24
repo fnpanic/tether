@@ -13,6 +13,12 @@ pub const ENDPOINTS: [&str; 12] = [
     "policy", "server_keys", "heartbeat", "audit_conn", "audit_file", "audit_alarm", "diag_upload", "custom_download", "admin",
     "metrics", "other", "release_index",
 ];
+/// The build shown in Manage and `tether_build_info`: `git describe` of the checkout, set by
+/// scripts/build-relay.sh.
+pub const BUILD: &str = match option_env!("TETHER_BUILD") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 /// `tether_api_devices_by_version` series at most (largest groups; the rest is `version="other"`).
 pub const MAX_VERSION_SERIES: usize = 30;
 pub const METRICS: usize = 9;
@@ -198,7 +204,7 @@ pub fn render(now: &Now, data_dir: &Path) -> String {
         let _ = writeln!(o, "{name} {v}");
     }
     header(&mut o, "tether_build_info", "gauge", "Build version.");
-    let _ = writeln!(o, "tether_build_info{{version=\"{}\"}} 1", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(o, "tether_build_info{{version=\"{}\"}} 1", BUILD);
     process(&mut o);
     o
 }

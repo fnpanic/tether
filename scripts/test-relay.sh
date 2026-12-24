@@ -6,6 +6,6 @@ OUT="${1:-$HOME/ha-build}"
 source "$HOME/.cargo/env"
 export CC_x86_64_unknown_linux_musl=musl-gcc
 T=x86_64-unknown-linux-musl
-(cd "$OUT/rustdesk-server" && cargo test --release --target $T --lib --bin hbbr)
-(cd "$OUT/server/api" && cargo test --release --target $T)
+(cd "$OUT/rustdesk-server" && cargo test --locked --release --target $T --lib --bin hbbr)
+(cd "$OUT/server/api" && cargo test --locked --release --target $T)
 bash "$(dirname "$0")/test-relay-backup.sh" "$OUT"

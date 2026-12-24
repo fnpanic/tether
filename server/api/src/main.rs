@@ -300,6 +300,16 @@ impl Drop for UploadSlot {
     }
 }
 
+/// A request being served; given back also when its handler panics.
+struct WorkerSlot(Arc<AtomicUsize>);
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        metrics::ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// tiny_http does not expose a request's socket: find it by its peer address among our fds.
 fn with_socket(peer: SocketAddr, f: impl Fn(&TcpStream)) {
     let Ok(fds) = fs::read_dir("/proc/self/fd") else { return };
@@ -1154,7 +1164,7 @@ impl App {
                 Ok(Response::from_data(doc).with_header(hdr("Content-Type", "application/json")).boxed())
             }
             ("GET", "status") => Ok(json(&serde_json::json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": metrics::BUILD,
                 "disk_free": disk_free(&self.data),
                 "devices": self.devices.len(),
                 "policy_serial": self.policy_serial,
@@ -1784,13 +1794,17 @@ fn main() {
                 let (app, data, busy) = (app.clone(), data.clone(), busy.clone());
                 std::thread::spawn(move || {
                     metrics::ACTIVE.fetch_add(1, Ordering::Relaxed);
+                    let _slot = WorkerSlot(busy);
                     serve(&app, &data, rq);
-                    metrics::ACTIVE.fetch_sub(1, Ordering::Relaxed);
-                    busy.fetch_sub(1, Ordering::SeqCst);
                 });
             }
             Ok(None) => {}
-            Err(e) => eprintln!("accept: {e}"),
+            Err(e) => {
+                // The accept thread has ended: let systemd start a working process.
+                eprintln!("accept: {e}");
+                lock(&app).flush_devices();
+                std::process::exit(1);
+            }
         }
         if now() >= last_maint + 60 {
             lock(&app).maintain();

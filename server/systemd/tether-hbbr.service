@@ -18,6 +18,8 @@ ExecStart=/usr/local/bin/hbbr -k _
 Restart=always
 RestartSec=3
 LimitNOFILE=1000000
+# Backstop: hbbr itself keeps large frames below half of the memory (conn_limit.rs).
+MemoryMax=70%
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
