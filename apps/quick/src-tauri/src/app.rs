@@ -3,7 +3,10 @@
 //! second window) is spawned. If the core does start `--cm` (listener not up), that process shows
 //! the same window.
 
-use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::{Menu, PredefinedMenuItem as Item, Submenu, WINDOW_SUBMENU_ID},
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+};
 
 use crate::{commands, policy, sink, update};
 
@@ -20,6 +23,10 @@ pub fn run(args: Vec<String>) {
                 let _ = w.set_focus();
             }
         }));
+    }
+    // The menu bar of a Mac; Tauri's own is in English.
+    if cfg!(target_os = "macos") && crate::lang::german() {
+        builder = builder.menu(german_menu);
     }
     builder
         .invoke_handler(commands::handler())
@@ -53,4 +60,44 @@ pub fn run(args: Vec<String>) {
         .run(tauri::generate_context!())
         // Closing the window ends support: the in-process server stops with the process.
         .expect("failed to start TetherQS");
+}
+
+/// Tauri's default menu in German (the Edit items also carry the copy and paste shortcuts).
+fn german_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let line = Item::separator(app)?;
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                "TetherQS",
+                true,
+                &[
+                    &Item::about(app, Some("Über TetherQS"), Some(Default::default()))?,
+                    &line,
+                    &Item::services(app, Some("Dienste"))?,
+                    &line,
+                    &Item::hide(app, Some("TetherQS ausblenden"))?,
+                    &Item::hide_others(app, Some("Andere ausblenden"))?,
+                    &line,
+                    &Item::quit(app, Some("TetherQS beenden"))?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Bearbeiten",
+                true,
+                &[
+                    &Item::undo(app, Some("Widerrufen"))?,
+                    &Item::redo(app, Some("Wiederholen"))?,
+                    &line,
+                    &Item::cut(app, Some("Ausschneiden"))?,
+                    &Item::copy(app, Some("Kopieren"))?,
+                    &Item::paste(app, Some("Einsetzen"))?,
+                    &Item::select_all(app, Some("Alles auswählen"))?,
+                ],
+            )?,
+            &Submenu::with_id_and_items(app, WINDOW_SUBMENU_ID, "Fenster", true, &[&Item::minimize(app, Some("Im Dock ablegen"))?, &Item::close_window(app, Some("Fenster schließen"))?])?,
+        ],
+    )
 }

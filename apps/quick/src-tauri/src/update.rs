@@ -28,7 +28,10 @@ use tether_trust::{
     version,
 };
 
-use crate::policy;
+use crate::{
+    lang::{both, Both},
+    policy,
+};
 
 pub(crate) const PUBKEY: Option<&str> = option_env!("TETHER_UPDATER_PUB_KEY");
 #[cfg(not(target_os = "macos"))]
@@ -70,9 +73,10 @@ pub struct State {
     /// Unix seconds when a forced update installs itself.
     pub forced_at: Option<u64>,
     pub installing: bool,
-    pub error: Option<String>,
-    /// Result of the last check, for the help page.
-    pub last_check: Option<String>,
+    pub error: Option<Both>,
+    /// Result of the last check, or why it failed (`check_failed`), for the help page.
+    pub last_check: Option<Both>,
+    pub check_failed: bool,
     /// Download progress while installing: `[bytes, total]` (total 0 = unknown).
     pub progress: Option<[u64; 2]>,
     /// Serial of the signed release index in use (0: none, legacy latest.json).
@@ -94,6 +98,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     installing: false,
     error: None,
     last_check: None,
+    check_failed: false,
     progress: None,
     serial: 0,
     stale: false,
@@ -377,18 +382,18 @@ fn get_manifest(client: &reqwest::blocking::Client, url: &str) -> Result<Option<
 
 /// One check against every server (highest version wins). Returns the text for
 /// "Check for updates"; the same text (or the error) is kept in the state for the help page.
-pub fn check() -> Result<String, String> {
+pub fn check() -> Result<Both, Both> {
     let r = check_inner();
-    STATE.lock().unwrap().last_check = Some(match &r {
-        Ok(t) => t.clone(),
-        Err(e) => format!("Check failed: {e}"),
-    });
+    let mut s = STATE.lock().unwrap();
+    s.check_failed = r.is_err();
+    s.last_check = Some(r.clone().unwrap_or_else(|e| e));
+    drop(s);
     r
 }
 
-fn check_inner() -> Result<String, String> {
+fn check_inner() -> Result<Both, Both> {
     let eff = policy::current();
-    let key = PUBKEY.ok_or("updates are not configured in this build")?;
+    let key = PUBKEY.ok_or_else(|| both!("updates are not configured in this build", "In dieser Version sind keine Updates eingerichtet."))?;
     // Off: still checked, so a release minimum version blocks as in the technician app; nothing is
     // offered, downloaded or required by `mandatory` (the organisation deploys updates).
     let enabled = eff.on("update.enabled");
@@ -402,7 +407,7 @@ fn check_inner() -> Result<String, String> {
         s.available = None;
         s.required = false;
         s.phase = "idle".into();
-        return Ok(format!("TetherQS {VERSION} is up to date (no release on channel \"{channel}\")."));
+        return Ok(both!("TetherQS {v} is up to date (no release on channel \"{c}\").", "TetherQS {v} ist aktuell (keine Version im Kanal „{c}“).", v = VERSION, c = channel));
     };
     let t = now();
     let bucket = release::bucket(&policy::device_uuid(), "customer", &m.version);
@@ -432,10 +437,16 @@ fn check_inner() -> Result<String, String> {
         .into();
     }
     let text = match () {
-        _ if !enabled => "Your organisation installs updates for you.".to_owned(),
-        _ if offer => format!("Version {} is available (this is {VERSION}).", m.version),
-        _ if newer => format!("TetherQS {VERSION} is up to date; {} is rolling out ({} % of devices so far).", m.version, m.rollout.percent(t)),
-        _ => format!("TetherQS {VERSION} is up to date."),
+        _ if !enabled => both!("Your organisation installs updates for you.", "Ihre Organisation installiert Updates für Sie."),
+        _ if offer => both!("Version {new} is available (this is {v}).", "Version {new} ist verfügbar (installiert ist {v}).", new = m.version, v = VERSION),
+        _ if newer => both!(
+            "TetherQS {v} is up to date; {new} is rolling out ({n} % of devices so far).",
+            "TetherQS {v} ist aktuell. {new} wird nach und nach verteilt (bisher {n} % der Geräte).",
+            v = VERSION,
+            new = m.version,
+            n = m.rollout.percent(t)
+        ),
+        _ => both!("TetherQS {v} is up to date.", "TetherQS {v} ist aktuell.", v = VERSION),
     };
     *MANIFEST.lock().unwrap() = offer.then_some(m.clone());
     if offer && !is_staged {
@@ -540,8 +551,8 @@ fn stage_in_background(c: Candidate) {
     }
     std::thread::spawn(move || {
         STATE.lock().unwrap().phase = "downloading".into();
-        let r = PUBKEY.ok_or("no updater key".to_owned()).and_then(|k| download(&c, k)).and_then(|b| {
-            tether_trust::write_atomic(&path, &b).map_err(|e| e.to_string())
+        let r = PUBKEY.ok_or("no updater key".to_owned().into()).and_then(|k| download(&c, k)).and_then(|b| {
+            tether_trust::write_atomic(&path, &b).map_err(|e| e.to_string().into())
         });
         let mut s = STATE.lock().unwrap();
         match r {
@@ -562,7 +573,9 @@ fn busy() -> bool {
 }
 
 /// `install` refused: a session started while it checked and downloaded.
-const BUSY: &str = "The update installs when the session ends.";
+fn session_runs() -> Both {
+    both!("The update installs when the session ends.", "Das Update wird installiert, sobald die Sitzung endet.")
+}
 
 /// Forced update: the countdown of `update.restart-seconds` starts only while no session runs and
 /// starts over when one begins; then install (which re-checks the index first).
@@ -586,8 +599,8 @@ fn forced_loop(
     mark: impl Fn(),
     set_at: impl Fn(Option<u64>),
     tick: impl Fn(),
-    install: impl Fn() -> Result<(), String>,
-) -> Result<(), String> {
+    install: impl Fn() -> Result<(), Both>,
+) -> Result<(), Both> {
     'wait: loop {
         mark();
         if busy() {
@@ -605,21 +618,21 @@ fn forced_loop(
         set_at(None);
         match install() {
             // A session began during the re-check or download: wait for idle again.
-            Err(e) if e == BUSY => continue,
+            Err(e) if e == session_runs() => continue,
             r => return r,
         }
     }
 }
 
 /// Download, verify, swap and relaunch. Only returns on failure.
-pub fn install() -> Result<(), String> {
+pub fn install() -> Result<(), Both> {
     let r = (|| {
-        let key = PUBKEY.ok_or("no updater key in this build")?;
+        let key = PUBKEY.ok_or_else(|| both!("no updater key in this build", "In dieser Version sind keine Updates eingerichtet."))?;
         // Re-check right before installing: a halted rollout stops here (R2).
         if let Err(e) = check_inner() {
             hbb_common::log::warn!("update re-check: {e}");
         }
-        let c = MANIFEST.lock().unwrap().clone().ok_or("no update available (it may have been halted)")?;
+        let c = MANIFEST.lock().unwrap().clone().ok_or_else(|| both!("no update available (it may have been halted)", "Es ist kein Update verfügbar (vielleicht wurde es zurückgezogen)."))?;
         STATE.lock().unwrap().installing = true;
         let bytes = match staged_path(&c).and_then(|p| verified(&p, &c, key)) {
             Some(b) => b,
@@ -627,10 +640,10 @@ pub fn install() -> Result<(), String> {
         };
         // Checked last: the swap and restart below would end a session that began meanwhile.
         if busy() {
-            return Err(BUSY.to_owned());
+            return Err(session_runs());
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let replace = |e: io::Error| format!("could not replace the program: {e}");
+        let replace = |e: io::Error| both!("could not replace the program: {e}", "Das Programm konnte nicht ersetzt werden: {e}", e = e);
         let u = unit(&exe).map_err(replace)?;
         let staged = if cfg!(target_os = "macos") {
             stage(&u, &bytes, &fallback_dir(), unpack_app)
@@ -648,30 +661,30 @@ pub fn install() -> Result<(), String> {
     s.installing = false;
     s.progress = None;
     // Waiting for the session is not a failure.
-    s.error = r.as_ref().err().filter(|e| *e != BUSY).cloned();
+    s.error = r.as_ref().err().filter(|e| **e != session_runs()).cloned();
     r
 }
 
 /// Each source in turn (the packed copy first, https only), then the verified bytes.
-pub(crate) fn download(c: &Candidate, key: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn download(c: &Candidate, key: &str) -> Result<Vec<u8>, Both> {
     download_within(c, key, None)
 }
 
 /// `within`: every source together (the health agent, agent.rs); None: up to 30 minutes per source.
-pub(crate) fn download_within(c: &Candidate, key: &str, within: Option<Duration>) -> Result<Vec<u8>, String> {
+pub(crate) fn download_within(c: &Candidate, key: &str, within: Option<Duration>) -> Result<Vec<u8>, Both> {
     const PER_SOURCE: Duration = Duration::from_secs(1800);
     let end = within.map(|w| (std::time::Instant::now() + w, w));
-    let mut last = String::from("no download URL");
+    let mut last = both!("no download URL", "Für das Update gibt es keine Download-Adresse.");
     for (url, packed) in c.sources() {
         let url = &url;
         let timeout = match end {
             None => PER_SOURCE,
             Some((end, w)) => match end.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero()) {
                 Some(left) => left.min(PER_SOURCE),
-                None => return Err(format!("the download did not finish within {} s", w.as_secs())),
+                None => return Err(both!("the download did not finish within {n} s", "Der Download war nach {n} s nicht fertig.", n = w.as_secs())),
             },
         };
-        match download_one(url, c, packed, timeout).and_then(|b| c.accept(b, packed, key, unpack)) {
+        match download_one(url, c, packed, timeout).and_then(|b| c.accept(b, packed, key, unpack).map_err(|e| both!("{e}", "Die Prüfung der heruntergeladenen Datei ist fehlgeschlagen: {e}", e = e))) {
             Ok(b) => return Ok(b),
             Err(e) => {
                 hbb_common::log::warn!("update download {url}: {e}");
@@ -699,16 +712,17 @@ fn unpack(encoding: &str, data: &[u8], max: u64) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn download_one(url: &str, c: &Candidate, packed: bool, timeout: Duration) -> Result<Vec<u8>, String> {
+fn download_one(url: &str, c: &Candidate, packed: bool, timeout: Duration) -> Result<Vec<u8>, Both> {
+    let failed = |e: String| both!("download failed: {e}", "Der Download ist fehlgeschlagen: {e}", e = e);
     if !url.starts_with("https://") && policy::dev_apis().is_none() {
-        return Err("update URL must be https".to_owned());
+        return Err(both!("update URL must be https", "Die Download-Adresse des Updates ist nicht sicher (https fehlt)."));
     }
     let mut resp = policy::http()?
         .get(url)
         .timeout(timeout)
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("download failed: {}", crate::commands::with_causes(&e)))?;
+        .map_err(|e| failed(crate::commands::with_causes(&e)))?;
     // Relays serve a few hundred KB/s: show progress, the download can take minutes. A gzip
     // transfer (relay `precompressed`) is decoded by reqwest; its Content-Length is the packed size.
     let limit = c.limit(packed).min(MAX_EXE as u64);
@@ -716,13 +730,13 @@ fn download_one(url: &str, c: &Candidate, packed: bool, timeout: Duration) -> Re
     let mut bytes = Vec::with_capacity((total as usize).min(MAX_EXE));
     let mut buf = vec![0u8; 256 * 1024];
     loop {
-        let n = io::Read::read(&mut resp, &mut buf).map_err(|e| format!("download failed: {e}"))?;
+        let n = io::Read::read(&mut resp, &mut buf).map_err(|e| failed(e.to_string()))?;
         if n == 0 {
             break;
         }
         bytes.extend_from_slice(&buf[..n]);
         if bytes.len() as u64 > limit {
-            return Err("update too large".into());
+            return Err(both!("update too large", "Das Update ist zu groß."));
         }
         STATE.lock().unwrap().progress = Some([bytes.len() as u64, total.max(bytes.len() as u64)]);
     }
@@ -795,7 +809,7 @@ mod tests {
     #[test]
     fn the_agents_download_has_a_total_deadline() {
         let c = Candidate { urls: vec!["https://127.0.0.1:9/a.exe".into(), "https://127.0.0.1:9/b.exe".into()], ..Default::default() };
-        let e = download_within(&c, "k", Some(Duration::ZERO)).unwrap_err();
+        let e = download_within(&c, "k", Some(Duration::ZERO)).unwrap_err().to_string();
         assert!(e.contains("did not finish within 0 s"), "{e}");
         assert_eq!(crate::agent_elevated::download_time(tether_trust::release::MAX_ARTIFACT), Duration::from_secs(600));
     }
@@ -853,12 +867,12 @@ mod tests {
         let attempts = Cell::new(0);
         let r = forced_loop(1, || false, || {}, |_| {}, || {}, || {
             attempts.set(attempts.get() + 1);
-            if attempts.get() == 1 { Err(BUSY.to_owned()) } else { Ok(()) }
+            if attempts.get() == 1 { Err(session_runs()) } else { Ok(()) }
         });
         assert!(r.is_ok());
         assert_eq!(attempts.get(), 2);
         // Any other failure ends the loop.
-        assert_eq!(forced_loop(1, || false, || {}, |_| {}, || {}, || Err("no network".to_owned())), Err("no network".to_owned()));
+        assert_eq!(forced_loop(1, || false, || {}, |_| {}, || {}, || Err("no network".to_owned().into())), Err("no network".to_owned().into()));
     }
 
     #[test]

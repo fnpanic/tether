@@ -862,7 +862,7 @@ fn elevated(eff: &tether_trust::policy::Effective) -> crate::agent_elevated::Hos
     use crate::agent_elevated::{machine_manual, win::machine_policy};
     // The technician profile names no support organisation (`customer.title` is TetherQS's): none is shown.
     let machine_off = machine_manual(machine_policy(crate::policy::MACHINE_POLICY_KEY).as_deref());
-    let p = crate::agent_elevated::Inputs { mode: i.mode, grant: i.grant, channel: i.channel, admin: i.admin, updater_key: i.updater_key, elevate: true, identity: win::Real.own_identity(), org: crate::APP_NAME.to_owned(), support_org: String::new(), relays, machine_off };
+    let p = crate::agent_elevated::Inputs { mode: i.mode, grant: i.grant, channel: i.channel, admin: i.admin, updater_key: i.updater_key, elevate: true, identity: win::Real.own_identity(), org: crate::APP_NAME.to_owned(), support_org: String::new(), relays, machine_off, german: false };
     crate::agent_elevated::Host { m: &win::UserMachine, p }
 }
 

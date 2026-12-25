@@ -82,6 +82,23 @@ there instead of hiding the page. **Send to support** below it (policy `diagnost
 the 8-character ticket code from Tether Manage and uploads the diagnostics bundle (TetherQS's logs
 and settings, no passwords; [troubleshooting.md](troubleshooting.md#send-to-support)).
 
+## Language
+
+TetherQS speaks German when the system's language is German (the first of the user's display
+languages, any `de-…`) and English otherwise; there is no switch in the window. The window's texts
+are in `apps/quick/src/lang.ts`; a text missing in one language, or a placeholder the caller does
+not fill in, is a type error, and `npm test` compares the placeholders of both languages. What the
+backend makes (errors, results of the update check, the WebView2 message box) carries both
+languages in the code (`both!`, `apps/quick/src-tauri/src/lang.rs`): the window gets the system's,
+the log, the command line, the diagnostics bundle and everything sent to the technician stay in
+English. Details from the system or the network library are shown as they come.
+
+The organisation's own texts (`customer.title`, `customer.welcome`, `recording.consent-text`, a
+custom app's name and welcome text) are never translated, also when they repeat the built-in
+wording; only the built-in welcome and recording texts are, as long as no policy or custom app sets
+them. On a Mac the permission questions (`macos/de.lproj`, `macos/en.lproj`) and the menu bar
+are in German too. Debug builds take `TETHER_LANG=de` or `en` for tests.
+
 ## Process model
 
 `TetherQS.exe` with no arguments runs `core_main()` → `start_server(false)` in-process (host server

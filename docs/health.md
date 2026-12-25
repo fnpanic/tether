@@ -289,6 +289,7 @@ after this session, and sends information about the computer's state and install
 <relays>."; where it is listed (this repository's [PRIVACY.md](../PRIVACY.md)); how to remove it;
 "Windows will ask for administrator approval next."; buttons **Don't install** (selected) and
 **Install**. <program> is Tether or TetherQS: an installed Tether has no organisation name to show.
+On a German system TetherQS asks in German; the answers to the technician stay in English.
 **Don't install**, closing it, or 2 minutes without an answer: nothing is downloaded or started
 ("The person at the computer declined." / "… did not answer." for the technician). After
 **Install**, Tether downloads and verifies the agent (the same index rules as the service, without

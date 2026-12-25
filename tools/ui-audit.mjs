@@ -42,7 +42,9 @@ function fakeTauri(state) {
     invoke: async (cmd, args) => {
       if (cmd === "state") return state;
       if (cmd === "plugin:event|listen") { (window.__listeners ??= {})[args.event] = args.handler; return ++n; }
-      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
+      if (cmd === "health_agent_consent_pending") return state.agentAsk ?? null;
+      if (cmd === "diag_upload") throw state.uploadError;
+      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
       if (cmd === "diagnostics_probe") return args.server.includes("us") ? { reachable: false, ms: null, error: "connection timed out after 5 s (tcp connect to 203.0.113.9:21116)" } : { reachable: true, ms: 23, error: null };
       if (cmd === "update_check") return "TetherQS 0.5.26 is up to date";
       return cmd.startsWith("plugin:") ? (cmd.endsWith("listen") ? ++n : false) : null;
@@ -50,12 +52,12 @@ function fakeTauri(state) {
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 }
-const PERMS = [["keyboard", "Control mouse and keyboard"], ["clipboard", "Use the clipboard"], ["file", "Transfer files"], ["audio", "Hear this computer's sound"], ["restart", "Restart this computer"], ["block_input", "Block my mouse and keyboard"]].map(([name, label]) => ({ name, label, allowed: true, locked: name === "restart" }));
+const PERMS = ["keyboard", "clipboard", "file", "audio", "restart", "block_input"].map((name) => ({ name, allowed: true, locked: name === "restart" }));
 const qclient = (id, o = {}) => ({ id, peer_id: String(100000000 + id), name: "Thomas", authorized: true, is_file_transfer: false, keyboard: true, clipboard: true, file: true, audio: true, restart: true, block_input: false, ...o });
-const qstate = (o = {}, b = {}, u = {}) => ({
+const qstateEn = (o = {}, b = {}, u = {}) => ({
   id: "731204986", password: "k7x9q2", status: 1, version: "0.5.26", elevated: false, blocked: false, mac: null,
-  branding: { title: "Tether Support", accent: "#0071e3", welcome: "Tell your technician the ID and password below.", elevate: true, chat: true, approve_mode: "", consent_text: "Your technician wants to record this session.", diagnostics: true, perms: PERMS, custom_app: null, logo: "", ...b },
-  update: { available: null, notes: "", required: false, forced_at: null, installing: false, error: null, last_check: "Checked today 09:12: up to date", progress: null, serial: 1, stale: false, phase: "", waiting_idle: false, ...u },
+  branding: { title: "Tether Support", accent: "#0071e3", elevate: true, chat: true, approve_mode: "", consent_text: "Your technician wants to record this session.", diagnostics: true, perms: PERMS, custom_app: null, logo: "", ...b },
+  update: { available: null, notes: "", required: false, forced_at: null, installing: false, error: null, check_failed: false, progress: null, serial: 1, stale: false, phase: "", waiting_idle: false, ...u },
   clients: [], ...o,
 });
 const LONG = "Praxis Dr. med. Hans-Joachim Müller-Lüdenscheidt und Kollegen Gemeinschaftspraxis";
@@ -100,22 +102,41 @@ const APPS = {
   },
   quick: {
     dir: "quick", port: 5232,
-    scenarios: [
-      ["idle", "quick", "/", { state: qstate() }],
-      ["idle-click-only", "quick", "/", { state: qstate({}, { approve_mode: "click" }) }],
-      ["idle-long-branding", "quick", "/", { state: qstate({ status: 0 }, { title: LONG, welcome: LONG + ". " + LONG, custom_app: LONG, logo: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='40'%3E%3Crect width='200' height='40' fill='%23e30'/%3E%3C/svg%3E" }) }],
-      ["idle-update-mac", "quick", "/", { state: qstate({ mac: { screen: false, accessibility: false } }, {}, { available: "0.5.27", forced_at: Math.floor(Date.now() / 1000) + 600, error: "Download failed: the server answered 503 Service Unavailable" }) }],
-      ["idle-blocked", "quick", "/", { state: qstate({ blocked: true, status: 2 }, {}, { available: "0.5.27", installing: true, progress: [3, 10] }) }],
-      ["request", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: LONG })] }) }],
-      ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
-      ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
-      ["session-recording", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG, recording: true })] }) }],
-      ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
-      ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
-      ["session-two-chat", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2)] }), act: (p) => p.getByTestId("qs-tab-chat").nth(1).click() }],
-      ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, "Help"); await sleep(300); } }],
-      ["consent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: LONG, text: LONG + ". " + LONG + ". " + LONG } }] }],
-    ],
+    // Every state in both languages; `tr`: what the backend would send.
+    scenarios: ["en", "de"].flatMap((lang) => {
+      const tr = (en, de) => (lang === "de" ? de : en);
+      const qstate = (o, b = {}, u = {}) => qstateEn({ lang, ...o }, { welcome: tr("Give this ID and password to your support technician.", "Nennen Sie Ihrem Techniker diese ID und das Passwort."), ...b }, { last_check: tr("TetherQS 0.5.26 is up to date.", "TetherQS 0.5.26 ist aktuell."), ...u });
+      return [
+        ["idle", "quick", "/", { state: qstate() }],
+        ["idle-click-only", "quick", "/", { state: qstate({}, { approve_mode: "click" }) }],
+        ["idle-long-branding", "quick", "/", { state: qstate({ status: 0 }, { title: LONG, welcome: LONG + ". " + LONG, custom_app: LONG, logo: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='40'%3E%3Crect width='200' height='40' fill='%23e30'/%3E%3C/svg%3E" }) }],
+        ["idle-update-mac", "quick", "/", { state: qstate({ mac: { screen: false, accessibility: false } }, {}, { available: "0.5.27", forced_at: Math.floor(Date.now() / 1000) + 600, error: tr("download failed: error decoding response body: operation timed out", "Der Download ist fehlgeschlagen: error decoding response body: operation timed out") }) }],
+        ["idle-blocked", "quick", "/", { state: qstate({ blocked: true, status: 2 }, {}, { available: "0.5.27", installing: true, progress: [3, 10] }) }],
+        ["request", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: LONG })] }) }],
+        ["request-plain", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "Thomas Example" })] }, { approve_mode: "both" }) }],
+        ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
+        ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
+        ["session-recording", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG, recording: true })] }) }],
+        ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
+        ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
+        ["session-two-chat", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2)] }), act: (p) => p.getByTestId("qs-tab-chat").nth(1).click() }],
+        ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); } }],
+        ["consent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: LONG, text: LONG + ". " + LONG + ". " + LONG } }] }],
+        ["idle-elevated", "quick", "/", { state: qstate({ elevated: true }, {}, { available: "0.5.27", waiting_idle: true }) }],
+        ["idle-copied", "quick", "/", { state: qstate(), act: async (p) => { await btn(p, /^(Show password|Passwort anzeigen)$/); await btn(p, /^(Copy ID|ID kopieren)$/); } }],
+        ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`request-${n}`, "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "", ...c })] }, { approve_mode: "click" }) }]),
+        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }] }],
+        ["session-files", "quick", "/", { state: qstate({ clients: [qclient(1, { recording: true }), qclient(2, { is_file_transfer: true, peer_id: "100000001" })] }) }],
+        ["session-chat-empty", "quick", "/", { state: qstate({ clients: [qclient(1)] }), act: (p) => p.getByTestId("qs-tab-chat").click() }],
+        ["help-send", "quick", "/", { state: qstate({ uploadError: tr("Could not reach the support server. Try again later; if it keeps failing, ask your support contact for a new code.", "Der Support-Server ist nicht erreichbar. Bitte versuchen Sie es später noch einmal. Klappt es weiterhin nicht, fragen Sie den Support nach einem neuen Code.") }, { diagnostics_upload: true }, { last_check: tr("relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out", "relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out"), check_failed: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await p.getByTestId("qs-diag-code").fill("K7Q2M9XD"); await p.getByTestId("qs-diag-code").press("Enter"); await p.getByTestId("qs-diag-result").scrollIntoViewIfNeeded(); } }],
+        ["consent-default", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: "", text: tr("The technician wants to record this session. Allow?", "Der Techniker möchte diese Sitzung aufzeichnen. Erlauben Sie das?") } }] }],
+        // The texts of agent_elevated.rs `dialog`.
+        ["agent-install", "quick", "/", { state: qstate({ clients: [qclient(1)], agentAsk: { id: 1, title: tr("Install the health monitoring program?", "Programm zur Überwachung dieses Computers installieren?"), paragraphs: tr(
+          ["A technician (support of TetherQS) asks to install Tether Monitor.", "Your support organisation: Example Practice IT", "Name given by the technician (not verified): Thomas", "It runs in the background as a Windows service, stays on this computer after this session, and sends information about the computer's state and installed software to relay-eu-west-1.support.example-company-name.com.", "What it sends is listed in Tether's privacy policy (PRIVACY.md in Tether's documentation, rows “Health report” and “Software list”).", "You can remove it at any time in Settings › Apps › Tether Monitor.", "Windows will ask for administrator approval next."],
+          ["Ein Techniker (Support von TetherQS) möchte Tether Monitor installieren.", "Ihre Support-Organisation: Example Practice IT", "Vom Techniker angegebener Name (nicht geprüft): Thomas", "Es läuft als Windows-Dienst im Hintergrund, bleibt nach dieser Sitzung auf diesem Computer und sendet Informationen über den Zustand des Computers und die installierte Software an relay-eu-west-1.support.example-company-name.com.", "Was gesendet wird, steht in der Datenschutzerklärung von Tether (auf Englisch: PRIVACY.md, Zeilen „Health report“ und „Software list“).", "Sie können es jederzeit unter Einstellungen › Apps › Tether Monitor entfernen.", "Als Nächstes fragt Windows nach der Zustimmung eines Administrators."],
+        ), yes: tr("Install", "Installieren"), no: tr("Don't install", "Nicht installieren") } }) , expect: () => (/^(Don't install|Nicht installieren)$/.test(document.activeElement?.innerText) ? [] : [["agent-focus", "the declining button does not have the focus"]]) }],
+      ].map(([name, ...rest]) => [lang === "de" ? `${name}-de` : name, ...rest]);
+    }),
   },
   manage: {
     dir: "manage", port: 5233,

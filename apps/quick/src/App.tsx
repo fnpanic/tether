@@ -2,6 +2,7 @@
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
+import { setLang, t } from "./lang";
 import { consentsAfter, filesOffCloses } from "./perms";
 import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type RecordConsent, type State } from "./ipc";
 
@@ -23,7 +24,7 @@ export function App() {
   const addMsg = (id: number, m: Msg) => setChat((c) => ({ ...c, [id]: [...(c[id] ?? []), m] }));
   const since = useRef(new Map<number, number>());
 
-  const refresh = () => api.state().then(setS).catch(() => {});
+  const refresh = () => api.state().then((s) => (setLang(s.lang), setS(s))).catch(() => {});
   const toastTimer = useRef(0);
   const toastEl = useRef<HTMLDivElement>(null);
   const say = (m: string) => {
@@ -36,14 +37,14 @@ export function App() {
   useEffect(() => {
     if (!inTauri) return;
     refresh();
-    const t = setInterval(refresh, 1000);
+    const poll = setInterval(refresh, 1000);
     const un = onCm((name, p) => {
       setConsents((cs) => consentsAfter(cs, name, p));
       if (name === "chat") {
         addMsg(p.id, { me: false, text: p.text });
-        say("New message from your technician");
+        say(t("chat.new"));
       }
-      else if (name === "refused") say(p.reason === "update-required" ? "A connection was refused: update TetherQS first." : "Incoming sessions are turned off by your administrator.");
+      else if (name === "refused") say(p.reason === "update-required" ? t("refused.update") : t("refused.off"));
       refresh();
     });
     // The health agent's pre-dialog: on the event, and once at start (a reload while it waits).
@@ -51,7 +52,7 @@ export function App() {
     ask();
     const unAsk = onAgentConsent(ask);
     return () => {
-      clearInterval(t);
+      clearInterval(poll);
       un.then((f) => f());
       unAsk.then((f) => f());
     };
@@ -99,7 +100,7 @@ export function App() {
       <TitleBar title={s.branding.title} logo={s.branding.logo} onHelp={s.branding.diagnostics ? () => setHelp(!help) : undefined} helpOpen={help} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-5">
         {help ? (
-          <Help customApp={s.branding.custom_app} upload={s.branding.diagnostics_upload} status={s.status} lastCheck={s.update.last_check} stale={s.update.stale} onBack={() => setHelp(false)} />
+          <Help customApp={s.branding.custom_app} upload={s.branding.diagnostics_upload} status={s.status} lastCheck={s.update.last_check} checkFailed={s.update.check_failed} stale={s.update.stale} onBack={() => setHelp(false)} />
         ) : (
           <>
             <UpdateBanner s={s} onError={say} />
@@ -159,7 +160,7 @@ export function App() {
           onAnswer={(yes) => {
             setAgentAsk(null);
             api.agentConsentAnswer(agentAsk.id, yes).then(
-              (ok) => !ok && say("That question is no longer open."),
+              (ok) => !ok && say(t("question.closed")),
               (e) => say(String(e)),
             );
           }}
@@ -184,14 +185,14 @@ function TitleBar({ title, logo, onHelp, helpOpen }: { title: string; logo: stri
         {title}
       </span>
       {onHelp && (
-        <button aria-label="Help" title="Help" className={helpOpen ? `${base} text-accent` : btn} onClick={onHelp}>
+        <button aria-label={t("help")} title={t("help")} className={helpOpen ? `${base} text-accent` : btn} onClick={onHelp}>
           <HelpCircle size={16} />
         </button>
       )}
-      <button aria-label="Minimize" className={btn} onClick={async () => (await win()).minimize()}>
+      <button aria-label={t("minimize")} className={btn} onClick={async () => (await win()).minimize()}>
         <Minus size={15} />
       </button>
-      <button aria-label="Close" className={`${btn} hover:!bg-danger hover:!text-white dark:hover:!text-black`} onClick={async () => (await win()).close()}>
+      <button aria-label={t("close")} className={`${btn} hover:!bg-danger hover:!text-white dark:hover:!text-black`} onClick={async () => (await win()).close()}>
         <X size={16} />
       </button>
     </div>
@@ -237,13 +238,13 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
   const [done, setDone] = useState(false);
   return (
     <button
-      aria-label={`Copy ${label}`}
-      title={`Copy ${label}`}
+      aria-label={t("copy", { what: label })}
+      title={t("copy", { what: label })}
       className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink"
       onClick={async () => {
         await navigator.clipboard.writeText(text).catch(() => {});
         setDone(true);
-        onCopied(`${label} copied`);
+        onCopied(t("copied", { what: label }));
         setTimeout(() => setDone(false), 1500);
       }}
     >
@@ -261,44 +262,44 @@ function Idle({ s, onCopied }: { s: State; onCopied: (m: string) => void }) {
     <>
       <p className="mb-5 mt-2 text-callout text-muted">{s.branding.welcome}</p>
       <Card>
-        <div className="text-footnote text-muted">Your ID</div>
+        <div className="text-footnote text-muted">{t("id.yours")}</div>
         <div className="mt-1 flex items-center gap-2">
           <span data-testid="qs-id" className="flex-1 select-text font-mono text-title font-semibold">
             {s.id ? formatId(s.id) : "—"}
           </span>
-          {s.id && <CopyButton text={s.id} label="ID" onCopied={onCopied} />}
+          {s.id && <CopyButton text={s.id} label={t("id")} onCopied={onCopied} />}
         </div>
         {!clickOnly && (
           <>
             <div className="my-5 h-px bg-hairline" />
-            <div className="text-footnote text-muted">One-time password</div>
+            <div className="text-footnote text-muted">{t("password.once")}</div>
             <div className="mt-1 flex items-center gap-1">
               <span
                 data-testid="qs-password"
                 data-password={s.password}
-                aria-label="One-time password"
+                aria-label={t("password.once")}
                 className={`flex-1 font-mono text-headline font-semibold tabular-nums ${reveal ? "select-text" : "select-none tracking-[0.12em]"}`}
               >
                 {s.password ? (reveal ? s.password : "•".repeat(s.password.length)) : "—"}
               </span>
-              <button aria-label={reveal ? "Hide password" : "Show password"} title={reveal ? "Hide password" : "Show password"} aria-pressed={reveal} className={icon} onClick={() => setReveal(!reveal)}>
+              <button aria-label={reveal ? t("password.hide") : t("password.show")} title={reveal ? t("password.hide") : t("password.show")} aria-pressed={reveal} className={icon} onClick={() => setReveal(!reveal)}>
                 {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
-              <CopyButton text={s.password} label="Password" onCopied={onCopied} />
-              <button aria-label="New password" title="New password" className={icon} onClick={() => api.refreshPassword()}>
+              <CopyButton text={s.password} label={t("password")} onCopied={onCopied} />
+              <button aria-label={t("password.new")} title={t("password.new")} className={icon} onClick={() => api.refreshPassword()}>
                 <RefreshCw size={15} />
               </button>
             </div>
           </>
         )}
       </Card>
-      {clickOnly && <p className="mt-4 text-caption text-muted">When your technician connects, you will be asked to accept here.</p>}
+      {clickOnly && <p className="mt-4 text-caption text-muted">{t("click.only")}</p>}
     </>
   );
 }
 
 function Avatar({ c }: { c: Client }) {
-  const initials = (c.name || c.peer_id).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
+  const initials = (c.name || c.peer_id).replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2).toUpperCase();
   return <div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-accent text-callout font-semibold text-on-accent">{initials}</div>;
 }
 
@@ -308,8 +309,8 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
       {/* Only to take it back: recording is allowed by answering the technician's question. */}
       {!!c.recording && (
         <div className="flex h-9 items-center gap-3 rounded-md px-1">
-          <span className="flex-1 text-caption">Record the session</span>
-          <Toggle label="Record the session" checked onChange={() => api.permission(c.id, "recording", false).catch((e) => onError(String(e)))} />
+          <span className="flex-1 text-caption">{t("perm.recording")}</span>
+          <Toggle label={t("perm.recording")} checked onChange={() => api.permission(c.id, "recording", false).catch((e) => onError(String(e)))} />
         </div>
       )}
       {s.branding.perms.map((p) => {
@@ -319,9 +320,9 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
         const off = p.locked && !p.allowed && !on;
         return (
         <div key={p.name} className="flex h-9 items-center gap-3 rounded-md px-1">
-          <span className={`flex-1 text-caption ${off ? "text-faint" : ""}`}>{p.label}</span>
+          <span className={`flex-1 text-caption ${off ? "text-faint" : ""}`}>{t(`perm.${p.name}`)}</span>
           <Toggle
-            label={p.label}
+            label={t(`perm.${p.name}`)}
             checked={on}
             disabled={off}
             onChange={(v) => {
@@ -339,14 +340,14 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
 
 function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) => void }) {
   const what = c.is_file_transfer
-    ? "transfer files with this computer"
+    ? t("ask.files")
     : c.is_view_camera
-      ? "see this computer's camera"
+      ? t("ask.camera")
       : c.is_terminal
-        ? "open a command line on this computer"
+        ? t("ask.terminal")
         : c.port_forward
-          ? `reach the network through this computer (${c.port_forward})`
-          : "see and control this screen";
+          ? t("ask.network", { target: c.port_forward })
+          : t("ask.screen");
   return (
     // Not min-h-0: the card never shrinks below the permission list's minimum; the column scrolls.
     <Card className="mt-2 flex flex-1 flex-col !p-5">
@@ -354,7 +355,7 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
         <Avatar c={c} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-callout font-semibold" title={c.name || undefined}>
-            {c.name || "Unknown"}
+            {c.name || t("name.unknown")}
           </div>
           <div className="font-mono text-footnote text-muted">ID {formatId(c.peer_id)}</div>
         </div>
@@ -362,11 +363,11 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
       <div data-testid="qs-request-text" className="mt-3 flex items-start gap-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
         <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
         <span>
-          <b className="font-semibold">{c.name || "Someone"}</b> (ID {formatId(c.peer_id)}) wants to {what}. The name is chosen by the other side and is not verified. Only accept if you expect this.
+          <b className="font-semibold">{c.name || t("name.someone")}</b> {t("ask", { id: formatId(c.peer_id), what })}
         </span>
       </div>
       <p className="mt-2 text-footnote text-muted">
-        {s.branding.approve_mode === "click" ? "Accept lets them in right away." : "Accept lets them in right away, no password needed. Typing your one-time password lets them in too."} Below: what they may do.
+        {s.branding.approve_mode === "click" ? t("ask.click") : t("ask.both")} {t("ask.perms")}
       </p>
       {/* At least three switches stay in view before Accept, however many banners sit above. */}
       <div className="min-h-[7.75rem] flex-1 overflow-y-auto">
@@ -374,17 +375,17 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
       </div>
       <div className="mt-3 flex gap-2">
         <Button className="flex-1" onClick={() => api.close(c.id)}>
-          Decline
+          {t("decline")}
         </Button>
         {/* No autoFocus: the window takes the focus when a request arrives, and a key typed at that moment must not accept. */}
         <Button variant="primary" className="flex-1" disabled={s.blocked} onClick={() =>
             api.authorize(c.id).then(
-              () => onError(`Accepted: ${c.name || formatId(c.peer_id)} is now connected`),
+              () => onError(t("accepted", { name: c.name || formatId(c.peer_id) })),
               (e) => onError(String(e)),
             )
           }
         >
-          Accept
+          {t("accept")}
         </Button>
       </div>
     </Card>
@@ -434,15 +435,15 @@ function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: 
             {c.name || formatId(c.peer_id)}
           </div>
           <div className="text-footnote text-muted">
-            <span data-testid="qs-session-id" className="font-mono">ID {formatId(c.peer_id)}</span> · connected · {elapsed}
+            <span data-testid="qs-session-id" className="font-mono">ID {formatId(c.peer_id)}</span> · {t("session.connected")} · {elapsed}
           </div>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">
-        <Indicator on={!!c.keyboard && !c.is_file_transfer} icon={<Keyboard size={12} />} label="Control" />
-        <Indicator on={files.length > 0 || c.is_file_transfer} icon={<FolderSync size={12} />} label="Transferring files" />
+        <Indicator on={!!c.keyboard && !c.is_file_transfer} icon={<Keyboard size={12} />} label={t("session.control")} />
+        <Indicator on={files.length > 0 || c.is_file_transfer} icon={<FolderSync size={12} />} label={t("session.files")} />
         {/* Set once the user allowed it; the technician may record from then on. */}
-        <Indicator on={!!c.recording} label="Recording allowed" tone="danger" />
+        <Indicator on={!!c.recording} label={t("session.recording")} tone="danger" />
       </div>
       {chat && <div className="mt-3 flex gap-1 rounded-full bg-parchment p-1">
         {(["perm", "chat"] as const).map((v) => (
@@ -453,9 +454,9 @@ function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: 
             onClick={() => setView(v)}
             className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption ${view === v ? "bg-accent font-semibold text-on-accent" : "text-muted hover:text-ink"}`}
           >
-            {v === "perm" ? "Permissions" : "Chat"}
+            {t(`tab.${v}`)}
             {v === "chat" && unread > 0 && (
-              <span data-testid="qs-chat-unread" aria-label={`${unread} unread`} className="grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-footnote font-semibold leading-none text-white dark:text-black">
+              <span data-testid="qs-chat-unread" aria-label={t("chat.unread", { n: unread })} className="grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-footnote font-semibold leading-none text-white dark:text-black">
                 {unread}
               </span>
             )}
@@ -472,7 +473,7 @@ function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: 
         </div>
       )}
       <Button variant="disconnect" className="mt-3 w-full" onClick={() => [c, ...files].forEach((x) => api.close(x.id))}>
-        Disconnect
+        {t("disconnect")}
       </Button>
     </Card>
   );
@@ -488,7 +489,7 @@ function Chat({ msgs, onSend }: { msgs: Msg[]; onSend: (t: string) => Promise<bo
   return (
     <div className="mt-2 flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto py-1">
-        {msgs.length === 0 && <div className="pt-6 text-center text-caption text-muted">Messages from your technician appear here.</div>}
+        {msgs.length === 0 && <div className="pt-6 text-center text-caption text-muted">{t("chat.empty")}</div>}
         {msgs.map((m, i) => (
           <div key={i} className={`flex ${m.me ? "justify-end" : ""}`}>
             <div data-testid="qs-chat-msg" data-me={m.me} className={`max-w-[80%] select-text whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-caption ${m.me ? "bg-accent text-on-accent" : "bg-parchment"}`}>
@@ -508,14 +509,14 @@ function Chat({ msgs, onSend }: { msgs: Msg[]; onSend: (t: string) => Promise<bo
       >
         <input
           data-testid="qs-chat-input"
-          aria-label="Message to your technician"
+          aria-label={t("chat.label")}
           value={v}
           onChange={(e) => setV(e.target.value)}
-          placeholder="Reply"
+          placeholder={t("chat.reply")}
           maxLength={4096}
           className="h-9 min-w-0 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 text-caption focus-visible:border-focus focus-visible:outline-offset-0"
         />
-        <button aria-label="Send" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+        <button aria-label={t("send")} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
           <Send size={15} />
         </button>
       </form>
@@ -532,20 +533,20 @@ function MacBanner({ s, onError }: { s: State; onError: (m: string) => void }) {
     <div role="alert" data-testid="qs-mac-perms" className="mb-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
       <div className="flex items-center gap-2 font-semibold">
         <Dot tone="warn" />
-        {m.screen ? "Your technician cannot control this Mac yet" : "Your technician cannot see this screen yet"}
+        {m.screen ? t("mac.control") : t("mac.screen")}
       </div>
       <div className="mt-0.5 text-footnote text-muted">
-        Click Fix, switch TetherQS on in System Settings, then choose Quit &amp; Reopen. A switch that is already on can belong to an older version; Fix clears it.
+        {t("mac.how")}
       </div>
-      <div className="mt-1.5 flex gap-3">
+      <div className="mt-1.5 flex flex-wrap gap-x-3">
         {!m.screen && (
           <button className="text-caption text-accent" onClick={() => fix("screen")}>
-            Fix Screen Recording
+            {t("mac.fix.screen")}
           </button>
         )}
         {!m.accessibility && (
           <button className="text-caption text-accent" onClick={() => fix("accessibility")}>
-            Fix Accessibility
+            {t("mac.fix.accessibility")}
           </button>
         )}
       </div>
@@ -567,14 +568,14 @@ function UpdateBanner({ s, onError }: { s: State; onError: (m: string) => void }
     <div className="mb-2 flex items-center gap-3 rounded-xl border border-hairline bg-parchment px-3 py-2.5">
       <Dot tone={s.blocked ? "warn" : "ok"} />
       <div className="min-w-0 flex-1 text-caption">
-        {s.blocked ? "An update is required before your technician can connect." : `Version ${u.available} is available.`}
-        {countdown !== null && <span className="text-muted"> Restarting in {countdown} s.</span>}
-        {u.waiting_idle && countdown === null && <span className="text-muted"> Will update after this session.</span>}
+        {s.blocked ? t("update.required") : t("update.available", { version: u.available! })}
+        {countdown !== null && <span className="text-muted"> {t("update.restart", { n: countdown })}</span>}
+        {u.waiting_idle && countdown === null && <span className="text-muted"> {t("update.waiting")}</span>}
         {u.error && <div className="text-footnote text-danger">{u.error}</div>}
       </div>
       {u.available && (
         <button className="shrink-0 text-caption text-accent disabled:opacity-40" disabled={u.installing} onClick={() => api.installUpdate().catch((e) => onError(String(e)))}>
-          {u.installing ? (u.progress?.[1] ? `Updating… ${Math.floor((100 * u.progress[0]) / u.progress[1])} %` : "Updating…") : "Update"}
+          {u.installing ? (u.progress?.[1] ? t("update.percent", { n: Math.floor((100 * u.progress[0]) / u.progress[1]) }) : t("update.running")) : t("update.do")}
         </button>
       )}
     </div>
@@ -583,7 +584,7 @@ function UpdateBanner({ s, onError }: { s: State; onError: (m: string) => void }
 
 function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
   const pill =
-    s.clients.some((c) => c.authorized) ? (["ok", "Session active"] as const) : s.status === 1 ? (["ok", "Ready"] as const) : s.status === 0 ? (["warn", "Connecting"] as const) : (["danger", "Offline"] as const);
+    s.clients.some((c) => c.authorized) ? (["ok", t("status.active")] as const) : s.status === 1 ? (["ok", t("status.ready")] as const) : s.status === 0 ? (["warn", t("status.connecting")] as const) : (["danger", t("status.offline")] as const);
   return (
     <div className="mt-auto flex items-center gap-3 pt-4">
       <div data-testid="qs-status" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-parchment px-3 py-1.5 text-footnote">
@@ -594,21 +595,21 @@ function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
       {s.branding.elevate &&
         (s.elevated ? (
           <span className="inline-flex items-center gap-1.5 text-footnote text-muted">
-            <ShieldCheck size={14} className="text-ok" /> Admin access on
+            <ShieldCheck size={14} className="text-ok" /> {t("admin.on")}
           </span>
         ) : (
           <div className="flex min-w-0 flex-col items-end gap-0.5 text-right">
             <button className="inline-flex items-center gap-1.5 text-caption text-accent" onClick={() => api.elevate().catch((e) => onError(String(e)))}>
-              <ShieldCheck size={14} /> Allow admin access
+              <ShieldCheck size={14} /> {t("admin.allow")}
             </button>
-            <span className="text-footnote text-muted">Lets your technician handle admin prompts (UAC). Windows asks you once.</span>
+            <span className="text-footnote text-muted">{t("admin.hint")}</span>
           </div>
         ))}
     </div>
   );
 }
 
-function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customApp: string | null; upload: boolean; status: number; lastCheck: string | null; stale?: boolean; onBack: () => void }) {
+function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack }: { customApp: string | null; upload: boolean; status: number; lastCheck: string | null; checkFailed: boolean; stale?: boolean; onBack: () => void }) {
   const [d, setD] = useState<Diagnostics | null>(null);
   const [err, setErr] = useState("");
   // Per server; missing = checking. The local rows never wait for it.
@@ -629,13 +630,13 @@ function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customA
   const host = (u: string) => u.replace(/^https?:\/\//, "");
   const rows: [string, ReactNode][] = d
     ? [
-        ...(customApp ? ([["Custom app", customApp]] as [string, ReactNode][]) : []),
-        ["Version", d.version],
-        ["Updates", <UpdateCheck last={lastCheck} stale={stale} />],
-        ["ID", formatId(d.id)],
-        ["Connection", status === 1 ? "Ready" : status === 0 ? "Connecting to the server…" : "Offline"],
+        ...(customApp ? ([[t("diag.app"), customApp]] as [string, ReactNode][]) : []),
+        [t("diag.version"), d.version],
+        [t("diag.updates"), <UpdateCheck last={lastCheck} failed={checkFailed} stale={stale} />],
+        [t("id"), formatId(d.id)],
+        [t("diag.connection"), status === 1 ? t("status.ready") : status === 0 ? t("diag.connecting") : t("status.offline")],
         ...(d.servers.length ? d.servers : [""]).map((sv, i): [string, ReactNode] => [
-          d.servers.length > 1 ? `Server ${i + 1}` : "Server",
+          d.servers.length > 1 ? t("diag.server.n", { n: i + 1 }) : t("diag.server"),
           !sv ? (
             "—"
           ) : (
@@ -644,30 +645,30 @@ function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customA
               {p[sv] ? (
                 <span className="inline-flex flex-wrap items-center gap-1.5 text-muted">
                   <Dot tone={p[sv].reachable ? "ok" : "danger"} />
-                  {p[sv].reachable ? `Reachable (${p[sv].ms} ms)` : p[sv].error ?? "Not reachable"}
+                  {p[sv].reachable ? t("diag.reachable", { ms: p[sv].ms ?? 0 }) : t("diag.unreachable", { error: p[sv].error ?? "" })}
                   <button className="text-accent" onClick={() => probe(sv)}>
-                    Retry
+                    {t("diag.retry")}
                   </button>
                 </span>
               ) : (
-                <span className="text-muted">Checking…</span>
+                <span className="text-muted">{t("checking")}</span>
               )}
             </span>
           ),
         ]),
-        ["Proxy", d.proxy],
-        ["Admin access", d.elevated ? "On" : "Off"],
-        ["Policy", d.policy_serial ? `#${d.policy_serial}${d.policy_group ? ` (${d.policy_group})` : ""}` : "Defaults"],
+        [t("diag.proxy"), d.proxy],
+        [t("admin"), d.elevated ? t("diag.on") : t("diag.off")],
+        [t("diag.policy"), d.policy_serial ? `#${d.policy_serial}${d.policy_group ? ` (${d.policy_group})` : ""}` : t("diag.defaults")],
       ]
     : [];
   return (
     <div className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2">
       <button className="mb-3 inline-flex items-center gap-1.5 self-start text-caption text-accent" onClick={onBack}>
-        <ArrowLeft size={14} /> Back
+        <ArrowLeft size={14} /> {t("back")}
       </button>
       <Card className="!p-5">
-        <div className="mb-2 text-callout font-semibold">Diagnostics</div>
-        {!d && <div className="text-caption text-muted">{err || "Loading…"}</div>}
+        <div className="mb-2 text-callout font-semibold">{t("diag")}</div>
+        {!d && <div className="text-caption text-muted">{err || t("loading")}</div>}
         {rows.map(([k, v]) => (
           <div key={k} className="flex gap-3 border-t border-hairline py-2 text-caption first-of-type:border-t-0">
             <span className="w-32 shrink-0 text-muted">{k}</span>
@@ -676,19 +677,19 @@ function Help({ customApp, upload, status, lastCheck, stale, onBack }: { customA
         ))}
       </Card>
       {upload && <SendDiagnostics />}
-      <p className="mt-4 text-footnote text-muted">Admin prompts (UAC) are only visible to your technician after you allow admin access.</p>
+      <p className="mt-4 text-footnote text-muted">{t("admin.help")}</p>
       {d && (
         <p className="mt-2 break-words text-footnote text-muted">
-          Free software under the GNU Affero General Public License v3.{" "}
+          {t("license")}{" "}
           <a
             href={d.source}
-            className="break-all text-accent"
+            className="text-accent"
             onClick={(e) => {
               e.preventDefault();
               api.openSource().catch(() => {});
             }}
           >
-            Source code: {d.source}
+            {t("source")} <span className="break-all">{d.source}</span>
           </a>
         </p>
       )}
@@ -703,8 +704,8 @@ function SendDiagnostics() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   return (
     <Card className="mt-3 !p-5">
-      <div className="mb-1 text-callout font-semibold">Send to support</div>
-      <p className="mb-2 text-caption text-muted">Enter the code your support contact gave you. Sends logs and settings, never passwords.</p>
+      <div className="mb-1 text-callout font-semibold">{t("support")}</div>
+      <p className="mb-2 text-caption text-muted">{t("support.how")}</p>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -713,7 +714,7 @@ function SendDiagnostics() {
           setMsg(null);
           api.diagUpload(code).then(
             () => {
-              setMsg({ ok: true, text: "Sent. Tell your support contact." });
+              setMsg({ ok: true, text: t("support.sent") });
               setCode("");
               setBusy(false);
             },
@@ -726,14 +727,14 @@ function SendDiagnostics() {
       >
         <input
           data-testid="qs-diag-code"
-          aria-label="Support ticket code"
+          aria-label={t("support.code")}
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8))}
-          placeholder="Ticket code"
+          placeholder={t("support.placeholder")}
           className="h-9 min-w-0 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 font-mono text-caption tracking-wider focus-visible:border-focus focus-visible:outline-offset-0"
         />
         <Button variant="primary" className="!h-9" type="submit" disabled={busy || code.length !== 8}>
-          {busy ? "Sending…" : "Send"}
+          {busy ? t("sending") : t("send")}
         </Button>
       </form>
       {msg && (
@@ -746,7 +747,7 @@ function SendDiagnostics() {
 }
 
 /** "Check for updates": the last result (also of the automatic check) and a button to check now. */
-function UpdateCheck({ last, stale }: { last: string | null; stale?: boolean }) {
+function UpdateCheck({ last, failed, stale }: { last: string | null; failed: boolean; stale?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const check = () => {
@@ -755,20 +756,21 @@ function UpdateCheck({ last, stale }: { last: string | null; stale?: boolean }) 
     api.checkUpdate().then(
       () => setBusy(false),
       (e) => {
-        setErr(`Check failed: ${e}`);
+        setErr(String(e));
         setBusy(false);
       },
     );
   };
-  const text = busy ? "Checking…" : (err ?? last ?? "Not checked yet");
+  const error = err ?? (failed ? last : null);
+  const text = busy ? t("checking") : error ? t("check.failed", { error }) : (last ?? t("check.never"));
   return (
     <span className="flex flex-col gap-0.5">
-      <span data-testid="qs-update-check" className={text.startsWith("Check failed") ? "text-danger" : "text-muted"}>
+      <span data-testid="qs-update-check" className={!busy && error ? "text-danger" : "text-muted"}>
         {text}
       </span>
-      {stale && <span className="text-warn">Update information is out of date.</span>}
+      {stale && <span className="text-warn">{t("check.stale")}</span>}
       <button className="self-start text-accent disabled:opacity-40" disabled={busy} onClick={check}>
-        Check for updates
+        {t("check")}
       </button>
     </span>
   );
@@ -794,13 +796,14 @@ function AgentConsentDialog({ d, onAnswer }: { d: AgentConsent; onAnswer: (yes: 
   const settled = useSettled();
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
+    ref.current?.querySelector("button")?.focus(); // not the text, which can scroll
   }, []);
   return (
     <dialog
       ref={ref}
       aria-labelledby="qs-agent-title"
       aria-describedby="qs-agent-text"
-      className="animate-rise m-auto max-h-[calc(100%-2rem)] w-[calc(100%-3rem)] max-w-none overflow-y-auto rounded-2xl border border-hairline bg-tile p-8 text-ink shadow-float backdrop:bg-black/40"
+      className="animate-rise m-auto flex max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-none flex-col rounded-2xl border border-hairline bg-tile p-5 text-ink shadow-float backdrop:bg-black/40"
       onCancel={(e) => {
         e.preventDefault();
         onAnswer(false);
@@ -809,9 +812,10 @@ function AgentConsentDialog({ d, onAnswer }: { d: AgentConsent; onAnswer: (yes: 
       <h2 id="qs-agent-title" className="text-headline font-semibold">
         {plainText(d.title)}
       </h2>
-      <div id="qs-agent-text">
+      {/* Only the text scrolls: the question and both buttons stay in view. */}
+      <div id="qs-agent-text" className="min-h-0 overflow-y-auto">
         {d.paragraphs.map((p, i) => (
-          <p key={i} className="mt-2 text-callout text-ink-80">
+          <p key={i} className="mt-2 text-caption text-ink-80">
             {plainText(p)}
           </p>
         ))}
@@ -848,19 +852,19 @@ function ConsentDialog({ c, fallback, onAnswer }: { c: RecordConsent; fallback: 
       }}
     >
       <div className="mb-1 inline-flex items-center gap-2 text-footnote text-danger">
-        <span className="h-1.5 w-1.5 rounded-full bg-danger" /> Recording
+        <span className="h-1.5 w-1.5 rounded-full bg-danger" /> {t("record")}
       </div>
       <div id="qs-consent-title" className="text-headline font-semibold">
-        {c.peer_name || "Your technician"}
+        {c.peer_name || t("name.technician")}
       </div>
       <p className="mt-2 text-callout text-ink-80">{c.text || fallback}</p>
       <div className="mt-6 flex gap-2">
         {/* First in the dialog, so it gets the focus: a key typed as the question appears must not allow. */}
         <Button className="flex-1" autoFocus onClick={() => onAnswer(false)}>
-          Don't allow
+          {t("record.deny")}
         </Button>
         <Button variant="primary" className="flex-1" onClick={() => settled() && onAnswer(true)}>
-          Allow
+          {t("record.allow")}
         </Button>
       </div>
     </dialog>

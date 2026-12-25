@@ -201,7 +201,7 @@ try {
   };
 
   // ---------------------------------------------------------------- technician app
-  const appEnv = { ...process.env, TETHER_PROFILE: PROFILE, TETHER_DEV_API: `${R2},${R1}` };
+  const appEnv = { ...process.env, TETHER_PROFILE: PROFILE, TETHER_DEV_API: `${R2},${R1}`, TETHER_LANG: "en" };
   tech = spawn(TECH, [], { env: { ...appEnv, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9462" }, stdio: "ignore" });
   A = await cdp(9462);
   const techInfo = await A.invoke("diag_info");
