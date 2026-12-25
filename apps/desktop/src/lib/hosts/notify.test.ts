@@ -19,6 +19,27 @@ describe("health notifications", () => {
     r = healthAlerts(r.next, [host("b", "crit")], 5100);
     expect(r.alerts.map((a) => a.key)).toEqual(["b"]);
   });
+  it("a change inside the hour is told after it, if the state is still there", () => {
+    let r = healthAlerts(null, [host("a", "ok"), host("b", "ok")], 0);
+    r = healthAlerts(r.next, [host("a", "crit"), host("b", "crit")], 100);
+    expect(r.alerts.length).toBe(2);
+    r = healthAlerts(r.next, [host("a", "stale"), host("b", "stale")], 1300);
+    expect(r.alerts).toEqual([]);
+    r = healthAlerts(r.next, [host("a", "stale"), host("b", "ok")], 3600);
+    expect(r.alerts).toEqual([]);
+    r = healthAlerts(r.next, [host("a", "stale"), host("b", "ok")], 3700);
+    expect(r.alerts.map((a) => a.title)).toEqual(["PC-a stopped reporting"]);
+    r = healthAlerts(r.next, [host("a", "stale"), host("b", "ok")], 9000);
+    expect(r.alerts).toEqual([]); // once
+  });
+  it("a computer with only client products that stops reporting does not alert, a critical one does", () => {
+    const pc = (id: string, health: HealthState, role: string) => ({ ...host(id, health), status: { ...host(id, health).status!, products: [{ name: "App", role }] } }) as Host;
+    let r = healthAlerts(null, [pc("a", "ok", "client"), pc("s", "ok", "server")], 0);
+    r = healthAlerts(r.next, [pc("a", "stale", "client"), pc("s", "stale", "server")], 10);
+    expect(r.alerts.map((a) => a.key)).toEqual(["s"]);
+    r = healthAlerts(r.next, [pc("a", "crit", "client"), pc("s", "stale", "server")], 20);
+    expect(r.alerts.map((a) => a.key)).toEqual(["a"]);
+  });
   it("hosts without health data never alert and the switch-off is the caller's", () => {
     let r = healthAlerts(null, [host("a", "none")], 0);
     r = healthAlerts(r.next, [host("a", "none"), host("n", "none")], 10);

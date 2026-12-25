@@ -229,7 +229,7 @@ async function main() {
   const srcSize = IN_VM ? await localSize(dir, name) : body.length;
   const remoteHome = "C:\\Users\\customer";
   await check(`upload a ${(srcSize / 1048576).toFixed(1)} MB file to the customer's home folder`, async () => {
-    await ipc(ft, "fs_transfer", { key: ftKey(ft), id: 9001, path: `${dir}\\${name}`, to: `${remoteHome}\\${up}`, fileNum: 0, hidden: false, isRemote: false });
+    await ipc(ft, "fs_transfer", { key: ftKey(ft), id: 9001, path: `${dir}\\${name}`, to: `${remoteHome}\\${up}`, hidden: false, isRemote: false, resume: false });
     // Done = listed with its full size (the file shows up as soon as the upload starts).
     const want = fmtSize(srcSize);
     await until(`uploaded file listed with ${want}`, async () => {
@@ -241,17 +241,17 @@ async function main() {
   });
   await check(IN_VM ? "download it back: same size" : "download it back: same bytes", async () => {
     const backName = `back-${up}`;
-    await ipc(ft, "fs_transfer", { key: ftKey(ft), id: 9002, path: `${remoteHome}\\${up}`, to: `${dir}\\${backName}`, fileNum: 0, hidden: false, isRemote: true });
+    await ipc(ft, "fs_transfer", { key: ftKey(ft), id: 9002, path: `${remoteHome}\\${up}`, to: `${dir}\\${backName}`, hidden: false, isRemote: true, resume: false });
     if (IN_VM) {
       await until("downloaded", async () => (await localSize(dir, backName)) === srcSize, 240000, 1000);
-      await ipc(ft, "fs_remove", { key: ftKey(ft), id: 9004, path: `${dir}\\${backName}`, isRemote: false, isDir: false }).catch(() => {});
+      await ipc(ft, "fs_remove", { key: ftKey(ft), id: 9004, path: `${dir}\\${backName}`, fileNum: 0, isRemote: false, isDir: false }).catch(() => {});
     } else {
       const back = join(dir, backName);
       await until("downloaded", () => existsSync(back) && readFileSync(back).length === body.length, 60000, 500);
       if (!readFileSync(back).equals(body)) throw new Error("content differs");
     }
   });
-  await ipc(ft, "fs_remove", { key: ftKey(ft), id: 9003, path: `${remoteHome}\\${up}`, isRemote: true, isDir: false }).catch(() => {});
+  await ipc(ft, "fs_remove", { key: ftKey(ft), id: 9003, path: `${remoteHome}\\${up}`, fileNum: 0, isRemote: true, isDir: false }).catch(() => {});
   if (!IN_VM) rmSync(dir, { recursive: true, force: true });
 
   await check("closing file transfer leaves the session card on TetherQS", async () => {

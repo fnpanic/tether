@@ -38,10 +38,40 @@ pub fn peers() -> Vec<Value> {
         .collect()
 }
 
-pub fn load_store_from(path: &PathBuf) -> R<String> {
+/// The device file the last `remove_peer` deleted, for Undo: ID, path, content and time. In memory only,
+/// it can hold a saved password.
+static REMOVED: std::sync::Mutex<Option<(String, PathBuf, Vec<u8>, std::time::SystemTime)>> = std::sync::Mutex::new(None);
+
+/// Forgets a device: its recent entry with the saved password and options.
+pub fn remove_peer(id: &str) {
+    let file = PeerConfig::get_vec_id_modified_time_path(&Some(vec![id.to_owned()])).pop();
+    *REMOVED.lock().unwrap() = file.and_then(|(id, t, p)| std::fs::read(&p).ok().map(|raw| (id, p, raw, t)));
+    librustdesk::ui::api::remove_peer(id);
+}
+
+/// Undoes the last [`remove_peer`], if it was `id`.
+pub fn restore_peer(id: &str) -> R<()> {
+    let r = REMOVED.lock().unwrap().take().filter(|r| r.0 == id);
+    let (_, path, raw, t) = r.ok_or("This device can no longer be brought back.")?;
+    put_back(&path, &raw, t).map_err(|e| format!("The device could not be brought back: {e}"))
+}
+
+/// With its old time (the list is sorted by it); a file written since is newer and stays.
+fn put_back(path: &std::path::Path, raw: &[u8], t: std::time::SystemTime) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    std::io::Write::write_all(&mut f, raw)?;
+    f.set_modified(t)
+}
+
+/// None: no file yet. An empty file is not that: the webview treats it as damaged.
+pub fn load_store_from(path: &PathBuf) -> R<Option<String>> {
     match std::fs::read_to_string(path) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("The host list could not be read: {e}")),
     }
 }
@@ -59,7 +89,7 @@ pub fn save_store_to(path: &PathBuf, doc: &str) -> R<()> {
     crate::policy::write_atomic(path, doc.as_bytes()).map_err(|e| format!("The host list could not be saved: {e}"))
 }
 
-pub fn load_store() -> R<String> {
+pub fn load_store() -> R<Option<String>> {
     load_store_from(&store_path())
 }
 
@@ -194,6 +224,18 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_device_comes_back_as_it_was() {
+        let p = std::env::temp_dir().join(format!("tether-peer-{}.toml", std::process::id()));
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        put_back(&p, b"password = 1", t).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"password = 1");
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), t);
+        assert!(put_back(&p, b"old", t).is_err(), "never over a newer file");
+        let _ = std::fs::remove_file(&p);
+        assert!(restore_peer("999000222").is_err(), "nothing was removed");
+    }
+
+    #[test]
     fn exports_are_json_or_csv() {
         assert_eq!(export_ext("hosts.JSON").unwrap(), "json");
         assert_eq!(export_ext("tether-hosts.csv").unwrap(), "csv");
@@ -206,14 +248,16 @@ mod tests {
     fn store_round_trips_and_refuses_bad_documents() {
         let dir = std::env::temp_dir().join(format!("tether-hosts-{}", std::process::id()));
         let p = dir.join("hosts.json");
-        assert_eq!(load_store_from(&p).unwrap(), "", "missing file = empty store");
+        assert_eq!(load_store_from(&p).unwrap(), None, "missing file = empty store");
         save_store_to(&p, r#"{"v":1,"hosts":{}}"#).unwrap();
-        assert_eq!(load_store_from(&p).unwrap(), r#"{"v":1,"hosts":{}}"#);
+        assert_eq!(load_store_from(&p).unwrap().unwrap(), r#"{"v":1,"hosts":{}}"#);
         assert!(save_store_to(&p, "[1,2]").is_err(), "not an object");
         assert!(save_store_to(&p, "{").is_err());
         let big = format!(r#"{{"x":"{}"}}"#, "a".repeat(STORE_MAX));
         assert!(save_store_to(&p, &big).is_err());
-        assert_eq!(load_store_from(&p).unwrap(), r#"{"v":1,"hosts":{}}"#, "a refused save keeps the old file");
+        assert_eq!(load_store_from(&p).unwrap().unwrap(), r#"{"v":1,"hosts":{}}"#, "a refused save keeps the old file");
+        std::fs::write(&p, "").unwrap();
+        assert_eq!(load_store_from(&p).unwrap().as_deref(), Some(""), "an empty file is not a missing one");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

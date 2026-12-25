@@ -160,10 +160,34 @@ pub fn ticket(input: &str) -> Result<String, String> {
     }
 }
 
-pub const NOT_VALID: &str = "This code is not valid, has expired or was already used. Ask your support contact for a new one.";
-/// No relay took the code, at least one did not know it, and at least one could not be reached:
-/// the code may well be open on the unreachable one, so "not valid" would be wrong.
-pub const UNREACHABLE: &str = "Could not reach the support server. Try again later; if it keeps failing, ask your support contact for a new code.";
+/// Why no relay took the upload. `Display` is the message for the user; TetherQS has it in German too
+/// (apps/quick diag.rs).
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    NotValid,
+    /// No relay took the code, at least one did not know it, and at least one could not be reached:
+    /// the code may well be open on the unreachable one, so "not valid" would be wrong.
+    Unreachable,
+    Busy,
+    TooLarge,
+    Status(u16),
+    Offline(String),
+    NoServer,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::NotValid => f.write_str("This code is not valid, has expired or was already used. Ask your support contact for a new one."),
+            Self::Unreachable => f.write_str("Could not reach the support server. Try again later; if it keeps failing, ask your support contact for a new code."),
+            Self::Busy => f.write_str("The server is busy. Try again in a minute."),
+            Self::TooLarge => f.write_str("The diagnostics are larger than the server accepts."),
+            Self::Status(s) => write!(f, "The server refused the upload ({s})."),
+            Self::Offline(e) => write!(f, "Cannot reach the server: {e}"),
+            Self::NoServer => f.write_str("Cannot reach the server: no server in this build."),
+        }
+    }
+}
 
 /// Upload to each relay in turn until one takes it. A relay that does not know the ticket answers
 /// 404 `not found` (Tether Manage opens it on every relay it knows; one may have been down, or the
@@ -171,12 +195,12 @@ pub const UNREACHABLE: &str = "Could not reach the support server. Try again lat
 /// (used, expired, closed there) ends it: the code is spent, even if another relay still has it open.
 /// `send(relay)`: the HTTP status and body, or Err when that relay could not be reached. A 5xx other
 /// than 503 (the relay's own "busy") is a proxy in front of an unreachable relay: counted as offline.
-pub fn upload_each(relays: &[String], mut send: impl FnMut(&str) -> Result<(u16, String), String>) -> Result<(), String> {
+pub fn upload_each(relays: &[String], mut send: impl FnMut(&str) -> Result<(u16, String), String>) -> Result<(), Refused> {
     let (mut refused, mut not_found, mut offline) = (None, false, None);
     for r in relays {
         match send(r) {
             Ok((200..=299, _)) => return Ok(()),
-            Ok((404, body)) if body.trim() == "ticket not open" => return Err(NOT_VALID.into()),
+            Ok((404, body)) if body.trim() == "ticket not open" => return Err(Refused::NotValid),
             Ok((404, _)) => not_found = true,
             Ok((s @ 500..=599, _)) if s != 503 => offline = Some(format!("HTTP {s}")),
             Ok((s, _)) => refused = Some(s),
@@ -185,13 +209,13 @@ pub fn upload_each(relays: &[String], mut send: impl FnMut(&str) -> Result<(u16,
     }
     // A relay that has the ticket but refused (busy, too large) says more than a 404 elsewhere.
     match (refused, not_found, offline) {
-        (Some(503), ..) => Err("The server is busy. Try again in a minute.".into()),
-        (Some(413), ..) => Err("The diagnostics are larger than the server accepts.".into()),
-        (Some(s), ..) => Err(format!("The server refused the upload ({s}).")),
-        (None, true, Some(_)) => Err(UNREACHABLE.into()),
-        (None, true, None) => Err(NOT_VALID.into()),
-        (None, false, Some(e)) => Err(format!("Cannot reach the server: {e}")),
-        (None, false, None) => Err("Cannot reach the server: no server in this build.".into()),
+        (Some(503), ..) => Err(Refused::Busy),
+        (Some(413), ..) => Err(Refused::TooLarge),
+        (Some(s), ..) => Err(Refused::Status(s)),
+        (None, true, Some(_)) => Err(Refused::Unreachable),
+        (None, true, None) => Err(Refused::NotValid),
+        (None, false, Some(e)) => Err(Refused::Offline(e)),
+        (None, false, None) => Err(Refused::NoServer),
     }
 }
 
@@ -287,16 +311,16 @@ password = "proxy-pass-77"
         assert_eq!(run([Ok(404), Ok(204)]), (Ok(()), 2));
         assert_eq!(run([Ok(204), Ok(404)]), (Ok(()), 1));
         assert_eq!(run([Err("down"), Ok(204)]), (Ok(()), 2));
-        assert_eq!(run([Ok(404), Ok(404)]).0, Err(NOT_VALID.into()));
+        assert_eq!(run([Ok(404), Ok(404)]).0, Err(Refused::NotValid));
         // Used (or expired, closed) on the first relay: no second upload on the other.
-        assert_eq!(run([Ok(410), Ok(204)]), (Err(NOT_VALID.into()), 1));
+        assert_eq!(run([Ok(410), Ok(204)]), (Err(Refused::NotValid), 1));
         // Unknown on one relay and the other unreachable (it may hold the open ticket): not "invalid".
-        assert_eq!(run([Ok(404), Err("down")]).0, Err(UNREACHABLE.into()));
-        assert_eq!(run([Err("down"), Ok(404)]).0, Err(UNREACHABLE.into()));
-        assert_eq!(run([Ok(502), Ok(404)]).0, Err(UNREACHABLE.into()));
-        assert!(run([Ok(404), Ok(503)]).0.unwrap_err().contains("busy"));
-        assert!(run([Ok(413), Ok(404)]).0.unwrap_err().contains("larger"));
-        assert!(run([Err("timeout"), Err("dns")]).0.unwrap_err().starts_with("Cannot reach the server: dns"));
-        assert!(upload_each(&[], |_| Ok((204, String::new()))).unwrap_err().contains("no server"));
+        assert_eq!(run([Ok(404), Err("down")]).0, Err(Refused::Unreachable));
+        assert_eq!(run([Err("down"), Ok(404)]).0, Err(Refused::Unreachable));
+        assert_eq!(run([Ok(502), Ok(404)]).0, Err(Refused::Unreachable));
+        assert_eq!(run([Ok(404), Ok(503)]).0, Err(Refused::Busy));
+        assert_eq!(run([Ok(413), Ok(404)]).0, Err(Refused::TooLarge));
+        assert!(run([Err("timeout"), Err("dns")]).0.unwrap_err().to_string().starts_with("Cannot reach the server: dns"));
+        assert_eq!(upload_each(&[], |_| Ok((204, String::new()))), Err(Refused::NoServer));
     }
 }

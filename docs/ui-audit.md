@@ -12,7 +12,10 @@ page that scrolls sideways. Since round 2 also: a table or control that only fit
 sideways inside its box (`hscroll`), a scroll area squeezed below 60 px (`scroll-tiny`), text cut
 with "…" and no tooltip (`ellipsis-notitle`) and a placeholder wider than its empty field
 (`placeholder-cut`); since round 3 a control whose label wraps taller than the control itself
-(`label-spill`: the extra line spills out of the button); since round 4 content wholly past the edge of a box that does not scroll (`cut-off`). Results: `findings.json` next to the screenshots. `UIAUDIT_OUT` sets the
+(`label-spill`: the extra line spills out of the button); since round 4 content wholly past the edge of a box that does not scroll (`cut-off`). Results: `findings.json` next to the screenshots. The run ends
+with the count and exits 1 when there are issues; a state it could not reach and a script error in
+the page count as issues. Findings that wait for a fix in the app are in `KNOWN` in the tool: shown,
+not counted; remove the line with the fix. GitHub runs all three apps ([ci.md](ci.md)). `UIAUDIT_OUT` sets the
 output folder, `CLONE` the checkout to audit, `UIAUDIT_PORT` the Vite port.
 
 ## What was checked
@@ -25,8 +28,8 @@ Each state in light and dark, at every size of its window:
 | Tether main, Advanced | 1280×800 (default), 1000×600 (min), 1280×672, 1093×566, 911×464 | 5,000 hosts, no hosts, no match, detail panel, selection bar, palette, tag rules, tag colours, Team, open sessions, keyboard help, Settings |
 | Tether connection window | 380×560 (fixed), 380×464 | two clients, second tab |
 | Tether session | 1280×800 (default), 640×400 (min), 1280×672, 1093×566, 911×464 | toolbar, remote actions menu, lock confirmation, quality menu, statistics, chat; file transfer |
-| TetherQS | 420×560 (fixed), 420×464 | idle, click-only, long branding and logo, update and macOS banners, update required, request (long name), request with banners, session, chat with long messages, two sessions, two sessions with chat, Help/Diagnostics, recording consent |
-| Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, all 10 pages, 10,000 devices, 4,500 session events, new group, add technician, new custom app, diagnostics ticket, policy publish sheet |
+| TetherQS, each state in English and German (`…-de`) | 420×560 (fixed), 420×464 | idle, password shown, admin access on, click-only, long branding and logo, update and macOS banners, update required, request (long name; screen, files, camera, command line, network), request with banners, refused connection, session, chat with long messages, two sessions, two sessions with chat, recording allowed, Help/Diagnostics, Send to support with an error, recording consent, the health agent's question |
+| Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, signed in with a work account, all 11 pages, a rewritten team activity list, 10,000 devices, 4,500 session events, new group, add technician, new custom app, diagnostics ticket, policy publish sheet |
 
 Window chrome that only a real window has (reasoned from code): the Windows title bar controls
 (120 px, drawn by the page only in Tauri) still fit the Advanced title bar at 911 px; Manage uses

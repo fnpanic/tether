@@ -169,5 +169,5 @@ pub fn upload(ticket: &str) -> Result<(), String> {
         Ok(()) => log::info!("diagnostics sent with ticket {ticket} ({} bytes)", data.len()),
         Err(e) => log::warn!("diagnostics upload with ticket {ticket} failed: {e}"),
     }
-    r
+    r.map_err(|e| e.to_string())
 }

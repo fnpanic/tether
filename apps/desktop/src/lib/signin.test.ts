@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { permissionLine, PERM_TEXT, signInView, type SignIn } from "./signin";
+import { permissionLine, PERM_TEXT, signInView, useAgentBuild, type SignIn } from "./signin";
 import { agentMenu } from "./agent";
 
 const base: SignIn = { offered: true, busy: false, signed_in: false, relays: [] };
 const signedIn: SignIn = { ...base, signed_in: true, name: "Software Technician", upn: "software@tether.test", roles: ["Tether.Technician", "Tether.Software"], exp: 1_795_000_000, write: false, audit: false, sbom: true, agent: false, customers: ["*"], relays: [{ relay: "relay.example.com", ok: true, text: "Signed in." }] };
+
+useAgentBuild.setState(true);
 
 describe("sign-in part of the Team dialog", () => {
   it("is not shown before the check or when no relay offers sign-in (the key roster as before)", () => {
@@ -52,6 +54,14 @@ describe("sign-in part of the Team dialog", () => {
   it("a customer scope is named; a role without extras", () => {
     expect(permissionLine({ write: false, audit: false, sbom: false, agent: false, customers: ["4711", "47*"] })).toBe("May see the host list and health reports. Not: change shared tags and links, read a computer's session log, software lists and software search, install or remove the health monitoring agent. Only computers of customers 4711, 47*.");
     expect(permissionLine({ write: true, audit: true, sbom: true, agent: true })).toBe("May change shared tags and links, read a computer's session log, software lists and software search, install or remove the health monitoring agent.");
+  });
+});
+
+describe("a build that does not manage the agent", () => {
+  it("says nothing about its permission", () => {
+    useAgentBuild.setState(false);
+    expect(permissionLine({ write: true, audit: true, sbom: false, agent: true })).toBe("May change shared tags and links, read a computer's session log. Not: software lists and software search.");
+    useAgentBuild.setState(true);
   });
 });
 

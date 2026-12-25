@@ -208,6 +208,28 @@ impl App {
             .filter_map(|e| Some((e.path().file_stem()?.to_str()?.parse().ok()?, e.path())))
             .collect()
     }
+    /// The newest team document this PC published with the current admin key: its serial and the
+    /// document. Copies that name another admin key (another organisation's vault was used in this data
+    /// folder, or the key was rotated) do not count; the second value is the highest serial of those
+    /// above the copy returned.
+    fn team_copy(&self) -> (Option<(u64, R<TeamDoc>)>, Option<u64>) {
+        let keys = self.verify_keys();
+        let mut other = None;
+        let copy = self.published("team/published").into_iter().rev().find_map(|(serial, p)| {
+            let raw = fs::read(&p).unwrap_or_default();
+            let doc = match serde_json::from_slice::<tether_trust::team::Upload>(&raw) {
+                Ok(up) if tether_trust::key_from_b64(&up.team.key).is_ok_and(|k| !keys.contains(&k)) => {
+                    other.get_or_insert(serial);
+                    return None;
+                }
+                Ok(_) => tether_trust::team::open_stored(&raw, &keys).ok().map(|(d, _)| d),
+                // Earlier versions kept the document without its signature: which key is not known.
+                Err(_) => serde_json::from_slice(&raw).ok(),
+            };
+            Some((serial, doc.ok_or_else(|| format!("{}: not readable; repair it or move it away", p.display()))))
+        });
+        (copy, other)
+    }
     fn custom_local(&self, id: &str) -> Option<CustomLocal> {
         fs::read(self.path(&format!("custom/{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
@@ -359,14 +381,54 @@ fn keys_export(app: State<App>, path: String) -> R<()> {
     fs::copy(app.path("keys.json"), path).map(|_| ()).map_err(err)
 }
 
+/// What importing this backup would change against the keys on this PC, for the question before it.
 #[tauri::command]
-fn keys_import(app: State<App>, path: String, passphrase: String) -> R<()> {
-    let data = fs::read(path).map_err(err)?;
-    let k = Keys::open(&data, &passphrase)?;
-    app.write("keys.json", &data)?;
+fn keys_import_check(app: State<App>, path: String, passphrase: String) -> R<Vec<String>> {
+    let new = Keys::open(&fs::read(path).map_err(err)?, &passphrase)?;
+    Ok(match app.keys.lock().unwrap().as_ref() {
+        Some(old) => import_changes(old, &new),
+        None if app.path("keys.json").exists() => vec!["The keys on this PC are locked, so the backup was not compared with them.".into()],
+        None => Vec::new(),
+    })
+}
+
+fn import_changes(old: &Keys, new: &Keys) -> Vec<String> {
+    let mut out = Vec::new();
+    if old.admin_pub() != new.admin_pub() {
+        out.push("The backup has a different admin key: devices and relays that trust the current one reject what the new one signs.".into());
+    }
+    if old.updater_pub() != new.updater_pub() {
+        out.push("The backup has a different update signing key: installed apps reject updates signed with it.".into());
+    }
+    let have = new.server_pubs();
+    out.extend(old.server_pubs().into_iter().filter(|k| !have.contains(k)).map(|k| format!("The backup lacks the server key {k} that this PC has.")));
+    if old.cdn.is_some() && new.cdn.is_none() {
+        out.push("The backup lacks the CDN credentials that this PC has.".into());
+    }
+    out
+}
+
+/// Answers the file name the keys that were here before are kept under, if there were any.
+#[tauri::command]
+fn keys_import(app: State<App>, path: String, passphrase: String) -> R<Option<String>> {
+    import_keys(&app, &fs::read(path).map_err(err)?, &passphrase)
+}
+
+fn import_keys(app: &App, data: &[u8], passphrase: &str) -> R<Option<String>> {
+    let k = Keys::open(data, passphrase)?;
+    let kept = match fs::read(app.path("keys.json")) {
+        Ok(old) => {
+            let name = (api::now()..).map(|t| format!("keys-before-import-{t}.tmkeys")).find(|n| !app.path(n).exists()).unwrap();
+            app.write(&name, &old)?;
+            Some(name)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("The keys on this PC could not be kept, so nothing was imported: {e}")),
+    };
+    app.write("keys.json", data)?;
     signin::remember_admin(k.admin.verifying_key());
     *app.keys.lock().unwrap() = Some(k);
-    Ok(())
+    Ok(kept)
 }
 
 #[tauri::command]
@@ -665,20 +727,40 @@ fn serverkeys_delete_files(app: State<App>, folder: String) -> R<()> {
 
 // ---- policy ----
 
+/// What the policy editor offers.
 #[tauri::command]
 fn features() -> Value {
-    json!(tether_trust::policy::FEATURES)
+    json!(features_in(grants::BUILD))
 }
 
+fn features_in(agent: bool) -> Vec<&'static tether_trust::policy::Feature> {
+    tether_trust::policy::FEATURES.iter().filter(|f| agent || !matches!(f.id, grants::AGENT | grants::GRANT)).collect()
+}
+
+/// `live`: start over from what the relays serve, whatever draft this PC has.
 #[tauri::command]
-async fn policy_draft(app: State<'_, App>) -> R<Bundle> {
-    if let Ok(b) = fs::read(app.path("policy/draft.json")) {
-        return serde_json::from_slice(&b).map_err(err);
+async fn policy_draft(app: State<'_, App>, live: Option<bool>) -> R<Bundle> {
+    load_draft(&app, live.unwrap_or(false)).await
+}
+
+/// This PC's draft, else (first run) the newest policy a relay serves that an admin key we trust
+/// signed. Empty only when every relay says that nothing is published: an empty draft after a read
+/// error would delete the whole policy with the next publish.
+async fn load_draft(app: &App, live: bool) -> R<Bundle> {
+    if !live {
+        match fs::read(app.path(DRAFT)) {
+            Ok(b) => return serde_json::from_slice(&b).map_err(|e| format!("The policy draft on this PC is not readable: it is damaged or from a newer Tether Manage ({e}).")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("The policy draft on this PC could not be read: {e}")),
+        }
     }
-    // First run on this PC: start from what the server serves, but only if an admin key we trust signed it.
-    let keys = app.verify_keys();
-    let raw = api::public_quick(&app.server(), "/api/policy").await.ok().flatten();
-    Ok(raw.and_then(|r| envelope::open_json(&r, &keys).ok()).and_then(|p| Bundle::from_json(&p).ok()).unwrap_or_default())
+    let (keys, servers) = (app.verify_keys(), app.servers());
+    let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, &keys))).await;
+    if let Some(b) = newest_policy(&docs) {
+        return Ok(b.clone());
+    }
+    let unread: Vec<String> = servers.iter().zip(&docs).filter(|(_, d)| d.note.as_deref() != Some(NO_POLICY)).map(|(sv, d)| format!("{sv}: {}", d.note.as_deref().unwrap_or("no answer"))).collect();
+    if unread.is_empty() { Ok(Bundle::default()) } else { Err(format!("The live policy could not be read. {}", unread.join("; "))) }
 }
 
 #[tauri::command]
@@ -686,13 +768,23 @@ fn policy_save_draft(app: State<App>, bundle: Bundle) -> R<()> {
     save_draft(&app, &bundle)
 }
 
+const DRAFT: &str = "policy/draft.json";
+
 /// The draft, and in the grant journal: a replaced grant the draft carries again while it is revoked
 /// nowhere is current again (a Renew whose draft was discarded), and the grants of a group the draft
 /// no longer has are revoked (sent to every relay with the next publish). A damaged journal does not
-/// stop the save.
+/// stop the save. A draft file this version cannot read is kept beside the new one.
 fn save_draft(app: &App, b: &Bundle) -> R<()> {
-    let before = fs::read(app.path("policy/draft.json")).ok().and_then(|raw| serde_json::from_slice::<Bundle>(&raw).ok());
-    app.write("policy/draft.json", &serde_json::to_vec_pretty(b).unwrap())?;
+    let old = match fs::read(app.path(DRAFT)) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(err(e)),
+    };
+    let before = old.as_deref().and_then(|raw| serde_json::from_slice::<Bundle>(raw).ok());
+    if let (Some(raw), None) = (&old, &before) {
+        app.write(&format!("policy/draft-unreadable-{}.json", api::now()), raw)?;
+    }
+    app.write(DRAFT, &serde_json::to_vec_pretty(b).unwrap())?;
     let _g = grants::LOCK.lock().unwrap();
     if let Ok(mut j) = grant_journal(app) {
         let mut changed = grants::restore(&mut j, b);
@@ -712,14 +804,22 @@ fn policy_check(app: State<App>, bundle: Bundle) -> R<()> {
 }
 
 /// What publishing needs: a bundle the relays accept, and for every layer whose `health.agent`
-/// needs one, an enrolment grant of this vault's admin key that is unexpired and not revoked.
+/// needs one, an enrolment grant of this vault's admin key that is unexpired and not revoked (only
+/// in a build that can make one: any other could not repair it and would publish nothing any more).
 fn publish_check(app: &App, b: &Bundle) -> R<()> {
+    publish_check_in(app, b, grants::BUILD)
+}
+
+fn publish_check_in(app: &App, b: &Bundle, agent: bool) -> R<()> {
     b.validate()?;
     // Signed in without the keys (a proposal): the relay's checks; grants are the key holder's.
     if app.admin_key().is_err() && oidc::signed_in() {
         return Ok(());
     }
     let keys = [app.admin_key()?.verifying_key()];
+    if !agent {
+        return Ok(());
+    }
     grants::check(b, &keys, &grant_journal(app)?, api::now())
 }
 
@@ -781,19 +881,49 @@ async fn live_doc(server: &str, key: &[VerifyingKey]) -> LiveDoc {
     d
 }
 
+/// The policy that counts as live: the first with the highest serial.
+fn newest_policy(docs: &[LiveDoc]) -> Option<&Bundle> {
+    docs.iter().filter_map(|d| d.bundle.as_ref()).reduce(|a, b| if b.serial > a.serial { b } else { a })
+}
+
+/// Policy and team: refuses to publish over a live document the admin has not seen. `reviewed` is the
+/// one the list of changes was made against, and the ones other relays serve with the same serial
+/// ([`split`]): each of them must have been reviewed, also when a document with a higher serial was
+/// (a relay was rolled back): another key holder may have published on the older one since.
+fn check_reviewed<T: PartialEq>(what: &str, live: &[(u64, &T)], reviewed: &[(u64, &T)]) -> R<()> {
+    let Some(l) = live.iter().map(|(s, _)| *s).max() else { return Ok(()) };
+    if live.iter().filter(|(s, _)| *s == l).all(|d| reviewed.contains(d)) {
+        return Ok(());
+    }
+    Err(format!(
+        "Not published: the live {what} is not the one you reviewed (it is serial {l} now; another key holder may have published it, or a relay was rolled back). The changes above are now compared with it: review them again. What the other publish changed is listed there as undone by yours."
+    ))
+}
+
+/// The relays that serve another document than `base` with the same serial, and that document: two
+/// key holders published at the same moment and each relay took the one that came first.
+fn split<'a, T: PartialEq + Serialize + 'a>(base: (u64, &T), docs: impl Iterator<Item = (&'a String, u64, &'a T)>) -> Vec<Value> {
+    docs.filter(|(_, s, d)| *s == base.0 && *d != base.1).map(|(sv, _, d)| json!({ "server": sv, "doc": d })).collect()
+}
+
 /// What is live now on every relay, the newest verified bundle, its effective values per profile,
-/// and relays the policy names that are not in this app's relay list.
+/// the relays that serve another one with its serial ([`split`]), and relays the policy names that
+/// are not in this app's relay list.
 #[tauri::command]
 async fn policy_live(app: State<'_, App>) -> R<Value> {
+    load_live(&app).await
+}
+
+async fn load_live(app: &App) -> R<Value> {
     let admin = app.request_key()?;
     let key = app.verify_keys();
     let servers = app.servers();
     let mut relays = Vec::new();
-    let mut best: Option<Bundle> = None;
     // All relays at once, each request bounded by api::QUICK: one slow or dead relay must not
     // hold up the others (the view shows nothing until every relay has answered).
     let per = futures_util::future::join_all(servers.iter().map(|sv| futures_util::future::join(api::admin_quick(sv, &admin, "/api/admin/status"), live_doc(sv, &key)))).await;
-    for (sv, (reach, d)) in servers.iter().zip(per) {
+    let (reached, docs): (Vec<_>, Vec<LiveDoc>) = per.into_iter().unzip();
+    for ((sv, reach), d) in servers.iter().zip(reached).zip(&docs) {
         let reach = reach.map(|_| ());
         relays.push(json!({
             "server": sv,
@@ -804,24 +934,22 @@ async fn policy_live(app: State<'_, App>) -> R<Value> {
             "verified": d.bundle.is_some(),
             "note": d.note,
         }));
-        if let Some(b) = d.bundle {
-            if best.as_ref().map_or(true, |x| x.serial < b.serial) {
-                best = Some(b);
-            }
-        }
     }
-    let draft: Option<Bundle> = fs::read(app.path("policy/draft.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let known: Vec<&Bundle> = best.iter().chain(draft.iter()).collect();
+    let best = newest_policy(&docs);
+    let split = best.map(|x| split((x.serial, x), servers.iter().zip(&docs).filter_map(|(sv, d)| d.bundle.as_ref().map(|b| (sv, b.serial, b))))).unwrap_or_default();
+    let draft: Option<Bundle> = fs::read(app.path(DRAFT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let known: Vec<&Bundle> = best.into_iter().chain(draft.iter()).collect();
     Ok(json!({
         "relays": relays,
-        "serial": best.as_ref().map(|b| b.serial),
-        "issued_at": best.as_ref().map(|b| b.issued_at),
+        "serial": best.map(|b| b.serial),
+        "issued_at": best.map(|b| b.issued_at),
         "effective": {
-            "technician": live::effective_rows(best.as_ref(), tether_trust::policy::PROFILE_TECHNICIAN),
-            "customer": live::effective_rows(best.as_ref(), tether_trust::policy::PROFILE_CUSTOMER),
+            "technician": live::effective_rows(best, tether_trust::policy::PROFILE_TECHNICIAN),
+            "customer": live::effective_rows(best, tether_trust::policy::PROFILE_CUSTOMER),
         },
         "unconfigured": live::unconfigured_hosts(&servers, &known),
         "bundle": best,
+        "split": split,
     }))
 }
 
@@ -831,14 +959,48 @@ fn policy_diff(from: Option<Bundle>, to: Bundle) -> Vec<live::Change> {
     live::changes(from.as_ref(), &to)
 }
 
+/// For the publish sheet: the layers whose minimum version no published release reaches.
+#[tauri::command]
+async fn policy_minimum_check(app: State<'_, App>, bundle: Bundle) -> R<Vec<String>> {
+    minimum_check(&app, &bundle).await
+}
+
+async fn minimum_check(app: &App, bundle: &Bundle) -> R<Vec<String>> {
+    let servers = app.servers();
+    let rows = live::minimums(bundle);
+    // Each channel once and all at once: a silent relay costs one api::QUICK, not one per layer.
+    let channels: std::collections::BTreeSet<&String> = rows.iter().map(|(.., channel)| channel).collect();
+    let mut indexes = BTreeMap::new();
+    for (channel, got) in channels.iter().zip(futures_util::future::join_all(channels.iter().map(|c| fetch_indexes_why(app, c, &servers))).await) {
+        let (live, why) = got?;
+        let unread = !why.is_empty() || live.iter().any(|(_, i)| i.is_err());
+        indexes.insert(*channel, (live.into_iter().filter_map(|(_, i)| i.ok().flatten().map(|i| i.0)).max_by_key(|i| i.serial), unread));
+    }
+    let mut out = Vec::new();
+    for (scope, profile, minimum, channel) in &rows {
+        let (ix, unread) = &indexes[channel];
+        if ix.is_none() && *unread {
+            out.push(format!("{scope}: could not check minimum version {minimum}: the release index of channel {channel} could not be read."));
+            continue;
+        }
+        let missing = release::out_of_reach(ix.as_ref(), profile, minimum);
+        if !missing.is_empty() {
+            out.push(format!("{scope}: minimum version {minimum} is above what channel {channel} offers ({}). Devices below it cannot start or accept sessions until a release reaches it.", missing.join(", ")));
+        }
+    }
+    Ok(out)
+}
+
 /// Sign and publish to every relay, then read each relay's `GET /api/policy` back: a relay counts
 /// as done only when it serves the new serial.
 #[tauri::command]
-async fn policy_publish(app: State<'_, App>, bundle: Bundle, skip: Option<Vec<String>>) -> R<Value> {
-    publish(&app, bundle, skip).await
+async fn policy_publish(app: State<'_, App>, bundle: Bundle, skip: Option<Vec<String>>, reviewed: Vec<Bundle>) -> R<Value> {
+    publish(&app, bundle, skip, reviewed).await
 }
 
-async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>) -> R<Value> {
+/// `reviewed`: the live policies the changes were compared with: policy_live's `bundle` and those of
+/// its `split` (empty: nothing published).
+async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>, reviewed: Vec<Bundle>) -> R<Value> {
     let mut b = bundle;
     publish_check(app, &b)?;
     let key = app.admin_key()?;
@@ -847,8 +1009,12 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>) -> R<Valu
     // Not `/api/admin/status` policy_serial: that is whatever the relay claims (see next_serial).
     let vk = key.verifying_key();
     let (servers, left) = app.chosen(&skip)?;
-    let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, std::slice::from_ref(&vk)))).await;
-    b.serial = next_serial(docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
+    // The relays left out are read too: one may serve a newer policy than the one reviewed.
+    let all = app.servers();
+    let docs = futures_util::future::join_all(all.iter().map(|sv| live_doc(sv, std::slice::from_ref(&vk)))).await;
+    let live: Vec<_> = docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| (b.serial, b))).collect();
+    check_reviewed("policy", &live, &reviewed.iter().map(|b| (b.serial, b)).collect::<Vec<_>>())?;
+    b.serial = next_serial(live.iter().map(|(s, _)| *s).chain(reviewed.iter().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
     b.issued_at = api::now();
     let payload = serde_json::to_vec(&b).unwrap();
     let doc = serde_json::to_vec(&envelope::sign(&payload, &key)).unwrap();
@@ -857,13 +1023,13 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>) -> R<Valu
         return Err(e);
     }
     // What every relay of the list serves now: this policy, the one read before (publish failed), or
-    // not known (left out); renewed grants are revoked only once all of them are without it.
-    let before: BTreeMap<&String, &LiveDoc> = servers.iter().zip(&docs).collect();
+    // not known (did not answer); renewed grants are revoked only once all of them are without it.
+    let before: BTreeMap<&String, &LiveDoc> = all.iter().zip(&docs).collect();
     let served = served_now(app, &results, &grants::ids_in(&b), |sv| before.get(sv).and_then(|d| d.bundle.as_ref()));
     results.extend(left);
     revoke_and_note(app, served, &mut results).await;
     app.write(&format!("policy/published/{}.json", b.serial), &payload)?;
-    app.write("policy/draft.json", &serde_json::to_vec_pretty(&b).unwrap())?;
+    app.write(DRAFT, &serde_json::to_vec_pretty(&b).unwrap())?;
     Ok(json!({ "serial": b.serial, "relays": results }))
 }
 
@@ -903,6 +1069,11 @@ async fn sync(app: &App) -> R<Vec<RelayResult>> {
         let down = docs.iter().filter(|(_, d)| d.raw.is_none() && d.note.as_deref() != Some(NO_POLICY)).map(|(s, d)| format!("{s}: not reachable ({})", d.note.as_deref().unwrap_or(""))).collect();
         return Err(none_found("No relay serves a policy signed by this app's admin key. Publish one first.".into(), docs.len(), down));
     };
+    let mut newest = docs.iter().filter_map(|(_, d)| d.bundle.as_ref().filter(|b| b.serial == serial));
+    let first = newest.next();
+    if newest.any(|b| Some(b) != first) {
+        return Err(format!("The relays serve different policies with the same serial {serial}, so none of them is the newest. Review and publish the policy: that brings every relay to one."));
+    }
     let behind: Vec<String> = docs.iter().filter(|(_, d)| d.bundle.as_ref().map(|b| b.serial) != Some(serial)).map(|(s, _)| s.clone()).collect();
     let mut out = put_policy(app, &behind, &raw, serial, &key).await;
     for (sv, _) in docs.iter().filter(|(s, _)| !behind.contains(s)) {
@@ -923,6 +1094,11 @@ fn served_now<'a>(app: &App, results: &[RelayResult], ids: &std::collections::BT
 }
 
 // ---- health monitoring agent: enrolment grants (grants.rs) ----
+
+/// The grant commands of the editor work only in a build that has the feature.
+fn grants_on() -> R<()> {
+    if grants::BUILD { Ok(()) } else { Err("This build of Tether Manage does not manage the health monitoring agent.".into()) }
+}
 
 fn grant_journal(app: &App) -> R<grants::Journal> {
     grants::parse_journal(fs::read(app.path(grants::JOURNAL)).ok().as_deref())
@@ -946,6 +1122,7 @@ fn grant_new(app: &App, layer: &str, customer: &str, old: Option<&str>) -> R<Str
 /// Create (`old` absent) or renew a layer's grant.
 #[tauri::command]
 fn grant_create(app: State<App>, layer: String, customer: String, old: Option<String>) -> R<String> {
+    grants_on()?;
     grant_new(&app, &layer, &customer, old.as_deref())
 }
 
@@ -953,6 +1130,7 @@ fn grant_create(app: State<App>, layer: String, customer: String, old: Option<St
 /// replaced that is not revoked everywhere yet; the editor then sets the layer's `health.agent` to manual.
 #[tauri::command]
 async fn grant_revoke(app: State<'_, App>, layer: String, token: String) -> R<Vec<RelayResult>> {
+    grants_on()?;
     revoke_layer_now(&app, &layer, &token).await
 }
 
@@ -973,6 +1151,9 @@ async fn revoke_layer_now(app: &App, layer: &str, token: &str) -> R<Vec<RelayRes
 /// every relay, and the layers of `live` (the published policy) whose grant is revoked here.
 #[tauri::command]
 fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value> {
+    if !grants::BUILD {
+        return Ok(json!({ "layers": {}, "pending": [] }));
+    }
     let keys = [app.admin_key()?.verifying_key()];
     let j = grant_journal(&app)?;
     let now = api::now();
@@ -984,6 +1165,7 @@ fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value
 /// Revoke again what is pending: each relay's live policy decides where a renewed grant may go.
 #[tauri::command]
 async fn grants_revoke_pending(app: State<'_, App>) -> R<Vec<RelayResult>> {
+    grants_on()?;
     revoke_pending(&app).await
 }
 
@@ -1033,7 +1215,8 @@ async fn revoke_grants(app: &App, served: Vec<(String, Option<std::collections::
 /// After a publish: revoke renewed grants on the relays that serve the new policy, and note the
 /// outcome on each relay's result (a failure is a warning: the policy itself is live there).
 async fn revoke_and_note(app: &App, served: Vec<(String, Option<std::collections::BTreeSet<String>>)>, results: &mut [RelayResult]) {
-    const AGAIN: &str = "Use Revoke again under Policy, Health monitoring.";
+    // Without the switch there is no such area; every publish sends what is still pending.
+    const AGAIN: &str = if grants::BUILD { "Use Revoke again under Policy, Health monitoring." } else { "It is tried again with the next policy you publish." };
     match revoke_grants(app, served).await {
         Ok((done, held)) => {
             for (id, waiting) in held {
@@ -1116,9 +1299,13 @@ struct ReleaseArgs {
     /// Security release: skips the ramp.
     #[serde(default)]
     security: bool,
-    /// A reviewed release proposal's files: each file read is signed only if its SHA-256 is one of them.
+    /// A reviewed release proposal's files: each file read is signed only if its SHA-256 is one of
+    /// them. `None`: no proposal is under review.
     #[serde(default)]
-    expect: Vec<FileHash>,
+    expect: Option<Vec<FileHash>>,
+    /// The admin confirmed that the version is lower than the published one.
+    #[serde(default)]
+    allow_lower: bool,
 }
 
 /// A build file of a release proposal: its name and SHA-256 (lower-case hex).
@@ -1142,9 +1329,13 @@ async fn file_hashes(paths: Vec<String>) -> R<Vec<FileHash>> {
 }
 
 /// Before signing a file of a reviewed proposal: its SHA-256 must be one the proposal names.
-fn expected(expect: &[FileHash], file: &str, data: &[u8]) -> R<()> {
+fn expected(expect: Option<&[FileHash]>, file: &str, data: &[u8]) -> R<()> {
+    let Some(expect) = expect else { return Ok(()) };
+    if expect.is_empty() {
+        return Err(format!("The proposal names no files, so {file} cannot be checked against it: nothing was published. Ask for a new proposal, or press Stop reviewing to publish without one."));
+    }
     let h = proposals::sha256_hex(data);
-    if expect.is_empty() || expect.iter().any(|f| f.sha256.eq_ignore_ascii_case(&h)) {
+    if expect.iter().any(|f| f.sha256.eq_ignore_ascii_case(&h)) {
         return Ok(());
     }
     let names: Vec<&str> = expect.iter().map(|f| f.name.as_str()).collect();
@@ -1272,7 +1463,7 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
     let a = args;
     // The KeyHolder gate before the update key signs anything (the uploads check it again).
     app.admin_key()?;
-    let targets = app.chosen(&skip)?;
+    let chosen = app.chosen(&skip)?;
     if !release::valid_channel(&a.channel) {
         return Err("Channel: use 1-32 lowercase letters, digits or dashes.".into());
     }
@@ -1288,7 +1479,8 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
     let rollout = release::rollout(&a.rollout, if a.rollout_start == 0 { api::now() } else { a.rollout_start })?;
     let (dir, name) = release::target(&a.kind, &a.platform, &a.version)?;
     let data = fs::read(&a.file).map_err(|e| format!("Could not read the file: {e}"))?;
-    expected(&a.expect, &a.file, &data)?;
+    expected(a.expect.as_deref(), &a.file, &data)?;
+    let targets = check_release(&app, &a, &data, chosen).await?;
     let sign = |bytes: &[u8], file: &str| -> R<String> {
         // No server yet: the sheet shows "Signing <file>".
         emit(&ui, Progress { dir: dir.clone(), version: a.version.clone(), server: String::new(), file: file.to_owned(), sent: 0, total: bytes.len() as u64, done: false, error: None });
@@ -1302,7 +1494,7 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
         let dmg_name = release::dmg_name(&a.version);
         let path = std::path::Path::new(&a.file).with_file_name(&dmg_name);
         let bytes = fs::read(&path).map_err(|_| format!("Put {dmg_name} next to the .app.tar.gz (scripts/build-macos.sh writes both to dist/macos)."))?;
-        expected(&a.expect, &dmg_name, &bytes)?;
+        expected(a.expect.as_deref(), &dmg_name, &bytes)?;
         let dmg_sig = sign(&bytes, &dmg_name)?;
         files.push((dmg_name.clone(), bytes));
         files.push((format!("{dmg_name}.sig"), dmg_sig.into_bytes()));
@@ -1355,6 +1547,36 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
         v2,
     };
     publish_upload(&app, &ui, &u, security, rollout, targets).await
+}
+
+/// Before anything is signed or uploaded: the file is the build the form names, and no relay (also
+/// one left out) publishes this version with other bytes, whose files the upload would replace.
+/// Answers `targets` ([`App::chosen`]) without the relays whose index could not be read: nothing may
+/// be uploaded over files that could not be compared.
+async fn check_release(app: &App, a: &ReleaseArgs, data: &[u8], targets: (Vec<String>, Vec<RelayResult>)) -> R<(Vec<String>, Vec<RelayResult>)> {
+    let file = std::path::Path::new(&a.file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    release::check_file(&a.kind, &a.platform, &a.version, &file, data)?;
+    let key = release::index_key(&a.kind, &a.platform);
+    let (chosen, mut left) = targets;
+    let (live, unread) = fetch_indexes_why(app, &a.channel, &app.servers()).await?;
+    let (to, others): (Vec<_>, Vec<_>) = live.into_iter().partition(|(sv, _)| chosen.contains(sv));
+    let mut live = usable_indexes(to, &a.channel)?;
+    live.extend(others.into_iter().map(|(sv, i)| (sv, i.ok().flatten())));
+    // A lower version is judged by the newest index alone, as the review shows it (release_index): a
+    // relay that is behind may not know of a halt yet.
+    let newest = live.iter().filter_map(|(_, i)| i.as_ref().map(|i| i.0.serial)).max();
+    for (ix, _) in live.iter().filter_map(|(_, i)| i.as_ref()) {
+        if let Some(e) = ix.releases.get(&key) {
+            release::check_published(e, &a.version, data, a.allow_lower || Some(ix.serial) != newest)?;
+        }
+    }
+    let (silent, chosen): (Vec<String>, Vec<String>) = chosen.into_iter().partition(|sv| unread.contains_key(sv));
+    let silent: Vec<RelayResult> = silent.iter().map(|sv| RelayResult::of(sv, Err(format!("its release index could not be read ({}); nothing was sent to it. Do this again once it answers.", unread[sv])))).collect();
+    if let Some(e) = none_ok(&silent).filter(|_| chosen.is_empty()) {
+        return Err(e);
+    }
+    left.extend(silent);
+    Ok((chosen, left))
 }
 
 /// A minimum above the release itself: every device would count as too old even after updating.
@@ -2875,10 +3097,12 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
 
 /// The team document of every relay (`GET /api/admin/team`): the newest one (a plain roster is
 /// shown as the first document it would become), the hash of what each relay serves (what a
-/// proposal is based on), the relays whose document differs and those that failed. When this PC
+/// proposal is based on), the relays whose document differs (`split`: those of them that serve the
+/// newest live serial, with their document) and those that failed. When this PC
 /// published a higher serial than any relay serves (`team/published/`: a relay lost its document
 /// or was rolled back), this PC's copy is the base instead, with `rolled_back` saying so: edits
-/// and proposals are then reviewed against it, and publishing puts it back.
+/// and proposals are then reviewed against it and against the live document (`split`), and
+/// publishing puts it back. `ignored`: this PC holds a higher serial signed with another admin key.
 #[tauri::command]
 async fn team_load(app: State<'_, App>) -> R<Value> {
     load_team(&app).await
@@ -2897,16 +3121,19 @@ async fn load_team(app: &App) -> R<Value> {
     }
     let best = docs.iter().max_by_key(|(_, d, _, _)| d.serial).ok_or_else(|| failed.join("; "))?;
     let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h)| (sv, h)).collect();
-    let (base, signed, rolled_back) = match app.published("team/published").pop_last().filter(|(f, _)| *f > best.1.serial) {
-        Some((floor, p)) => {
-            let mine: TeamDoc = fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{}: not readable; repair it or move it away", p.display()))?;
-            let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back.", best.1.serial);
+    let (copy, other) = app.team_copy();
+    let (base, signed, rolled_back) = match copy.filter(|(f, _)| *f > best.1.serial) {
+        Some((floor, mine)) => {
+            let mine = mine?;
+            let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back. Another key holder may have published serial {0} after the rollback: the review also lists what changes against that one.", best.1.serial);
             (mine, true, Some(why))
         }
         None => (best.1.clone(), best.2, None),
     };
     let differ: Vec<&String> = docs.iter().filter(|(_, d, _, _)| d != &base).map(|(sv, ..)| sv).collect();
-    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "failed": failed, "live": hashes, "rolled_back": rolled_back }))
+    let ignored = other.filter(|o| *o > base.serial).map(|o| format!("This PC also holds a published copy of team document serial {o}, signed with another admin key. It is ignored. If you replaced the admin key, compare the members, roles and deny list below with that document before you publish."));
+    let split = split((best.1.serial, &base), docs.iter().map(|(sv, d, ..)| (sv, d.serial, d)));
+    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back, "ignored": ignored }))
 }
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
@@ -2922,27 +3149,33 @@ fn team_check(doc: TeamDoc) -> R<()> {
 /// does, and `PUT /api/admin/team` to every relay. Needs the keys (and, while signed in, the
 /// KeyHolder role).
 #[tauri::command]
-async fn team_publish(app: State<'_, App>, doc: TeamDoc, skip: Option<Vec<String>>) -> R<Value> {
-    publish_team(&app, doc, skip).await
+async fn team_publish(app: State<'_, App>, doc: TeamDoc, skip: Option<Vec<String>>, reviewed: Vec<TeamDoc>) -> R<Value> {
+    publish_team(&app, doc, skip, reviewed).await
 }
 
-async fn publish_team(app: &App, doc: TeamDoc, skip: Option<Vec<String>>) -> R<Value> {
+/// `reviewed`: the documents team_load answered (`doc` and those of `split`), which the changes were
+/// compared with.
+async fn publish_team(app: &App, doc: TeamDoc, skip: Option<Vec<String>>, reviewed: Vec<TeamDoc>) -> R<Value> {
     let admin = app.admin_key()?;
     let keys = [admin.verifying_key()];
     let servers = app.servers();
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/team", Vec::new(), "application/json"))).await;
-    let live = got.iter().filter_map(|r| r.as_ref().ok().and_then(|b| team_doc_of(b, &keys).ok())).map(|(d, _)| d.serial);
+    let live: Vec<TeamDoc> = got.iter().filter_map(|r| r.as_ref().ok().and_then(|b| team_doc_of(b, &keys).ok())).map(|(d, _)| d).collect();
+    check_reviewed("team document", &live.iter().map(|d| (d.serial, d)).collect::<Vec<_>>(), &reviewed.iter().map(|d| (d.serial, d)).collect::<Vec<_>>())?;
     // A proposal's serial is not taken: a huge one would leave no serial above it. Above this PC's
     // own published ones too: a relay rolled back to an older document must not set the serial.
-    let doc = TeamDoc { serial: next_serial(live.chain(app.published("team/published").into_keys()), "team document")?, ..doc };
+    let doc = TeamDoc { serial: next_serial(live.iter().chain(&reviewed).map(|d| d.serial).chain(app.team_copy().0.map(|(f, _)| f)), "team document")?, ..doc };
     let up = team_upload(&doc, &admin)?;
     let (to, left) = app.chosen(&skip)?;
-    let mut out = app.fan_out_to(&to, "PUT", "/api/admin/team", up, "application/json").await;
+    let mut out = app.fan_out_to(&to, "PUT", "/api/admin/team", up.clone(), "application/json").await;
     match none_ok(&out) {
         Some(e) => Err(e),
         None => {
             // This PC's floor and copy (load_team): a relay serving an older one was rolled back.
-            app.write(&format!("team/published/{}.json", doc.serial), &serde_json::to_vec(&doc).map_err(err)?)?;
+            // Signed, so team_copy knows which admin key it belongs to.
+            // shortcut: one file per serial, so it replaces another admin key's copy with the same
+            // serial, a folder per key when one data folder is to serve several organisations.
+            app.write(&format!("team/published/{}.json", doc.serial), &up)?;
             out.extend(left);
             Ok(json!({ "serial": doc.serial, "relays": out }))
         }
@@ -3135,6 +3368,7 @@ fn main() {
             keys_unlock,
             keys_lock,
             keys_export,
+            keys_import_check,
             keys_import,
             settings_set,
             admin,
@@ -3155,6 +3389,7 @@ fn main() {
             policy_preview,
             policy_live,
             policy_diff,
+            policy_minimum_check,
             policy_publish,
             policy_sync,
             grant_create,
@@ -3666,7 +3901,25 @@ mod tests {
     }
 
     #[test]
+    fn a_build_without_the_agent_offers_no_health_feature_and_publishes_a_policy_that_has_them() {
+        let ids = |agent| features_in(agent).iter().filter(|f| f.area == "health").map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!((ids(true), ids(false)), (vec![grants::AGENT, grants::GRANT], vec![]));
+        assert_eq!(features_in(false).len() + 2, tether_trust::policy::FEATURES.len());
+        assert_eq!(features(), json!(features_in(grants::BUILD)));
+        // No grant, which only the other build could make: not a reason to refuse the rest.
+        let app = temp_app("noagent");
+        let mut b: Bundle = serde_json::from_str(r#"{"serial":1,"issued_at":0,"profiles":{"technician":{"health.agent":{"state":"on","value":"install"}}}}"#).unwrap();
+        assert_eq!(publish_check_in(&app, &b, false).unwrap_err(), "Unlock the keys first.");
+        *app.keys.lock().unwrap() = Some(Keys::generate().unwrap());
+        publish_check_in(&app, &b, false).unwrap();
+        assert!(publish_check_in(&app, &b, true).is_err());
+        b.assignments.insert("u".into(), "nope".into());
+        assert!(publish_check_in(&app, &b, false).unwrap_err().contains("unknown group"));
+    }
+
+    #[test]
     fn publish_check_needs_an_unrevoked_grant_of_the_vault_key() {
+        let publish_check = |app: &App, b: &Bundle| publish_check_in(app, b, true);
         let app = temp_app("grants");
         let mut b: Bundle = serde_json::from_str(r#"{"serial":1,"issued_at":0,"groups":{"monitored":{"profile":"technician","overrides":{"health.agent":{"state":"on","value":"install"}}}}}"#).unwrap();
         // Locked: no grant check without the vault.
@@ -3759,6 +4012,173 @@ mod tests {
         app
     }
 
+    /// What the review of an up-to-date Manage was compared with.
+    fn reviewed_policy(app: &App) -> Vec<Bundle> {
+        reviewed(tauri::async_runtime::block_on(load_live(app)).unwrap(), "bundle")
+    }
+
+    fn reviewed_team(app: &App) -> Vec<TeamDoc> {
+        reviewed(tauri::async_runtime::block_on(load_team(app)).unwrap(), "doc")
+    }
+
+    fn reviewed<T: serde::de::DeserializeOwned>(l: Value, base: &str) -> Vec<T> {
+        let docs = std::iter::once(&l[base]).chain(l["split"].as_array().unwrap().iter().map(|s| &s["doc"]));
+        docs.filter(|d| !d.is_null()).map(|d| serde_json::from_value(d.clone()).unwrap()).collect()
+    }
+
+    /// Two PCs with the same keys.
+    fn two_admins(name: &str, relays: &[&String]) -> (App, App) {
+        let (a, b) = (with_relays(&format!("{name}-a"), relays), with_relays(&format!("{name}-b"), relays));
+        let sealed = a.keys.lock().unwrap().as_ref().unwrap().seal("passphrase").unwrap();
+        *b.keys.lock().unwrap() = Some(Keys::open(&sealed, "passphrase").unwrap());
+        (a, b)
+    }
+
+    fn with_minimum(v: &str) -> Bundle {
+        serde_json::from_value(json!({"serial": 0, "issued_at": 0, "profiles": {"technician": {"update.minimum-version": {"state": "locked", "value": v}}}})).unwrap()
+    }
+
+    #[test]
+    fn the_second_admin_reviews_the_policy_the_first_published() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let (a, b) = two_admins("policy-race", &[&r1, &r2]);
+        let publish = |app: &App, doc: Bundle, skip: Option<Vec<String>>, seen: Vec<Bundle>| tauri::async_runtime::block_on(publish(app, doc, skip, seen));
+        // Both opened Manage while nothing was published.
+        assert_eq!(publish(&a, with_minimum("0.6.1"), None, vec![]).unwrap()["serial"], 1);
+        assert!(publish(&b, with_minimum("0.6.2"), None, vec![]).unwrap_err().contains("serial 1 now"));
+        let seen = reviewed_policy(&b);
+        assert_eq!(seen[0].profiles, with_minimum("0.6.1").profiles, "nothing was replaced");
+        // A publishes again, to the second relay only; B leaves that one out.
+        assert_eq!(publish(&a, with_minimum("0.6.3"), Some(vec![r1.clone()]), seen.clone()).unwrap()["serial"], 2);
+        assert!(publish(&b, with_minimum("0.6.2"), Some(vec![r2.clone()]), seen).unwrap_err().contains("serial 2 now"));
+        assert_eq!(publish(&b, with_minimum("0.6.2"), None, reviewed_policy(&b)).unwrap()["serial"], 3);
+        // The same serial with other content is not the reviewed one either; an older live one is.
+        let (x, y) = (Bundle { serial: 3, ..with_minimum("0.6.1") }, Bundle { serial: 3, ..with_minimum("0.6.2") });
+        assert!(check_reviewed("policy", &[(3, &x)], &[(3, &y)]).is_err());
+        assert!(check_reviewed("policy", &[(3, &x)], &[(3, &x)]).is_ok());
+        assert!(check_reviewed("policy", &[(2, &x)], &[(3, &y)]).is_err(), "a higher reviewed serial does not cover it");
+        assert!(check_reviewed("policy", &[(2, &x)], &[(3, &y), (2, &x)]).is_ok());
+    }
+
+    #[test]
+    fn different_policies_with_one_serial_are_all_reviewed() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let app = with_relays("policy-split", &[&r1, &r2]);
+        let key = app.admin_key().unwrap();
+        // Two key holders pressed Publish together: each relay took another serial 12.
+        let (x, y) = (Bundle { serial: 12, ..with_minimum("0.6.1") }, Bundle { serial: 12, ..with_minimum("0.6.2") });
+        for (r, b) in [(&r1, &x), (&r2, &y)] {
+            let doc = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(b).unwrap(), &key)).unwrap();
+            assert!(tauri::async_runtime::block_on(put_policy(&app, &[r.clone()], &doc, 12, &key.verifying_key()))[0].ok);
+        }
+        let l = tauri::async_runtime::block_on(load_live(&app)).unwrap();
+        assert_eq!((&l["bundle"], &l["split"]), (&json!(x), &json!([{ "server": r2, "doc": y }])));
+        assert!(tauri::async_runtime::block_on(sync(&app)).unwrap_err().contains("different policies"));
+        let publish = |seen: Vec<Bundle>| tauri::async_runtime::block_on(publish(&app, with_minimum("0.6.3"), None, seen));
+        assert!(publish(vec![x.clone()]).unwrap_err().contains("not the one you reviewed"), "the second relay's was not shown");
+        assert_eq!(publish(reviewed_policy(&app)).unwrap()["serial"], 13);
+        assert_eq!(tauri::async_runtime::block_on(load_live(&app)).unwrap()["split"], json!([]));
+    }
+
+    #[test]
+    fn the_second_admin_reviews_the_team_document_the_first_published() {
+        let (r, served) = team_relay();
+        let (a, b) = two_admins("team-race", &[&r]);
+        let seen = reviewed_team(&b);
+        let doc = |deny: &[&str]| TeamDoc { deny: deny.iter().map(|d| d.to_string()).collect(), ..seen[0].clone() };
+        let blocked = "00000000-0000-0000-0000-000000000001";
+        tauri::async_runtime::block_on(publish_team(&a, doc(&[blocked]), None, seen.clone())).unwrap();
+        let before = served.lock().unwrap().clone();
+        let e = tauri::async_runtime::block_on(publish_team(&b, doc(&[]), None, seen.clone())).unwrap_err();
+        assert!(e.contains("team document is not the one you reviewed"), "{e}");
+        assert_eq!(*served.lock().unwrap(), before, "the deny list is still in force");
+        assert_eq!(tauri::async_runtime::block_on(publish_team(&b, doc(&[blocked]), None, reviewed_team(&b))).unwrap()["serial"], 2);
+    }
+
+    #[test]
+    fn no_empty_draft_after_a_read_error() {
+        // A port nothing listens on.
+        let down = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+        let (up, ..) = fake_relay();
+        let (a, b) = two_admins("draft", &[&down, &up]);
+        let load = |live| tauri::async_runtime::block_on(load_draft(&b, live));
+        assert!(load(false).unwrap_err().contains("could not be read"), "one relay is silent, the other has none");
+        tauri::async_runtime::block_on(publish(&a, with_minimum("0.6.1"), None, vec![])).unwrap();
+        assert_eq!(load(false).unwrap().profiles, with_minimum("0.6.1").profiles, "from the second relay");
+        // Nothing published anywhere is the one case that starts empty.
+        let (fresh, ..) = fake_relay();
+        assert_eq!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-fresh", &[&fresh]), false)).unwrap(), Bundle::default());
+        // A policy signed by a key this Manage does not know is no empty policy.
+        assert!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-foreign", &[&up]), false)).unwrap_err().contains("different admin key"));
+        // A draft that cannot be read is an error, and is kept when another one is saved.
+        b.write(DRAFT, b"{\"newer\":1}").unwrap();
+        assert!(load(false).unwrap_err().contains("not readable"));
+        save_draft(&b, &load(true).unwrap()).unwrap();
+        assert_eq!(load(false).unwrap().profiles, with_minimum("0.6.1").profiles);
+        let kept: Vec<PathBuf> = fs::read_dir(b.path("policy")).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains("unreadable")).collect();
+        assert_eq!(kept.iter().map(|p| fs::read(p).unwrap()).collect::<Vec<_>>(), [b"{\"newer\":1}"]);
+    }
+
+    #[test]
+    fn an_import_keeps_the_old_keys_and_names_what_the_backup_lacks() {
+        let app = temp_app("import");
+        let mut old = Keys::generate().unwrap();
+        let older = old.seal("passphrase").unwrap();
+        let server = old.add_server_key();
+        let first = old.seal("passphrase").unwrap();
+        let other = Keys::generate().unwrap();
+        assert_eq!(import_keys(&app, &first, "passphrase").unwrap(), None, "nothing to keep");
+        assert!(import_keys(&app, &older, "wrong passphrase").is_err());
+        assert_eq!(fs::read(app.path("keys.json")).unwrap(), first);
+        let kept = [other.seal("passphrase").unwrap(), older.clone()].map(|d| import_keys(&app, &d, "passphrase").unwrap().unwrap());
+        assert_ne!(kept[0], kept[1], "no kept file is overwritten");
+        assert_eq!(Keys::open(&fs::read(app.path(&kept[0])).unwrap(), "passphrase").unwrap().admin_pub(), old.admin_pub());
+        let lacks = import_changes(&old, &Keys::open(&older, "passphrase").unwrap());
+        assert!(lacks.len() == 1 && lacks[0].contains(&server), "{lacks:?}");
+        assert!(import_changes(&old, &other)[0].contains("different admin key"));
+        assert!(import_changes(&old, &Keys::open(&first, "passphrase").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_release_is_checked_against_every_relay_before_signing() {
+        let keys = Keys::generate().unwrap();
+        // signed_index publishes the bytes "x"; the relay is one the sheet left out.
+        let index = signed_index(&keys.admin, 3, &[("customer/darwin-universal", "0.7.0", false)]);
+        let (r, seen) = api::tests::fake_relay(move |_, p, _| if p == "/download/stable/releases.json" { (200, index.clone()) } else { (404, b"not found".to_vec()) });
+        // Behind: it does not know that 0.9.0 was halted, and nothing newer than that.
+        let old = signed_index(&keys.admin, 2, &[("customer/darwin-universal", "0.9.0", false)]);
+        let (behind, _) = api::tests::fake_relay(move |_, _, _| (200, old.clone()));
+        let foreign = signed_index(&SigningKey::from_bytes(&[7; 32]), 4, &[]);
+        let (foreign, _) = api::tests::fake_relay(move |_, _, _| (200, foreign.clone()));
+        let (broken, _) = api::tests::fake_relay(|_, _, _| (500, b"down".to_vec()));
+        let (empty, ..) = fake_relay();
+        let app = with_relays("release-check", &[&empty, &r, &behind, &foreign, &broken]);
+        *app.keys.lock().unwrap() = Some(keys);
+        let check_on = |version: &str, data: &[u8], to: &[&String]| {
+            let a: ReleaseArgs = serde_json::from_value(json!({"file": format!("C:/dist/TetherQS-{version}-universal.zip"), "kind": "customer", "platform": "darwin-universal", "channel": "stable", "version": version, "notes": "", "mandatory": false, "minimum_version": "", "forced": false})).unwrap();
+            tauri::async_runtime::block_on(check_release(&app, &a, data, (to.iter().map(|s| s.to_string()).collect(), vec![])))
+        };
+        let check = |version: &str, data: &[u8]| check_on(version, data, &[&empty]);
+        check("0.7.0", b"x").unwrap();
+        check("0.7.1", b"y").unwrap();
+        assert!(check("0.7.0", b"y").unwrap_err().contains("other bytes"));
+        assert!(check("0.6.4", b"y").unwrap_err().contains("lower than the published 0.7.0"));
+        assert!(check("0.9.0", b"y").unwrap_err().contains("other bytes"), "the relay that is behind counts too");
+        // A relay whose index cannot be read gets no files; one no trusted key verifies stops the publish.
+        let (to, left) = check_on("0.7.1", b"y", &[&empty, &broken]).unwrap();
+        assert_eq!((to, left.len(), left[0].server.as_str(), left[0].ok), (vec![empty.clone()], 1, broken.as_str(), false));
+        assert!(check_on("0.7.1", b"y", &[&broken]).unwrap_err().contains("could not be read"));
+        assert!(check_on("0.7.1", b"y", &[&empty, &foreign]).unwrap_err().contains("no trusted admin key"));
+        // The same index answers the policy's minimum version.
+        let mut b = Bundle::default();
+        b.profiles.insert("customer".into(), with_minimum("0.8.0").profiles["technician"].clone());
+        b.groups.insert("desk".into(), tether_trust::policy::Group { profile: "customer".into(), overrides: with_minimum("0.7.5").profiles["technician"].clone() });
+        seen.lock().unwrap().clear();
+        let w = tauri::async_runtime::block_on(minimum_check(&app, &b)).unwrap();
+        assert!(w.len() == 2 && w[0].contains("macOS: 0.7.0") && w[0].contains("Windows: no release") && w[1].starts_with("Group desk"), "{w:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "one read per channel, not per layer");
+    }
+
     /// A key holder publishes a team proposal through Manage's own code, with a fake relay: the
     /// proposal is stored with the live document's hash, listed, signed with the vault at one above
     /// the live serial (not the proposal's huge one), then removed with the person's session key
@@ -3790,7 +4210,8 @@ mod tests {
         let listed = tauri::async_runtime::block_on(proposals::list(&app, "team")).unwrap();
         let p = &listed["proposals"][0];
         assert_eq!((p["stale"].clone(), p["author"]["name"].clone()), (json!([]), json!("Ed")));
-        let out = tauri::async_runtime::block_on(publish_team(&app, serde_json::from_value(p["doc"].clone()).unwrap(), None)).unwrap();
+        let reviewed = reviewed_team(&app);
+        let out = tauri::async_runtime::block_on(publish_team(&app, serde_json::from_value(p["doc"].clone()).unwrap(), None, reviewed)).unwrap();
         assert_eq!(out["serial"], 1, "one above the live serial, not the proposal's");
         let ids: BTreeMap<String, String> = serde_json::from_value(p["ids"].clone()).unwrap();
         tauri::async_runtime::block_on(proposals::delete(&app, "team", &ids, true)).unwrap();
@@ -3804,14 +4225,11 @@ mod tests {
         assert_eq!(dels, [Some(tether_trust::team::key_id(&signin::SESSION_KEY.verifying_key()).as_str()), None]);
     }
 
-    /// The team document's floor on this PC (M1-1): after the relay was rolled back to an older
-    /// document it signed, Manage neither reuses a serial nor builds on the older document: it
-    /// loads this PC's copy, says why, and publishes above this PC's serial.
-    #[test]
-    fn a_rolled_back_team_document_is_not_built_on() {
-        let served: std::sync::Arc<Mutex<Vec<u8>>> = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
+    /// A relay with a team document (a plain roster at first), and what it serves.
+    fn team_relay() -> (String, std::sync::Arc<Mutex<Vec<u8>>>) {
+        let served = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
         let s = served.clone();
-        let (a, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
+        let (r, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
             ("GET", "/api/admin/team") => (200, s.lock().unwrap().clone()),
             ("PUT", "/api/admin/team") => {
                 *s.lock().unwrap() = body.to_vec();
@@ -3819,11 +4237,75 @@ mod tests {
             }
             _ => (404, b"not found".to_vec()),
         });
+        (r, served)
+    }
+
+    fn team_doc(serial: u64, deny: &[&str]) -> TeamDoc {
+        TeamDoc { serial, oidc: None, roles: BTreeMap::new(), deny: deny.iter().map(|d| d.to_string()).collect(), oidc_only: false, members: Vec::new() }
+    }
+
+    #[test]
+    fn a_publish_after_a_rollback_is_reviewed_before_this_pcs_copy_replaces_it() {
+        let (r, served) = team_relay();
+        let (a, b) = two_admins("team-rollback", &[&r]);
+        let publish = |app: &App, d: TeamDoc, seen: Vec<TeamDoc>| tauri::async_runtime::block_on(publish_team(app, d, None, seen));
+        for _ in 0..3 {
+            publish(&a, team_doc(0, &[]), reviewed_team(&a)).unwrap();
+        }
+        // Restored from a backup; then B, whose PC knows of no higher serial, blocks a person.
+        *served.lock().unwrap() = br#"{"members":[]}"#.to_vec();
+        let old = reviewed_team(&a);
+        let blocked = "00000000-0000-0000-0000-000000000001";
+        assert_eq!(publish(&b, team_doc(0, &[blocked]), reviewed_team(&b)).unwrap()["serial"], 1);
+        let before = served.lock().unwrap().clone();
+        for seen in [old, vec![team_doc(3, &[])]] {
+            let e = publish(&a, team_doc(0, &[]), seen).unwrap_err();
+            assert!(e.contains("not the one you reviewed") && e.contains("serial 1 now"), "{e}");
+        }
+        assert_eq!(*served.lock().unwrap(), before, "the deny list is still in force");
+        let l = tauri::async_runtime::block_on(load_team(&a)).unwrap();
+        assert_eq!((&l["doc"]["serial"], &l["split"]), (&json!(3), &json!([{ "server": r, "doc": team_doc(1, &[blocked]) }])), "listed for comparison");
+        assert_eq!(publish(&a, team_doc(0, &[blocked]), reviewed_team(&a)).unwrap()["serial"], 4);
+    }
+
+    #[test]
+    fn team_copies_made_with_another_admin_key_do_not_count() {
+        let (r, _) = team_relay();
+        let app = with_relays("team-keys", &[&r]);
+        // Another organisation's copy with a higher serial in the same data folder.
+        let first = app.keys.lock().unwrap().replace(Keys::generate().unwrap()).unwrap().admin;
+        app.write("team/published/30.json", &team_upload(&team_doc(30, &[]), &first).unwrap()).unwrap();
+        let load = || tauri::async_runtime::block_on(load_team(&app));
+        let l = load().unwrap();
+        assert_eq!((&l["rolled_back"], &l["doc"]["serial"]), (&Value::Null, &json!(0)));
+        assert!(l["ignored"].as_str().unwrap().contains("serial 30, signed with another admin key"), "{l}");
+        assert_eq!(tauri::async_runtime::block_on(publish_team(&app, team_doc(0, &[]), None, reviewed_team(&app))).unwrap()["serial"], 1, "not above the other key's serial");
+        // One this key signed counts, and so does one kept without its signature by an earlier version.
+        app.write("team/published/7.json", &team_upload(&team_doc(7, &[]), &app.admin_key().unwrap()).unwrap()).unwrap();
+        assert_eq!(load().unwrap()["doc"]["serial"], 7);
+        app.write("team/published/8.json", &serde_json::to_vec(&team_doc(8, &[])).unwrap()).unwrap();
+        assert_eq!(load().unwrap()["doc"]["serial"], 8);
+        use base64::Engine;
+        // Damaged copies of this key are an error, not another key's: broken JSON, or a signature that does not match.
+        let mut changed: Value = serde_json::from_slice(&team_upload(&team_doc(9, &[]), &app.admin_key().unwrap()).unwrap()).unwrap();
+        changed["team"]["payload"] = json!(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&team_doc(9, &["x"])).unwrap()));
+        for damaged in [b"{".to_vec(), serde_json::to_vec(&changed).unwrap()] {
+            app.write("team/published/9.json", &damaged).unwrap();
+            assert!(load().unwrap_err().contains("9.json: not readable"));
+        }
+    }
+
+    /// The team document's floor on this PC (M1-1): after the relay was rolled back to an older
+    /// document it signed, Manage neither reuses a serial nor builds on the older document: it
+    /// loads this PC's copy, says why, and publishes above this PC's serial.
+    #[test]
+    fn a_rolled_back_team_document_is_not_built_on() {
+        let (a, served) = team_relay();
         let app = with_relays("team-floor", &[&a]);
         let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
         let anna = member("Anna", &app.admin_key().unwrap().verifying_key());
         let doc = |members: Vec<TeamMember>| TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members };
-        let publish = |d: TeamDoc| tauri::async_runtime::block_on(publish_team(&app, d, None)).unwrap()["serial"].as_u64().unwrap();
+        let publish = |d: TeamDoc| tauri::async_runtime::block_on(publish_team(&app, d, None, reviewed_team(&app))).unwrap()["serial"].as_u64().unwrap();
         assert_eq!(publish(doc(vec![anna.clone()])), 1);
         let first = served.lock().unwrap().clone();
         // Anna removed at serial 2; then the relay is restored from a backup holding serial 1.
@@ -3856,9 +4338,10 @@ mod tests {
     #[test]
     fn a_proposals_files_are_checked_by_hash_before_signing() {
         let f = vec![FileHash { name: "Tether_0.7.0_x64-setup.exe".into(), sha256: proposals::sha256_hex(b"build").to_uppercase() }];
-        assert!(expected(&f, "C:\\dist\\x.exe", b"build").is_ok());
-        assert!(expected(&[], "x.exe", b"other").is_ok(), "no proposal: nothing to compare");
-        let e = expected(&f, "x.exe", b"other").unwrap_err();
+        assert!(expected(Some(&f), "C:\\dist\\x.exe", b"build").is_ok());
+        assert!(expected(None, "x.exe", b"other").is_ok(), "no proposal: nothing to compare");
+        assert!(expected(Some(&[]), "x.exe", b"other").unwrap_err().contains("names no files"), "a proposal without files");
+        let e = expected(Some(&f), "x.exe", b"other").unwrap_err();
         assert!(e.contains("Tether_0.7.0_x64-setup.exe") && e.contains(&proposals::sha256_hex(b"other")) && e.ends_with("nothing was published."), "{e}");
     }
 
@@ -3876,12 +4359,12 @@ mod tests {
         let ((a, _, seen_a), (b, codes_b, seen_b)) = (fake_relay(), fake_relay());
         let app = with_relays("renew-relays", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None)).unwrap();
+        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         let old_id = grants::peek(&old).unwrap().id;
         // b refuses the new policy: a serves it, b still the old one, so the old grant is revoked nowhere.
         codes_b.lock().unwrap().0 = 500;
-        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None)).unwrap();
+        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
         assert!(revokes(&seen_a).is_empty() && revokes(&seen_b).is_empty(), "{:?}", revokes(&seen_a));
         let note = out["relays"][0]["detail"]["note"].as_str().unwrap();
         assert_eq!(note, format!("Old enrolment grant {old_id} stays valid until every relay serves a policy without it; not yet on {b}."));
@@ -3905,13 +4388,14 @@ mod tests {
         let ((a, codes_a, seen_a), (b, _, _)) = (fake_relay(), fake_relay());
         let app = with_relays("revoke-warn", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None)).unwrap();
+        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         let old_id = grants::peek(&old).unwrap().id;
         codes_a.lock().unwrap().1 = 500;
-        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None)).unwrap();
+        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
         let warn = out["relays"][0]["detail"]["warning"].as_str().unwrap();
-        assert!(warn.starts_with(&format!("Old enrolment grant {old_id} not revoked: ")) && warn.ends_with("Use Revoke again under Policy, Health monitoring."), "{warn}");
+        assert!(warn.starts_with(&format!("Old enrolment grant {old_id} not revoked: ")), "{warn}");
+        assert_eq!((warn.ends_with("Use Revoke again under Policy, Health monitoring."), warn.ends_with("It is tried again with the next policy you publish.")), (grants::BUILD, !grants::BUILD), "{warn}");
         assert_eq!(out["relays"][1]["detail"]["note"], json!(format!("Old enrolment grant {old_id} revoked")));
         let p = grants::pending(&grant_journal(&app).unwrap(), &app.servers(), api::now());
         assert_eq!(p[0]["relays"], json!([a]));
@@ -3930,7 +4414,7 @@ mod tests {
         let ((a, _, seen_a), (b, codes_b, seen_b)) = (fake_relay(), fake_relay());
         let app = with_relays("revoke-renew", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None)).unwrap();
+        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         codes_b.lock().unwrap().1 = 500;
         let out = tauri::async_runtime::block_on(revoke_layer_now(&app, "group:monitored", &new)).unwrap();
@@ -3944,7 +4428,7 @@ mod tests {
         }
         assert_eq!(out.len(), 4);
         // The published policy still carries the old grant: now revoked here, so it blocks publish.
-        assert!(publish_check(&app, &with_grant(&old)).unwrap_err().contains("was revoked"));
+        assert!(publish_check_in(&app, &with_grant(&old), true).unwrap_err().contains("was revoked"));
     }
 
     /// A policy that does not use the health features goes out byte for byte as before: the
@@ -3955,7 +4439,7 @@ mod tests {
         let (a, _, seen) = fake_relay();
         let app = with_relays("same-bytes", &[&a]);
         let old = r#"{"serial":7,"issued_at":1700000000,"profiles":{"technician":{"permission.clipboard":{"state":"off"}}},"groups":{"g":{"profile":"customer","overrides":{}}},"assignments":{"u1":"g"}}"#;
-        let out = tauri::async_runtime::block_on(publish(&app, serde_json::from_str(old).unwrap(), None)).unwrap();
+        let out = tauri::async_runtime::block_on(publish(&app, serde_json::from_str(old).unwrap(), None, reviewed_policy(&app))).unwrap();
         let put = seen.lock().unwrap().iter().find(|l| l.starts_with("PUT /api/admin/policy ")).cloned().unwrap();
         let doc: envelope::Signed = serde_json::from_str(put.trim_start_matches("PUT /api/admin/policy ")).unwrap();
         use base64::Engine;

@@ -186,10 +186,19 @@ fn call_signed(kid: bool, hosts: Option<&[String]>, method: &str, path: &str, bo
         headers.iter().fold(rq.header(reqauth::HEADER, sig), |rq, (n, v)| rq.header(*n, v))
     };
     let r = match hosts {
-        Some(h) => crate::policy::api_via(h, build),
-        None => crate::policy::api(build),
+        Some(h) => crate::policy::api_via(h, &build),
+        None => crate::policy::api(&build),
     }?;
-    answer(r, limit, want)
+    let at = r.url().to_string();
+    let a = answer(r, limit, want)?;
+    // The relay went back to a version without `kid`: once more without it, to the same relay.
+    if !kid && a.0 == 401 && a.2.starts_with(b"malformed signature header") && crate::oidc::forget_kid(&at) {
+        let host = reqauth::host_of(&at);
+        if let Some((relay, _)) = crate::policy::relay_bases().into_iter().find(|(_, base)| reqauth::host_of(base) == host) {
+            return answer(crate::policy::api_via(&[relay], &build)?, limit, want);
+        }
+    }
+    Ok(a)
 }
 
 /// Status, the header `want` (the ETag) and body of `r`, at most `limit` bytes after decoding. The relay API clients
@@ -329,21 +338,38 @@ pub fn devices() -> R<Value> {
     json_ok(c, &b)
 }
 
+/// `{relay, only, rev, doc}` (`only`: no other relay is configured) from the first relay in the configured order that can be reached (each relay
+/// keeps its own document). `tags_put` writes to the relay named here.
 pub fn tags_get() -> R<Value> {
-    let (c, b) = call("GET", "/api/team/tags", None, &[], TAGS_MAX)?;
-    json_ok(c, &b)
+    let mut last = "offline: no server compiled into this build".to_owned();
+    let relays = crate::policy::tag_relays();
+    let only = relays.len() == 1;
+    for relay in relays {
+        match call_via(Some(std::slice::from_ref(&relay)), "GET", "/api/team/tags", None, &[], TAGS_MAX) {
+            Ok((c, _, b)) => {
+                let v = json_ok(c, &b)?;
+                return Ok(serde_json::json!({ "relay": relay, "only": only, "rev": v["rev"], "doc": v["doc"] }));
+            }
+            Err(e) if e.starts_with("offline:") => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
 }
 
 /// `{ok:true, rev}` when stored, `{ok:false, conflict:{rev, doc, …}}` when someone else saved
 /// first (the webview merges and retries).
-pub fn tags_put(rev: u64, doc: &str) -> R<Value> {
+pub fn tags_put(relay: &str, rev: u64, doc: &str) -> R<Value> {
+    if !crate::policy::tag_relays().iter().any(|r| r == relay) {
+        return Err("unknown server".into());
+    }
     if doc.len() > TAGS_PUT_MAX {
         return Err(status_error(413, ""));
     }
     if !matches!(serde_json::from_str::<Value>(doc), Ok(Value::Object(_))) {
         return Err("invalid tag document".into());
     }
-    let (c, b) = call("PUT", "/api/team/tags", Some(doc.as_bytes()), &[("If-Match", rev.to_string())], TAGS_MAX)?;
+    let (c, _, b) = call_via(Some(&[relay.to_owned()]), "PUT", "/api/team/tags", Some(doc.as_bytes()), &[("If-Match", rev.to_string())], TAGS_MAX)?;
     match c {
         409 => Ok(serde_json::json!({ "ok": false, "conflict": json_ok(200, &b)? })),
         _ => {
@@ -355,8 +381,38 @@ pub fn tags_put(rev: u64, doc: &str) -> R<Value> {
 
 pub fn audit(device: &str, since: u64) -> R<Value> {
     crate::security::check_peer_id(device)?;
-    let (c, b) = call("GET", &format!("/api/team/audit?device={device}&since={since}&limit=200"), None, &[], AUDIT_MAX)?;
-    json_ok(c, &b)
+    let path = format!("/api/team/audit?device={device}&since={since}&limit=200");
+    // Every relay: a host posts to another one while the first does not answer.
+    let relays: Vec<String> = crate::policy::relay_bases().into_iter().map(|(h, _)| h).collect();
+    let answers: Vec<_> = std::thread::scope(|s| {
+        let hs: Vec<_> = relays.iter().map(|r| s.spawn(|| call_via(Some(std::slice::from_ref(r)), "GET", &path, None, &[], AUDIT_MAX).and_then(|(c, _, b)| json_ok(c, &b)))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("failed".into()))).collect()
+    });
+    merge_audit(relays.into_iter().zip(answers).collect())
+}
+
+/// `{rows, missing}`: the records of the relays that answered, newest first, each once (by its
+/// nonce), and the relays whose records could not be read. Err only when none could.
+fn merge_audit(answers: Vec<(String, R<Value>)>) -> R<Value> {
+    let (mut out, mut seen, mut err, mut missing, mut answered) = (Vec::new(), std::collections::HashSet::new(), None, Vec::new(), false);
+    for (relay, a) in answers {
+        match a {
+            Ok(v) => {
+                answered = true;
+                out.extend(v.as_array().into_iter().flatten().filter(|r| r["nonce"].as_str().map_or(true, |n| seen.insert(n.to_owned()))).cloned());
+            }
+            Err(e) => {
+                hbb_common::log::warn!("session log of {relay} not read: {e}");
+                missing.push(relay);
+                err.get_or_insert(e);
+            }
+        }
+    }
+    if !answered {
+        return Err(err.unwrap_or_else(|| "offline: no server compiled into this build".into()));
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r["ts"].as_u64()));
+    Ok(serde_json::json!({ "rows": out, "missing": missing }))
 }
 
 /// Each relay's last health summary answer (`{built, hosts}`) and its ETag ("" = none sent).
@@ -702,6 +758,16 @@ mod tests {
         for id in ["", "a b", "m:dev-0001", &"1".repeat(33)] {
             assert_eq!(status_link("dev-0001", id).unwrap_err(), "invalid Tether ID", "{id:?}");
         }
+    }
+
+    #[test]
+    fn the_session_log_merges_the_relays() {
+        let r = |ts: u64, nonce: &str| serde_json::json!({"ts": ts, "nonce": nonce});
+        let a = Ok(Value::Array(vec![r(9, "c"), r(5, "a")]));
+        let b = Ok(Value::Array(vec![r(7, "b"), r(6, "a")]));
+        let m = merge_audit(vec![("r1".into(), a), ("r2".into(), Err("offline: x".into())), ("r3".into(), b)]).unwrap();
+        assert_eq!(m, serde_json::json!({"rows": [r(9, "c"), r(7, "b"), r(5, "a")], "missing": ["r2"]}));
+        assert_eq!(merge_audit(vec![("r1".into(), Err("offline: x".into())), ("r2".into(), Err("y".into()))]).unwrap_err(), "offline: x");
     }
 
     fn cache_of(entries: &[(&str, Value)]) -> BTreeMap<String, (String, Arc<Value>)> {

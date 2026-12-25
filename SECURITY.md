@@ -55,7 +55,7 @@ is left.
 | Malicious update server (compromised relay serving `/download/`) | Withhold updates; serve an old copy of the signed release index (a device that already accepted a newer serial refuses it) | Make a client run code not signed by the updater key (minisign key `1AD0C3FBDCA3B4EA`, verified before install); change version, minimum version or rollout (the release index is signed by the admin key; the unsigned `latest.json` is not read by builds with `REQUIRE_SIGNED_INDEX`); offer an older signed build under a higher version (the signed trusted comment names file and version) | Denial of service: no updates while the device reaches no other source (after 30 days the app warns that the update information is out of date). Builds before the signed index: W9 |
 | Holder of an enrolment grant (public: it is in the policy) | Enrol agents for Tether IDs whose identity key it holds, up to 30 new pins a minute per IP and `STATUS_MAX_DEVICES` | Enrol or link anything without a Tether proof by the key hbbs holds for the ID named; read anything | Many fake agents for IDs it registered itself (hbbs accepts new IDs freely): revoke the grant, remove their devices, renew |
 | Person with a Tether Manage role (signed in, no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
-| Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
+| Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; in apps built with the agent switch, set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
 | Mac build runner sender | Run signed jobs on the build Mac | Run unsigned jobs, act as another sender, replay jobs ([docs/mac-build-runner.md](docs/mac-build-runner.md#security-model)) | A job is arbitrary code as the Mac user |
 
 The relay operator is **not trusted with content**: hbbr and Caddy forward ciphertext. hbbs is
@@ -101,13 +101,15 @@ compromise that reaches content.
 | Admin API | Every admin request is signed over the relay's host name, method, path with query, timestamp, nonce and body hash (`Tether-Sig: v2 host=… ts=… nonce=… sig=…`). A relay accepts v2 only for the names in its `RELAY_HOST` (from `/etc/tether/server.env`; without it v2 gets `401`), so a captured request cannot be replayed at another relay. The signed host is a plain host name or IPv6 literal (`reqauth::host_of`); Tether Manage takes a relay address only as `https://host` with an optional port (no path, user name, query or fragment; `server_ok`), so the host that is signed is the host the request goes to. No app falls back to v1 by itself. The server allows ±300 s clock skew and rejects replayed nonces (kept 601 s, persisted across restarts; a failed write of `nonces.json` is logged and does not fail the request). Tether Manage and the technician app sign v2 and follow no HTTP redirects. v1 signatures (no host name, older apps) are accepted until `TETHER_SIG_V1=off` is set (W14). | `tether_trust::reqauth`, `server/api` (`sig_relay`), [docs/api.md](docs/api.md#admin-endpoints-signed-requests) |
 | Keys at rest | Admin and updater private keys are encrypted with argon2id + XChaCha20-Poly1305 under the admin's passphrase. The vault has a format version: Tether Manage never saves a vault newer than it understands and keeps unknown fields, so it cannot drop keys it does not know. | `apps/manage/src-tauri/src/keys.rs` |
 | Update integrity | Installers and TetherQS are signed with the updater key (minisign, key id `1AD0C3FBDCA3B4EA`) and verified against the compiled-in `TETHER_UPDATER_PUB_KEY` before installation. Clients below the minimum version cannot start or accept sessions. Release metadata (version, file, size, sha256, mandatory, minimum version, rollout, halt) comes from the release index signed by the **admin key**; a serial floor per channel refuses older indexes, and the unsigned `latest.json` is not read (`REQUIRE_SIGNED_INDEX`). Both apps also check the signed trusted comment (file name and version) of every artifact, so an older signed build cannot be offered under a higher version (W9). A device below a release's or the policy's minimum version is offered the release whatever its place in a staged rollout or `update.rollout = late`, never a halted release (both apps). TetherQS never swaps its exe while a session runs and counts a download as staged only after it verified. | `update.rs` (both apps), `tether_trust::release`, [docs/updates.md](docs/updates.md) |
-| Recording consent | Tether's recorder requires an explicit Allow from the other party for every connection, regardless of policy. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
+| Updates by the service | From 0.7.0 a computer with Tether's service installs updates without a person (Windows: the service as SYSTEM; macOS: the root daemon). It takes only an entry of the admin-signed index that a relay answered with now, not expired, not halted, reached by the rollout and above the running version. The file goes into a folder only SYSTEM/Administrators or root can write (created with that access; a link or another owner is refused), is read back and verified there against the index (size, SHA-256, minisign signature, file name and version) and, on Windows, locked while the setup runs; the setup unpacks its parts into the same folder, not the shared temp folder. macOS also requires the installed app's signing identity. Never during a session or while Tether is open for a user (macOS cannot refuse a session that begins in the moment of the swap: it goes on in the old bundle); on Windows the old program comes back when the new one does not keep hosting. `update.enabled = N` switches it off. Attempts are recorded before they start (1 h, 6 h, 24 h, three installs per version). No setting of a standard user names the file or version. | desktop `unattended.rs`, `update::service_offer`, `agent::win::{secure_dir, open_locked}`; [docs/unattended.md](docs/unattended.md#updates) |
+| Permanent password set by a script | `tether --set-password` (0.7.0) needs administrator rights, reads the password from standard input only and applies the strength rule of Settings. It asks a relay for the policy first and changes nothing when none answers and none is cached. The core's `--password <pw>` command is refused. Where policy `security.permanent-password` is off, the hosting process itself refuses a new password, whichever program asks. | desktop `cli.rs`, `policy::apply_core`; core `ipc.rs`; [docs/cli.md](docs/cli.md#setting-the-permanent-password) |
+| Recording consent | Tether's recorder requires an explicit Allow from the other party for every session, regardless of policy. A reconnect of the same session (resume ticket, up to 2 minutes) keeps the answer until the person switches it off. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
 | Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). | `diag.rs`, `server/api` |
 
 ### Session audit log
 
-Every host reports its incoming connections to the first relay of its build
-(`POST /api/audit/conn|file|alarm`, [docs/api.md](docs/api.md)); Tether Manage › Sessions shows them.
+Every host reports its incoming connections to the first relay of its build, or to another of its
+relays while that one does not answer (from 0.7.0) (`POST /api/audit/conn|file|alarm`, [docs/api.md](docs/api.md)); Tether Manage › Sessions shows them.
 
 - **What is logged**: time (relay clock), host Tether ID and base64 machine uuid, connection
   number, the technician's Tether ID, display name and IP address as the host saw them, the
@@ -385,6 +387,11 @@ that runs only the organisation's signed agent and opens no port either.
   so does Tether when it installs the agent (below).
 
 ### Installing the agent through Tether
+
+**Off in the normal builds.** This chapter applies only to apps compiled with `TETHER_HEALTH_AGENT=1`
+([docs/health.md](docs/health.md#the-build-switch)). In every other build the service's manager
+does nothing, the core has no handler for the session message (it answers `not-supported`), and no
+policy, setting, command line or remote message changes that.
 
 From 0.7.0, on Windows, the policy features `health.agent` and `health.enrol-grant`
 ([docs/health.md](docs/health.md#installing-the-agent-through-tether)) let Tether install, upgrade
@@ -667,8 +674,8 @@ physical input never passes through it.
 What this does **not** stop (the technician still controls the computer as its user):
 
 - Starting programs (Start menu, Win+R) and using them: a command prompt can run
-  `tether.exe --password …` / `--config` / `--option` only as an administrator of an installed
-  Tether (`core_main` checks it); a technician who already has admin rights (UAC approved, or the
+  `tether.exe --set-password` / `--config` / `--option` only as an administrator of an installed
+  Tether (`cli.rs` and `core_main` check it); a technician who already has admin rights (UAC approved, or the
   user is an admin) can change Tether like any other software. Programs running as the user can
   also talk to Tether's local IPC the way its own windows do.
 - A junction inside an allowed folder that points into Tether's configuration is followed by a
@@ -829,7 +836,8 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   blackbox_exporter probe targets of their choice (`/_metrics/probe`); the password never leaves
   the monitoring node. No firewall port is opened. The passwords
   (`/etc/tether-monitoring/*.pass`) are generated on the node and never committed.
-- Keep `/var/lib/tether/id_ed25519` secret and back it up: with it, whoever controls a rendezvous
+- Keep `/var/lib/tether/id_ed25519` secret and back it up (the daily backup on the relay holds it, readable by root only; encrypt every
+  copy that leaves the server, [docs/deployment.md](docs/deployment.md#backup-and-restore)): with it, whoever controls a rendezvous
   path can impersonate any host. hbbs (or hbbr, if it starts first on a fresh node) creates it `0600` inside the `0750`
   directory; `rotate-key.sh` installs keys `0600`, and `install.sh` corrects owner and mode of
   existing key files. `rotate-key.sh rollback` refuses a second run. Losing it, or a suspected leak, means a
@@ -913,5 +921,5 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
   and of the elevating administrator and the service's copy; other users' profiles on the PC keep
   theirs.
 - macOS builds must be signed and notarized, and Windows builds code-signed, before distribution.
-  Unsigned binaries cannot be authenticated by users. Signing keys go into CI secrets, never into
-  the repo.
+  Unsigned binaries cannot be authenticated by users. Signing keys stay with the machines that build
+  the releases: never in the repo, and not in CI, whose workflows use none and pin every action to a commit.

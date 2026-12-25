@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Lang } from "./lang";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export interface Perm {
-  name: string;
-  label: string;
+  name: "keyboard" | "clipboard" | "file" | "audio" | "restart" | "block_input";
   allowed: boolean;
   locked: boolean;
 }
@@ -20,10 +20,14 @@ export interface Client {
   is_terminal: boolean;
   /** Port forwarding target, "" = none. */
   port_forward: string;
+  /** The user allowed recording (the core also keeps it over a reconnect). */
+  recording?: boolean;
   [perm: string]: unknown;
 }
 
 export interface State {
+  /** The system's language: German, or English for any other. */
+  lang: Lang;
   id: string;
   password: string;
   status: number;
@@ -50,7 +54,7 @@ export interface State {
     /** data: URL of the custom app's logo, "" = none. */
     logo: string;
   };
-  update: { available: string | null; notes: string; required: boolean; forced_at: number | null; installing: boolean; error: string | null; last_check: string | null; progress: [number, number] | null; serial: number; stale: boolean; phase: string; waiting_idle: boolean };
+  update: { available: string | null; notes: string; required: boolean; forced_at: number | null; installing: boolean; error: string | null; last_check: string | null; check_failed: boolean; progress: [number, number] | null; serial: number; stale: boolean; phase: string; waiting_idle: boolean };
   clients: Client[];
 }
 
@@ -82,7 +86,7 @@ export const api = {
   recordConsent: (connId: number, allow: boolean) => invoke("cm_record_consent", { connId, allow }),
   elevate: () => invoke("elevate"),
   macFix: (which: "screen" | "accessibility") => invoke("mac_fix", { which }),
-  /** Result text ("… is up to date", "Version … is available"); rejects with the reason. */
+  /** Result text ("… is up to date", "Version … is available"), also in `last_check`; rejects with the reason. */
   checkUpdate: () => invoke<string>("update_check"),
   /** Rejects while a session runs (the update restarts TetherQS). */
   installUpdate: () => invoke("update_install"),
@@ -104,6 +108,13 @@ export interface AgentConsent {
   paragraphs: string[];
   yes: string;
   no: string;
+}
+
+/** A technician's question to record connection `conn_id`. */
+export interface RecordConsent {
+  conn_id: number;
+  peer_name: string;
+  text: string;
 }
 
 /** A pre-dialog is waiting: fetch it with `api.agentConsent`. */

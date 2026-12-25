@@ -35,9 +35,10 @@ in the middle. You run the relay; the apps talk only to it.
   installer, no admin rights. You can brand it: [docs/quick-support.md](docs/quick-support.md).
 - **Hundreds of hosts.** Tags, saved searches, bulk actions and a command palette:
   [docs/advanced.md](docs/advanced.md).
-- **Health of supported machines.** A separate monitoring agent reports to your relay, and the host
-  list shows which machines need attention, with no inbound port on the machine:
-  [docs/health.md](docs/health.md).
+- **Health of supported machines.** The host list shows which machines need attention, from signed
+  reports to your relay, with no inbound port on the machine. The monitoring agent that sends them
+  is a separate program and **not supplied with Tether**: the report format and the commands are
+  documented so that you can bring your own ([docs/health.md](docs/health.md)).
 - **Central management.** Tether Manage signs policies and releases on the administrator's PC;
   the relay only serves them: [docs/management.md](docs/management.md).
 - **Also included:** unattended access, file transfer, recording with consent, 2FA, signed
@@ -75,8 +76,10 @@ session:
 
 1. Build Tether Manage and create your keys.
 2. Install the relay on a Linux server.
-3. Build the apps for it, on your PC or in a fork with GitHub Actions.
+3. Build the apps for it.
 4. Publish them to your users with Tether Manage.
+
+No build PC? GitHub Actions in a fork [builds all of it](docs/getting-started.md#without-a-build-pc).
 
 **Antivirus warnings:** the maintainer's release files are checked with Microsoft Defender and
 VirusTotal. The results, detections included, are in [docs/release-checks.md](docs/release-checks.md).
@@ -115,7 +118,7 @@ If Tether is useful to you, a star helps others find it.
   [docs/updates.md](docs/updates.md), [docs/quick-support.md](docs/quick-support.md),
   [docs/recording.md](docs/recording.md), [docs/cli.md](docs/cli.md),
   [docs/troubleshooting.md](docs/troubleshooting.md), [docs/api.md](docs/api.md),
-  [docs/key-rotation.md](docs/key-rotation.md), [docs/upstream.md](docs/upstream.md) (RustDesk pin and upstream review), [docs/download-page.md](docs/download-page.md) (custom download page templates).
+  [docs/key-rotation.md](docs/key-rotation.md), [docs/upstream.md](docs/upstream.md) (RustDesk pin and upstream review), [docs/ci.md](docs/ci.md) (checks on GitHub), [docs/download-page.md](docs/download-page.md) (custom download page templates).
 - **Several organisations:** one deployment each; no tenants inside a relay:
   [docs/several-organisations.md](docs/several-organisations.md).
 - **Scale and HA:** several relays and Kubernetes: [docs/relay-ha.md](docs/relay-ha.md),

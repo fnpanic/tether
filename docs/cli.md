@@ -27,9 +27,10 @@ the scheme `tether-north://` ([below](#tether-links)). Its `--help` text names t
 | `--diagnostics <out.zip>` | Write a diagnostics archive ([troubleshooting.md](troubleshooting.md#export-diagnostics)); `TetherQS --diagnostics <out.zip>` writes TetherQS's | `wrote <out.zip>` |
 | `--install-service` | Install unattended access, as Settings › Unattended access › *Install as service* (administrator prompt; Windows and, from 0.6.3, macOS with Tether in `/Applications`) ([unattended.md](unattended.md)) | exit code 1 when cancelled or failed |
 | `--uninstall-service` | Remove it again (administrator prompt) | – |
+| `--set-password` | Set this computer's permanent password from the first line of standard input ([below](#setting-the-permanent-password)) (0.7.0) | `password set` |
 | `--help`, `-h`, `/?` | Show the help | the help text |
 
-`--get-id`, `--version`, `--check-update`, `--policy-refresh` and `--help` take no further
+`--get-id`, `--version`, `--check-update`, `--policy-refresh`, `--set-password` and `--help` take no further
 arguments. Output goes to the console the command was started from (stdout; errors to stderr).
 
 ### Options for `--connect`
@@ -70,6 +71,30 @@ main window as a short message: the running Tether brings its main window up and
 none runs, Tether starts and shows it there (Windows and macOS; on Linux the main window comes up
 without the message when Tether already runs).
 
+### Setting the permanent password
+
+`--set-password` is for scripts that set up unattended access ([unattended.md](unattended.md#set-up-by-a-script)).
+It reads the first line of standard input and nothing else, never an argument (a process list and an
+audit log would show it), and hands it to the Tether that hosts on this computer: the service, or a
+running Tether without it. Right after an install it waits up to about 20 s for the service.
+
+- Administrator only: an elevated prompt or SYSTEM on Windows, root (`sudo`) on macOS. Else exit code 8.
+- The rule of Settings: 12 to 128 characters, at least three of lowercase, uppercase, digits,
+  symbols. Else exit code 7.
+- It asks a relay for the organisation's policy first. When no relay answers, the cached policy
+  counts; without one (a fresh install that is still offline) nothing is changed: exit code 3, try
+  again later.
+- Where the policy `security.permanent-password` is off: exit code 5. The host itself refuses too.
+- Exit code 0 means that the host has saved the password.
+- It replaces an existing password. It does not change which passwords are accepted: with *Accepted
+  passwords* (policy `security.verification-method`, default `both`) on `use-temporary-password` the
+  computer keeps the password but does not accept it. The same with the policy `security.approve-mode` on
+  `click`: no password is accepted, somebody must click Accept. When this computer uses one of these (a locked policy value, else its own
+  Settings, else the policy's value), the command prints a warning on standard error and still exits 0.
+
+The core's own `--password <pw>` as a command is refused with exit code 2 from 0.7.0: it took any
+password from the command line and always exited 0. (`--connect <id> --password <pw>` is unchanged.)
+
 ## Exit codes
 
 | Code | Meaning | Typical cause |
@@ -81,6 +106,9 @@ without the message when Tether already runs).
 | 4 | Policy signature rejected | The served policy is not signed by a trusted admin key (client built with other keys) |
 | 5 | Not allowed by policy | e.g. `connect.outgoing` is off: `locked:connect.outgoing: …` |
 | 6 | Update required | This version may not be used for sessions until it is updated (`--check-update`, `--connect`) |
+| 7 | Password too weak | `--set-password` |
+| 8 | Administrator rights needed | `--set-password` |
+| 9 | Tether does not run on this computer | `--set-password`: neither the service nor the app answered |
 
 `--check-update` prints the result line and still exits 6 when the installed version is blocked.
 
@@ -125,6 +153,11 @@ Remove-Item Env:TETHER_PW
 
 # Or through stdin.
 Get-Secret -Name 'host-123456789' -AsPlainText | & $tether --connect 123456789 --password-stdin
+
+# Set this computer's permanent password (elevated). Piping the output makes PowerShell wait.
+# Windows PowerShell sends text to programs as ASCII: use ASCII characters only.
+Get-Secret -Name 'this-computer' -AsPlainText | & $tether --set-password | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "password not set (code $LASTEXITCODE)" }
 
 # Collect diagnostics into a known place.
 Start-Process $tether -ArgumentList '--diagnostics',"$env:TEMP\tether-diag.zip" -NoNewWindow -Wait

@@ -7,6 +7,134 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 0.7.0 (2026-12-25)
+
+#### File transfer
+- Deleting a link to a folder on the remote device removes only the link, never the files it leads to
+  (before, those were deleted). The dialog says that it is a link. The remote device needs 0.7.0 for
+  viewers of older versions; a Windows device on 0.6.x answers such a delete with an error.
+- A delete applies to the folder that was shown when its dialog opened, also when another one loads.
+- A lost connection is shown and the window reconnects by itself. Interrupted transfers are queued
+  again, and a file that arrived in part goes on where it stopped. A file that replaces an existing
+  one starts again from its beginning. Overwrite answers are kept.
+- Files that did not arrive are named (in use, no permission, a read error half way, a link, a file
+  you chose to keep); the other files of the folder still arrive. A full disk ends the transfer with its
+  reason. The green check means that every file arrived.
+- With a remote device on 0.6.x a download still ends at the first file the host cannot read, and the
+  green check can appear although a file was left out: update the remote device.
+- Hidden files and empty folders inside a copied folder are copied too.
+- A slow connection no longer ends a transfer after 3 seconds without an answer.
+- Deleting many files reads the folder once, and what could not be deleted is named. Delete dialogs
+  start on Cancel and show the full path and the computer. Folders with thousands of files open
+  quickly.
+- Copy and paste of files to a Mac: a paste that could not be completed is reported and leaves no
+  incomplete file.
+- Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
+
+#### Unattended computers
+- `--set-password` warns when the computer, by policy or in its Settings, does not accept the
+  permanent password.
+- Windows computers with Tether's service install updates themselves while no session runs and nobody
+  has Tether open (Macs follow later): same signed release index, staged rollout, halt and policy as the app.
+  The old version comes back when the new one does not keep hosting. Computers with an older
+  version need 0.7.0 installed once by hand or with your deployment tool.
+- `tether --set-password` sets the permanent password from standard input, for scripts run as
+  administrator, with documented exit codes ([docs/unattended.md](docs/unattended.md)). It replaces
+  `tether --password <password>`, which is refused.
+- When the policy does not allow a permanent password, the computer itself refuses a new one, whichever
+  program asks.
+- A forced update opens the main window for its countdown when Tether is closed to the tray.
+- Installing the service from a deployment script no longer leaves an invisible Tether window behind.
+
+#### TetherQS in German
+- TetherQS speaks German on a German system and English on any other: the window, the Accept card,
+  recording and administrator prompts, errors, update messages and the macOS permission questions.
+- Texts your organisation has set (title, welcome text, recording question) are shown exactly as
+  written, also when they repeat the built-in wording. To get the German version of a built-in text,
+  set the feature back to Default in Tether Manage.
+
+#### Recording
+- A recording that starts while another one is being collected for upload is uploaded too.
+- TetherQS always shows a consent question; with the policy text off or empty it is the built-in one.
+- Tether no longer freezes while a recording uploads, and a new recording can start meanwhile. Finished
+  uploads are remembered after each file.
+- If the file cannot be written (folder not available, disk full), the session says so and the REC sign
+  goes. With recording set to "always" the session shows "Not recorded" until recording runs.
+- A recording is also saved and uploaded when the other person took a while to allow it. On a Mac a
+  running recording is no longer picked up, uploaded or deleted.
+- TetherQS: "Recording allowed" has a switch to stop the recording, and questions of several technicians
+  come one after the other. A double click on Allow answers one question only.
+
+#### Sessions, hosts and team
+- Keyboard > **Type clipboard text** types your clipboard into the remote computer, for example a
+  password at the sign-in screen (up to 4,096 characters; not in console windows yet).
+- With several relays, switching between them no longer removes names and tags. **Remove hosts** says what
+  happens for your team. **Remove from recents** can be undone for 10 seconds.
+- Settings and lists are written to disk completely before they replace the old file; an empty host
+  list file is reported instead of being replaced by a new list.
+- Session log: when the first relay does not answer, a computer sends its records to its other relays.
+  The log of a host is read from every relay, and names a relay whose records could not be read.
+
+#### Relay
+- Running `install.sh` again with `ADMIN_PUB_KEY` keeps the other settings in `/etc/tether/api.env`.
+- `tether-backup restore --replace-live` always saves the present state first, also when the server key
+  is missing or the peer database is damaged, and replaces nothing if that fails.
+- Helm chart: `api.env` passes more settings to tether-api. Values must be quoted (`"off"`).
+- A release proposal must name its files with their SHA-256.
+- Daily backup of the server key, settings and data (`tether-backup`, the newest 14 are kept) and a
+  restore that refuses to replace a running relay without `--replace-live`
+  ([docs/deployment.md](docs/deployment.md)). A restored relay offers no releases until they are
+  published to it again. The update script makes a backup first and stops when that fails.
+- `install.sh` works again on a machine that never had a relay, and keeps settings added to `server.env`.
+
+#### Tether Manage
+- When the relays went back to an older team document, the review also lists the changes against the
+  document they serve now, and publishing needs that review.
+- Local copies of team documents signed with another admin key are not used, and the Team page says so.
+- Nothing is signed for a release proposal that names no files.
+- Window title, welcome text and consent question may contain joined emoji and the joiners Persian and
+  Hindi need; the review marks a change that contains them.
+- A policy or team document that another key holder published since you reviewed yours is no longer
+  replaced unseen: the review shows your changes against the new version. Relays with different
+  documents are named.
+- The policy draft no longer starts empty when a relay does not answer or the draft cannot be read.
+- Warns when a minimum version is above what the update channel offers.
+- Refuses a release file that does not match its version, other bytes under a published version, and an
+  index signed by an unknown key. A version lower than the published one needs a tick.
+- Importing a key backup keeps the previous keys as a file and says first what the backup lacks.
+- The recording setting says that "always" still asks and does not cover unattended sessions.
+
+#### Health monitoring
+- Installing, upgrading, enrolling and removing a health agent **through** Tether, TetherQS and Tether
+  Manage is only in builds made with `TETHER_HEALTH_AGENT=1` and is off in the normal ones: it has not
+  run on a real Windows machine yet. Health data in the host list does not need it.
+- No agent is supplied; [docs/health.md](docs/health.md) says so and describes what an agent of your
+  own must do.
+- `monitor-publish halt` and `resume` stop and continue one published agent or check-pack version. A
+  halt goes to every relay that answers within 20 seconds and names the others.
+- A computer that stops reporting is left out of **Needs attention** and the notifications when all
+  products found on it are clients (most likely it was switched off).
+- Notifications held back by the one-hour limit are shown after the hour if the state is still there.
+- New alert `MonitorIndexExpiringSoon`, 7 days before `monitor.json` expires.
+
+#### Development
+- The `desktop` workflow, started by hand, builds every file of a release from one commit and offers
+  them with their SHA-256 sums. It publishes and signs nothing.
+- Getting started: a route without a build PC, with GitHub Actions in a fork.
+- One result, `checks`, for every pull request; new: browser tests, layout audit, Rust tests on macOS,
+  SCTP and TURN crates, Helm chart, alert rules, and the relay against the last release
+  ([docs/ci.md](docs/ci.md)). A weekly check for known advisories, a monthly one for upstream releases.
+- The workflows use no signing keys, and every action is pinned to a commit.
+
+### 0.6.5 (2026-12-25; files built, frozen)
+
+#### Fixed
+- Sessions to a Mac no longer show a second, late mouse pointer in the picture: only your own is
+  left. Newer macOS versions drew the pointer into the picture although Tether asked for one without
+  it. From macOS 15 on Tether captures the screen with ScreenCaptureKit, which leaves it out. The Mac
+  needs the update; the computer you connect from does not.
+- Mac: **Stop Sharing** in the menu bar ends the sessions. They do not reconnect by themselves.
+
 ### 0.6.4 (published 2026-12-24; this number is closed)
 
 #### Security
@@ -331,7 +459,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   real browser; no load run with signed-in sessions. The list of checks a real tenant must pass:
   [docs/sign-in.md](docs/sign-in.md#what-was-checked).
 
-### The health monitoring agent through Tether (for 0.7.0; not in a numbered version yet)
+### The health monitoring agent through Tether (only in builds with `TETHER_HEALTH_AGENT=1`)
 
 - **Tether installs, upgrades and removes the agent (Windows).** Two new policy features:
   `health.agent` (`manual` default and exactly as before, `on-request`, `install`, `remove`) and

@@ -373,7 +373,7 @@ async function main() {
       writeFileSync(src, blob);
       const ftKey = ft.url().match(/session\/([0-9a-f]{32})/)[1];
       const t0 = Date.now();
-      await ipc(ft, "fs_transfer", { key: ftKey, id: 9001, path: src, to: join(dstDir, "up.bin"), fileNum: 0, hidden: false, isRemote: false });
+      await ipc(ft, "fs_transfer", { key: ftKey, id: 9001, path: src, to: join(dstDir, "up.bin"), hidden: false, isRemote: false, resume: false });
       const dst = join(dstDir, "up.bin");
       await until("file arrives", () => existsSync(dst) && statSync(dst).size === blob.length, 60000, 200);
       await until("job_done", async () => (await events(ft)).own.job_done >= 1, 15000, 100);

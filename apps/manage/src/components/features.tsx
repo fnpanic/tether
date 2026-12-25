@@ -15,6 +15,14 @@ const STATES: { value: RuleState | "default"; label: string }[] = [
 /** "Default" selected stays quiet (most rows); any other state is a filled accent segment. */
 const stateSelected = (v: string) => (v === "default" ? "bg-tile text-ink font-semibold ring-1 ring-hairline" : "bg-accent text-on-accent font-semibold");
 
+/** What a value does not do, where its name promises more. */
+const HINTS: Record<string, Record<Lang, string>> = {
+  "recording.mode": {
+    en: "“always” asks at the start of every session. A session that nobody at the computer can allow (unattended access) is not recorded.",
+    de: "„always“ fragt zu Beginn jeder Sitzung. Eine Sitzung, die niemand am Computer erlauben kann (unbeaufsichtigter Zugriff), wird nicht aufgezeichnet.",
+  },
+};
+
 const words = (f: Feature, v: string) => (f.kind === "bool" ? (v === "Y" ? "on" : "off") : v || "empty");
 
 function ValueEditor({ f, value, onChange }: { f: Feature; value: string; onChange: (v: string) => void }) {
@@ -56,6 +64,7 @@ export function FeatureRow({ f, rule, lang, onChange, live }: { f: Feature; rule
         <p className="font-mono text-footnote text-muted">
           {f.id} · default {words(f, f.default)}
         </p>
+        {HINTS[f.id] && <p className="mt-0.5 text-footnote text-muted">{HINTS[f.id][lang]}</p>}
       </div>
       <div className="ml-auto flex items-center gap-3">
         {showValue && (

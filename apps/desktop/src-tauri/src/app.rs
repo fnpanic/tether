@@ -463,6 +463,16 @@ fn base<'a>(app: &'a AppHandle, label: &str, route: &str) -> tauri::Result<Webvi
     Ok(b)
 }
 
+/// Opens the main window unless there is one (also minimised or hidden).
+pub fn open_main_if_closed() {
+    let Some(app) = APP.get() else { return };
+    let _ = app.run_on_main_thread(move || {
+        if app.get_webview_window("main").is_none() {
+            let _ = main_window(app);
+        }
+    });
+}
+
 pub fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // Opened on purpose (tray) during a host session: left as it is when the session ends.
     #[cfg(windows)]

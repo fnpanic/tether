@@ -1,5 +1,6 @@
 //! The health monitoring agent, installed, updated and removed by Tether's Windows service
-//! (policy features `health.agent` and `health.enrol-grant`, docs/policy.md).
+//! (policy features `health.agent` and `health.enrol-grant`, docs/policy.md), in a build made with
+//! `TETHER_HEALTH_AGENT=1` only (`agent_elevated::BUILD`).
 //!
 //! Who acts: only the `--server` process running as LocalSystem on Windows ([`tick`] after each
 //! policy check, [`request`] for a technician in a session). A user-mode `--server`, the UI, macOS
@@ -39,7 +40,7 @@ use tether_trust::{
 };
 
 pub use crate::agent_elevated::{Action, AgentAnswer};
-use crate::agent_elevated::{active, download_time, parse_identity, Identity, service_was_there, tidy, ALREADY_INSTALLED, INSTALLED_MEANWHILE, NOT_INSTALLED, STAGED_EXE};
+use crate::agent_elevated::{active, download_time, mode, parse_identity, Identity, service_was_there, tidy, ALREADY_INSTALLED, INSTALLED_MEANWHILE, NOT_INSTALLED, STAGED_EXE};
 
 const STATE_FILE: &str = "health-agent.json";
 /// What Settings shows on this computer, readable by its users (the state folder is not): only
@@ -48,7 +49,7 @@ const PUBLIC_FILE: &str = "health-agent-status.json";
 const DOWNLOAD_DIR: &str = "health-agent";
 /// Agents before this have no `uninstall --by-tether` (installed by hand only).
 const FIRST_TETHER_AWARE: &str = "0.2.0";
-const BACKOFF: [u64; 3] = [3600, 6 * 3600, 86_400];
+pub(crate) const BACKOFF: [u64; 3] = [3600, 6 * 3600, 86_400];
 const FLOOR_GRACE: u64 = 48 * 3600;
 const INDEX_EVERY: u64 = 6 * 3600;
 const ENROL_EVERY: u64 = 86_400;
@@ -56,6 +57,8 @@ const SHORT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(600);
 const NEEDS_SERVICE: &str = "needs Tether's service";
+/// In [`run`]'s error when it killed the program at its limit.
+const TIMED_OUT: &str = "did not finish within";
 
 
 // ----------------------------------------------------------------------------- state
@@ -98,6 +101,10 @@ pub(crate) struct State {
     /// Tether or while it stopped), recorded at the first check.
     pub agent_uuid: String,
     pub agent_pubkey: String,
+    /// Failed enrolments in a row and when the next may run: apart from `failures`, so that they
+    /// hold up neither the minimum version nor a removal by policy.
+    pub enrol_failures: u32,
+    pub enrol_next: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -201,6 +208,11 @@ pub(crate) struct Inputs {
     pub dir: PathBuf,
 }
 
+
+/// The wait after the `failures`th failure in a row.
+fn backoff(failures: u32) -> u64 {
+    BACKOFF[(failures as usize - 1).min(BACKOFF.len() - 1)]
+}
 
 /// The one place that decides whether the manager acts here: Tether's `--server` process (not the
 /// connection manager or the UI, which run the policy loop too) running as LocalSystem.
@@ -323,12 +335,16 @@ impl Manager<'_> {
     }
 
     fn fail(st: &mut State, why: String, now: u64) {
+        Self::failed(st, why, now);
+        st.failures += 1;
+        st.next_try = now + backoff(st.failures);
+    }
+
+    fn failed(st: &mut State, why: String, now: u64) {
         log::warn!("health agent: {why}");
         st.state = "failed".into();
         st.detail = why;
         st.at = now;
-        st.failures += 1;
-        st.next_try = now + BACKOFF[(st.failures as usize - 1).min(BACKOFF.len() - 1)];
     }
 
     fn succeeded(st: &mut State, state: &str, by: &str, detail: String, now: u64) {
@@ -430,7 +446,7 @@ impl Manager<'_> {
 
     /// Re-enrolment (mode `install`) and the minimum version, for the agent Tether installed.
     fn maintain(&self, st: &mut State, now: u64) {
-        if self.p.mode == "install" {
+        if self.p.mode == "install" && now >= st.enrol_next {
             let grant_changed = self.grant(now).is_ok_and(|(_, id)| id != st.grant_id);
             if grant_changed || (self.sys.not_enrolled() && now >= st.enrol_at + ENROL_EVERY) {
                 st.enrol_at = now;
@@ -439,16 +455,27 @@ impl Manager<'_> {
                     Ok(None) => {}
                     Ok(Some(l)) => {
                         Self::succeeded(st, "installed", &by, l, now);
+                        (st.enrol_failures, st.enrol_next) = (0, 0);
                         // Only once enrolled: a refusal (503, 429 in a fleet's burst) is tried again after the backoff.
                         if let Ok((_, id)) = self.grant(now) {
                             st.grant_id = id;
                         }
                     }
-                    Err(e) => Self::fail(st, e, now),
+                    Err(e) => {
+                        Self::failed(st, e.clone(), now);
+                        st.enrol_failures += 1;
+                        st.enrol_next = now + backoff(st.enrol_failures);
+                        self.minimum_version(st, now);
+                        st.detail = e;
+                    }
                 }
                 return;
             }
         }
+        self.minimum_version(st, now);
+    }
+
+    fn minimum_version(&self, st: &mut State, now: u64) {
         if now < st.checked_at + INDEX_EVERY {
             return;
         }
@@ -617,8 +644,13 @@ impl Manager<'_> {
             self.save(&None, st)?;
             self.sys.run(exe, &["install", "--from-tether", "-"], Some(&line), INSTALL_TIMEOUT)
         });
-        st.pending_install = None;
-        let r = r?;
+        // Set only when the child was started (an error before that made no service).
+        let started = st.pending_install.take().is_some();
+        let r = match r {
+            // Killed at its limit, perhaps after it made its service: like a failed exit.
+            Err(e) if started && e.contains(TIMED_OUT) => Ran { code: -1, err: e, ..Default::default() },
+            r => r?,
+        };
         let mut detail = line_of(&r);
         if r.code != 0 && service_was_there(&detail) {
             return Err(INSTALLED_MEANWHILE.into());
@@ -641,6 +673,7 @@ impl Manager<'_> {
         st.hold.clear();
         st.hand_seen = 0;
         st.enrol_at = now;
+        (st.enrol_failures, st.enrol_next) = (0, 0);
         st.checked_at = now;
         st.below_since = 0;
         Ok(())
@@ -811,7 +844,7 @@ fn now() -> u64 {
 fn inputs(eff: &tether_trust::policy::Effective) -> Inputs {
     let channel = eff.get("update.channel");
     Inputs {
-        mode: eff.get("health.agent").to_owned(),
+        mode: mode(eff).to_owned(),
         grant: eff.get("health.enrol-grant").to_owned(),
         channel: if release::valid_channel(channel) { channel.to_owned() } else { "stable".into() },
         rollout: eff.get("update.rollout").to_owned(),
@@ -822,12 +855,18 @@ fn inputs(eff: &tether_trust::policy::Effective) -> Inputs {
     }
 }
 
+/// This process is Tether's service `--server` running as LocalSystem (also asked by unattended.rs).
+#[cfg(windows)]
+pub fn service_process() -> bool {
+    win::Real.service_process()
+}
+
 /// After each policy check in the `--server` process. Inert unless the policy asks for something
 /// and this process is Tether's LocalSystem service.
 #[cfg(windows)]
 pub fn tick(eff: &tether_trust::policy::Effective, now: u64) {
     // Inactive: only to drop a stale install mark, so only when a state file is there at all.
-    if !active(eff.get("health.agent")) && !win::program_data().join(crate::APP_NAME).join(STATE_FILE).is_file() {
+    if !active(mode(eff)) && !win::program_data().join(crate::APP_NAME).join(STATE_FILE).is_file() {
         return;
     }
     if !win::Real.service_process() {
@@ -856,7 +895,7 @@ fn elevated(eff: &tether_trust::policy::Effective) -> crate::agent_elevated::Hos
     use crate::agent_elevated::{machine_manual, win::machine_policy};
     // The technician profile names no support organisation (`customer.title` is TetherQS's): none is shown.
     let machine_off = machine_manual(machine_policy(crate::policy::MACHINE_POLICY_KEY).as_deref());
-    let p = crate::agent_elevated::Inputs { mode: i.mode, grant: i.grant, channel: i.channel, admin: i.admin, updater_key: i.updater_key, elevate: true, identity: win::Real.own_identity(), org: crate::APP_NAME.to_owned(), support_org: String::new(), relays, machine_off };
+    let p = crate::agent_elevated::Inputs { mode: i.mode, grant: i.grant, channel: i.channel, admin: i.admin, updater_key: i.updater_key, elevate: true, identity: win::Real.own_identity(), org: crate::APP_NAME.to_owned(), support_org: String::new(), relays, machine_off, german: false };
     crate::agent_elevated::Host { m: &win::UserMachine, p }
 }
 
@@ -916,7 +955,7 @@ pub fn local_status() -> AgentAnswer {
 #[cfg(windows)]
 pub fn offer() -> bool {
     let eff = crate::policy::effective();
-    eff.get("health.agent") == "install" && without_service() && matches!(elevated(&eff).status(now()).state.as_str(), "not-installed" | "failed" | "removed-by-tether")
+    mode(&eff) == "install" && without_service() && matches!(elevated(&eff).status(now()).state.as_str(), "not-installed" | "failed" | "removed-by-tether")
 }
 
 /// The card's Install…: the person at this computer asked (the same dialog and prompt).
@@ -956,10 +995,87 @@ pub fn install_here() -> AgentAnswer {
     status()
 }
 
+// ----------------------------------------------------------------------------- a program's run
+
+/// What is kept of each of stdout and stderr: the last bytes, cut to whole lines.
+const TAIL: usize = 4096;
+/// After the child ended or was killed, how long its output may still take (a grandchild
+/// holding the pipes would otherwise keep the manager busy for good).
+const DRAIN_AFTER: Duration = Duration::from_secs(3);
+
+/// Starts `exe` directly with a fixed argument list (never a shell), no window; the last
+/// [`TAIL`] bytes of stdout and stderr kept; killed after `timeout`.
+pub(crate) fn run(exe: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) -> Result<Ran, String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.args(args).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(d) = exe.parent() {
+        cmd.current_dir(d);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
+    type Tail = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+    fn drain(r: Option<impl Read + Send + 'static>) -> (Tail, std::thread::JoinHandle<()>) {
+        let tail = Tail::default();
+        let t = tail.clone();
+        let h = std::thread::spawn(move || {
+            let Some(mut r) = r else { return };
+            let mut buf = [0u8; 8192];
+            while let Ok(n @ 1..) = r.read(&mut buf) {
+                let mut v = t.lock().unwrap_or_else(|e| e.into_inner());
+                v.extend_from_slice(&buf[..n]);
+                if v.len() > TAIL {
+                    let cut = v.len() - TAIL;
+                    v.drain(..cut);
+                }
+            }
+        });
+        (tail, h)
+    }
+    fn text(t: &Tail) -> String {
+        let v = t.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // A cut tail starts in the middle of a line: drop that part.
+        let v = if v.len() >= TAIL { v.iter().position(|&b| b == b'\n').map_or(&v[..], |i| &v[i + 1..]).to_vec() } else { v };
+        String::from_utf8_lossy(&v).into_owned()
+    }
+    let ((out, out_h), (err, err_h)) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let finish = |out_h: std::thread::JoinHandle<()>, err_h: std::thread::JoinHandle<()>| {
+        // Past this the drains are abandoned (they end when the last holder of the pipe does).
+        let end = std::time::Instant::now() + DRAIN_AFTER;
+        while !(out_h.is_finished() && err_h.is_finished()) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    if let (Some(line), Some(mut i)) = (stdin, child.stdin.take()) {
+        let _ = i.write_all(format!("{line}\n").as_bytes());
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{} {} {TIMED_OUT} {} s", exe.display(), args.first().unwrap_or(&""), timeout.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    finish(out_h, err_h);
+    Ok(Ran { code: status.code().unwrap_or(-1), out: text(&out), err: text(&err) })
+}
+
 // ----------------------------------------------------------------------------- Windows
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::*;
     use crate::agent_elevated::AGENT_FOLDER;
     use std::ptr::null_mut;
@@ -970,7 +1086,6 @@ mod win {
 
     /// Protected: SYSTEM and Administrators full control, inherited by files and folders, nothing else.
     const SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
@@ -1017,7 +1132,7 @@ mod win {
     /// Create `dir` with [`SDDL`]; refuse a junction or link and an owner other than SYSTEM or
     /// Administrators (a standard user can create folders in `%ProgramData%`); then set the DACL
     /// again (an administrator's folder may have had other entries).
-    pub(super) fn secure_dir(dir: &Path) -> Result<(), String> {
+    pub(crate) fn secure_dir(dir: &Path) -> Result<(), String> {
         let w = wide(dir.as_os_str());
         let sddl = wide(std::ffi::OsStr::new(SDDL));
         unsafe {
@@ -1073,7 +1188,7 @@ mod win {
     }
 
     /// [`Sys::file_trusted`].
-    pub(super) fn file_trusted(p: &Path) -> bool {
+    pub(crate) fn file_trusted(p: &Path) -> bool {
         use std::os::windows::fs::MetadataExt;
         match std::fs::symlink_metadata(p) {
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
@@ -1081,77 +1196,9 @@ mod win {
         }
     }
 
-    pub(super) use crate::agent_elevated::win::open_locked;
+    pub(crate) use crate::agent_elevated::win::open_locked;
 
-    /// What is kept of each of stdout and stderr: the last bytes, cut to whole lines.
-    const TAIL: usize = 4096;
-    /// After the child ended or was killed, how long its output may still take (a grandchild
-    /// holding the pipes would otherwise keep the manager busy for good).
-    const DRAIN_AFTER: Duration = Duration::from_secs(3);
-
-    /// CreateProcess on `exe` with a fixed argument list (never a shell), no window; the last
-    /// [`TAIL`] bytes of stdout and stderr kept; killed after `timeout`.
-    pub(super) fn run(exe: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) -> Result<Ran, String> {
-        use std::io::{Read, Write};
-        use std::os::windows::process::CommandExt;
-        use std::process::Stdio;
-        let mut cmd = std::process::Command::new(exe);
-        cmd.args(args).creation_flags(CREATE_NO_WINDOW).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if let Some(d) = exe.parent() {
-            cmd.current_dir(d);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
-        type Tail = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
-        fn drain(r: Option<impl Read + Send + 'static>) -> (Tail, std::thread::JoinHandle<()>) {
-            let tail = Tail::default();
-            let t = tail.clone();
-            let h = std::thread::spawn(move || {
-                let Some(mut r) = r else { return };
-                let mut buf = [0u8; 8192];
-                while let Ok(n @ 1..) = r.read(&mut buf) {
-                    let mut v = t.lock().unwrap_or_else(|e| e.into_inner());
-                    v.extend_from_slice(&buf[..n]);
-                    if v.len() > TAIL {
-                        let cut = v.len() - TAIL;
-                        v.drain(..cut);
-                    }
-                }
-            });
-            (tail, h)
-        }
-        fn text(t: &Tail) -> String {
-            let v = t.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            // A cut tail starts in the middle of a line: drop that part.
-            let v = if v.len() >= TAIL { v.iter().position(|&b| b == b'\n').map_or(&v[..], |i| &v[i + 1..]).to_vec() } else { v };
-            String::from_utf8_lossy(&v).into_owned()
-        }
-        let ((out, out_h), (err, err_h)) = (drain(child.stdout.take()), drain(child.stderr.take()));
-        let finish = |out_h: std::thread::JoinHandle<()>, err_h: std::thread::JoinHandle<()>| {
-            // Past this the drains are abandoned (they end when the last holder of the pipe does).
-            let end = std::time::Instant::now() + DRAIN_AFTER;
-            while !(out_h.is_finished() && err_h.is_finished()) && std::time::Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
-        if let (Some(line), Some(mut i)) = (stdin, child.stdin.take()) {
-            let _ = i.write_all(format!("{line}\n").as_bytes());
-        }
-        let deadline = std::time::Instant::now() + timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{} {} did not finish within {} s", exe.display(), args.first().unwrap_or(&""), timeout.as_secs()));
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        };
-        finish(out_h, err_h);
-        Ok(Ran { code: status.code().unwrap_or(-1), out: text(&out), err: text(&err) })
-    }
+    pub(super) use super::run;
 
     /// The elevated path's machine for this process (a Tether without its service).
     pub struct UserMachine;
@@ -1505,12 +1552,17 @@ mod tests {
             Ok((std::fs::read(path).map_err(|e| e.to_string())?, Box::new(())))
         }
         fn run(&self, exe: &Path, args: &[&str], stdin: Option<&str>, _timeout: Duration) -> Result<Ran, String> {
-            let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+            let name = exe.to_string_lossy().rsplit(['/', '\\']).next().unwrap().to_owned(); // a Windows path, also when the tests run on a Mac
             if name == STAGED_EXE {
                 assert!(exe.exists(), "the staged file is there while it runs");
             }
             self.runs.borrow_mut().push((name, args.iter().map(|a| a.to_string()).collect(), stdin.map(str::to_owned)));
             let (code, line) = self.codes.borrow().get(args[0]).cloned().unwrap_or((0, "ok".into()));
+            // -97: `run` itself fails with that line (killed at its limit, or not started).
+            if code == -97 {
+                self.svc.set(self.svc.get() || self.svc_on_failure.get());
+                return Err(line);
+            }
             // Tether stops while the child runs; -99: the child finishes, -98: it does not.
             if code == -99 || code == -98 {
                 self.svc.set(code == -99);
@@ -1760,6 +1812,54 @@ mod tests {
         let a = w.m().request(Action::Install, NOW);
         assert_eq!(a.state, "failed");
         assert!(!w.state().unwrap().ours);
+    }
+
+    #[test]
+    fn an_install_killed_at_its_limit_after_making_its_service_is_tethers_and_maintained() {
+        let late = format!("health-agent.exe install {TIMED_OUT} 180 s");
+        let install = |name: &str, svc: bool, line: &str| {
+            let w = world(name, "install");
+            w.fake.svc_on_failure.set(svc);
+            w.fake.codes.borrow_mut().insert("install", (-97, line.into()));
+            w.tick(NOW).unwrap();
+            w
+        };
+        let w = install("latesvc", true, &late);
+        let st = w.state().unwrap();
+        assert_eq!((st.state.as_str(), st.by.as_str(), st.ours, st.agent_uuid.as_str()), ("installed", "policy", true, UUID), "{st:?}");
+        assert!(st.detail.contains(TIMED_OUT), "{}", st.detail);
+        w.fake.not_enrolled.set(true);
+        w.tick(NOW + ENROL_EVERY).unwrap();
+        assert_eq!(w.runs().last().unwrap()[0], "enrol", "{:?}", w.runs());
+        // no service made, or a program that never started (the service there is another's): failed
+        for (name, svc, line) in [("latenosvc", false, late.as_str()), ("notstarted", true, "health-agent.exe: access denied")] {
+            let st = install(name, svc, line).state().unwrap();
+            assert_eq!((st.state.as_str(), st.ours), ("failed", false), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failing_enrolment_holds_up_neither_the_minimum_version_nor_a_removal() {
+        const REFUSED: &str = "enrolment failed: relay.test: 401 token revoked";
+        let w = world("enrolblocks", "install");
+        w.tick(NOW).unwrap();
+        *w.fake.versions.borrow_mut() = (Some("0.2.0".into()), Some("0.2.0".into()));
+        w.publish(Pub { minimum: "0.3.0", serial: 6, ..agent("0.3.0") });
+        w.fake.codes.borrow_mut().insert("enrol", (1, REFUSED.into()));
+        let m = Manager { sys: &w.fake, p: Inputs { grant: grant(&w.k, true).0, ..w.p.clone() } };
+        let ran = |what: &str| w.runs().iter().filter(|r| r[0] == what).count();
+        for h in 1..=INDEX_EVERY / 3600 + FLOOR_GRACE / 3600 {
+            m.tick(NOW + h * 3600).unwrap();
+        }
+        assert_eq!(ran("upgrade"), 1, "{:?}", w.runs());
+        assert_eq!(ran("enrol"), 4, "after 1 h, then 1 h, 6 h, 24 h later");
+        let st = w.state().unwrap();
+        assert_eq!((st.version.as_str(), st.enrol_failures), ("0.3.0", 4), "the upgrade does not reset the enrolment's backoff");
+        // the next failure says so again; a removal by policy does not wait for the backoff
+        m.tick(st.enrol_next).unwrap();
+        assert_eq!(w.state().unwrap().detail, REFUSED);
+        Manager { sys: &w.fake, p: Inputs { mode: "remove".into(), ..w.p.clone() } }.tick(st.enrol_next + 60).unwrap();
+        assert_eq!(w.state().unwrap().state, "removed-by-tether");
     }
 
     #[test]
@@ -2436,7 +2536,7 @@ mod tests {
         let eff = tether_trust::policy::resolve(Some(&b), crate::policy::PROFILE, "u", None);
         assert_eq!(eff.get("health.agent"), "install");
         tick(&eff, NOW);
-        assert_eq!(request(Action::Install).state, "not-supported");
+        assert_eq!(request(Action::Install, "").state, "not-supported");
         assert_eq!(status().state, "not-supported");
     }
 

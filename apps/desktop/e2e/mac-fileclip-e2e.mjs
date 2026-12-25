@@ -11,7 +11,8 @@
 // never asks the viewer's OLE clipboard for the file contents.
 //
 //   node e2e/mac-fileclip-e2e.mjs            (PART=2 or PART=3 for one half)
-// Env: TECH (copied into the VM), MAC_ID, MAC_PW_FILE, VM_CDP (TetherQS devtools), VM_TECH_CDP, PASTE_LATE, OUT.
+// Env: TECH (copied into the VM), MAC_ID, MAC_PW_FILE, VM_CDP (TetherQS devtools), VM_TECH_CDP, PASTE_LATE, OUT,
+// MAC_APP (the app on the Mac that views the VM, default the installed one).
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -63,7 +64,7 @@ writeFileSync(join(OUT, "job", "fclip.sh"), `#!/bin/bash
 D=$HOME/tether-fclip-e2e; mkdir -p "$D/src"
 at() { while [ "$(date +%s)" -lt "$1" ]; do sleep 0.2; done; }
 at "$START"
-if [ -n "$VM_ID" ]; then /Applications/Tether.app/Contents/MacOS/tether --connect "$VM_ID" "$VM_PW" >/dev/null 2>&1 & echo "connect $(date +%T)"; fi
+if [ -n "$VM_ID" ]; then "\${MAC_APP:-/Applications/Tether.app}/Contents/MacOS/tether" --connect "$VM_ID" "$VM_PW" >/dev/null 2>&1 & echo "connect $(date +%T)"; fi
 at "$T_SET"
 f="$D/src/$OUT_TOK.txt"; printf 'content-%s' "$OUT_TOK" >"$f"
 echo "mac set $(osascript -l JavaScript fclip.js set "$f") $(date +%T)"
@@ -107,20 +108,20 @@ if (PART.includes("2")) {
     const vmPw = await vp.locator('[data-testid="qs-password"]').getAttribute("data-password");
     const m2v = tok("mac2vm"), v2m = tok("vm2mac");
     const start = Math.floor(Date.now() / 1000) + 100;
-    const id = await submit([`START=${start}`, `T_SET=${start + 25}`, `T_IN=${start + 75}`, `OUT_TOK=${m2v}`, `IN_TOK=${v2m}`, `VM_ID=${vmId}`, `VM_PW=${vmPw}`]);
+    const id = await submit([`START=${start}`, `T_SET=${start + 85}`, `T_IN=${start + 135}`, `OUT_TOK=${m2v}`, `IN_TOK=${v2m}`, `VM_ID=${vmId}`, `VM_PW=${vmPw}`, `MAC_APP=${process.env.MAC_APP || ""}`]);
     check("Mac job (Mac viewer) submitted", id, `${id}, VM ${vmId}`);
     if (!id) throw new Error("runner submit failed 3 times");
     let st;
-    for (let i = 0; i < 120; i++) { st = await qs("state"); if (st.clients?.some((c) => c.authorized)) break; await sleep(500); }
+    while (Date.now() / 1000 < start + 80) { st = await qs("state"); if (st.clients?.some((c) => c.authorized)) break; await sleep(500); }
     const c = st.clients?.find((x) => x.authorized);
     check("Mac viewer connected to the VM", c, c ? `peer ${c.peer_id} clipboard=${c.clipboard} file=${c.file_transfer ?? c.file}` : "");
-    await until(start + 30);
+    await until(start + 90);
     const got = await vm("paste", m2v);
     check("Mac (viewer) -> VM (host): file pasted in Explorer", got.includes(`pasted ${m2v}.txt`) && got.includes(`content-${m2v}`), got.replace(/\r?\n/g, " | "));
-    await until(start + 68);
+    await until(start + 128);
     console.log("vm", await vm("set", v2m));
     // The runner talks to the Mac over a Tether connection, and a connection that ends clears the files on the Mac's pasteboard: ask only after the job pasted.
-    await until(start + 75 + 20);
+    await until(start + 135 + 20);
     const log = await jobLog(id);
     console.log("mac:", log.trim().replace(/\n/g, " | "));
     check("VM (host) -> Mac (viewer): file pasted in Finder", log.includes(`mac got file ${v2m}.txt`));

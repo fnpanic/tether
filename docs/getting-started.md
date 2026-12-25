@@ -1,7 +1,8 @@
 # Getting started: your own Tether deployment
 
 From nothing to a first session. You need a Linux server with a public DNS name and TCP 443 (and
-80) open, and a Windows PC to build on. Plan an afternoon: most of it is the first build.
+80) open, and a Windows PC to build on, or a GitHub account that builds for you
+([without a build PC](#without-a-build-pc)). Plan an afternoon: most of it is the first build.
 
 Only want to see the interface? Open the [browser demo](https://fnpanic.github.io/tether/demo/)
 (sample data, connects to nothing).
@@ -28,6 +29,9 @@ installs beside another organisation's on the same PC. It needs a `--config` fro
 `scripts/instance-config.sh` as well; see
 [several-organisations.md](several-organisations.md#two-organisations-on-one-pc). Leave it unset
 for a single organisation.
+
+Tether can also install a health monitoring agent of your own when it is built with
+`TETHER_HEALTH_AGENT=1`; leave it unset otherwise ([health.md](health.md#the-build-switch)).
 
 ## 1. Get the sources and the build tools
 
@@ -106,8 +110,36 @@ asks for this). If you changed the code, set `TETHER_SOURCE_URL=https://…` to 
 repository before you build and push the commit there. `TETHER_SOURCE_COMMIT` names the commit when
 you build from a copy without git; without either the link goes to the repository.
 
-Without your own build machine: fork the repository, store the four values as Actions secrets
-with the same names and run the `desktop` workflow.
+### Without a build PC
+
+GitHub Actions in a fork builds everything, in this order. Tether Manage comes first, because two of
+the four values are made with it. You still need a Windows PC to run it.
+
+1. Fork the repository on GitHub and enable the workflows on the fork's **Actions** tab.
+2. **Actions → desktop → Run workflow.** This first run ends red: the jobs that build the apps stop
+   at once with "TETHER_SERVER is missing". The job `manage` still passes. Open the run and download
+   the artifact `tether-manage` when it is there.
+3. Start the `tether-manage.exe` in it, create your keys and export the backup, as in
+   [step 2](#2-build-tether-manage-and-create-your-keys).
+4. **Actions → server → Run workflow.** Its artifact `tether-server-linux-x86_64` holds the relay with its
+   installer. Copy the `.tar.gz` in it to your server and install:
+
+   ```bash
+   tar -xzf tether-server-linux-x86_64.tar.gz && cd tether-server
+   sudo ADMIN_PUB_KEY=<admin public key> ./install.sh relay.example.com
+   sudo cat /var/lib/tether/id_ed25519.pub           # TETHER_PUB_KEY
+   ```
+
+   Then add the relay in Tether Manage, as in [step 3](#3-install-the-relay).
+5. In the fork, **Settings → Secrets and variables → Actions → New repository secret**: store the four
+   values under their names in the table above.
+6. Run `desktop` again on the same branch. The artifact `tether-release` holds the Windows setup, `TetherQS`
+   for Windows and Mac, the Mac app, Tether Manage and `SHA256SUMS`. Use this Tether Manage from now
+   on: it is built with your admin key and reads the keys and settings of the first one.
+   How to check the files: [updates.md](updates.md#building-a-release-on-github).
+
+The files are not signed with a certificate. What that means for Macs:
+[macos.md](macos.md#builds-from-github). The source link in the apps names your fork and the commit.
 
 ## 5. First session
 

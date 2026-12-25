@@ -67,6 +67,11 @@ function wtsShow() {
   else (wts.args.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180));
 }
 
+/** What `session_parent` says about the session a file transfer was opened from. */
+export const ft = { parent: "none" };
+
+let removed: [number, (typeof state.peers)[number]?] = [-1];
+
 export const mock = {
   async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     const a = args ?? {};
@@ -83,7 +88,11 @@ export const mock = {
         if (new URLSearchParams(location.search).get("recent") === "0") return [] as T;
         return (new URLSearchParams(location.search).has("hosts") ? [...state.peers, ...(await fleet()).peers.slice(0, 40)] : state.peers) as T;
       case "remove_peer":
+        removed = [state.peers.findIndex((p) => p.id === a.id), state.peers.find((p) => p.id === a.id)];
         state.peers = state.peers.filter((p) => p.id !== a.id);
+        return undefined as T;
+      case "restore_peer":
+        if (removed[1]) state.peers.splice(removed[0], 0, removed[1]);
         return undefined as T;
       case "tfa_enabled":
         return (state.options["2fa"] === "on") as T;
@@ -110,6 +119,8 @@ export const mock = {
       case "session_policy_get":
         // `?rec=always`: policy recording.mode.
         return (a.id === "recording.mode" ? (new URLSearchParams(location.search).get("rec") ?? "") : "") as T;
+      case "session_parent":
+        return ft.parent as T;
       case "session_reconnect":
         if (new URLSearchParams(location.search).has("wts")) setTimeout(wtsLogin, 50);
         return undefined as T;
@@ -161,9 +172,9 @@ export const mock = {
       case "hosts_store_load":
         try {
           const f = await fleet();
-          return (localStorage.getItem("tether.mock.hostsStore") ?? (f.peers.length ? f.store : "")) as T;
+          return (localStorage.getItem("tether.mock.hostsStore") ?? (f.peers.length ? f.store : null)) as T;
         } catch {
-          return "" as T;
+          return null as T;
         }
       case "hosts_store_save":
         if (String(a.doc).length > 16 * 1024 * 1024) throw "The host list is too large to save (16 MB).";
@@ -238,7 +249,7 @@ export const mock = {
       case "team_status_remove":
         return (await fleet()).remove(String(a.uuid)) as T;
       case "team_tags_get":
-        return { rev: team.rev, doc: team.doc, updated_by: team.by, updated_at: team.at } as T;
+        return { relay: "relay.example.com", only: true, rev: team.rev, doc: team.doc, updated_by: team.by, updated_at: team.at } as T;
       case "team_tags_put":
         if (a.rev !== team.rev) return { ok: false, conflict: { rev: team.rev, doc: team.doc } } as T;
         team.rev++;
@@ -247,13 +258,19 @@ export const mock = {
         team.at = Math.floor(Date.now() / 1000);
         return { ok: true, rev: team.rev } as T;
       case "team_audit": {
+        // `?auditdown`: the relay that has this host's records does not answer.
+        if (q("auditdown") !== null) return { rows: [], missing: ["relay.example.com"] } as T;
         const t = Math.floor(Date.now() / 1000);
-        return [
+        const rows = [
           { ts: t - 3600, action: "login", id: a.device, peer_id: "731204986", peer_name: "anna", conn_type: "remote", ip: "198.51.100.7" },
           { ts: t - 2400, action: "disconnect", id: a.device },
           { ts: t - 86400 * 3, action: "login", id: a.device, peer_id: "402118736", peer_name: "ben", conn_type: "file_transfer", ip: "203.0.113.20" },
-        ] as T;
+        ];
+        return { rows, missing: [] } as T;
       }
+      // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
+      case "health_agent_build":
+        return (q("agentbuild") === "1") as T;
       case "session_agent":
       case "health_agent_status": {
         // `?agent=<state>`: what the (remote, or for Settings this) computer answers to `status`;

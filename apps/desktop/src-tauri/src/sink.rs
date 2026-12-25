@@ -107,6 +107,10 @@ impl UiSink for TauriSink {
         if name == "chat" && !crate::policy::on("connect.chat") {
             return;
         }
+        // Own thread: it can wait for the recordings folder.
+        if name == "record_status" && payload["start"] == true {
+            std::thread::spawn(crate::recording::started);
+        }
         let _ = self.app.emit_to(
             EventTarget::webview_window(session_label(session)),
             "session",

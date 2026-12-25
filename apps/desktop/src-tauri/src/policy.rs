@@ -16,7 +16,7 @@ use std::{
 };
 
 use hbb_common::{
-    config::{Config, DEFAULT_DISPLAY_SETTINGS, DEFAULT_SETTINGS, OVERWRITE_DISPLAY_SETTINGS, OVERWRITE_SETTINGS},
+    config::{keys::OPTION_DISABLE_CHANGE_PERMANENT_PASSWORD, Config, BUILTIN_SETTINGS, DEFAULT_DISPLAY_SETTINGS, DEFAULT_SETTINGS, OVERWRITE_DISPLAY_SETTINGS, OVERWRITE_SETTINGS},
     log,
 };
 use serde_json::{json, Value};
@@ -44,6 +44,17 @@ pub fn primary_host() -> &'static str {
 
 /// API hosts, best first: the last one that answered, then compiled-in and policy servers.
 pub fn api_hosts() -> Vec<String> {
+    let mut v = configured_hosts();
+    let last = LAST_API_HOST.read().unwrap().clone();
+    if let Some(i) = v.iter().position(|h| *h == last) {
+        let h = v.remove(i);
+        v.insert(0, h);
+    }
+    v
+}
+
+/// API hosts in their configured order: compiled-in, then policy servers.
+fn configured_hosts() -> Vec<String> {
     if SERVER.is_none() {
         return Vec::new(); // never the upstream public servers
     }
@@ -53,12 +64,14 @@ pub fn api_hosts() -> Vec<String> {
         .filter(|h| !h.is_empty())
         .collect();
     v.dedup();
-    let last = LAST_API_HOST.read().unwrap().clone();
-    if let Some(i) = v.iter().position(|h| *h == last) {
-        let h = v.remove(i);
-        v.insert(0, h);
-    }
     v
+}
+
+/// The relays for the team's shared tags: always in the configured order, whichever answered
+/// another request last, so that everybody edits the document on the same relay.
+pub(crate) fn tag_relays() -> Vec<String> {
+    let dev = dev_apis();
+    if dev.is_empty() { configured_hosts() } else { dev }
 }
 
 static LAST_API_HOST: RwLock<String> = RwLock::new(String::new());
@@ -226,15 +239,7 @@ fn last_serial() -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn write_atomic(path: &PathBuf, data: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // The UI and `--server` processes write the same cache files: one temp file each.
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)
-}
+pub(crate) use tether_trust::write_atomic;
 
 /// Serial of the applied server key list (heartbeat `server_keys_serial`; 0 = none).
 static SERVER_KEYS_SERIAL: AtomicU64 = AtomicU64::new(0);
@@ -333,7 +338,7 @@ pub fn apply_incoming() {
     if !IS_UI.load(Ordering::Relaxed) {
         crate::update::reload();
     }
-    let refusal = incoming_refusal(on("connect.incoming"), crate::update::blocked()).unwrap_or_default();
+    let refusal = crate::unattended::refusal().or_else(|| incoming_refusal(on("connect.incoming"), crate::update::blocked())).unwrap_or_default();
     // Always present (empty = accept): a value stored in the config file never counts.
     let old = OVERWRITE_SETTINGS.write().unwrap().insert("tether-refuse-incoming".to_owned(), refusal.to_owned());
     if old.as_deref().unwrap_or_default() != refusal {
@@ -373,6 +378,8 @@ fn apply_core(eff: &Effective, applied: &mut Vec<String>) {
         map.insert(k.to_owned(), v);
     }
     drop((d, dd));
+    // The hosting process refuses a new password itself, whoever sends it (commands.rs, cli.rs).
+    BUILTIN_SETTINGS.write().unwrap().insert(OPTION_DISABLE_CHANGE_PERMANENT_PASSWORD.to_owned(), if eff.on("security.permanent-password") { "N" } else { "Y" }.to_owned());
     crate::security::enforce();
 }
 
@@ -605,6 +612,19 @@ pub fn refresh() -> Result<bool, String> {
     Ok(apply(Some(bundle)) || new)
 }
 
+/// For a decision that must not rest on a policy never asked for (a fresh install): asks the
+/// relays now; when that fails, the cached policy decides, and without one it is an error.
+pub fn refresh_or_cached() -> Result<(), String> {
+    match refresh() {
+        Err(e) if STATE.read().unwrap().bundle.is_none() => Err(e),
+        Err(e) => {
+            log::warn!("policy check: {e}; the cached policy counts");
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+    }
+}
+
 /// `POST /api/heartbeat`, best effort.
 pub fn heartbeat() {
     let mut body = json!({
@@ -671,7 +691,7 @@ pub fn start(ui: bool) {
     IS_UI.store(ui, Ordering::Relaxed);
     std::thread::spawn(move || loop {
         match refresh() {
-            Ok(true) if ui => crate::update::on_policy_change(),
+            Ok(true) => crate::update::on_policy_change(),
             Ok(_) => {}
             Err(e) => log::info!("policy check: {e}"),
         }
@@ -737,6 +757,7 @@ mod tests {
         let eff = resolve(Some(&bundle_locking_everything()), PROFILE, "dev", None);
         let mut applied = vec![];
         apply_core(&eff, &mut applied);
+        assert!(Config::is_disable_change_permanent_password(), "security.permanent-password = N");
         assert!(applied.iter().all(|k| !FLOOR.contains(&k.as_str())));
         assert!(applied.contains(&"enable-clipboard".to_owned()));
         let o = OVERWRITE_SETTINGS.read().unwrap();

@@ -6,15 +6,24 @@ monitoring agent, a separate program on each machine that enrols once and then p
 reports to the relay. This page is for relay operators, administrators, technicians and anyone
 who wants to write an agent. The wire details are in [api.md](api.md#device-status-health-reports).
 
+> **No agent is supplied.** Neither this repository nor a release contains a monitoring agent.
+> Without one, the host list has no Health column and nothing on this page does anything. You bring
+> your own: what it sends is in [The report format](#the-report-format), what Tether runs to install
+> and remove it in [The agent's commands](#the-agents-commands).
+>
+> **Installing the agent through Tether is off in the normal builds.** It has never run on a real
+> Windows machine, so it is compiled in only with [the build switch](#the-build-switch). The health
+> data in the host list does not need the switch.
+
 ## What it is, and what it is not
 
 - A store on the relay for the last report, the recent changes and the last contact of each
   enrolled device, and a health view in the technician app that reads it.
-- Read-only towards the device, with one exception: on Windows, Tether on that computer can
-  install, update and remove the agent itself when the organisation's signed policy or a
-  technician in a session asks for it ([Installing the agent through
-  Tether](#installing-the-agent-through-tether)); it runs nothing but the organisation's signed
-  agent. Nothing else in this feature runs a command on a device, changes a device's settings or
+- Read-only towards the device, with one exception: on Windows, a Tether built with [the build
+  switch](#the-build-switch) can install, update and remove the agent itself when the
+  organisation's signed policy or a technician in a session asks for it ([Installing the agent
+  through Tether](#installing-the-agent-through-tether)); it runs nothing but the organisation's
+  signed agent. Nothing else in this feature runs a command on a device, changes a device's settings or
   opens a connection to it. A device never listens: the agent only sends reports to the relay,
   over the same outgoing TLS connection (TCP 443) the other Tether apps use.
 - Not part of the remote session. Seeing a host's health needs no session, and a session needs no
@@ -25,10 +34,9 @@ who wants to write an agent. The wire details are in [api.md](api.md#device-stat
   Prometheus ([Metrics](#metrics)); the technician app notifies on Windows
   ([Notifications](#notifications)).
 
-The agent is not part of this repository. Any program can be an agent: the enrolment and the
-report format below are open and checked by the relay, which does not interpret the checks. The
-install through Tether expects the commands of the organisation's agent (0.2.0 or later), which
-this page names but does not define.
+Any program can be an agent: the enrolment and the report format below are open and checked by the
+relay, which does not interpret the checks. An agent you install by hand needs nothing else. One
+that Tether is to install needs [the commands below](#the-agents-commands) too.
 
 ## How it fits together
 
@@ -77,6 +85,33 @@ time. The technician app asks every relay and shows the newest answer for each d
 
 ## Installing the agent through Tether
 
+### The build switch
+
+Everything in this chapter needs apps built with the environment variable **`TETHER_HEALTH_AGENT`**
+set to `1` (no other value counts) when Tether, TetherQS and Tether Manage are compiled:
+
+```bash
+export TETHER_HEALTH_AGENT=1    # then build the apps as usual (getting-started.md)
+```
+
+It is off by default, and the CI workflows do not pass it. No setting, policy, command line or
+message from another computer turns it on in a build made without it. In such a build:
+
+- **Tether and TetherQS** follow every policy as if `health.agent` were `manual`. There is no
+  installing, upgrading, enrolling or removing, no question, no card and no menu item, and a
+  technician's request from another build gets `not-supported`. A policy that contains the two
+  features stays valid, and all its other rules apply. An agent that is already installed keeps
+  running and reporting.
+- **Tether Manage** does not offer `health.agent`, `health.enrol-grant` and the grants. When a policy
+  already contains them it says so on the layer, keeps them unchanged when it signs, and checks no
+  grant. To change or remove them, use a Manage built with the switch.
+- The relay has no switch: tether-api stores a policy with the features in either case.
+- `monitor-publish` is not affected.
+
+Test it on your own machines before you roll it out: see [What was checked](#what-was-checked).
+
+### What it does
+
 On Windows, Tether can install the health monitoring agent, keep it at the published minimum
 version and remove it, when the organisation's signed policy or a technician in a session asks for
 it. Nobody carries a token, copies a file, types at a console or links the host afterwards: the
@@ -114,8 +149,8 @@ Nothing of this has been run on a real Windows machine yet: see [What was checke
    the relay first, then publish again."), refuses the grant (`401 enrollment token: not an
    enrollment token`) and an enrolment with a proof (`400`, unknown field). So: update every relay,
    then publish the policy.
-2. **The agent in `monitor.json`.** Publish the agent, version 0.2.0 or later (the first that
-   knows the commands Tether uses), as before ([Publishing an agent or a check-pack
+2. **The agent in `monitor.json`.** Publish your agent, with a version of 0.2.0 or later (Tether
+   treats a lower one as an agent without [`uninstall --by-tether`](#the-agents-commands)), as before ([Publishing an agent or a check-pack
    update](#publishing-an-agent-or-a-check-pack-update)). Tether installs only what is published
    there, on its `update.channel` (`stable` or `test`; any other channel installs nothing).
 3. **The policy.** In Tether Manage › Policy, for the technician profile (every installed Tether),
@@ -170,7 +205,9 @@ nothing at all: no file, no request, no process.
   handle, and runs it while the handle is held: `identity` (the agent's uuid and public key), then,
   with the proof signed by the service's own identity key (the one registered with hbbs for this
   computer's Tether ID), `install --from-tether -` with one line on standard input (grant, Tether
-  ID, proof, channel), at most 3 minutes. The file is deleted afterwards.
+  ID, proof, channel), at most 3 minutes. The file is deleted afterwards. An install that is stopped at
+  that limit, or fails, after it created the service counts as installed by Tether, which then keeps
+  maintaining it.
 - **Minimum version** (`install` and `on-request`, for an agent Tether installed): it reads the index
   at most every 6 hours. When the agent's service program or its worker has been below the entry's
   `minimumVersion` for 48 hours, it downloads the entry's version the same way and runs its
@@ -183,7 +220,9 @@ nothing at all: no file, no request, no process.
 - **Remove** (`remove`): `uninstall --by-tether` of the installed agent (plain `uninstall` for one
   older than 0.2.0), also of an agent installed by hand. The agent deletes its enrolment on every
   relay, its service and its folders.
-- Failures are retried after 1 hour, 6 hours, then every 24 hours. The state is kept in
+- Failures are retried after 1 hour, 6 hours, then every 24 hours. Enrolling again counts its
+  failures on its own, so a relay that refuses it holds up neither the minimum version nor a
+  removal. The state is kept in
   `%ProgramData%\Tether\health-agent.json` (never the grant or the proof, only the grant's id), so a
   restart changes nothing; a read-only copy for the window's Settings line is
   `health-agent-status.json` beside it.
@@ -213,7 +252,8 @@ is removed, nothing more happens; the agent keeps running and updating itself.
 
 ### In a session (technician)
 
-Connect with control of mouse and keyboard, open **Remote actions** › **Health monitoring agent…**.
+Connect with control of mouse and keyboard, open **Remote actions** › **Health monitoring agent…**
+(only in a Tether built with [the switch](#the-build-switch)).
 The item is disabled in a view-only session ("Not in a view-only session: it needs control of the
 remote computer.") and when the person at the computer has turned off mouse and keyboard; the remote
 computer accepts the request only from a logged-in remote-control connection whose control is on.
@@ -235,7 +275,7 @@ give the remote computer's own words (for `busy` and `not-allowed` always its re
 | "Tether on the remote computer is busy with the agent right now. Ask again in a moment." | **Ask again** later. |
 | "Not allowed by the remote computer's policy. The person or administrator of that computer decides (machine policy)." | The layer says `manual`, a machine policy locks it, TetherQS's `customer.elevate` is off, or Windows there would not prompt: change the policy, or ask the person at the computer. |
 | "Needs Tether's service on the remote computer (Tether installed as a service)." | Install Tether's service there. |
-| "The remote computer does not support this: the health monitoring agent is for Windows computers with Tether installed." | Nothing (a Mac). |
+| "The remote computer does not support this: the health monitoring agent needs Windows and a build of Tether that manages it." | Nothing on a Mac; on Windows, install a Tether built with [the switch](#the-build-switch) there. |
 | "Tether on the remote computer is too old (needs 0.7.0)." | Update Tether there (no answer within 10 s). |
 
 **Install…** asks once ("Install the health monitoring agent?", naming that it runs as a Windows
@@ -289,6 +329,7 @@ after this session, and sends information about the computer's state and install
 <relays>."; where it is listed (this repository's [PRIVACY.md](../PRIVACY.md)); how to remove it;
 "Windows will ask for administrator approval next."; buttons **Don't install** (selected) and
 **Install**. <program> is Tether or TetherQS: an installed Tether has no organisation name to show.
+On a German system TetherQS asks in German; the answers to the technician stay in English.
 **Don't install**, closing it, or 2 minutes without an answer: nothing is downloaded or started
 ("The person at the computer declined." / "… did not answer." for the technician). After
 **Install**, Tether downloads and verifies the agent (the same index rules as the service, without
@@ -324,6 +365,71 @@ The question before the prompt is not a security boundary (whoever controls the 
 it, for example through the On-Screen Keyboard); the Windows elevation prompt is
 ([SECURITY.md](../SECURITY.md#device-status-health-reports)).
 
+### The agent's commands
+
+What a program must do so that Tether can install, keep and remove it. This is the contract Tether's
+code expects (`apps/desktop/src-tauri/src/agent.rs` for the service, `agent_elevated.rs` for the
+path with the Windows prompt). Tether never passes anything else, and never a value from the
+network on the command line.
+
+**The program.** One Windows x64 executable, published as `monitor/windows-x86_64` under the name
+`tether-monitor-<version>.exe`. Tether starts it without a window. Exit code 0 is success, any other
+is a failure, whose reason is the last non-empty line on standard error (else on standard output).
+After the time limit Tether stops the process. Write no token and no proof to the output.
+
+| Command | Started from | Standard input | Expected | Limit |
+|---|---|---|---|---|
+| `identity` | the downloaded file, or the installed one | none | One line of at most 512 bytes on standard output: `{"uuid":"…","pubkey":"…"}` and no other field. The uuid is 8 to 64 characters `[A-Za-z0-9-]`, the key an Ed25519 public key in standard base64. The same machine must give the same answer every time, before and after the install. | 60 s |
+| `install --from-tether -` | the downloaded file | [the line](#the-line-from-tether) | Install program, service and Apps entry, delete `RemovedAt`, enrol with the token and the proof. When the service exists already: change nothing and fail with a reason that contains `service already exists`. | 180 s |
+| `enrol --from-tether -` | the installed file | the line | Enrol again with the token and the proof; the key, data and settings stay. | 180 s |
+| `upgrade` | the downloaded file | none | Replace the installed program and worker with this version; everything else stays. | 600 s |
+| `uninstall --by-tether` | the installed file | none | Remove the enrolment on every relay, the service, the folders and the Apps entry. Do not write `RemovedAt`. | 180 s |
+| `uninstall` | the installed file, by the person at the computer | none | The same, and write `RemovedAt`. | none |
+| `--version` | the installed file | none | One line whose second word is the version, for example `tether-monitor 0.2.0`. | 30 s |
+
+<a id="the-line-from-tether"></a>**The line from Tether** is one line of JSON:
+
+```json
+{"token":"…","tether_id":"123456789","proof":"…","channel":"stable"}
+```
+
+`token` is the policy's grant and `proof` the signature of Tether's identity key over
+`tether-agent-link-v1`, the Tether ID, the uuid and the public key, one per line, no line break at the
+end. The agent sends both with its enrolment
+([api.md](api.md#post-apistatusenroll-token-and-device-signature)). `channel` (`stable` or `test`) is
+where it looks for its own updates.
+
+**With the Windows prompt** the command is `install --from-tether pipe:tether-agent-<32 hex digits>`,
+started elevated, and the exchange runs over that named pipe instead of standard input. Each message
+is one line of JSON:
+
+1. The agent connects within 60 s and writes its identity, the line of `identity`, within 30 s.
+2. Tether answers with the line above plus `"index"`: the signed `monitor.json` as text. The file it
+   was started from lies in a folder the user can write. The agent therefore copies itself to its
+   program folder, checks that copy against the index (admin signature, size, SHA-256) and only then
+   creates the service. When Tether closes the pipe without a line, the agent stops without
+   installing anything.
+3. The agent writes the result, at most 2048 bytes: `{"ok":true,"line":"…"}`, where `line` is the
+   text for the technician (Tether shows at most 300 characters). It exits within 240 s.
+
+Removing with the prompt runs the installed file with `uninstall --by-tether`, elevated, without a
+pipe, and only when the service's program is exactly that file.
+
+**What Tether looks at on the machine:**
+
+| Place | Meaning |
+|---|---|
+| Windows service `TetherMonitor` | The agent is installed. |
+| `%ProgramFiles%\Tether Monitor\tether-monitor.exe` | The installed program, the one the service runs. |
+| `%ProgramData%\Tether Monitor\current.json` | `{"current":"<version>"}`: the version of the worker, when the agent updates it apart from the service program. At most 64 KiB; other fields are ignored. |
+| `%ProgramData%\Tether Monitor\not-enrolled` | The file exists while no relay knows the agent any more. Tether then enrols it again, at most once a day. The agent deletes the file once it is enrolled. |
+| `HKLM\SOFTWARE\Tether Monitor`, `RemovedAt` (REG_SZ, 64-bit view) | Unix seconds: a person removed the agent on this computer. No policy installs it again while the value is there; any other content counts too. |
+| `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\TetherMonitor`, `DisplayVersion` | The installed version on the path with the prompt. Without it, or below 0.2.0, Tether refuses to remove the agent there. |
+
+Tether checks the index, its signature, its expiry and a halt before it runs the program. An agent
+that updates itself from `monitor.json` must make the same checks and install nothing from an entry
+with `"halted": true` ([Stopping a bad version](#stopping-a-bad-version)).
+
 ### Without Tether: the manual path
 
 For a machine without Tether, or where Tether cannot do it (an older Tether, a server that is not
@@ -343,7 +449,7 @@ because the vendored core's own tests cannot be built here), the dialogs (vitest
 text (mock end-to-end test, Chromium). **Not run yet:** any of it on a real Windows machine, so no
 real service install, upgrade or removal, no real Windows elevation prompt, no TetherQS install, no
 session between two machines, no round trip against a real relay with a real hbbs, and no macOS or
-Linux build of the new code.
+Linux build of the new code. That is why it is behind [the build switch](#the-build-switch).
 
 **Known limits of the install.**
 
@@ -430,8 +536,9 @@ hold up heartbeats and policy requests. A failed background write is counted
 A device whose pin has had no post for 180 days (never posted: 180 days since enrolment) is
 removed with its files, as in the device list.
 
-Back up `keys.jsonl` and `revoked.json` with the rest of `/var/lib/tether-api` ([deployment.md](deployment.md)).
-Reports and history are worth keeping only if you want the history across a restore.
+The relay's daily backup holds all of it ([deployment.md](deployment.md#backup-and-restore)). In a copy
+of your own, `keys.jsonl` and `revoked.json` are what matters; reports and history are worth keeping
+only if you want the history across a restore.
 
 ### The software list
 
@@ -451,7 +558,7 @@ before this change answered that `DELETE` with `404` and kept the file.
 | Setting | Default | Meaning |
 |---|---|---|
 | `STATUS_SBOM` | off | `on` enables the software list. |
-| `STATUS_SBOM_MAX_KB` | `512` | The largest document, in KiB. A larger `Content-Length` is `413`, answered before the body is read. |
+| `STATUS_SBOM_MAX_KB` | `512` | The largest document, in KiB. A larger `Content-Length` is `413`, answered before the body is read. Above `1024` with `PROXY=nginx`, raise `client_max_body_size` in `server/nginx/nginx.conf` too and run `install.sh` again: nginx answers `413` above 1 MiB itself. Caddy has no such limit. |
 | `STATUS_SBOM_RPS` | `2` | Uploads the relay takes up per second, all devices together (at least 1). More in the same second is `429 busy` with `Retry-After: 60`. |
 | `STATUS_SBOM_MAX_TOTAL_MB` | `2048` | The sum of all stored lists, in MiB. An upload that would exceed it is `507`; a device that already has a list can still replace it with one that is not larger. |
 
@@ -640,7 +747,8 @@ On tether-api's `/metrics` ([monitoring.md](monitoring.md)):
 | `tether_api_requests_total{endpoint="status"}` | Posts, enrolments and removals by HTTP code (`/api/status`, `/api/status/*`). |
 | `tether_api_requests_total{endpoint="team"}` | The member routes (`/api/team/*`), the summary included. They used to count as `other`. |
 
-Ideas for alert rules (examples, not part of the shipped rules):
+The shipped rule `MonitorIndexExpiringSoon` warns 7 days before a published `monitor.json` expires
+([monitoring.md](monitoring.md#alerts)). Ideas for more rules (examples, not shipped):
 
 ```
 # hosts critical (with `for: 15m` in the rule)
@@ -651,8 +759,6 @@ tether_api_status_hosts{state="stale"} > 0.2 * sum(tether_api_status_hosts)
 sum(rate(tether_api_requests_total{endpoint="status",code="503"}[10m])) > 0
 # background writes failing
 increase(tether_api_status_write_errors[15m]) > 0
-# monitor.json expires within 7 days: run monitor-publish refresh
-tether_api_release_index_expires_timestamp{index="monitor"} - time() < 7 * 86400
 ```
 
 With several relays a device posts to one at a time, so each relay's gauges count the devices that
@@ -746,6 +852,28 @@ but for serial + 1 and a new expiry, and prints the new expiry. The metric
 `tether_api_release_index_expires_timestamp{index="monitor"}` shows it on each relay. What an agent
 does with an expired index is defined by the agent, not here. Tether installs and upgrades nothing
 from an expired index: when it expires, installs through Tether stop until the next refresh.
+
+#### Stopping a bad version
+
+```bash
+monitor-publish halt --channel stable --app monitor \
+    --relay https://relay.example.com,https://relay2.example.com
+```
+
+`halt` marks the published version of that app (`monitor` or `monitor-packs`) as halted, on every
+relay. Tether installs and upgrades nothing from a halted entry; an agent's own updater must honour
+the mark itself. Machines that already have the version keep it. The mark stays through `refresh`
+and through repeating the publish of the same version. It ends in two ways:
+
+- Publish a newer version: the fix. This is the normal way.
+- `monitor-publish resume` with the same arguments, when the version turned out to be good. The
+  rollout goes on from its original start, not from the beginning.
+
+A halt gives each relay 20 seconds to answer: it goes to the relays that do, names the others and
+exits non-zero. Run it again when they are back. If the newest index is only on a relay that
+does not answer, the halt warns that a publish is left out; repeat that publish afterwards. `resume`
+needs every relay, like `refresh`. Both renew the index's expiry. They need the admin key file and
+its passphrase, like every publish.
 
 **The minimum version.** An entry's `minimumVersion` is set when you publish it
 (`monitor-publish index … --min-version <v>`; the wrapper script does not pass it). Tether's service
@@ -972,6 +1100,7 @@ team, older ones included; the Rules dialog says so in one line.
 
 | Term | Matches |
 |---|---|
+| `health:attention` | The hosts of [Needs attention](#needs-attention) |
 | `health:crit` `warn` `stale` `setup` `ok` `none` `conflict` | Hosts in that health state; `none` = no agent, `conflict` = two devices linked to the host on different relays |
 | `product:records` | A detected product whose name contains the text |
 | `version:26.3` | A product version starting with the text; next to `product:` the same product must match both |
@@ -1030,9 +1159,13 @@ its list, not live.
 ### Needs attention
 
 In the library on the left, **Needs attention** lists the hosts that are critical, stale or in a
-link conflict; it is the search `health:crit | health:stale | health:conflict`, built into the app
-rather than a saved search, because
-saved searches are shared with the whole team. It appears when the list has health data.
+link conflict; it is the search `health:attention`, built into the app rather than a saved search,
+because saved searches are shared with the whole team. It appears when the list has health data.
+
+A stale computer whose products all have the role `client` is left out: a workstation that is
+switched off for the night is not a fault. It still shows "No health report for …", `health:stale`
+finds it, and it is sorted below the warnings. A computer without products, or with one whose role is
+`server`, `single` or not named, counts.
 
 ### The Health section
 
@@ -1097,8 +1230,11 @@ The exports hold names and product names from your fleet; handle them like the h
 
 ### Notifications
 
-On Windows, Tether shows a notification when a host turns critical or stops reporting. At most one
-per host per hour, and when more than three come in one refresh, one summary instead. They are
+On Windows, Tether shows a notification when a host turns critical or stops reporting (not for a
+workstation that only went quiet, see [Needs attention](#needs-attention)). At most one
+per host per hour: a second change within the hour is shown when the hour is over, if the host is
+still in that state. When more than three come in one refresh, one summary is shown instead. The sender is
+Tether when it was installed with its installer, else Windows PowerShell. They are
 sent only while the host list is open, because the list does the refreshing; the first refresh
 after the app starts only records the states. The switch is in the team dialog ("Notify me when a
 host turns critical or stops reporting"), on by default and kept on this PC only. There are no

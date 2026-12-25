@@ -189,7 +189,7 @@ async function main() {
   }
   await until("file session ready", () => ft.evaluate(() => !document.body.innerText.includes("Connecting")), 20000);
   const tf = Date.now();
-  await ipc(ft, "fs_transfer", { key: ftKey, id: 9001, path: src, to: join(dstDir, "upload.bin"), fileNum: 0, hidden: false, isRemote: false });
+  await ipc(ft, "fs_transfer", { key: ftKey, id: 9001, path: src, to: join(dstDir, "upload.bin"), hidden: false, isRemote: false, resume: false });
   const dst = join(dstDir, "upload.bin");
   await until("file arrives", () => existsSync(dst) && statSync(dst).size === blob.length, 120000, 200);
   await sleep(300);

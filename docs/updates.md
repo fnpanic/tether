@@ -103,7 +103,7 @@ Set when publishing in Tether Manage › Releases (decision D4):
 | `update.enabled` | `Y` | Check and install updates. `N`: the app does not install updates itself; the organisation deploys them. Both apps still read the release index, so a release's minimum version keeps blocking sessions; `mandatory` and `forced` then do not apply, and nothing is offered or downloaded. |
 | `update.channel` | `stable` | Channel folder to read |
 | `update.check-hours` | `6` | Fallback poll interval (minimum 1 hour, +0–20 % jitter) |
-| `update.minimum-version` | – | Versions below it cannot be used for sessions |
+| `update.minimum-version` | – | Versions below it cannot be used for sessions. Tether Manage warns before publishing when no release of the channel reaches it |
 | `update.force` | `N` | Install *required* updates automatically |
 | `update.restart-seconds` | `60` | Countdown before a forced update installs and restarts (runs only while no session is open) |
 | `update.rollout` | `default` | `early`, `default` or `late` in staged rollouts (a device below a release's minimum version gets that release at once, see above) |
@@ -155,6 +155,15 @@ On macOS the same happens with `Tether_<version>_universal.app.tar.gz`; the upda
 `Tether.app` in place. The user must be allowed to write to the app's folder (`/Applications` for
 administrators). Unsigned builds lose their Screen Recording / Accessibility permissions with every
 update ([macos.md](macos.md#permissions)).
+
+**Windows computers with Tether's service** (from 0.7.0): while nobody has Tether open there, the service
+installs the release itself, without a prompt and without a session being cut
+([unattended.md](unattended.md#updates)). **Macs do not yet:** update them in the open app or with an MDM
+before you raise `update.minimum-version`, else they refuse new sessions. Before 0.7.0 a Windows computer
+too takes updates only through the open app or a deployment tool (`setup.exe /S` as administrator).
+
+A forced update counts down in the main window. When that is closed to the tray, Tether opens it
+(from 0.7.0; before, the countdown did not run).
 
 ## TetherQS (portable self-update)
 
@@ -272,8 +281,9 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the app's own entry in
    `src-tauri/Cargo.lock`. Tether Manage is not in the release index (it is not published to
    devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and keep
-   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. Nothing enforces the rule:
-   before publishing, check that `dist/` holds every file of the new version (Windows setup,
+   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. The desktop build on
+   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); local builds do not check.
+   Before publishing, check that `dist/` holds every file of the new version (Windows setup,
    TetherQS exe, Mac dmg, `.app.tar.gz`, TetherQS zip); "Publish the latest builds" takes the
    highest version per app and platform it finds.
 2. Commit and push first, and build from that clean commit (`git status --short` shows nothing):
@@ -281,7 +291,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    `TETHER_ADMIN_PUB_KEY`, `TETHER_UPDATER_PUB_KEY`), see [deployment.md](deployment.md):
    technician `npx tauri build --bundles nsis` → `Tether_<version>_x64-setup.exe`; TetherQS
    `npx tauri build` → `TetherQS.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
-   `dist/macos/` ([macos.md](macos.md)).
+   `dist/macos/` ([macos.md](macos.md)). Or let GitHub build all of it from one commit
+   ([below](#building-a-release-on-github)).
 3. Windows: sign both files with `scripts/sign-windows.ps1` ([code-signing.md](code-signing.md#signing-a-release-built-on-the-pc)),
    then copy them to `dist/windows` and `dist/quick`. Custom TetherQS apps keep this signature.
 4. Test the build on one machine (install, connect, `tether --version`).
@@ -294,9 +305,43 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    API dashboard's Releases row (generation, hints, index fetches, update states, downloads by
    version).
 7. Republish the **Download page** so its links point to the new files.
+8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and empty its list of skipped
+   tests: from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
-versions.
+versions. Tether Manage asks for a tick first, unless the published one is halted. A version that
+is published cannot be published again with other bytes: raise the version.
+
+### Building a release on GitHub
+
+The workflow `desktop` replaces step 2 of the list above; the other steps stay. It needs the four values
+as repository secrets. What it does and does not do: [ci.md](ci.md#a-release-build).
+
+1. Push the commit and wait until `checks` is green. Start `desktop` on that branch or on its tag:
+   **Actions → desktop → Run workflow**, or
+
+   ```bash
+   gh workflow run desktop.yml --ref v<version>
+   gh run list --workflow desktop.yml          # the run's id
+   ```
+2. When it is green, download the files into a new, empty folder and check them:
+
+   ```bash
+   gh run download <run id> -n tether-release -D <folder>
+   cd <folder> && sha256sum -c SHA256SUMS
+   ```
+
+   In PowerShell: `Get-FileHash <file>`. The run's summary page shows the commit and the same sums: compare
+   them with `SHA256SUMS`, and the commit with the one you want to release.
+3. Mac files from GitHub have no certificate, but the same names as signed ones. If any of your Macs runs a
+   build signed with a certificate, delete the downloaded folder `macos` and take the Mac files from the Mac
+   that holds the certificate, built from the same commit. Otherwise those Macs lose their permissions. (The
+   unattended update, not active on Macs yet, would refuse the file: [macos.md](macos.md#builds-from-github).)
+4. Copy the folders that are left (`windows`, `quick`, `manage`, and `macos` if you kept it) into `dist/`, then
+   go on with step 3 of the list above (signing). Signing changes a Windows file, so its sum matches only
+   before that.
+
+Do not compare with a build made on a PC: two builds of the same commit are not the same byte for byte.
 
 ## Staged rollout with a `test` channel
 
@@ -335,8 +380,14 @@ sources changed, and ask the passphrase) publishes it:
 - `refresh --channel <c> --relay <relays>` signs the published index again, unchanged but for
   serial + 1 and a new expiry, and uploads it to every relay that holds the files it names; it
   refuses when nothing is published and prints the new expiry.
-- Both keep the highest serial they ever published per channel in `monitor-serials.json` next to
-  the key file, and refuse to publish or refresh below it, also when every relay answers 404 or an
+- `halt|resume --channel <c> --app monitor|monitor-packs --relay <relays>` sets or clears `halted` on
+  that app's published entry, signed like a refresh (serial + 1, new expiry). `refresh` keeps the
+  mark, publishing a newer version clears it. `resume` works like `refresh`. `halt` goes ahead
+  without the relays that do not answer (it names them and exits non-zero: run it again), and it
+  signs above the highest serial published from here even when only an older index can be read
+  ([health.md](health.md#stopping-a-bad-version)).
+- All of them keep the highest serial they ever published per channel in `monitor-serials.json` next to
+  the key file, and all but `halt` refuse to go below it, also when every relay answers 404 or an
   older index (a relay that lost or rolled back its `monitor.json`: restore it from a backup).
   A missing `monitor-serials.json` means no floor: keep the file with the key file, and copy it
   along when another machine takes over publishing.
@@ -361,6 +412,8 @@ bash scripts/status-token.sh office 7
 bash scripts/monitor-publish.sh stable monitor 0.1.0 dist/tether-monitor-0.1.0.exe https://relay1,https://relay2
 bash scripts/monitor-publish.sh stable monitor-packs 2026.11.23 dist/monitor-packs-2026.11.23.json https://relay1,https://relay2
 bash scripts/monitor-refresh.sh stable https://relay1,https://relay2
+# a bad version: stop it (the tool the scripts build, MANAGE_PASSPHRASE as above)
+tools/monitor-publish/target/release/monitor-publish halt --channel stable --app monitor --relay https://relay1,https://relay2
 ```
 
 `monitor.json` expires 30 days after the last publish or refresh. Run `refresh` (or publish a new
@@ -369,7 +422,8 @@ it needs the admin key's passphrase. `tether_api_release_index_expires_timestamp
 shows the expiry ([monitoring.md](monitoring.md)). What an agent does with an expired index is
 defined by the agent, not by the relay or this tool.
 
-**Tether reads `monitor.json` too** (from 0.7.0, Windows only), never as a Tether update: to install
+**Tether reads `monitor.json` too** (from 0.7.0, Windows only, in a build made with
+`TETHER_HEALTH_AGENT=1`, [health.md](health.md#the-build-switch)), never as a Tether update: to install
 the agent and to keep an agent it installed at the minimum version, when the policy feature
 `health.agent` asks for it ([health.md](health.md#installing-the-agent-through-tether)). It fetches
 `download/<channel>/monitor.json` (its `update.channel`; the agent has `stable` and `test`) from its
@@ -429,7 +483,8 @@ and, unless issued for one Tether ID, reusable until they expire or are revoked.
   it, above); its serials, summed over all channels, are the `releases` hint of status answers.
 - Order: tether-api (+ Caddyfile) first, then hbbs; clients and Manage after. Each step works
   without the next ones; old clients ignore `ReleaseHint` and the heartbeat body.
-- **Release order for the agent through Tether (0.7.0):** relays first (the relay update of release 0.7.0:
+- **Release order for the agent through Tether (0.7.0; apps and Manage built with [the
+  switch](health.md#the-build-switch)):** relays first (the relay update of release 0.7.0:
   tether-api and hbbs, a relay has it when `GET /api/team/config` answers `200` or `404 no sign-in
   configured`, not `404 not found`; with `HBBS_PEER_URL` and `PEER_LOOKUP_FROM` where they run apart,
   [deployment.md](deployment.md#update-the-agent-through-tether-070)), then the agent 0.2.0 or later to

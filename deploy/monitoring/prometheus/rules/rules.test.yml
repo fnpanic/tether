@@ -121,6 +121,13 @@ tests:
         values: '7x20'
       - series: 'tether_api_release_index_serial{job="api",node="tether-desk2",channel="stable"}'
         values: '6x20'
+      # 6 days left at 70m; the relay with the later index does not hide it, releases.json (index="") is not this rule's.
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk",channel="stable",index="monitor"}'
+        values: '522600x80'
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk2",channel="stable",index="monitor"}'
+        values: '2592000x80'
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk",channel="stable",index=""}'
+        values: '2592000x80'
       - series: 'tether_api_devices_update_state{job="api",node="tether-desk",state="failed"}'
         values: '5x40'
       - series: 'tether_api_devices_update_state{job="api",node="tether-desk",state="idle"}'
@@ -143,6 +150,19 @@ tests:
             exp_annotations:
               summary: "The release index of channel stable differs between relays"
               description: "Not every relay has the newest signed release index for 10 minutes: a publish did not reach every relay. Tether Manage › Releases › Publish to missing relays."
+      - eval_time: 59m
+        alertname: MonitorIndexExpiringSoon
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: MonitorIndexExpiringSoon
+        exp_alerts:
+          - exp_labels: { severity: warning, channel: stable }
+            exp_annotations:
+              summary: "monitor.json of channel stable expires in 6d 0h 0m 0s"
+              description: "After expiry the monitoring agent can be neither installed nor updated (installed agents keep working). Run bash scripts/monitor-refresh.sh stable <relays> on the admin machine (docs/health.md)."
+      - eval_time: 70m
+        alertname: ReleaseIndexExpiringSoon
+        exp_alerts: []
       - eval_time: 31m
         alertname: UpdateFailuresHigh
         exp_alerts:

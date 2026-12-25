@@ -1,12 +1,12 @@
 {
   "name": "tether-quick",
   "private": true,
-  "version": "0.6.4",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/color.test.ts src/perms.test.ts",
+    "test": "node --test src/color.test.ts src/lang.test.ts src/perms.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -21,10 +21,11 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
 | `vm-host-e2e` (on its own, see its header) | Installed host with service: silent update from the last version keeps ID and password, old and new version connect both ways, silent uninstall |
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
+| `mac-pointer-e2e` (on its own, see its header) | A Mac host: its mouse pointer is not in the picture |
 
 `--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
 shell. Not covered, check by hand: the lock screen and the choice of Windows session on an installed host, and
-a Mac on either side.
+the rest of a Mac on either side (on the host also **Stop Sharing** in the menu bar).
 
 ## Malware scanners
 
@@ -86,6 +87,28 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.4_universal.dmg (`c4651ff3e4e95029`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, 1/61), a machine-learning verdict like for the 0.5.30, 0.5.31 and 0.6.2 dmg; Defender on the build PC, the update archive with the same app and the TetherQS zip are clean | to be reported to Microsoft before it is offered for download |
 | – | Tether_0.6.4_x64-setup.exe (`37d90d3f59c49423`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.5.31 and 0.6.2 | not reported (see 0.5.31); Defender clean |
 | – | Tether Manage 0.6.4.exe (`b0fd4f23f44c957a`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.2 | not reported (minor engine); not published to devices |
+| – | TetherQS-0.6.5.exe (`a3725be971573337`) | Microsoft `Trojan:Win32/Wacatac.B!ml` and Trapmine `malicious.moderate.ml.score` (VirusTotal, 2/68), machine-learning verdicts; Defender on the build PC is clean, and the Windows code is that of 0.6.4 | to be reported to Microsoft; not published before that |
+| – | Tether_0.6.5_x64-setup.exe (`8083ac3c73c83eba`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.6.4 | not reported (see 0.5.31); Defender clean |
+| – | Tether Manage 0.6.5.exe (`7e3eb5e25f657ab6`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.4 | not reported (minor engine); not published to devices |
+
+Real sessions with the 0.7.0 files, 2026-12-25 (build `5140c8b`): `release-check.mjs --windows` passed
+(pw, ft, drop, rec, noremote, elevpol, uac, fileclip); `rec` only after a fix of the test, which clicked
+**Allow** within the half second in which 0.7.0 ignores it. `vm-host-e2e` passed: silent update from 0.6.5
+with the same ID and password, sessions between both versions in both directions. Automatic updates of
+unattended computers: `tools/vm/vm-update.ps1`, all cases. A Mac (macOS 27.2.1) as the host: no pointer in
+the picture, clicks and double clicks, dragging (seen in the picture; the runner itself may not capture
+the screen, so the script reports no selection), and files
+copied between a Mac and Windows in all four directions (`mac-fileclip-e2e`). Not checked: automatic updates of unattended Macs (off
+in this version), a power cut during an update, **Stop Sharing**, a locked Mac, several monitors, the new
+texts of Tether Manage on screen, the German texts by a native speaker. VirusTotal: only Trapmine on
+`TetherQS-0.7.0.exe` (`21b63da323bd385f`, 1/66, a minor engine, not reported); Defender clean on all files.
+
+Real sessions with the 0.6.5 files, 2026-12-25: a Mac (macOS 27.2.1) as the host with
+`mac-pointer-e2e`: no pointer in the picture (0.6.4: there at all three points), 53 pictures a second
+and the same colours as 0.6.4. `release-check.mjs --windows` and `vm-host-e2e` (from 0.6.4) passed;
+`vm-pw-e2e` failed once because it read the display of the one-time password right after a very short
+session, waits up to 5 s now, and passed three times. The password itself changes at login. Not checked:
+**Stop Sharing**, a locked Mac, a sleeping display, several monitors. All three Mac files are clean.
 
 Real sessions with the 0.6.4 files, 2026-12-24: `release-check.mjs --windows` (8 scripts) and `vm-host-e2e` all
 passed; on a Mac, ending the connection window's process ended the session.

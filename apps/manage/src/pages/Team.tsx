@@ -7,7 +7,7 @@ import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
 import { emptyOidc, grantText, lockedOut, sameDoc, standardRoles, teamChanges, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { ROLES, ROLE_TEXT, type Role } from "../lib/roles";
-import { PublishSheet } from "../components/publish";
+import { PublishSheet, useLiveChanged } from "../components/publish";
 import { Proposals, ProposeSheet, removeProposal, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
 
@@ -17,9 +17,14 @@ interface Loaded {
   signed: boolean;
   /** Relays whose document is not the newest one. */
   differ: string[];
+  /** Those of `differ` that serve the newest live serial: the same as `doc`'s (two key holders
+   *  published at once), or a lower one when `rolled_back`. */
+  split: { server: string; doc: TeamDoc }[];
   failed: string[];
   /** This PC published a higher serial than any relay serves: `doc` is this PC's copy (team_load). */
   rolled_back?: string | null;
+  /** This PC holds a higher serial signed with another admin key, which is not used. */
+  ignored?: string | null;
 }
 
 /** Fingerprints of the given keys, computed as they appear. */
@@ -159,10 +164,11 @@ export function Team() {
 
   const load = (discard = false) => {
     setError(null);
-    invoke<Loaded>("team_load").then(
+    return invoke<Loaded>("team_load").then(
       (l) => {
         setLoaded(l);
-        setDraft((d) => (discard || !d ? l.doc : d));
+        // A draft without changes follows the relays: another publish must not show as undone by it.
+        setDraft((d) => (discard || !d || (loaded && sameDoc(loaded.doc, d)) ? l.doc : d));
       },
       (e) => setError(e.message),
     );
@@ -191,8 +197,14 @@ export function Team() {
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
   const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...teamChanges(loaded.signed ? loaded.doc : null, draft)] : [];
-  const mustTick = changes.some((c) => c.confirm);
+  const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft) })) : [];
+  const older = loaded?.differ.filter((s) => !split.some((x) => x.server === s)) ?? [];
+  const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
+  const reviewed = loaded ? [loaded.doc, ...loaded.split.map((s) => s.doc)] : [];
+  const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
+  // A tick covers only the changes it was set for.
+  useEffect(() => setTicked(false), [loaded]);
   const out = draft ? lockedOut(draft) : [];
   const editable = can("sign") || can("propose-team");
 
@@ -203,7 +215,7 @@ export function Team() {
           <RefreshCw size={16} />
         </IconButton>
         {can("sign") ? (
-          <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => setSheet("publish")} title={problem ?? undefined}>
+          <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => (accept(), setSheet("publish"), load())} title={problem ?? undefined}>
             Sign and publish…
           </Button>
         ) : (
@@ -241,9 +253,15 @@ export function Team() {
         <p className="mb-3 text-caption text-warn">The relays still use a plain roster. Below is the first team document it becomes (every entry keeps today's rights); signing and publishing it switches the relays to signed documents for good.</p>
       )}
       {loaded?.rolled_back && <p className="mb-3 select-text text-caption text-warn">{loaded.rolled_back}</p>}
-      {loaded?.differ.map((s) => (
+      {loaded?.ignored && <p className="mb-3 select-text text-caption text-warn">{loaded.ignored}</p>}
+      {older.map((s) => (
         <p key={s} className="text-caption text-warn">
           {host(s)} serves an older team document. Publish to bring every relay to the one below.
+        </p>
+      ))}
+      {!loaded?.rolled_back && split.map((s) => (
+        <p key={s.server} className="text-caption text-warn">
+          {host(s.server)} serves another team document with the same serial (two key holders published at the same time). Review and publish to bring every relay to one.
         </p>
       ))}
       {loaded?.failed.map((f) => (
@@ -398,9 +416,12 @@ export function Team() {
         <PublishSheet
           title="Sign and publish the team document"
           action="Sign and publish"
-          blocked={mustTick && !ticked}
+          blocked={(mustTick && !ticked) || !!notice}
           run={async (skip) => {
-            const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip });
+            const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip, reviewed }).catch(async (e) => {
+              await load();
+              throw e;
+            });
             if (r.relays.some((x) => x.ok) && reviewing) {
               removeProposal(reviewing).then(proposals.load, () => {});
               setReviewing(null);
@@ -420,9 +441,16 @@ export function Team() {
             </>
           }
         >
+          {notice}
           <TeamChangeList changes={changes} />
-          {loaded?.differ.map((s) => (
+          {older.map((s) => (
             <p key={s} className="text-caption">{host(s)}: its different roster is replaced by this one</p>
+          ))}
+          {split.map((s) => (
+            <div key={s.server} className="mt-3">
+              <p className="mb-1 text-caption text-warn">{host(s.server)} serves another document {loaded.rolled_back ? `(serial ${s.serial})` : "with the same serial"}. Publishing replaces it. Compared with that one:</p>
+              <TeamChangeList changes={s.changes} />
+            </div>
           ))}
           {mustTick && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">

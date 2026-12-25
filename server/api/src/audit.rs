@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-pub const LIMIT: u64 = 8 << 10;
+pub const LIMIT: u64 = 32 << 10;
 pub const IP_PER_MIN: u32 = 120;
 pub const DEVICE_PER_MIN: u32 = 60;
 pub const READ_MAX: usize = 5000;
-/// Record bytes one read returns at most: READ_MAX records of LIMIT each would be 40 MB in
+/// Record bytes one read returns at most: READ_MAX records of LIMIT each would be 160 MB in
 /// memory (MemoryMax=64M).
 const READ_BYTES: usize = 8 << 20;
 const DAY: u64 = 86_400;
@@ -91,12 +91,16 @@ struct Alarm {
     conn_audit_ref: Option<String>,
 }
 
-/// Printable text of at most `max` bytes (no control characters).
-fn plain(what: &str, s: &str, max: usize) -> Result<(), String> {
-    if s.len() > max || s.chars().any(char::is_control) {
-        return Err(format!("bad {what}"));
+/// Free text as it is kept: control characters replaced, cut to `max` bytes. A name nobody chose for
+/// the log must not cost the record (a macOS or Linux file name may hold a line break).
+fn plain(s: &str, max: usize) -> String {
+    let mut s = s.replace(char::is_control, "\u{FFFD}");
+    if s.len() > max {
+        let end = (0..=max - 3).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0);
+        s.truncate(end);
+        s.push('\u{2026}');
     }
-    Ok(())
+    s
 }
 
 fn token(what: &str, s: &str, max: usize, extra: &[u8]) -> Result<(), String> {
@@ -142,11 +146,9 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
                 r["ip"] = json!(ipv);
             }
             if let Some((pid, pname)) = c.peer {
-                plain("peer id", &pid, 32)?;
-                plain("peer name", &pname, 128)?;
                 let t = c.conn_type.ok_or("missing type")?;
-                r["peer_id"] = json!(pid);
-                r["peer_name"] = json!(pname);
+                r["peer_id"] = json!(plain(&pid, 32));
+                r["peer_name"] = json!(plain(&pname, 128));
                 r["conn_type"] = json!(CONN_TYPES.get(t).ok_or("bad type")?);
             } else if c.conn_type.is_some() {
                 return Err("unexpected type".into());
@@ -163,16 +165,13 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
                 r["two_factor"] = json!(t);
             }
             if let Some(a) = c.conn_audit_ref {
-                plain("conn_audit_ref", &a, 128)?;
-                r["ref"] = json!(a);
+                r["ref"] = json!(plain(&a, 128));
             }
             (c.uuid, c.nonce, r)
         }
         "file" => {
             let f: FilePost = serde_json::from_slice(body).map_err(e)?;
             head(&f.id, &f.uuid, &f.nonce)?;
-            plain("peer id", &f.peer_id, 32)?;
-            plain("path", &f.path, 4096)?;
             let action = match f.typ {
                 0 => "send",
                 1 => "receive",
@@ -183,13 +182,10 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
             if info.files.len() > 10 {
                 return Err("too many files".into());
             }
-            for (name, _) in &info.files {
-                plain("file name", name, 1024)?;
-            }
+            let files: Vec<_> = info.files.iter().map(|(name, size)| (plain(name, 1024), size)).collect();
             ip(&info.ip)?;
-            plain("peer name", &info.name, 128)?;
-            let r = json!({"kind": "file", "action": action, "id": f.id, "uuid": f.uuid, "conn_id": f.conn_id, "peer_id": f.peer_id,
-                "peer_name": info.name, "ip": info.ip, "path": f.path, "is_file": f.is_file, "num": info.num, "files": info.files});
+            let r = json!({"kind": "file", "action": action, "id": f.id, "uuid": f.uuid, "conn_id": f.conn_id, "peer_id": plain(&f.peer_id, 32),
+                "peer_name": plain(&info.name, 128), "ip": info.ip, "path": plain(&f.path, 4096), "is_file": f.is_file, "num": info.num, "files": files});
             (f.uuid, f.nonce, r)
         }
         "alarm" => {
@@ -198,11 +194,9 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
             if a.typ > 31 {
                 return Err("bad typ".into());
             }
-            plain("info", &a.info, 1024)?;
-            let mut r = json!({"kind": "alarm", "action": "alarm", "id": a.id, "uuid": a.uuid, "conn_id": a.conn_id, "typ": a.typ, "info": a.info});
+            let mut r = json!({"kind": "alarm", "action": "alarm", "id": a.id, "uuid": a.uuid, "conn_id": a.conn_id, "typ": a.typ, "info": plain(&a.info, 1024)});
             if let Some(x) = a.conn_audit_ref {
-                plain("conn_audit_ref", &x, 128)?;
-                r["ref"] = json!(x);
+                r["ref"] = json!(plain(&x, 128));
             }
             (a.uuid, a.nonce, r)
         }
@@ -409,6 +403,19 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400), "2000-02-29");
         assert_eq!(date(1_794_009_599), "2026-11-06");
+    }
+
+    #[test]
+    fn a_strange_file_name_does_not_cost_the_record() {
+        let long = "\u{e9}".repeat(3000);
+        let info = json!({"ip": "192.0.2.7", "name": "Anna", "num": 2, "files": [["a\nb", 5], [long, 6]]}).to_string();
+        let body = json!({"id": "1", "uuid": "dQ==", "peer_id": "2", "conn_id": 3, "type": 0, "path": "/tmp/x\ty", "is_file": false, "info": info, "nonce": "n"});
+        let r = parse("file", body.to_string().as_bytes()).unwrap().2;
+        assert_eq!(r["path"], "/tmp/x\u{FFFD}y");
+        assert_eq!(r["files"][0], json!(["a\u{FFFD}b", 5]));
+        let name = r["files"][1][0].as_str().unwrap();
+        assert!(name.len() <= 1024 && name.len() > 1000 && name.ends_with("\u{e9}\u{2026}"), "{name}");
+        assert!(parse("file", body.to_string().replace("dQ==", "a b").as_bytes()).is_err());
     }
 
     /// Twenty addresses that post without end cost the day they do it on, not the days before, and

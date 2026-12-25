@@ -27,13 +27,16 @@ Usage: tether [command]
   --version                         print the version
   --check-update                    check for an update and print the result
   --policy-refresh                  fetch the organisation policy now
+  --set-password                    set the permanent password of this computer to the first line of
+                                    stdin (scripts, as administrator)
   --diagnostics <out.zip>           write a diagnostics archive (logs, settings without secrets)
   --diag-upload <code>              send the diagnostics to support with a ticket code (as Settings ›
                                     Diagnostics › Send to support)
   --help, -h, /?                    show this help
 
 Exit codes: 0 ok, 1 error, 2 bad arguments, 3 offline, 4 policy signature rejected,
-5 not allowed by policy, 6 update required.";
+5 not allowed by policy, 6 update required, 7 password too weak, 8 administrator rights needed,
+9 Tether does not run on this computer.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Password {
@@ -64,6 +67,7 @@ pub enum Cmd {
     DiagUpload(String),
     CheckUpdate,
     PolicyRefresh,
+    SetPassword,
 }
 
 /// `--help`: an instance build names its own binary and link scheme (`tether-<i>`).
@@ -109,6 +113,7 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
         "--help" | "-h" | "/?" => Some(Cmd::Help),
         "--check-update" => Some(Cmd::CheckUpdate),
         "--policy-refresh" => Some(Cmd::PolicyRefresh),
+        "--set-password" => Some(Cmd::SetPassword),
         _ => None,
     };
     if let Some(cmd) = simple {
@@ -124,6 +129,8 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
             _ => Err("usage: --diag-upload <code>".into()),
         }),
         "--connect" | "--file-transfer" | "--view-camera" | "--terminal" => Some(parse_connect(args).map(Cmd::Connect)),
+        // The core's setter: shows the password in the process list, takes any, always exits 0.
+        _ if args.iter().any(|a| a == "--password") => Some(Err("use --set-password: it reads the password from standard input".into())),
         _ => None,
     }
 }
@@ -163,15 +170,64 @@ fn parse_connect(args: &[String]) -> Result<Connect, String> {
     Ok(c)
 }
 
+/// The first line without its end and without the byte order mark PowerShell may send first.
+fn first_line(mut r: impl std::io::BufRead) -> Result<String, String> {
+    let mut line = String::new();
+    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    Ok(line.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// `--set-password`: the same rules as Settings, for an administrator's script. `send` hands it to
+/// the process that hosts here (it also refuses what the policy locks), tried for `tries` seconds.
+/// `check` gets the policy first: right after an install nobody here has it yet.
+fn set_password(admin: bool, input: impl std::io::BufRead, check: impl Fn() -> Result<(), String>, tries: u32, send: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
+    if !admin {
+        return Err("admin: run this as administrator (macOS: with sudo).".into());
+    }
+    let pw = first_line(input)?;
+    if pw.is_empty() {
+        return Err("usage: pass the password as the first line of standard input.".into());
+    }
+    check().map_err(|e| format!("{e}\nThe password was not set: your organisation's policy could not be checked."))?;
+    policy::require("security.permanent-password", "Your organisation does not allow a permanent password.")?;
+    security::check_password_strength(&pw).map_err(|e| format!("weak: {e}"))?;
+    // Right after an install the service may still be starting.
+    let mut last = String::new();
+    for i in 0..tries {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        match send(&pw) {
+            Ok(true) => return Ok("password set".into()),
+            Ok(false) => return Err("The password could not be saved.".into()),
+            Err(e) if e == librustdesk::ipc::PASSWORD_LOCKED => return Err("locked:security.permanent-password: Your organisation does not allow a permanent password.".into()),
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("no-host: Tether does not run on this computer: {last}"))
+}
+
+/// What the host goes by: a locked policy value, else its own option (the policy only sets the
+/// default there), else (no answer, or no policy there yet) the policy value.
+fn in_use(locked: bool, policy: String, host: Option<&String>) -> String {
+    host.filter(|v| !locked && !v.is_empty()).cloned().unwrap_or(policy)
+}
+
+/// The host's `approve-mode` and `verification-method` under which it keeps a permanent password
+/// but accepts nobody with it.
+fn password_unused(approve: &str, verify: &str) -> Option<&'static str> {
+    match (approve, verify) {
+        ("click", _) => Some("warning: \"How others get in\" is \"Accept only\" here (security.approve-mode = click): this computer does not accept passwords, somebody there must click Accept."),
+        (_, "use-temporary-password") => Some("warning: \"Accepted passwords\" is \"One-time\" here (security.verification-method = use-temporary-password): this computer does not accept the permanent password."),
+        _ => None,
+    }
+}
+
 fn read_password(p: &Password) -> Result<String, String> {
     let pw = match p {
         Password::Value(v) => v.clone(),
         Password::Env(var) => std::env::var(var).map_err(|_| format!("environment variable {var} is not set"))?,
-        Password::Stdin => {
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-            line.trim_end_matches(['\r', '\n']).to_owned()
-        }
+        Password::Stdin => first_line(std::io::stdin().lock())?,
     };
     if pw.len() > 128 {
         return Err("password too long".into());
@@ -236,6 +292,14 @@ fn exit_for(err: &str) -> u8 {
         6
     } else if err.starts_with("locked:") {
         5
+    } else if err.starts_with("weak:") {
+        7
+    } else if err.starts_with("admin:") {
+        8
+    } else if err.starts_with("no-host:") {
+        9
+    } else if err.starts_with("usage:") {
+        2
     } else {
         1
     }
@@ -260,6 +324,13 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
         Cmd::GetId => Ok(librustdesk::ipc::get_id()),
         Cmd::Diagnostics(out) => diag::export_to(&out).map(|_| format!("wrote {}", out.display())),
         Cmd::DiagUpload(code) => diag::upload(&code).map(|()| "sent".to_owned()),
+        Cmd::SetPassword => set_password(librustdesk::ui::api::is_admin(), std::io::stdin().lock(), policy::refresh_or_cached, 20, librustdesk::ui::api::set_host_password).inspect(|_| {
+            let (eff, host) = (policy::effective(), librustdesk::ui::api::host_options().unwrap_or_default());
+            let used = |id: &str, option: &str| in_use(eff.is_locked(id), eff.get(id).to_owned(), host.get(option));
+            if let Some(w) = password_unused(&used("security.approve-mode", "approve-mode"), &used("security.verification-method", "verification-method")) {
+                eprintln!("{w}");
+            }
+        }),
         Cmd::PolicyRefresh => policy::refresh().map(|_| {
             let e = policy::effective();
             format!("policy serial {} ({})", e.serial, e.sources.join(", "))
@@ -359,6 +430,9 @@ mod tests {
             "--get-id extra",
             "--diagnostics",
             "--diag-upload",
+            "--set-password Correct-horse-42",
+            "--password Secret-1234",
+            "--no-server --password Secret-1234",
         ] {
             assert!(matches!(p(s), Some(Err(_))), "{s} accepted");
         }
@@ -371,11 +445,84 @@ mod tests {
         assert_eq!(p("--check-update"), Some(Ok(Cmd::CheckUpdate)));
         assert_eq!(p("--policy-refresh"), Some(Ok(Cmd::PolicyRefresh)));
         assert_eq!(p("--diagnostics out.zip"), Some(Ok(Cmd::Diagnostics("out.zip".into()))));
+        assert_eq!(p("--set-password"), Some(Ok(Cmd::SetPassword)));
         assert_eq!(p("--diag-upload K7Q2M9XD"), Some(Ok(Cmd::DiagUpload("K7Q2M9XD".into()))));
-        for core in ["--server", "--cm", "--service", "--install-service", "--tray", "--password Secret-1234"] {
+        for core in ["--server", "--cm", "--service", "--install-service", "--tray"] {
             assert_eq!(p(core), None, "{core}");
         }
         assert_eq!(p(""), None);
+    }
+
+    #[test]
+    fn set_password_codes() {
+        let run = |admin, input: &str, send: fn(&str) -> Result<bool, String>| match set_password(admin, input.as_bytes(), || Ok(()), 1, send) {
+            Ok(_) => 0,
+            Err(e) => exit_for(&e),
+        };
+        let sent: fn(&str) -> Result<bool, String> = |p| if p == "Correct-horse-42" { Ok(true) } else { panic!("sent {p:?}") };
+        let never: fn(&str) -> Result<bool, String> = |p| panic!("sent {p:?}");
+        assert_eq!(run(true, "Correct-horse-42", sent), 0);
+        assert_eq!(run(true, "\u{feff}Correct-horse-42\r\nsecond line\n", sent), 0);
+        assert_eq!(run(true, "weak\n", never), 7);
+        assert_eq!(run(true, "", never), 2);
+        assert_eq!(run(false, "Correct-horse-42", never), 8);
+        assert_eq!(run(true, "Correct-horse-42", |_| Err(librustdesk::ipc::PASSWORD_LOCKED.into())), 5);
+        assert_eq!(run(true, "Correct-horse-42", |_| Err("no pipe".into())), 9);
+        assert_eq!(run(true, "Correct-horse-42", |_| Ok(false)), 1);
+        // No relay answers and no policy is known: nothing is sent.
+        let e = set_password(true, "Correct-horse-42".as_bytes(), || Err("offline: no route".into()), 1, never).unwrap_err();
+        assert_eq!(exit_for(&e), 3);
+    }
+
+    #[test]
+    fn a_password_nobody_gets_in_with_is_warned_about() {
+        assert!(password_unused("click", "both").unwrap().contains("security.approve-mode"));
+        assert!(password_unused("both", "use-temporary-password").unwrap().contains("security.verification-method"));
+        assert_eq!(password_unused("both", "both").or(password_unused("password", "use-permanent-password")), None);
+        let (click, both, empty) = ("click".to_owned(), "both".to_owned(), String::new());
+        assert_eq!(in_use(false, click.clone(), Some(&both)), "both", "the user's choice beats an unlocked policy value");
+        assert_eq!(in_use(false, both.clone(), Some(&click)), "click");
+        assert_eq!(in_use(true, click.clone(), Some(&both)), "click", "the host does not have the new policy yet");
+        assert_eq!((in_use(false, click.clone(), None), in_use(false, click.clone(), Some(&empty))), (click.clone(), click));
+    }
+
+    /// In a process of its own: the pipe's name comes from the app name, which is global.
+    #[cfg(windows)]
+    #[test]
+    fn a_password_the_host_saved_counts_without_the_local_copy() {
+        use hbb_common::tokio;
+        use librustdesk::ipc::{new_listener, Connection, Data};
+        const CHILD: &str = "TETHER_TEST_PASSWORD_HOST";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["a_password_the_host_saved_counts_without_the_local_copy", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        *hbb_common::config::APP_NAME.write().unwrap() = format!("TetherTest{}", std::process::id());
+        let (ready, started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                let mut incoming = new_listener("").await.unwrap();
+                ready.send(()).unwrap();
+                while let Some(Ok(s)) = incoming.next().await {
+                    let mut s = Connection::new(s);
+                    match s.next().await {
+                        // Saves the password, then ends before it hands out its configuration.
+                        Ok(Some(Data::Config((name, Some(_))))) => s.send(&Data::Config((name, Some("Y".into())))).await.unwrap(),
+                        Ok(Some(Data::Options(None))) => s.send(&Data::Options(Some([("approve-mode".to_owned(), "click".to_owned())].into()))).await.unwrap(),
+                        _ => {}
+                    }
+                }
+            })
+        });
+        started.recv().unwrap();
+        assert_eq!(librustdesk::ui::api::set_host_password("Correct-horse-42"), Ok(true));
+        assert_eq!(librustdesk::ui::api::host_options().unwrap()["approve-mode"], "click");
     }
 
     #[test]

@@ -288,11 +288,11 @@ Relay 1 and relay 2 both run the 0.4.0 bundle. How relay 1 was joined to relay 2
 
 ```bash
 # bundle from a checkout of this branch (LF line endings, see .gitattributes), with the new binaries
-#   dist/linux-relay/{install.sh,bin/{hbbs,hbbr,tether-api},systemd/,caddy/}
+#   dist/linux-relay/{install.sh,backup.sh,bin/{hbbs,hbbr,tether-api},systemd/,caddy/}
 scp -i ~/.ssh/tether_oracle -r dist/linux-relay opc@tether-desk.duckdns.org:/tmp/
 ssh -i ~/.ssh/tether_oracle opc@tether-desk.duckdns.org
 cd /tmp/linux-relay && sudo RELAY_SERVERS='tether-desk.duckdns.org|http://127.0.0.1:21121/readyz,tether-desk2.duckdns.org|https://tether-desk2.duckdns.org/readyz/relay' ./install.sh tether-desk.duckdns.org
-# keeps /etc/tether/api.env and duckdns.env; rewrites server.env; restarts all services
+# keeps /etc/tether/api.env and duckdns.env; rewrites its own three lines in server.env; restarts all services
 # Re-runs (updates) keep server.env's RELAY_SERVERS and PROXY unless given (the install.sh of
 # 0.5.25 and older reset RELAY_SERVERS to this host alone: pass it to those).
 curl -s https://tether-desk.duckdns.org/readyz/relay     # -> ready sessions=0
@@ -546,3 +546,19 @@ served, a client registered again, the same public answers as before, a 40 KB re
 memory per connection under load was not measured for 2.11.9 (2.11.7: see
 [proxy-benchmark.md](proxy-benchmark.md)). Not checked: a session through the public relays, TURN
 with real apps, TetherQS and Tether Manage against the new build.
+
+## Relay of 0.7.0 deployed (2026-12-25)
+
+Build `v0.6.4-160-g5140c8b`: hbbs `c0664b4764f7ef05`, hbbr `a1ede1bf50f47c20`, tether-api
+`0b1e9e6386e40f21`, Caddy 2.11.9 unchanged. Same way and order, no relayed session open. New on both: the
+daily backup (`tether-backup.timer`, `/var/backups/tether-relay`, only on the relay itself: copy it
+elsewhere as docs/deployment.md says). Restore points `20261225-044427` (Oracle) and `20261225-054634`
+(Hetzner). On the monitoring node the rules (`MonitorIndexExpiringSoon`) and the tether-api dashboard were
+replaced; the old files are in the Hetzner restore point as `monitoring-*`.
+
+Checks before: `scripts/test-relay.sh`, `scripts/test-version-skew.sh` against 0.6.4, backup and restore on
+two empty Ubuntu 24.04, and `relay-gate-e2e.mjs` with two released 0.6.3 apps on these binaries (64 MB up
+and down with equal bytes, reconnect after an hbbr restart). After, on both: hashes as above, services
+active without restarts, no errors in the journal, the same public answers and key on both relays,
+`/ws/id` and `/ws/relay` upgrade 101; sessions of 0.7.0 apps to a Mac that registers through them. Not
+checked: TURN with real apps, Tether Manage against the new build.

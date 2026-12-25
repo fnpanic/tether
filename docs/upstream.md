@@ -23,6 +23,9 @@ On top of 1.5.3 the patch carries three upstream changes that are not in the tag
 
 Drop each of them from the patch when a later pin contains it.
 
+`scripts/check-upstream.sh` lists newer releases and the last month's commits; the workflow `scheduled`
+runs it on the first of every month and fails while a newer release exists ([ci.md](ci.md)).
+
 ## Moving the pin
 
 Do it in a separate worktree with its own `vendor/`, so a running build or uncommitted vendor work
@@ -81,6 +84,11 @@ were set aside from their file lists. The rest were read against our tree.
 | 16695 | Windows clipboard: the owner marker is written first, so a failed format write is not echoed back by the peer (Excel lost its copy state). |
 | 16240 | Pasting many files through the clipboard to a Windows receiver: sizes travel in the file list instead of one blocking request per file. |
 | 16974 | libsodium is initialised before first use. |
+
+Taken later in our own form (0.7.0, file transfers): `f2ee984c` (a folder download steps over files
+the host cannot read and names them; same protocol fields `FileTransferError.skipped = 4` and
+`FileTransferSendRequest.skip_unreadable = 6`), `bb87ffe7` and `f271b32d`. Both sides keep working
+with versions that do not know the fields.
 
 Side effects of the pin worth knowing:
 

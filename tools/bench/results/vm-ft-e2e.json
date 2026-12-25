@@ -1,7 +1,7 @@
 {
-  "when": "2026-11-05T10:15:34.941Z",
-  "vm": "172.30.252.30",
-  "key": "42ec4223b2404d1fbd8eff9a6930f6a2",
+  "when": "2026-12-25T04:18:07.267Z",
+  "vm": "172.19.123.217",
+  "key": "f630bdabbdc94977bd3353cd6da04885",
   "results": [
     {
       "name": "QS diagnostics list every server, each checked",
@@ -18,7 +18,7 @@
     {
       "name": "request on TetherQS says Accept needs no password; technician told either works",
       "ok": true,
-      "technician": "490 209 544 490 209 544 Enter the one-time password shown on the remote device Or ask the person there to click Accept: that lets you in without a password, and",
+      "technician": "475 766 598 475 766 598 Enter the one-time password shown on the remote device Or ask the person there to click Accept: that lets you in without a password, and",
       "audio_default": "false"
     },
     {
@@ -46,12 +46,11 @@
       "toast": true,
       "chatTab": "true",
       "focused": true,
-      "attention": "attention requested (Ok(()))"
+      "attention": true
     },
     {
-      "name": "chat: a later message while Permissions is shown raises an unread badge on TetherQS",
-      "ok": true,
-      "badge": "1"
+      "name": "chat: a later message while Permissions is shown opens the chat again",
+      "ok": true
     },
     {
       "name": "chat: customer's reply reaches the technician (unread badge while the panel is closed)",
@@ -68,7 +67,7 @@
     {
       "name": "file transfer opens without a second accept on TetherQS; one card there",
       "ok": true,
-      "ms": 335,
+      "ms": 721,
       "cards": 1,
       "indicator": true,
       "listed": true
@@ -82,7 +81,7 @@
       "ok": true
     },
     {
-      "name": "upload a 43.0 MB file to the customer's home folder",
+      "name": "upload a 46.8 MB file to the customer's home folder",
       "ok": true
     },
     {
@@ -91,10 +90,6 @@
     },
     {
       "name": "closing file transfer leaves the session card on TetherQS",
-      "ok": true
-    },
-    {
-      "name": "reconnect after a dropped connection: no password, no Accept",
       "ok": true
     },
     {

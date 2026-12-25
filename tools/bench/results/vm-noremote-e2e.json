@@ -1,6 +1,6 @@
 {
-  "when": "2026-11-05T10:17:07.459Z",
-  "vm": "172.30.252.30",
+  "when": "2026-12-25T04:21:27.343Z",
+  "vm": "172.19.123.217",
   "results": [
     {
       "name": "Notepad in the VM: remote click and typing work, Ctrl+S saves",
@@ -13,7 +13,7 @@
       "ok": true,
       "at": {
         "x": 1836,
-        "y": 656
+        "y": 658
       },
       "hovered": "Control mouse and keyboard"
     },
@@ -39,7 +39,7 @@
       "ok": true,
       "disconnect": {
         "x": 1686,
-        "y": 912
+        "y": 885
       },
       "close": {
         "x": 1873,
@@ -51,7 +51,7 @@
       "ok": true,
       "allow": {
         "x": 1768,
-        "y": 789
+        "y": 788
       }
     },
     {

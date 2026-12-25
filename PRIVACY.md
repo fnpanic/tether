@@ -18,8 +18,9 @@ What goes to those relay servers:
 | Software list and hardware identity, only on machines where the organization installed a monitoring agent that collects them, and only if the relay's operator switched the storage on: names, versions and publishers of the installed programs and of the operating system, and the machine's manufacturer, model, serial number, memory and processor | Showing a machine's installed software to technicians, searching the machines for an installed program (only names, versions and publishers, where the relay's operator switched the search on), and the organization's own inventory exports | one document per machine; removed when the device is removed or after 180 days without a report (the organization can also switch the collection off, which deletes it) |
 
 Health reports come from a separate monitoring agent, not from Tether or TetherQS, and only if the
-organization installed it. On Windows, Tether and TetherQS can install that agent for the
-organization (from version 0.7.0), but only in these ways: the organization's signed policy tells
+organization installed it. The normal builds of Tether and TetherQS contain no agent and install
+none. An organization can build them, for Windows and from version 0.7.0, so that they install its
+agent, but only in these ways: the organization's signed policy tells
 an installed Tether that runs as a Windows service to install it; a technician in a remote session
 with control of the computer asks for it, where the organization's policy allows that; or the person
 at the computer clicks **Install…** on Tether's card. Without Tether's service nothing is installed

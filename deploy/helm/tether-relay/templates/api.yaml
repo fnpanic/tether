@@ -116,6 +116,11 @@ spec:
             - { name: ADMIN_PUB_KEY, value: {{ .Values.api.adminPubKey | quote }} }
             # The host name signed requests must name (tether-api takes the host of the URL).
             - { name: RELAY_HOST, value: {{ .Values.publicUrl | quote }} }
+            {{- range $k, $val := .Values.api.env }}
+            {{- /* YAML reads an unquoted off as false, which tether-api would ignore without a word. */}}
+            {{- if not (kindIs "string" $val) }}{{ fail (printf "api.env.%s must be a quoted string, e.g. \"off\"" $k) }}{{ end }}
+            - { name: {{ $k }}, value: {{ $val | quote }} }
+            {{- end }}
           ports:
             - { name: api, containerPort: 21120 }
           readinessProbe:

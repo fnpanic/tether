@@ -35,12 +35,12 @@ import { RecordingSaved } from "../components/RecordingSaved";
 import { UpdateCard } from "../components/UpdateCard";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { buildHosts, label, type Host } from "../lib/hosts/model";
-import { linkHolder } from "../lib/hosts/health";
+import { linkHolder, needsAttention } from "../lib/hosts/health";
 import { healthAlerts, type Sent } from "../lib/hosts/notify";
 import { applyRules } from "../lib/hosts/rules";
 import { parse, search } from "../lib/hosts/query";
 import { asOf, chipLines, faultsHint, lookupFor, NEGATED_NOTE, negatedSoftware, runnable, searcher, softwareTerms, termsKey, type SwState } from "../lib/hosts/software";
-import { actions, flush, useHosts, useReadOnly } from "../lib/hosts/store";
+import { actions, flush, removeText, useHosts, useReadOnly } from "../lib/hosts/store";
 import { PERM_TEXT, usePerms } from "../lib/signin";
 import { HostTable, smartOrder, sortHosts, type Sort } from "../components/hosts/HostTable";
 import { Detail } from "../components/hosts/Detail";
@@ -190,7 +190,7 @@ export function Hosts() {
       recent: hosts.filter((h) => h.recent).length,
       org: hosts.filter((h) => h.org).length,
       untagged: hosts.filter((h) => !h.tags.length && !h.auto.length).length,
-      attention: hosts.filter((h) => h.health === "crit" || h.health === "stale" || h.health === "conflict").length,
+      attention: hosts.filter(needsAttention).length,
     }),
     [hosts],
   );
@@ -405,7 +405,7 @@ export function Hosts() {
     ...(st.org.length ? ([["Organisation", "is:org", counts.org, <Users size={15} />]] as [string, string, number, React.ReactNode][]) : []),
     ["Untagged", "-has:tags", counts.untagged, <Tag size={15} />],
     // Built in, not a saved search: saved searches sync to the whole team (spec 10.1).
-    ...(hasHealth ? ([["Needs attention", "health:crit | health:stale | health:conflict", counts.attention, <HeartPulse size={15} />]] as [string, string, number, React.ReactNode][]) : []),
+    ...(hasHealth ? ([["Needs attention", "health:attention", counts.attention, <HeartPulse size={15} />]] as [string, string, number, React.ReactNode][]) : []),
   ];
 
   const navItem = (key: string, text: React.ReactNode, n: number | undefined, active: boolean, onClick: (e: React.MouseEvent) => void, icon?: React.ReactNode, extra?: React.ReactNode) => (
@@ -693,14 +693,14 @@ export function Hosts() {
       {dlg === "remove" && (
         <Modal onClose={() => setDlg(null)}>
           <h2 className="text-headline font-semibold">Remove {targets.length === 1 ? label(byId.get(targets[0]) ?? { id: targets[0], name: "", hostname: "", user: "" }) : `${targets.length.toLocaleString()} hosts`}?</h2>
-          <p className="mt-2 text-caption text-muted">Removes names, tags, notes and the recent entry on this PC. Organisation devices stay listed while Team shows them.</p>
+          <p className="mt-2 text-caption text-muted">{removeText(!!st.store.team?.enabled, ro)}</p>
           <div className="mt-6 flex justify-end gap-2">
-            <Button variant="pearl" onClick={() => setDlg(null)}>
+            {/* A second key press must not remove. */}
+            <Button variant="pearl" data-autofocus onClick={() => setDlg(null)}>
               Cancel
             </Button>
             <Button
               variant="danger"
-              data-autofocus
               onClick={() => {
                 void actions.remove(targets);
                 setSelected(new Set());

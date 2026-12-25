@@ -18,7 +18,7 @@ describe("session dialog: one sentence and its buttons per state", () => {
       [ans("busy"), "Tether on the remote computer is busy with the agent right now. Ask again in a moment.", ["again"]],
       [ans("not-allowed"), "Not allowed by the remote computer's policy. The person or administrator of that computer decides (machine policy).", []],
       [ans("needs-service"), "Needs Tether's service on the remote computer (Tether installed as a service).", []],
-      [ans("not-supported"), "The remote computer does not support this: the health monitoring agent is for Windows computers with Tether installed.", []],
+      [ans("not-supported"), "The remote computer does not support this: the health monitoring agent needs Windows and a build of Tether that manages it.", []],
       [ans("too-old"), "Tether on the remote computer is too old (needs 0.7.0).", []],
       [ans("<b>x</b>", { detail: "something new" }), "The remote computer gave an answer this version of Tether does not know.", ["again"]],
     ];

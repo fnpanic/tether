@@ -37,19 +37,21 @@ function mergeMap<V>(base: Record<string, V>, local: Record<string, V>, remote: 
 
 const byId = <T extends { id: string }>(a: T[] = []) => Object.fromEntries(a.map((x) => [x.id, x]));
 
-export function merge3(base: SharedDoc | null | undefined, local: SharedDoc, remote: SharedDoc | null | undefined): SharedDoc {
+/** `theirs`: a name, colour, rule or search that differs on both sides is taken from `remote`. */
+export function merge3(base: SharedDoc | null | undefined, local: SharedDoc, remote: SharedDoc | null | undefined, theirs = false): SharedDoc {
+  const one = <T>(b: T | undefined, l: T | undefined, rr: T | undefined) => (theirs ? rr : pick(b, l, rr)) ?? l ?? rr;
   const b: SharedDoc = base ?? { v: STORE_VERSION, hosts: {}, tags: {}, rules: [], searches: [] };
   const r: SharedDoc = remote ?? b;
   const hosts = mergeMap(b.hosts ?? {}, local.hosts ?? {}, r.hosts ?? {}, (bh, lh, rh) => {
-    const name = pick(bh?.name, lh?.name, rh?.name);
+    const name = theirs ? (rh?.name ?? lh?.name) : pick(bh?.name, lh?.name, rh?.name);
     const tags = mergeSet(bh?.tags, lh?.tags, rh?.tags);
     if (!name && !tags.length) return undefined;
     return { ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) };
   });
-  const tags = mergeMap(b.tags ?? {}, local.tags ?? {}, r.tags ?? {}, (bt, lt, rt) => pick(bt, lt, rt) ?? lt ?? rt);
+  const tags = mergeMap(b.tags ?? {}, local.tags ?? {}, r.tags ?? {}, one);
   const order = <T extends { id: string }>(first: T[], then: T[], m: Record<string, T>) => [...new Set([...first, ...then].map((x) => x.id))].filter((id) => m[id]).map((id) => m[id]);
-  const rules = mergeMap<Rule>(byId(b.rules), byId(local.rules), byId(r.rules), (bb, l, rr) => pick(bb, l, rr) ?? l ?? rr);
-  const searches = mergeMap<SavedSearch>(byId(b.searches), byId(local.searches), byId(r.searches), (bb, l, rr) => pick(bb, l, rr) ?? l ?? rr);
+  const rules = mergeMap<Rule>(byId(b.rules), byId(local.rules), byId(r.rules), one);
+  const searches = mergeMap<SavedSearch>(byId(b.searches), byId(local.searches), byId(r.searches), one);
   return { v: STORE_VERSION, hosts, tags, rules: order(r.rules ?? [], local.rules ?? [], rules), searches: order(r.searches ?? [], local.searches ?? [], searches) };
 }
 

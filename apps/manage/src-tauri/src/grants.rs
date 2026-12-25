@@ -10,6 +10,10 @@ use tether_trust::policy::{Bundle, Layer, State};
 use tether_trust::status::{self, TokenPayload};
 use tether_trust::{envelope, SigningKey, VerifyingKey};
 
+/// Only a build made with `TETHER_HEALTH_AGENT=1` offers the two features and makes grants
+/// (docs/health.md, "The build switch"). Any other leaves what a policy holds of them as it is.
+pub const BUILD: bool = matches!(option_env!("TETHER_HEALTH_AGENT"), Some(v) if matches!(v.as_bytes(), b"1"));
+
 pub const AGENT: &str = "health.agent";
 pub const GRANT: &str = "health.enrol-grant";
 pub const JOURNAL: &str = "health-grants.json";

@@ -234,6 +234,7 @@ Overview and in Grafana › Alerting (Alertmanager data source).
 | ReleaseGenerationMismatch | tether-api and hbbs on a node disagree on G for 2 min (push hint broken) | warning |
 | ReleaseIndexMismatch | the relays hold different release index serials of a channel for 10 min | warning |
 | ReleaseIndexExpiringSoon | a release index expires within 7 days (for 1 h) | warning |
+| MonitorIndexExpiringSoon | a published `monitor.json` (the health agent's index) expires within 7 days (for 1 h); silent without one | warning |
 | UpdateFailuresHigh | more than 2 % of active devices report `failed` for 30 min | warning |
 | UpdateStale | devices report an expired release index for 1 h | info |
 | Watchdog | always (proves the pipeline; never notified) | none |
@@ -242,19 +243,7 @@ The 150-session threshold of HbbrSaturated is a guess for a CX23's shared ~1 Gbi
 `tether.yml` once real numbers exist.
 
 No rule for device health is shipped: whether a critical host is worth a page depends on the fleet.
-`tether_api_status_hosts` and examples of rules are in [health.md](health.md#metrics). For the
-device-status agent's index, which expires 30 days after the last publish or refresh, a rule like
-this one (not shipped) warns a week ahead:
-
-```yaml
-- alert: MonitorIndexExpiringSoon
-  expr: min by (channel) (tether_api_release_index_expires_timestamp{index="monitor"}) - time() < 7 * 86400
-  for: 1h
-  labels: { severity: warning }
-  annotations:
-    summary: "monitor.json of channel {{ $labels.channel }} expires in {{ $value | humanizeDuration }}"
-    description: "Run bash scripts/monitor-refresh.sh <channel> <relays> from the admin machine (docs/health.md)."
-```
+`tether_api_status_hosts` and examples of rules are in [health.md](health.md#metrics).
 
 Since device status, `/api/team/*` requests count as `endpoint="team"` and the status routes as
 `endpoint="status"`; before, both counted as `endpoint="other"`. Check dashboards and alert rules
@@ -363,6 +352,7 @@ to the pod name). tether-api's `/metrics` is loopback-only and not scraped in th
 | DiskAlmostFull | `du -sh /var/lib/* \| sort -h`; Prometheus caps itself at 4 GB; tether-api releases in `/var/lib/tether-api/download`: Tether Manage › Releases › **Clean up old releases…** |
 | ReleaseGenerationMismatch | `ls -l /var/lib/tether-api/release-generation` (group `tether-api`, mode 0640+), `id tether` (member of `tether-api`), restart hbbs after `usermod`. Devices still get the heartbeat hint. |
 | ReleaseIndexMismatch / ReleaseIndexExpiringSoon / UpdateStale | Tether Manage › Releases › Rollouts (serial per relay; unlocking re-signs indexes that expire within 15 days); Publish to missing relays |
+| MonitorIndexExpiringSoon | `bash scripts/monitor-refresh.sh <channel> <relays>` on the admin machine ([health.md](health.md#publishing-an-agent-or-a-check-pack-update)); Tether Manage does not re-sign this one |
 | UpdateFailuresHigh | API dashboard › Releases (states, downloads); a client log shows `update download …: <reason>`. Halt the rollout in Tether Manage if a release is bad. |
 | ApiErrors / ApiWorkersExhausted | `journalctl -u tether-api -n 100`; API dashboard › Errors and limits (503 busy vs 500 internal vs 507 storage) |
 | HbbrSaturated | Relay dashboard: sessions, traffic; Hosts › network; consider raising the threshold or adding a relay |

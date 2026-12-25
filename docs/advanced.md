@@ -58,7 +58,7 @@ Tether Manage stays the administrator's tool: it holds the admin key; the techni
 | Tags | Many per host, namespaced (`site:berlin`, `customer:acme`, `env:prod`, `site:berlin:lab`), lower-case, at most 32 per host and 64 characters each. A colour per tag or per namespace (shown as a dot; chips stay neutral, see DESIGN.md). Bulk add/remove on a selection with "n of N" counts. |
 | Tag rules | "Hosts matching *search* get *tag*": e.g. `os:mac` → `platform:mac`, `host:BER-` → `site:berlin`, `ver:<0.5.21 is:org` → `update:needed`. Rule tags show as dashed chips, are searchable like any tag, and follow the hosts as they change. Rules see stored tags only (no chains, no loops). |
 | Per host | Name, private notes (only on this PC), pin, session history from this app, and with the Team audit flag the organisation's session log of that host (last 90 days). |
-| Actions | Connect, Transfer files, View only (from the panel, the keyboard, the palette or a double click); Copy ID; remove (store entry and the core's recent entry). |
+| Actions | Connect, Transfer files, View only (from the panel, the keyboard, the palette or a double click); Copy ID; remove (store entry and the core's recent entry). With Team on and write permission, removing takes the names and tags away for the whole team; the dialog says so and starts on **Cancel**. **Remove from recents** on the Simple home page can be undone for 10 s. |
 | Open sessions | Every session window of the app: bring to front; for remote-control sessions send Ctrl+Alt+Del, lock the screen, restart (lock and restart ask first). |
 | Import / export | JSON (everything: names, tags, pins, colours, rules, saved searches) or CSV (`id,name,tags,pinned[,notes]`, `,` or `;`). Notes only when you tick "Include notes". Import adds tags, replaces names and notes present in the file, skips invalid IDs with a reason. |
 | Team | Share tags, names, rules and saved searches; see the organisation's devices. See [Team sync](#team-sync). |
@@ -121,6 +121,7 @@ Space means AND. Every part is case-insensitive.
 | `id:1234` `name:` `host:` `user:` `note:` `os:mac` | Field contains (OS also by family: `os:win`, `os:linux`) |
 | `ver:0.5` `ver:<0.5.21` `ver:>=0.5.20` | App version (prefix or comparison; org devices only) |
 | `seen:<7d` `seen:>30d` | Last activity (session from this PC or heartbeat), units `m h d w` |
+| `health:attention` | What **Needs attention** in the library shows: critical, stale or in a link conflict, without workstations that only went quiet ([health.md](health.md#needs-attention)) |
 | `health:crit` `warn` `stale` `setup` `ok` `none` `conflict` | Health from the monitor agent's last report; `none` = no agent, `conflict` = two devices linked to the host on different relays |
 | `product:records` | A detected product whose name contains the text (product names are also free text) |
 | `version:26.3` | A detected product version starting with the text. Alone: any product; next to `product:` in the same AND group (`product:records version:26.3`) the same product must match both |
@@ -134,9 +135,8 @@ Space means AND. Every part is case-insensitive.
 The health and software terms work in the search box and in saved searches. In a tag rule they are plain words,
 as they were before health data existed (and product names are not part of a rule's free text), so
 a shared rule tags the same hosts on every app of the team, older ones included; the Rules dialog
-says so in one line. **Needs attention** in the library is
-`health:crit | health:stale | health:conflict`, built into the app rather than a saved search, because saved
-searches go to the whole team.
+says so in one line. **Needs attention** in the library is `health:attention`, built into the app
+rather than a saved search, because saved searches go to the whole team.
 
 A query that cannot be read completely still filters by what could be read; the box says what was
 ignored ("Missing )"). Brackets and NOTs nest at most 200 deep; deeper nesting is ignored with
@@ -145,7 +145,7 @@ ignored ("Missing )"). Brackets and NOTs nest at most 200 deep; deeper nesting i
 ## Data model
 
 `hosts.json` in the app's config folder (`%APPDATA%\Tether\config`, `~/Library/Preferences/…`),
-written by `hosts_store_save` (JSON object, ≤ 16 MB, temp file + rename; 400 ms after the last change,
+written by `hosts_store_save` (JSON object, ≤ 16 MB, temp file, synced to disk, then renamed; 400 ms after the last change,
 on a worker thread):
 
 ```json
@@ -157,7 +157,8 @@ on a worker thread):
   "tags": { "site": { "color": "teal" } },
   "rules": [{ "id": "r1", "tag": "platform:mac", "when": "os:mac", "off": false }],
   "searches": [{ "id": "s1", "name": "Acme servers", "query": "#customer:acme #role:server" }],
-  "team": { "enabled": true, "showOrg": true, "rev": 12, "base": { "…": "last synced shared doc" }, "synced": 1793973900000 }
+  "team": { "enabled": true, "showOrg": true, "synced": 1793973900000,
+            "bases": { "relay.example.com": { "rev": 12, "doc": { "…": "last synced shared doc" } } } }
 }
 ```
 
@@ -168,7 +169,7 @@ folder) is damaged, so it was not loaded and changes are not saved. Restore the 
 backup, or rename or delete it and restart Tether to start a new list."; "… was saved by a newer
 version of Tether: it is shown, but changes are not saved. Update Tether to change it."; "… could
 not be read just now: … Changes are not saved. Close this window and open it again, or restart
-Tether, to try again." Only a missing or empty file starts a new list.
+Tether, to try again." Only a missing file starts a new list; an empty one counts as damaged.
 
 Not stored: peers (read from the core with `hosts_peers` each time), org devices (`team_devices`),
 online status. Code: `apps/desktop/src/lib/hosts/` (model, query, rules, io, sync, store),
@@ -213,7 +214,7 @@ Notes, pins, history and the team settings stay on the PC. Organisation devices 
 heartbeat store without IP addresses.
 
 **Conflicts.** The relay keeps one shared doc per relay with a revision. The app keeps the doc it
-last synced (`team.base`) and merges three ways: base, local, remote. Tag sets merge by change
+last synced with each relay (`team.bases`) and merges three ways: base, local, remote. Tag sets merge by change
 (remote + what you added − what you removed), so two technicians tagging different hosts or
 different tags never lose each other's work; a field changed on both sides keeps your value; an
 entry deleted on one side and untouched on the other is deleted. The write sends `If-Match: <rev>`;
@@ -228,9 +229,17 @@ wrote: IDs of 1 to 64 characters of `A-Z a-z 0-9 _ . @ : -`, valid tags only, kn
 at most 500 rules and 500 saved searches, each query at most 1000 characters, at most 5000 tag
 entries. Anything else is dropped.
 
-With several relays the app reads and writes the first relay that answers (as for the policy); the
-relays do not copy the shared doc between each other, and organisation devices are those that
-heartbeat to that relay.
+**Several relays.** The relays do not copy the shared doc between each other. For tags the app uses
+the first relay in the configured order that can be reached, and writes to the relay it read from.
+Each relay has its own base, so changing relays never looks like a deletion. When the base is not
+known (first sync with a relay) or the relay's revision is lower than the one last seen (restored
+from a backup), the two lists are united: no entry is lost, but one deleted on one side only can
+come back. Where both have a name yours wins, except at the very first sync, where the team's does.
+After an update from 0.6 the base stored there (`team.base`, without its relay) is used when only
+one relay is configured; with several it counts as the very first sync. A
+restored relay whose revision has caught up again is not noticed. Organisation devices are those
+that heartbeat to the relay that answers. The session log of a host
+is read from every relay and merged, and names a relay it could not read.
 
 ## Security
 

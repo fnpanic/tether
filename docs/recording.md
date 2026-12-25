@@ -19,8 +19,14 @@
   `outgoing_<ID>_<time>_display0_<codec>.webm` and are listed too.
 - **During recording** the session shows a red "● REC 00:42" pill at the top left and the camera button
   in the toolbar turns red. While the other person has not answered yet, the camera button pulses.
+  If the file cannot be written (folder not available, disk full), a message says so and the pill
+  goes. With `recording.mode` = `always` the session shows "Not recorded" until recording runs.
 - **The other person** is always asked first ("Recording request" in Tether, a dialog in TetherQS) and,
-  once they allow it, sees "Recording allowed" in TetherQS for the rest of the session.
+  once they allow it, sees "Recording allowed" in TetherQS until recording is stopped from that side:
+  the switch **Record the session** under Permissions takes the permission back. It cannot switch
+  recording on; only the answer to a request does. Requests of several technicians are asked one
+  after the other; **Allow** works half a second after a question appears, so a double click does
+  not answer the next one too.
 
 ## How others do it
 
@@ -57,14 +63,14 @@ for a key frame when recording starts so each file begins with one.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `recording.mode` | `on-request` | `off` hides the toolbar button and refuses `session_record`; `on-request` shows the button; `always` requests recording as soon as each session (and each reconnect) is established. |
+| `recording.mode` | `on-request` | `off` hides the toolbar button and refuses `session_record`; `on-request` shows the button; `always` requests recording as soon as each session is established. It still asks (a reconnect that keeps the answer does not ask again, see [Consent](#consent)), so a session that nobody at the computer can allow (unattended access) is **not** recorded. |
 | `recording.folder` | `%USERPROFILE%\Videos\Tether` | Where recordings are written. `%VAR%` is expanded. When the feature is not locked, a folder picked in Settings → Recording (local option `tether-recording-folder`) wins. |
 | `recording.upload` | `none` | `none`, `unc` (copy to a share or local folder) or `https-put`. |
 | `recording.upload-target` | | UNC/local folder, or base HTTPS URL (the file is PUT to `<target>/<filename>`). |
 | `recording.upload-token` | | Bearer token for `https-put`. Not a secret: see [Storage, upload and retention](#storage-upload-and-retention). |
 | `recording.keep-local` | `Y` | `N` deletes the local file after a successful upload. |
 | `recording.max-days` | `0` | Delete local recordings older than this many days (`0` = never). |
-| `recording.consent-text` | "The technician wants to record this session. Allow?" | Question shown to the remote user. |
+| `recording.consent-text` | "The technician wants to record this session. Allow?" | Question shown to the remote user. Off or empty: the built-in question (in TetherQS in the system's language), never none. |
 | `connect.reconnect-minutes` | `10` | How long a dropped session keeps reconnecting (see below). |
 
 The core options `allow-auto-record-incoming/outgoing` stay in the policy floor: Tether never records
@@ -99,16 +105,34 @@ A viewer that keeps asking is shown to the host user at most once per 10 s per c
 (`record_request_due` in `server/connection.rs`); the other requests are dropped.
 
 Limits: consent needs an interactive user on the host (an unattended host never answers, so nothing
-is recorded). A modified viewer could still capture the frames it receives; consent is enforced by
-Tether's own viewer. A reconnect is a new connection and asks again.
+is recorded, also with `recording.mode` = `always`; this is intended). A modified viewer could still capture the frames it receives; consent is enforced by
+Tether's own viewer.
+
+Once allowed, the permission holds for the session, not only for one connection: a session that reconnects while its old
+connection still runs, or within 2 minutes after that ended, keeps the permission, and recording can
+start again without a new question. It ends when the person at the computer switches "Record the
+session" off, or when either side ends the session. A later connection asks again. While it is not
+allowed (after Deny, without an answer, or switched off), the question can come again: when the technician
+presses Record, or after a reconnect with `recording.mode` = `always`. Say so in a consent
+notice you base on this page.
 
 ### Storage, upload and retention
 
-- Before recording starts the app points the core's `video-save-directory` at `recording.folder`.
+- Before recording starts the app points the core's `video-save-directory` at `recording.folder`. If
+  that folder cannot be created or reached, recording does not start and the session says why.
+- When the recorder cannot write its file, it stops and the core sends `record_error { text }`, then
+  `record_status` (stopped).
 - When a recording stops (or the session drops, or the next session window opens) the app collects
   the recordings closed since the recording started into a small queue
   (`<config dir>/recording-uploads.json`) and uploads them. Failed uploads stay queued and are
   retried on the next run. UNC copies go to `<name>.part` first and are renamed when complete.
+- The queue is saved after each file, so a crash does not send finished files again. A recording can
+  start or stop while an upload runs. If the queue file cannot be written, each file is still sent
+  only once per run.
+- A file that is still being written is not collected, listed, uploaded or deleted. Windows sees the
+  recorder's open handle; on macOS and Linux the recorder holds a lock on the file, which some
+  network shares do not support.
+- An `https-put` server that refuses to overwrite (`409`, `412`) counts as a failed upload.
 - The upload token (`recording.upload-token`) reaches the apps in the policy bundle. `GET /api/policy`
   needs no authentication, so anyone who can reach the relay can read the token. Give it write-only
   rights on the target: create (PUT) only, no list, no read, no overwrite. A token that can read or

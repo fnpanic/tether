@@ -8,7 +8,7 @@
 #   pwsh scripts/make-windows-cert.ps1 -OutDir .\secret -Password <pfx-password>
 #
 # Outputs (keep the .pfx and password secret; the .cer is public):
-#   tether-codesign.pfx   signing key + cert   -> CI secret WINDOWS_SIGNING_P12 (base64), never committed
+#   tether-codesign.pfx   signing key + cert   -> scripts/sign-windows.ps1, never committed
 #   tether-codesign.cer   public certificate   -> ship to customers' IT for the trust store
 #   Install / Remove Tether certificate.cmd    -> double-click installers for customers (public)
 param(
@@ -75,6 +75,6 @@ Remove-Item ("Cert:\CurrentUser\My\" + $cert.Thumbprint) -Force
 
 "Thumbprint : $($cert.Thumbprint)"
 "Expires    : $($cert.NotAfter.ToString('yyyy-MM-dd'))"
-"PFX        : $pfx   (secret -> CI WINDOWS_SIGNING_P12 = base64 of this)"
+"PFX        : $pfx   (secret: for scripts/sign-windows.ps1)"
 "CER        : $cer   (public)"
 "Installer  : $cmd   (hand to customers: double-click, confirm UAC, done)"

@@ -97,6 +97,7 @@ async function main() {
     await sleep(8000); // a repeated recording request is shown at most once per 10 s (0.6.0)
     await toolbar("Record session");
     await until("consent prompt again", () => qs.getByRole("button", { name: "Allow", exact: true }).isVisible(), 20000);
+    await sleep(700); // "Allow" does nothing in the first half second (0.7.0, a stray click)
     await qs.getByRole("button", { name: "Allow", exact: true }).click();
     await until("REC indicator", async () => (await text(v)).includes("REC"), 20000);
     await sleep(8000);

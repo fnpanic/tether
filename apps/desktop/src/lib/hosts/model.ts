@@ -37,7 +37,10 @@ export interface SavedSearch {
 
 export interface TeamState {
   enabled: boolean;
-  /** Shared document as last synced (the merge base) and its revision. */
+  /** Per relay (each keeps its own shared document): the document as last synced there, the merge
+   *  base, and its revision. */
+  bases?: Record<string, { rev: number; doc: SharedDoc }>;
+  /** Up to 0.6: one base, without its relay. Read until the first sync, never written again. */
   base?: SharedDoc | null;
   rev?: number;
   synced?: number;

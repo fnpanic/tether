@@ -9,7 +9,7 @@ import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
 import { PublishSheet, RelayResults } from "../components/publish";
 import { CleanupSheet } from "../components/cleanup";
-import { customFields, customRollout, defaultCustom, describeRamp, groupReleases, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
+import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Segmented, Select, Sub, Table, TextArea, TextField, Toggle } from "../components/ui";
 import { Proposals, ProposeSheet, removeProposal, useProposals } from "../components/proposals";
 
@@ -640,9 +640,26 @@ export function Releases() {
   // A security release skips the ramp (every device at once): the Custom fields neither block nor travel.
   const ramp = security ? "now" : rollout;
   const [reviewing, setReviewing] = useState(false);
+  // The published version the one under review is lower than; publishing it then needs a tick.
+  const [higher, setHigher] = useState<string | null>(null);
+  const [allowLower, setAllowLower] = useState(false);
+  const findHigher = () => {
+    setHigher(null);
+    setAllowLower(false);
+    // Not readable: the publish itself checks again and refuses.
+    return invoke<IndexView>("release_index", { channel: channel.trim() }).then((ix) => {
+      const live = ix.entries.find((e) => e.key === `${kind}/${platform}`);
+      if (live && !live.halted && compareVersion(version.trim(), live.version) < 0) setHigher(live.version);
+    }, () => {});
+  };
+  const review = () => {
+    setReviewing(true);
+    findHigher();
+  };
   // A release proposal under review: its fields filled in, its files' SHA-256 checked before signing.
   const [fromProposal, setFromProposal] = useState<Proposal | null>(null);
-  const expect = (fromProposal?.doc as ReleaseDoc | undefined)?.files ?? [];
+  // Null: no proposal. An empty list is one without files, which the backend refuses.
+  const expect = fromProposal && ((fromProposal.doc as ReleaseDoc).files ?? []);
   const reviewProposal = (p: Proposal) => {
     const d = p.doc as ReleaseDoc;
     setFromProposal(p);
@@ -740,7 +757,7 @@ export function Releases() {
         <p className="mb-3 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the release proposal of {fromProposal.author.name}
           {state.signin.upn && fromProposal.author.upn === state.signin.upn && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
-          {(fromProposal.doc as ReleaseDoc).where ? `; files at ${(fromProposal.doc as ReleaseDoc).where}` : ""}. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({expect.map((f) => f.name).join(", ") || "none"}).{" "}
+          {(fromProposal.doc as ReleaseDoc).where ? `; files at ${(fromProposal.doc as ReleaseDoc).where}` : ""}. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({expect?.map((f) => f.name).join(", ") || "none"}).{" "}
           <Button size="sm" variant="ghost" onClick={() => setFromProposal(null)}>
             Stop reviewing
           </Button>
@@ -804,7 +821,7 @@ export function Releases() {
           <SecurityToggle checked={security} onChange={setSecurity} />
         </div>
         <div className="mt-6 flex justify-end">
-          <Button variant="primary" size="lg" disabled={!file || !version.trim() || !!rolloutProblem(ramp) || !!minimumProblem(version, minimumVersion)} onClick={() => setReviewing(true)}>
+          <Button variant="primary" size="lg" disabled={!file || !version.trim() || !!rolloutProblem(ramp) || !!minimumProblem(version, minimumVersion)} onClick={review}>
             Review and publish…
           </Button>
         </div>
@@ -815,6 +832,7 @@ export function Releases() {
           action="Sign and publish"
           progress={<UploadProgress />}
           cdn
+          blocked={!!higher && !allowLower}
           onClose={() => {
             setReviewing(false);
             setRound((r) => r + 1);
@@ -825,9 +843,13 @@ export function Releases() {
             const id = startRun();
             if (!security) await remember(rollout);
             const r = await invoke<RelayResult[]>("release_publish", {
-              args: { file, kind, platform, channel: channel.trim(), version: version.trim(), notes, mandatory, minimum_version: minimumVersion.trim(), forced, rollout: ramp, security, expect },
+              args: { file, kind, platform, channel: channel.trim(), version: version.trim(), notes, mandatory, minimum_version: minimumVersion.trim(), forced, rollout: ramp, security, expect, allow_lower: allowLower },
               skip,
               run: id,
+            }).catch(async (e) => {
+              // What is published may have changed since the review opened: the tick is offered again.
+              await findHigher();
+              throw e;
             });
             toast(releaseToast(version.trim(), channel.trim(), r));
             setFile("");
@@ -865,6 +887,12 @@ export function Releases() {
             Signed with the update key, then uploaded to each relay (and the CDN, if set up): files first, then the signed release index, the legacy latest.json last. Online devices on the{" "}
             {channel.trim()} channel hear of it within about a minute.
           </p>
+          {higher && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={allowLower} onChange={(e) => setAllowLower(e.target.checked)} />
+              Publish the lower version: {higher} is published now. Devices that already have it keep it.
+            </label>
+          )}
         </PublishSheet>
       )}
 

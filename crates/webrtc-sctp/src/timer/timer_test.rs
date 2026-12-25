@@ -32,7 +32,7 @@ mod test_ack_timer {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_ack_timer_start_and_stop() -> Result<()> {
         let ncbs = Arc::new(AtomicU32::new(0));
         let obs = Arc::new(Mutex::new(TestAckTimerObserver { ncbs: ncbs.clone() }));
@@ -194,12 +194,9 @@ mod test_rto_manager {
     }
 }
 
-//TODO: remove this conditional test
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod test_rtx_timer {
-    use std::time::SystemTime;
-
     use tokio::sync::mpsc;
+    use tokio::time::Instant;
 
     use super::*;
     use crate::association::RtxTimerId;
@@ -208,7 +205,7 @@ mod test_rtx_timer {
     struct TestTimerObserver {
         ncbs: Arc<AtomicU32>,
         timer_id: RtxTimerId,
-        done_tx: Option<mpsc::Sender<SystemTime>>,
+        done_tx: Option<mpsc::Sender<Instant>>,
         max_rtos: usize,
     }
 
@@ -234,7 +231,7 @@ mod test_rtx_timer {
             assert_eq!(self.timer_id, timer_id, "unexpected timer ID: {timer_id}");
             if (self.max_rtos > 0 && n_rtos == self.max_rtos) || self.max_rtos == usize::MAX {
                 if let Some(done) = &self.done_tx {
-                    let elapsed = SystemTime::now();
+                    let elapsed = Instant::now();
                     let _ = done.send(elapsed).await;
                 }
             }
@@ -244,7 +241,7 @@ mod test_rtx_timer {
             if self.max_rtos == 0 {
                 if let Some(done) = &self.done_tx {
                     assert_eq!(self.timer_id, timer_id, "unexpted timer ID: {timer_id}");
-                    let elapsed = SystemTime::now();
+                    let elapsed = Instant::now();
                     //t.Logf("onRtxFailure: elapsed=%.03f\n", elapsed)
                     let _ = done.send(elapsed).await;
                 }
@@ -254,7 +251,7 @@ mod test_rtx_timer {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_callback_interval() -> Result<()> {
         let timer_id = RtxTimerId::T1Init;
         let ncbs = Arc::new(AtomicU32::new(0));
@@ -281,7 +278,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_last_start_wins() -> Result<()> {
         let timer_id = RtxTimerId::T3RTX;
         let ncbs = Arc::new(AtomicU32::new(0));
@@ -309,7 +306,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_stop_right_after_start() -> Result<()> {
         let timer_id = RtxTimerId::T3RTX;
         let ncbs = Arc::new(AtomicU32::new(0));
@@ -334,7 +331,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_start_stop_then_start() -> Result<()> {
         let timer_id = RtxTimerId::T1Cookie;
         let ncbs = Arc::new(AtomicU32::new(0));
@@ -363,7 +360,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_start_and_stop_in_atight_loop() -> Result<()> {
         let timer_id = RtxTimerId::T2Shutdown;
         let ncbs = Arc::new(AtomicU32::new(0));
@@ -387,7 +384,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_should_stop_after_rtx_failure() -> Result<()> {
         let (done_tx, mut done_rx) = mpsc::channel(1);
 
@@ -400,7 +397,7 @@ mod test_rtx_timer {
             ..Default::default()
         }));
 
-        let since = SystemTime::now();
+        let since = Instant::now();
         let rt = RtxTimer::new(Arc::downgrade(&obs), timer_id, PATH_MAX_RETRANS);
 
         // RTO(msec) Total(msec)
@@ -422,7 +419,7 @@ mod test_rtx_timer {
         assert_eq!(ncbs.load(Ordering::SeqCst), 5, "should be called 5 times");
 
         if let Some(elapsed) = elapsed {
-            let diff = elapsed.duration_since(since).unwrap();
+            let diff = elapsed.duration_since(since);
             assert!(
                 diff > Duration::from_millis(600),
                 "must have taken more than 600 msec"
@@ -436,7 +433,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_should_not_stop_if_max_retrans_is_zero() -> Result<()> {
         let (done_tx, mut done_rx) = mpsc::channel(1);
 
@@ -451,7 +448,7 @@ mod test_rtx_timer {
             ..Default::default()
         }));
 
-        let since = SystemTime::now();
+        let since = Instant::now();
         let rt = RtxTimer::new(Arc::downgrade(&obs), timer_id, 0);
 
         // RTO(msec) Total(msec)
@@ -473,7 +470,7 @@ mod test_rtx_timer {
         assert_eq!(ncbs.load(Ordering::SeqCst), 6, "should be called 6 times");
 
         if let Some(elapsed) = elapsed {
-            let diff = elapsed.duration_since(since).unwrap();
+            let diff = elapsed.duration_since(since);
             assert!(
                 diff > Duration::from_millis(600),
                 "must have taken more than 600 msec"
@@ -489,7 +486,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_stop_timer_that_is_not_running_is_noop() -> Result<()> {
         let (done_tx, mut done_rx) = mpsc::channel(1);
 
@@ -517,7 +514,7 @@ mod test_rtx_timer {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_rtx_timer_closed_timer_wont_start() -> Result<()> {
         let timer_id = RtxTimerId::Reconfig;
         let ncbs = Arc::new(AtomicU32::new(0));

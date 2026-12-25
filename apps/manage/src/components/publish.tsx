@@ -66,10 +66,29 @@ export function ChangeList({ changes, empty = "No changes." }: { changes: Change
           ) : (
             <span className="min-w-0 flex-1">{visible(c.text).replace(`${c.scope} `, "").replace(/^./, (x) => x.toUpperCase())}</span>
           )}
+          {/[\u200c\u200d]/.test(`${c.from}${c.to}${c.text}`) && <span className="text-muted">(contains invisible joiners)</span>}
         </li>
       ))}
     </ul>
   );
+}
+
+/** For an open review: `key` is the live document its changes are compared with. When that is
+ *  replaced, `notice` says so and publishing waits (`blocked`) until the admin confirms the new list. */
+export function useLiveChanged(what: string, serial: number | undefined, key: string) {
+  const [seen, setSeen] = useState(key);
+  const accept = () => setSeen(key);
+  const notice = key !== seen && (
+    <div role="alert" className="mb-3 rounded-xl border border-warn/60 p-3 text-caption">
+      <p className="font-semibold text-warn">
+        The live {what} changed while this review was open{serial != null ? ` (serial ${serial} now)` : ""}. The changes below are compared with the new one: what another key holder changed is listed as undone by yours.
+      </p>
+      <Button size="sm" className="mt-2" onClick={accept}>
+        I reviewed the changes again
+      </Button>
+    </div>
+  );
+  return { notice, accept };
 }
 
 /**

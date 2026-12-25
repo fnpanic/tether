@@ -1,0 +1,5 @@
+/* The questions macOS asks for TetherQS, in German. */
+"NSMicrophoneUsageDescription" = "TetherQS kann den Ton übertragen, solange Ihr Techniker verbunden ist.";
+"NSScreenCaptureUsageDescription" = "TetherQS zeigt Ihren Bildschirm dem Techniker, dem Sie den Zugriff erlauben.";
+"NSAppleEventsUsageDescription" = "Mit TetherQS kann der Techniker, dem Sie den Zugriff erlauben, diesen Mac steuern.";
+"NSLocalNetworkUsageDescription" = "Mit TetherQS kann sich Ihr Techniker direkt verbinden, wenn er im selben Netzwerk ist.";

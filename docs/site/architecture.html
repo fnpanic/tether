@@ -472,7 +472,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <div class="tw"><table>
 <thead><tr><th>Step</th><th>Behaviour</th></tr></thead>
 <tbody>
-<tr><td>Detect a dead relay</td><td>TCP close, or 3 s without the host's once-a-second delay test (<code>RELAY_SILENCE_LIMIT</code>)</td></tr>
+<tr><td>Detect a dead relay</td><td>TCP close, or 3 s without the host's once-a-second delay test (<code>RELAY_SILENCE_LIMIT</code>); file transfers: 30 s</td></tr>
 <tr><td>Retries</td><td>at once, then 0.25, 0.5, 1, 2, 4, 8, 10 s (<code>lib/reconnect.ts</code>) for <code>connect.reconnect-minutes</code> (10)</td></tr>
 <tr><td>“Failed to connect via relay” while it restarts</td><td>treated as transient; the series goes on</td></tr>
 <tr><td>Host answer to a relay request</td><td>WebSocket to hbbs and relay dial at the same time</td></tr>
@@ -570,7 +570,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
   <li>Every incoming connection on a Tether host starts with its <code>recording</code> permission off, regardless of settings; the viewer's recorder is gated off before the first frame (<code>record_state &amp;&amp; record_permission</code>).</li>
   <li>Record sends <code>Misc.client_record_status = true</code> as a request; no frame is recorded yet.</li>
   <li>The host's connection manager emits <code>record_consent_request</code> <code>{conn_id, peer_name, text}</code>; the user answers via <code>cm_record_consent {connId, allow}</code>.</li>
-  <li>Allow turns the permission on and the viewer starts recording (REC pill); Deny sends it off again. The host can revoke at any time; a reconnect is a new connection and asks again.</li>
+  <li>Allow turns the permission on and the viewer starts recording (REC pill); Deny sends it off again. The host can revoke at any time. Once allowed, the permission holds for the session: a reconnect within 2 minutes keeps it without a new question, until the person switches &ldquo;Record the session&rdquo; off or the session ends. After Deny the question can come again: when the technician presses Record, or after a reconnect with <code>recording.mode=always</code>.</li>
 </ol>
 <p><code>recording.mode=always</code> only automates the request. An unattended host never answers, so it is never recorded. A modified viewer could still capture frames it receives; consent is enforced by Tether's own viewer.</p>
 
@@ -772,7 +772,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
   <li><strong>Diagnostics page</strong> (<code>diag.rs</code>): version, ID, OS, policy serial/group/sources, server, proxy (without credentials), DNS with timing, one row per route (443/80 × proxy/direct, handshake time), last 40 ERROR/WARN lines. “Test connection” runs every route with an 8 s timeout.</li>
   <li><strong>Bundle</strong>: <code>diagnostics.json</code>, logs changed in the last 24 h (newest 1 MiB each, 12 MiB total), config files with every key containing <code>password</code> or a part equal to <code>key</code>, <code>salt</code>, <code>token</code>, <code>secret</code>, <code>pin</code>, <code>otp</code>, <code>2fa</code>, <code>tfa</code>, <code>trusted</code>, <code>pk</code>, <code>sk</code> redacted. Logs are not redacted.</li>
   <li><strong>Upload</strong>: <code>POST /api/diag/&lt;ticket&gt;</code>, ticket <code>[A-HJ-NP-Z2-9]{8}</code> opened by an admin on every relay, 24 h, one upload, ≤ 2 MiB (else only <code>diagnostics.json</code>), kept 7 days; an admin can close a ticket (archived 90 days) or delete it. The apps try every relay until one takes it. Verified round trip through a TLS-inspecting proxy: about 7 s.</li>
-  <li><strong>Session audit log</strong>: every host posts connection, file-transfer and alarm records to the first relay of its build (<code>/api/audit/*</code>); Tether Manage › Sessions merges them. Unauthenticated device telemetry, kept 90 days or 50 MB.</li>
+  <li><strong>Session audit log</strong>: every host posts connection, file-transfer and alarm records to the first relay of its build, or to its other relays while that one does not answer (<code>/api/audit/*</code>); Tether Manage › Sessions merges them. Unauthenticated device telemetry, kept 90 days or 50 MB.</li>
   <li><strong>Monitoring</strong>: Prometheus metrics from hbbs, hbbr, tether-api, Caddy and the hosts, alert rules and Grafana dashboards (<code>docs/monitoring.md</code>).</li>
   <li><strong>Logs</strong>: <code>%APPDATA%\Tether\log\&lt;role&gt;\</code> (server, cm, connect, service, portable-service), TetherQS <code>%APPDATA%\Tether-QS\log\</code>, macOS <code>~/Library/Logs/Tether/</code>; daily or 16 MiB rotation; verbose logging for one hour from the next process start. The host encoder logs a <code>fluxrt encode:</code> line every 5 s.</li>
 </ul>

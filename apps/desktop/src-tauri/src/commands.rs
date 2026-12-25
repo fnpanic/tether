@@ -158,8 +158,14 @@ fn recent_peers() -> Vec<Value> {
 #[tauri::command]
 fn remove_peer(id: String) -> R<()> {
     security::check_peer_id(&id)?;
-    api::remove_peer(&id);
+    hosts::remove_peer(&id);
     Ok(())
+}
+
+/// Undo of the last `remove_peer`.
+#[tauri::command]
+fn restore_peer(id: String) -> R<()> {
+    hosts::restore_peer(&id)
 }
 
 #[tauri::command]
@@ -279,6 +285,13 @@ fn session_reconnect(key: String, force_relay: bool) -> R<()> {
     with_session(&key, |s| s.reconnect(force_relay))
 }
 
+/// For a file transfer that lost its connection: "ready" (the remote session it belongs to is
+/// connected, so the host lets it in), "waiting" (that session is not back yet) or "none".
+#[tauri::command]
+fn session_parent(key: String) -> &'static str {
+    core::session_parent(&key)
+}
+
 #[tauri::command]
 fn session_login(key: String, password: String, remember: bool) -> R<()> {
     if password.len() > 128 {
@@ -342,12 +355,48 @@ fn session_mac_force_quit(key: String) -> R<()> {
     with_session(&key, |_| keys::mac_force_quit(&key))
 }
 
+/// Most characters typed at once.
+const TYPE_MAX: usize = 4096;
+
 #[tauri::command]
 fn session_type_text(key: String, text: String) -> R<()> {
-    if text.len() > 4096 {
-        return Err("text too long".to_owned());
+    let n = text.chars().count();
+    if n > TYPE_MAX {
+        return Err(format!("The text is too long to type: {n} characters, at most {TYPE_MAX}."));
     }
-    with_session(&key, |s| s.input_string(&text))
+    with_session(&key, |s| {
+        for part in typed_parts(&text) {
+            match part {
+                Some(line) => s.input_string(line),
+                None => s.input_key("VK_RETURN", false, true, false, false, false, false),
+            }
+        }
+    })
+}
+
+/// Types this computer's clipboard text into the session (sign-in screen, UAC prompt, fields that
+/// refuse a paste). The text goes neither to the page nor into a log.
+#[tauri::command]
+async fn session_type_clipboard(key: String) -> R<()> {
+    let text = blocking(api::clipboard_text).await?.unwrap_or_default();
+    let text = typed_text(&text);
+    if text.is_empty() {
+        return Err("There is no text in the clipboard.".to_owned());
+    }
+    session_type_text(key, text)
+}
+
+/// One line break per line, and none at the end: a copied password must not press Enter.
+fn typed_text(s: &str) -> String {
+    let s = s.replace("\r\n", "\n");
+    s.strip_suffix('\n').unwrap_or(&s).to_owned()
+}
+
+/// The text of each line, and `None` for the Enter key between two lines: programs wait for the
+/// key, not for a line break character.
+fn typed_parts(s: &str) -> Vec<Option<&str>> {
+    let lines = s.split('\n').flat_map(|l| [None, Some(l)]).skip(1);
+    lines.filter(|p| *p != Some("")).collect()
 }
 
 #[tauri::command]
@@ -504,6 +553,9 @@ async fn ask_agent(peer: &impl AgentPeer, action: &str, status_wait: std::time::
 /// `needs-service`, `not-supported`, `too-old`; anything else is shown as a generic line with `detail`.
 #[tauri::command]
 async fn session_agent(key: String, action: String) -> R<crate::agent::AgentAnswer> {
+    if !crate::agent_elevated::BUILD {
+        return Err("This build of Tether does not manage the health monitoring agent.".to_owned());
+    }
     let s = core::session(&key).ok_or_else(|| "Not connected to the remote device.".to_owned())?;
     let change = matches!(action.as_str(), "install" | "remove");
     let peer = s.lc.read().unwrap().get_id().to_owned();
@@ -521,6 +573,12 @@ async fn session_agent(key: String, action: String) -> R<crate::agent::AgentAnsw
         team::audit_agent_request(&peer, &action, &a.state);
     }
     Ok(a)
+}
+
+/// Whether this build manages the agent: the session menu's item is shown (`agent_elevated::BUILD`).
+#[tauri::command]
+fn health_agent_build() -> bool {
+    crate::agent_elevated::BUILD
 }
 
 const AGENT_NOT_PERMITTED: &str = "Your team role does not allow installing or removing the health monitoring agent.";
@@ -627,12 +685,12 @@ fn fs_transfer(
     id: i32,
     path: String,
     to: String,
-    file_num: i32,
     hidden: bool,
     is_remote: bool,
+    resume: bool,
 ) -> R<()> {
     with_session(&key, |s| {
-        core::files::send_files(s, id, path, to, file_num, hidden, is_remote)
+        core::files::send_files(s, id, path, to, hidden, is_remote, resume)
     })
 }
 
@@ -647,8 +705,8 @@ fn fs_create_dir(key: String, id: i32, path: String, is_remote: bool) -> R<()> {
 }
 
 #[tauri::command]
-fn fs_remove(key: String, id: i32, path: String, is_remote: bool, is_dir: bool) -> R<()> {
-    with_session(&key, |s| core::files::remove(s, id, path, is_remote, is_dir))
+fn fs_remove(key: String, id: i32, path: String, file_num: i32, is_remote: bool, is_dir: bool) -> R<()> {
+    with_session(&key, |s| core::files::remove(s, id, path, file_num, is_remote, is_dir))
 }
 
 /// A folder delete: `fs_remove` lists its files (`folder_files` with this id), the window removes
@@ -823,11 +881,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         tfa_disable,
         recent_peers,
         remove_peer,
+        restore_peer,
         install_service,
         open_session,
         session_start,
         session_close,
         session_reconnect,
+        session_parent,
         session_login,
         session_mouse,
         session_key,
@@ -835,6 +895,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_release_keys,
         session_mac_force_quit,
         session_type_text,
+        session_type_clipboard,
         session_ctrl_alt_del,
         session_lock_screen,
         session_elevate,
@@ -850,6 +911,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_chat,
         session_restart_remote,
         session_agent,
+        health_agent_build,
         health_agent_status,
         health_agent_offer,
         health_agent_install,
@@ -942,7 +1004,7 @@ fn hosts_peers() -> Vec<Value> {
 }
 
 #[tauri::command]
-async fn hosts_store_load() -> R<String> {
+async fn hosts_store_load() -> R<Option<String>> {
     blocking(hosts::load_store).await?
 }
 
@@ -1056,9 +1118,9 @@ async fn team_tags_get() -> R<Value> {
 }
 
 #[tauri::command]
-async fn team_tags_put(window: tauri::WebviewWindow, rev: u64, doc: String) -> R<Value> {
+async fn team_tags_put(window: tauri::WebviewWindow, relay: String, rev: u64, doc: String) -> R<Value> {
     main_only(&window)?;
-    blocking(move || team::tags_put(rev, &doc)).await?
+    blocking(move || team::tags_put(&relay, rev, &doc)).await?
 }
 
 #[tauri::command]
@@ -1121,14 +1183,14 @@ fn team_status_find(id: String) -> Vec<Value> {
 /// A health notification (host list, spec 10.5): a Windows toast. Other systems: nothing yet
 /// (no notification facility in this app; see the health docs).
 #[tauri::command]
-async fn health_notify(title: String, body: String) -> R<()> {
+async fn health_notify(app: AppHandle, title: String, body: String) -> R<()> {
     // Device-chosen host names end up here: plain text, bounded.
     let cut = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
     let (title, body) = (cut(&title, 120), cut(&body, 240));
     #[cfg(windows)]
     {
         blocking(move || {
-            tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
+            tauri_winrt_notification::Toast::new(toast_app_id(&app.config().identifier))
                 .title(&title)
                 .text1(&body)
                 .show()
@@ -1137,8 +1199,22 @@ async fn health_notify(title: String, body: String) -> R<()> {
         .await??;
     }
     #[cfg(not(windows))]
-    let _ = (title, body);
+    let _ = (app, title, body);
     Ok(())
+}
+
+/// Who a notification comes from: this app when the installer registered it (`installer.nsi`);
+/// else PowerShell, since Windows drops a notification of an unknown app without an error.
+#[cfg(windows)]
+fn toast_app_id(identifier: &str) -> &str {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (key, name) = (wide(&format!("AppUserModelId\\{identifier}")), wide("DisplayName"));
+    use std::ptr::null_mut;
+    match unsafe { RegGetValueW(HKEY_CLASSES_ROOT, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) } {
+        0 => identifier,
+        _ => tauri_winrt_notification::Toast::POWERSHELL_APP_ID,
+    }
 }
 // --- end advanced mode ---
 
@@ -1158,14 +1234,14 @@ fn session_policy_get(id: String) -> R<String> {
 }
 
 /// Start/stop recording. Starting without the host's permission asks the host user first.
+/// The folder can be on a slow share: not on the UI thread. The page sends one call at a time.
 #[tauri::command]
-fn session_record(key: String, start: bool) -> R<()> {
+async fn session_record(key: String, start: bool) -> R<()> {
     if start {
         if crate::policy::get("recording.mode") == "off" {
             return Err("Recording is disabled by policy.".to_owned());
         }
-        recording::apply_folder();
-        recording::started();
+        blocking(|| recording::apply_folder().map(|_| recording::started())).await??;
     }
     with_session(&key, |s| s.record_screen(start))
 }
@@ -1281,9 +1357,25 @@ mod tests {
         assert!(super::check_chat(&"x".repeat(super::CHAT_MAX + 1)).is_err());
         assert!(super::session_login("k".into(), "p".repeat(129), false).unwrap_err().contains("too long"));
         assert!(super::session_type_text("k".into(), "t".repeat(4097)).unwrap_err().contains("too long"));
+        // Characters, not bytes: this one only fails for the missing session.
+        assert!(!super::session_type_text("k".into(), "ä".repeat(4096)).unwrap_err().contains("too long"));
+        assert_eq!(super::typed_text("a\r\nb\r\n"), "a\nb");
+        assert_eq!(super::typed_parts("a\n\nb"), [Some("a"), None, None, Some("b")]);
         assert!(super::session_webcodecs_failed("k".into(), 8, 0).is_err());
         assert!(super::session_webcodecs_failed("k".into(), 255, 0).is_err());
         assert!(super::session_key("k".into(), "KeyA".into(), true, 0, Some("x".repeat(33))).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_notification_comes_from_powershell_only_when_the_app_is_not_registered() {
+        assert_eq!(super::toast_app_id("app.tether.not-installed"), tauri_winrt_notification::Toast::POWERSHELL_APP_ID);
+        // Windows' own entries, read only: any with a plain DisplayName stands for an installed app.
+        let out = std::process::Command::new("reg").args(["query", r"HKCR\AppUserModelId", "/s", "/v", "DisplayName", "/t", "REG_SZ"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if let Some(id) = text.lines().find_map(|l| l.trim().strip_prefix(r"HKEY_CLASSES_ROOT\AppUserModelId\")).filter(|id| id.is_ascii()) {
+            assert_eq!(super::toast_app_id(id), id);
+        }
     }
 
     // --- health agent through a session (viewer command, host wiring, core message handling)

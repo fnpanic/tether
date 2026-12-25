@@ -274,16 +274,19 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       return { serial: skList.serial, relays: servers.map((s) => ok(s, { serial: skList.serial })), signing_checked: true };
     },
     keys_lock: () => (unlocked = false),
+    keys_import_check: () => [],
     settings_set: () => (servers = String(a.settings.server).split(",").map((s: string) => s.trim()).filter(Boolean)),
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
     relays_check: () => servers.map((s) => (silent && s === R1 ? { server: s, ok: false, error: NO_ANSWER, detail: null } : ok(s, status(s)))),
     devices_all: () => ({ devices, failed: [] }),
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
     text_save: () => null,
-    features: () => FEATURES,
+    // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
+    features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
     policy_draft: () => draft,
     policy_save_draft: () => (draft = a.bundle),
     policy_check: () => null,
+    policy_minimum_check: () => [],
     grant_create: () => `mockgrant${Date.now()}`,
     grant_revoke: () => servers.map((s) => ok(s, { note: "Grant revoked" })),
     grants_revoke_pending: () => [],
@@ -307,6 +310,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
         effective: { technician: eff("technician"), customer: eff("customer") },
         unconfigured: ["tether-desk3.duckdns.org"].filter((h) => !servers.includes(`https://${h}`)),
         bundle: liveBundle,
+        split: [],
       };
     },
     policy_publish: () => {
@@ -417,7 +421,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       custom = custom.filter((c) => c.id !== a.id);
       return servers.map((s) => ok(s));
     },
-    team_load: () => ({ doc: teamDoc, signed: teamSigned, differ: teamSigned ? [] : [R2], failed: [] }),
+    team_load: () => ({ doc: teamDoc, signed: teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
     team_publish: () => {
       teamDoc = { ...a.doc, serial: teamDoc.serial + 1 };
       teamSigned = true;

@@ -102,7 +102,11 @@ The host side of every Tether app (`vendor/rustdesk/src/server/connection.rs`, `
 `post_file_audit` / `post_alarm_audit`, RustDesk Pro shape) posts one record per event to
 `<api-server>/api/audit/<kind>`. `api-server` is `https://<first TETHER_SERVER host>`
 (`netpolicy.rs`), so every host posts to the **first relay of its build**, through Caddy's
-`/api/*` route; Tether Manage reads every relay and merges. Bodies (JSON, ≤ 8 KiB, unknown fields
+`/api/*` route. When that relay does not store the record (no answer within 25 s, or any answer but
+an empty 2xx), a host from 0.7.0 sends it with the same `nonce` to its other relays (`TETHER_SERVER`,
+then the policy's `servers.list`) in turn, and starts with the one that took it for the next 5
+minutes. Older hosts know only the first relay. Tether Manage and the technician app read every
+relay and list a record two relays have once, by its `nonce`. Bodies (JSON, ≤ 32 KiB, unknown fields
 rejected), all with `"id"` (Tether ID, ≤ 32), `"uuid"` (base64 machine uuid, ≤ 128; not the
 heartbeat install uuid), `"conn_id"` (per-process connection number) and `"nonce"` (unique per
 record, ≤ 64 `[A-Za-z0-9-]`):
@@ -128,8 +132,8 @@ holds its outcome (posted also when the session has ended by then; lost only if 
 first). `conn_id` ties it to the session's `conn` records. Only an action the host acted on is
 recorded: not a status request, nor one refused (`not-allowed`, `needs-service`, `not-supported`)
 or `busy`; a connection gets an install or remove through at most every 10 s, and one action runs
-on the computer at a time. Each post is one attempt of at most 10 s (no retries); a relay that
-refuses it only loses the record; the session goes on.
+on the computer at a time. Each relay is asked once, at most 10 s for all of them (no retries); if
+none takes the record it is lost, and the session goes on.
 The session message itself (end to end in the session, never through tether-api): the viewer sends
 `Misc.tether_agent_request` (tag 1001, `{action: Status | Install | Remove}`, nothing else), the host
 answers `Misc.tether_agent_answer` (tag 1002, `{state, version, installed_by, detail, at, action}`;
@@ -138,11 +142,20 @@ it only on a logged-in remote-control connection whose keyboard control is on, o
 connection. The viewer waits 10 s for a `status` answer (none: "too old", a host before 0.7.0 ignores
 the message) and 190 s for an install or remove.
 
+Free text (`path`, file names, the technician's ID and name, `info`, `conn_audit_ref`) never makes a
+record invalid: control characters are stored as `U+FFFD`, and a value over its limit (path 4096
+bytes, file name and `info` 1024, name and `conn_audit_ref` 128, technician ID 32) is cut and ends
+in `…`.
+
 Answers: `204` with an empty body when stored (also when the same `nonce` was stored in the last
 10 minutes: a client retry), `400` invalid (the client drops it), `413` too large, `429` more than
-120 posts/min from one IP (IPv6: one /64) or 60/min from one device `uuid` (the client retries 429 and 5xx for up
-to 120 s), `507` disk low or the log at its size cap. Not authenticated: see SECURITY.md
+120 posts/min from one IP (IPv6: one /64) or 60/min from one device `uuid` (see
+"Retries" below), `507` disk low or the log at its size cap. Not authenticated: see SECURITY.md
 "Session audit log". Records never change devices, policy or anything else on the relay.
+
+Retries: when no relay stored the record and at least one of them gave no answer, 408, 429 or 5xx, the
+client asks them all again after 10 s and after 30 s more, and starts no attempt later than 120 s after
+the first. It keeps at most 500 records waiting, in memory only.
 
 Stored record (one JSON line in `audit/<YYYY-MM-DD>.jsonl`, UTC day; files `0600`):
 `{"ts": <server unix time>, "src": "<poster ip from X-Forwarded-For>", "kind": "conn|file|alarm",
@@ -243,7 +256,7 @@ leaves its nonce only when it succeeds.
 | `GET /api/admin/status/devices[?token=<id>][&after=<uuid>]` | – | The pins, sorted by uuid: `{"devices":[{"uuid","token","label","tether_id","claimed_id","linked_by","linked_at","linked_token","no_claim","customer","host","enrolled","last_seen"}],"next":"<uuid>" \| null}`; `customer` is `null` when none. Each request looks at no more than 1000 pins: `token` keeps only the pins enrolled with that token among them, so a page can be short or empty while `next` is set. `next`: pass it as `after` for the next page; `null` when no pin follows. `host` (the last full report's) and `last_seen` are `null` before the first post; `token` is `null` for pins from before token ids. `400` for an unknown parameter or a bad value. |
 | `PUT /api/admin/team` | a signed team document upload (≤ 360 KiB) or a plain team roster (≤ 64 KiB, below) | `204`. A signed upload: verified against `ADMIN_PUB_KEY` (`401` when not signed by one of its keys or the signature does not match), validated (`400`), serial above the stored one (`409 serial must be greater than the current team document's`); stored atomically as `team/team.json` (0600) exactly as received, and `team/roster.json` is deleted. A plain roster: validated (`tether_trust::team::Roster::validate`), stored atomically as `team/roster.json` (0600); `{"members":[]}` turns team access off; refused with `409` once a signed document was accepted (below). |
 | `GET /api/admin/team` | – | the plain roster (`{"members":[]}` when none), or the signed upload exactly as published |
-| `PUT /api/admin/proposals/<kind>` | `{"base":"<sha256 hex or empty>","note":"…","doc":<payload>}` (≤ 400 KiB) | A proposal ([below](#tether-manage-sessions-on-admin-routes)): `200 {"id":"<16 hex>"}`. `<kind>` `policy`, `team` or `release` (else `404`). `400` for a bad body, a `base` that is not 64 lower-case hex digits or empty, a `note` over 500 characters or with control characters other than line breaks, or a `doc` that would not pass a publish (`not a valid <kind>: …`; a release `doc` over 64 KiB as stored); `409 10 <kind> proposals are waiting: delete one first`. |
+| `PUT /api/admin/proposals/<kind>` | `{"base":"<sha256 hex or empty>","note":"…","doc":<payload>}` (≤ 400 KiB) | A proposal ([below](#tether-manage-sessions-on-admin-routes)): `200 {"id":"<16 hex>"}`. `<kind>` `policy`, `team` or `release` (else `404`). `400` for a bad body, a `base` that is not 64 lower-case hex digits or empty, a `note` over 500 characters or with control characters other than line breaks, or a `doc` that would not pass a publish (`not a valid <kind>: …`; a release `doc` over 64 KiB as stored, or without a `files` list of names and SHA-256); `409 10 <kind> proposals are waiting: delete one first`. |
 | `GET /api/admin/proposals/<kind>` | – | `{"live":"<sha256 hex of what the relay serves now>" \| null,"proposals":[…oldest first]}`; each `{"id","kind","author":{"key_fingerprint","name","oid"?,"upn"?},"created","base","note","serial"?,"doc"}` (`doc` as stored, not parsed again), a file that cannot be read `{"id","unreadable":true}` (first). One list read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 1`. |
 | `DELETE /api/admin/proposals/<kind>/<id>` | – | `204`; `404` unknown; `403 only its author or a key holder may delete a proposal` (an unreadable one: a key holder or the admin signature) |
 | `POST /api/admin/audit-event` | `{"event":"export","what":"team-activity"\|"sessions"\|"devices","rows":<≤ 10 000 000>}` | `204`: Tether Manage's own export, written to the team audit log marked `self_reported`; `400` for anything else |
@@ -280,8 +293,9 @@ the session ends (signs out, expires, is replaced) while the body is still arriv
 never signs anything: what is live still changes only with an admin-signed publish.
 
 **Proposals** are drafts a person without the keys stores for a key holder: a policy (a `Bundle`),
-a team document (a `TeamDoc`), both validated as a publish would be, or a release (any JSON object
-of at most 64 KiB; Tether Manage puts `{channel, app, platform, version, notes, where, files:[{name, sha256}]}`, never
+a team document (a `TeamDoc`), both validated as a publish would be, or a release (a JSON object
+of at most 64 KiB whose `files` lists at least one file, each with its `name` and its `sha256` as 64 hex
+digits; Tether Manage puts `{channel, app, platform, version, notes, where, files:[{name, sha256}]}`, never
 the files). Stored unsigned in `proposals/<kind>/<id>.json` (`0600`) with the author (the session's
 person, or `admin` for an admin signature, which is accepted too), the time, `base` and the
 document's `serial`; at most 10 per kind. A proposal is never served as live and never applied.
@@ -664,7 +678,7 @@ newest lines are not those last written). The read is itself recorded.
 | `TEAM_AUDIT_MAX_MB` | `2048` | all day files together; above it the oldest day goes, never today's; today's file alone at the cap: new records are dropped and counted |
 | `TEAM_SESSION_MAX_MINUTES` | `60` | the longest staff sign-in session (1 to 1440 minutes), whatever the token's lifetime ([sign-in](#staff-sign-in-sessions-postdelete-apiteamsession)) |
 
-Backup: copy `team-audit/` with the rest of `/var/lib/tether-api`. A restored older copy is a
+Backup: `team-audit/` is in the relay's backup ([deployment.md](deployment.md#backup-and-restore)). A restored older copy is a
 shorter chain: a head stored elsewhere after the backup is no longer reached, so note the restore
 where the heads are kept. Retention and who may read the
 log (staff personal data) are for the organisation to agree on (works council, data protection).
@@ -1106,7 +1120,7 @@ moved away and tether-api is restarted; the rest of the relay is not affected. D
 | `STATUS_MAX_DEVICES` | `20000` | pins at most; more is `507`, existing pins keep working |
 | `HBBS_PEER_URL` | `http://127.0.0.1:21122` | hbbs health ports asked for an ID's key (enrolment with a grant), comma separated, tried in order; only `http://<host>:<port>`, an IPv6 address in brackets (`http://[::1]:21122`), no path, query or user name (hbbs's health port is plain HTTP; another form stops tether-api at start). Plain HTTP: point it only to loopback or a trusted private network, since whoever is on that path decides which ID a device is linked to; with several URLs the first answer with a key wins. `off`: grants answer `503 tether proof needs HBBS_PEER_URL`. hbbs answers only loopback and `PEER_LOOKUP_FROM` |
 | `STATUS_SBOM` | off | `on`: the software-list routes exist and the answer to a post says `"sbom":true`; otherwise `PUT /api/status/sbom` and `GET /api/team/status/<uuid>/sbom` answer `404`, while a device's `DELETE /api/status/sbom` still deletes (`204`). `STATUS=off` wins |
-| `STATUS_SBOM_MAX_KB` | `512` | largest software list in KiB; more is `413` |
+| `STATUS_SBOM_MAX_KB` | `512` | largest software list in KiB; more is `413`. Above `1024` nginx needs a larger `client_max_body_size` too ([health.md](health.md#the-software-list)) |
 | `STATUS_SBOM_RPS` | `2` | software-list uploads taken per second, all devices (at least 1); more is `429 busy` |
 | `STATUS_SBOM_MAX_TOTAL_MB` | `2048` | sum of all stored lists in MiB; an upload that would exceed it is `507` |
 | `STATUS_SOFTWARE_SEARCH` | off | `on`: the software search and its sidecars, with `STATUS_SBOM=on` and a signed team document in force at start ([above](#get-apiteamstatussoftwareqtextvversion-prefix-member-signed)) |

@@ -111,6 +111,8 @@ export interface Live {
   /** Relay hosts the policy's servers.list names that are not in this app's relay list. */
   unconfigured: string[];
   bundle: Bundle | null;
+  /** Relays that serve another policy than `bundle` with the same serial: two key holders published at once. */
+  split: { server: string; doc: Bundle }[];
 }
 export interface Change {
   scope: string;
@@ -120,7 +122,7 @@ export interface Change {
   text: string;
   /** Security-relevant (live.rs `risky`): listed first, shown as a warning. */
   risk?: boolean;
-  /** Where devices connect: an explicit tick before publishing. */
+  /** Where devices connect, or the minimum version: an explicit tick before publishing. */
   confirm?: boolean;
 }
 
@@ -132,7 +134,8 @@ export const api = {
   /** Devices of every relay, merged by uuid. */
   devices: () => invoke<{ devices: Device[]; failed: string[] }>("devices_all"),
   saveSettings: (settings: Record<string, unknown>) => invoke("settings_set", { settings }),
-  publish: (bundle: Bundle, skip: string[] = []) => invoke<{ serial: number; relays: RelayResult[] }>("policy_publish", { bundle, skip }),
+  /** `reviewed`: the live policies the changes were compared with; refused when the relays serve another one. */
+  publish: (bundle: Bundle, skip: string[], reviewed: Bundle[]) => invoke<{ serial: number; relays: RelayResult[] }>("policy_publish", { bundle, skip, reviewed }),
   live: () => invoke<Live>("policy_live"),
   relays: () => invoke<RelayResult[]>("relays_check"),
 };

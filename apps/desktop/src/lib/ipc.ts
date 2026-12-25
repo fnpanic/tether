@@ -93,6 +93,8 @@ export const api = {
   tfaDisable: () => invoke("tfa_disable"),
   recentPeers: () => invoke<Peer[]>("recent_peers"),
   removePeer: (id: string) => invoke("remove_peer", { id }),
+  /** Undo of the last removePeer. */
+  restorePeer: (id: string) => invoke("restore_peer", { id }),
   installService: () => invoke("install_service"),
   /** `from`: live session key whose login a file transfer to the same peer reuses. */
   openSession: (peer: string, conn?: string, from?: string) => invoke<string>("open_session", { peer, conn, from }),

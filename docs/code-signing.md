@@ -32,26 +32,17 @@ Check a file: `openssl x509 -inform DER -in certs/tether-codesign-macos.cer -noo
 The Mac build refuses a TetherQS signature from any other certificate (`build.sh`: `certificate
 root = H"bcf53642…"`) and a Tether signature whose requirement differs from the installed app's.
 
-**CI signing (optional, not used for releases).** Releases are built and signed on the PC and on
-the Mac build runner, not in GitHub Actions. `desktop.yml` signs its Windows artifact when these
-secrets exist (writing repo secrets is intentionally not automated; run it yourself):
-
-```sh
-gh secret set WINDOWS_SIGNING_P12       < secret/windows-p12.b64
-gh secret set WINDOWS_SIGNING_PASSWORD  < secret/windows-password.txt
-```
-
-Do **not** set `MACOS_SIGNING_P12` from `secret/macos-p12.b64`: that is the unused certificate, and
-an app signed with it has another designated requirement than the releases (it loses Screen
-Recording/Accessibility when installed over one). Without the secret the CI Mac build is ad-hoc
-signed, which the smoke test in `desktop.yml` accepts. If the secret was set from that file, delete it:
-`gh secret delete MACOS_SIGNING_P12` and `gh secret delete MACOS_SIGNING_PASSWORD`.
+**CI does not sign.** The GitHub workflows have no signing key: their Windows files are unsigned and their Mac
+apps ad-hoc signed. Windows files are signed on the PC, also when GitHub built them
+([updates.md](updates.md#building-a-release-on-github)); signed Mac apps come from the Mac build runner.
+`secret/tether-codesign-macos.p12` is the unused certificate; an app signed with it has another
+designated requirement than the releases (it loses Screen Recording/Accessibility when installed over one).
 
 Then publish `certs/*` to each relay under `/data/download/` so customers can fetch the installers.
 
 ## Signing a release built on the PC
 
-Windows release builds are made on the PC (docs/updates.md, "Publishing a release"). Sign them
+Windows release builds are made on the PC or by GitHub (docs/updates.md, "Release procedure"). Sign them
 **before** Tether Manage publishes, because Manage hashes and minisigns the files as they are:
 
 ```powershell
@@ -114,7 +105,7 @@ their IT) install the **public** `.cer` once to trust it. No cost, no applicatio
 
 | | Certificate (free, in hand) | Make it trusted on a PC/Mac | Fallback with no cert install |
 | --- | --- | --- | --- |
-| **Windows** | Made with `scripts/make-windows-cert.ps1` → `tether-codesign.pfx` (signs the releases on the PC, and the NSIS setup in CI when the secret exists). | `scripts/trust-windows-cert.ps1` installs the `.cer` into Trusted Root + Trusted Publishers (per user, or `-Machine` for all / GPO / Intune). The signed installer is then fully trusted: no SmartScreen, no "Unknown publisher". | Mark-of-the-Web-free install on the download page (PowerShell/`curl.exe` set no MotW, so SmartScreen never checks). |
+| **Windows** | Made with `scripts/make-windows-cert.ps1` → `tether-codesign.pfx` (signs the releases on the PC). | `scripts/trust-windows-cert.ps1` installs the `.cer` into Trusted Root + Trusted Publishers (per user, or `-Machine` for all / GPO / Intune). The signed installer is then fully trusted: no SmartScreen, no "Unknown publisher". | Mark-of-the-Web-free install on the download page (PowerShell/`curl.exe` set no MotW, so SmartScreen never checks). |
 | **macOS** | The build runner's certificate (`C:\vms\macsign\cs.p12`). `scripts/make-macos-cert.sh` makes a **new** one: do not switch to it (see "Signing a release built on the PC"). | `scripts/trust-macos-cert.sh` adds the `.cer` to the keychain trusted for code signing (per user, or `--machine`). codesign then trusts the signature and TCC permissions stay stable across updates. | `scripts/install-macos.sh` (curl sets no quarantine, so Gatekeeper never prompts). |
 
 A self-signed certificate is **not** a CA/Apple-issued identity: without the `.cer` installed, Windows
@@ -191,9 +182,7 @@ pwsh scripts/make-windows-cert.ps1 -OutDir .\secret -Password <pfx-password>
 # keep tether-codesign.pfx + password secret (never commit); the .cer is public, for customers' IT
 ```
 
-CI signs the NSIS setup with it when the secrets `WINDOWS_SIGNING_P12` (base64 of the .pfx) and
-`WINDOWS_SIGNING_PASSWORD` exist (`desktop.yml`, step "Sign (self-signed)"); inert without them.
-On an unmanaged PC this adds no trust by itself — pair it with the Mark-of-the-Web-free install
+`scripts/sign-windows.ps1` signs the releases with it on the PC. On an unmanaged PC this adds no trust by itself — pair it with the Mark-of-the-Web-free install
 below, or use route 2 for universal trust.
 
 ## Windows, free route 2: SignPath Foundation (CA-trusted)
@@ -213,7 +202,7 @@ below, or use route 2 for universal trust.
 
 **Prepared in the repo (2026-11-09):** `LICENSE` (AGPL-3.0), `CODE_SIGNING_POLICY.md` (attribution,
 roles, privacy, system changes, third-party components), `PRIVACY.md`, the README section, and the CI
-step in `desktop.yml` that submits the NSIS setup to SignPath (`signpath/github-action-submit-signing-request@v3`)
+step in `desktop.yml` that submits the NSIS setup to SignPath (`signpath/github-action-submit-signing-request`)
 and uploads `tether-<target>-signed`. The step stays inert until the secret `SIGNPATH_API_TOKEN` exists.
 
 **Steps left (yours, outward-facing):**
@@ -226,7 +215,8 @@ and uploads `tether-<target>-signed`. The step stays inert until the secret `SIG
 4. Release the CI-signed setup (`tether-x86_64-pc-windows-msvc-signed`) instead of the local build,
    change the download page footer (`apps/manage/src-tauri/src/release.rs` `page_render`,
    `docs/examples/download-template.html`) to the attribution, and drop "(application pending)".
-   TetherQS needs the same: a CI job building it, signed by the same step.
+   TetherQS needs the same: the workflow builds it (`tetherqs-x86_64-pc-windows-msvc`), but does not submit it yet,
+   and `release-files` must then collect the signed files.
 
 Precedents using the
 same policy wording: [Pandoc](https://pandoc.org/code-signing-policy.html),
@@ -298,7 +288,7 @@ Developer Program by [fee waiver](https://developer.apple.com/support/fee-waiver
 (free), free apps only, no in-app purchases. That yields a real Developer ID + notarization at no cost.
 For a bare individual, the free route is the self-signed certificate + curl install above (works, no
 cost, not Apple-trusted). To remove every warning on a browser download without an org, $99/year for Developer ID + notarization is the only way;
-CI already accepts a Developer ID identity (`APPLE_SIGNING_IDENTITY` secret), notarization is not wired yet.
+`scripts/build-macos.sh` already takes a Developer ID identity (`APPLE_SIGNING_IDENTITY`), notarization is not wired yet.
 
 ## Microsoft Store / MSIX: free signature, but it does not fit
 

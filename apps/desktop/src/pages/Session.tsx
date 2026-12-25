@@ -41,7 +41,7 @@ import { HealthDot, HEALTH_LABEL } from "../components/hosts/bits";
 import { HealthSection, useStatusHost } from "../components/hosts/Health";
 import { AgentDialog } from "../components/AgentDialog";
 import { AGENT_MENU, agentMenu } from "../lib/agent";
-import { loadPerms, usePerms } from "../lib/signin";
+import { loadPerms, useAgentBuild, usePerms } from "../lib/signin";
 import { ADMIN_ON, elevationError, hostNote, NOTE_TEXT, UAC_SETTLE_MS, uacOutcome, type HostNote } from "../lib/elevation";
 
 interface Display {
@@ -245,6 +245,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const [recMode, setRecMode] = useState("off");
   const recModeRef = useRef("off");
   const [rec, setRecState] = useState<Rec>({ state: "idle", since: 0 });
+  // One recording command after the other: a slow start must not overtake the stop after it.
+  const recCall = useRef<Promise<unknown>>(Promise.resolve());
+  const record = (start: boolean) => (recCall.current = recCall.current.catch(() => {}).then(() => invoke("session_record", { key, start })));
   const recRef = useRef(rec);
   const setRec = (r: Rec) => {
     recRef.current = r;
@@ -361,11 +364,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             invoke("session_refresh", { key, display: displayIdxRef.current });
           } else recordingStopped();
           break;
+        case "record_error": // record_status (stopped) follows
+          toast.show(`Recording stopped: ${p.text}.`, 8000);
+          break;
         case "permission":
           if (p.name === "keyboard") setControlOff(!p.value);
           if (p.name !== "recording" || recRef.current.state !== "pending") break;
           // The host user answered our request (see cm_record_consent).
-          if (p.value) invoke("session_record", { key, start: true });
+          if (p.value) startRecording();
           else {
             setRec({ state: "idle", since: 0 });
             toast.show("Recording declined by the other party");
@@ -514,6 +520,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     }
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
     if (type === "info" && title === "tether-own-window") return toast.show(text, 4000);
+    // Files copied here or there did not all arrive on the Mac they were pasted on.
+    if (type === "info" && title === "tether-paste-failed") return toast.show(text, 8000);
     if (type === "connecting") return setPhase({ kind: "connecting", text: friendly(text) || "Connecting…" });
     if (type === "success" || type === "info" || type === "nocancel-info") return;
     if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: "Waiting for the person at the remote computer to click Accept…" });
@@ -539,7 +547,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
   const startRecording = () => {
     setRec({ state: "pending", since: 0 });
-    invoke("session_record", { key, start: true }).catch((e) => {
+    record(true).catch((e) => {
       setRec({ state: "idle", since: 0 });
       toast.show(errorText(e));
     });
@@ -553,7 +561,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const toggleRecording = () => {
     if (rec.state === "idle") return startRecording();
     // Stopping (or withdrawing a pending request) is always allowed.
-    act(invoke("session_record", { key, start: false }));
+    act(record(false));
     if (rec.state === "pending") setRec({ state: "idle", since: 0 });
   };
 
@@ -786,6 +794,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const name = info?.hostname || formatId(peer);
   const connected = phase.kind === "connected";
   const agentAllowed = usePerms((p) => p.agent);
+  const agentBuild = useAgentBuild();
   useEffect(() => {
     if (connected) void loadPerms();
   }, [connected]);
@@ -816,6 +825,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} />
         ) : null}
         {rec.state === "on" && connected && <RecPill since={rec.since} />}
+        {rec.state !== "on" && connected && recMode === "always" && (
+          <div role="status" data-testid="not-recorded" className="pointer-events-none absolute left-3 top-3 z-10 glass rounded-full border border-white/10 px-3 py-1 text-footnote text-white/80">
+            Not recorded
+          </div>
+        )}
         {connected && (controlOff || notes.length > 0) && (
           <div className="pointer-events-none absolute top-16 left-1/2 z-10 flex w-max max-w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col items-center gap-2">
             {[...(controlOff ? ["View only: the person at the remote computer has turned off control of mouse and keyboard."] : []), ...notes.map((n) => NOTE_TEXT[n])].map((t) => (
@@ -948,7 +962,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
               <Video size={17} className={rec.state === "on" ? "text-danger" : rec.state === "pending" ? "animate-pulse" : ""} />
             </TB>
           )}
-          {kbd && <KeyboardMenu kbd={kbd} mac={/mac/i.test(info?.platform ?? "")} onChange={setKeyboard} onForceQuit={() => act(invoke("session_mac_force_quit", { key }))} />}
+          {kbd && <KeyboardMenu kbd={kbd} mac={/mac/i.test(info?.platform ?? "")} onChange={setKeyboard} onForceQuit={() => act(invoke("session_mac_force_quit", { key }))} onType={viewOnly || controlOff ? undefined : () => act(invoke("session_type_clipboard", { key }))} />}
           <ActionsMenu
             windows={(info?.platform ?? "").toLowerCase().startsWith("windows")}
             service={!!info?.sas_enabled}
@@ -956,7 +970,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             onCad={() => act(invoke("session_ctrl_alt_del", { key }))}
             onElevate={() => act(invoke("session_elevate", { key }))}
             onAsk={(a) => (setAgentOpen(false), setAsk(a))}
-            agent={agentMenu(viewOnly, controlOff, agentAllowed)}
+            agent={agentBuild ? agentMenu(viewOnly, controlOff, agentAllowed) : null}
             onAgent={() => (setAsk(null), setAgentOpen(true))}
           />
           <Sep />
@@ -1081,8 +1095,9 @@ export function fitSize(f: { w: number; h: number }, stage: { w: number; h: numb
 
 type KbdSettings = { dir: "pc-mac" | "mac-pc" | ""; shortcuts: boolean; system_keys: boolean; alt_tab_remote: boolean; hook: boolean };
 
-/** Keyboard: PC/Mac shortcut mapping, system keys (hook) and Alt+Tab. See docs/keyboard.md. */
-function KeyboardMenu({ kbd, mac, onChange, onForceQuit }: { kbd: KbdSettings; mac: boolean; onChange: (v: Partial<Record<"shortcuts" | "systemKeys" | "altTabRemote", boolean>>) => void; onForceQuit: () => void }) {
+/** Keyboard: typing the clipboard (`onType`: none while the host takes no input), PC/Mac shortcut
+ *  mapping, system keys (hook) and Alt+Tab. See docs/keyboard.md. */
+function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSettings; mac: boolean; onChange: (v: Partial<Record<"shortcuts" | "systemKeys" | "altTabRemote", boolean>>) => void; onForceQuit: () => void; onType?: () => void }) {
   const [open, setOpen] = useState(false);
   const item = (label: string, hint: string, on: boolean | null, run: () => void) => (
     <button
@@ -1109,6 +1124,7 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit }: { kbd: KbdSettings; m
       </TB>
       {open && (
         <div role="menu" className="animate-fade absolute right-0 top-11 z-30 max-h-[calc(100vh-7rem)] w-80 overflow-y-auto rounded-xl border border-white/10 bg-tile p-1 shadow-float" onMouseLeave={() => setOpen(false)}>
+          {onType && item("Type clipboard text", "Types this computer's clipboard, for example a password at the sign-in screen or in an admin prompt. Does not work in console windows (Command Prompt, PowerShell) yet.", null, onType)}
           {kbd.dir === "pc-mac" && item("Windows shortcuts on the Mac", "Ctrl works as ⌘ (Ctrl+C, Ctrl+V…), the Win key as Control, Home/End, Ctrl+arrows like on Windows. Off: keys as on a Mac keyboard (e.g. for a terminal).", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
           {kbd.dir === "mac-pc" && item("Mac shortcuts on the PC", "⌘ works as Ctrl (⌘C, ⌘V…), Control as the Windows key, ⌘/⌥+arrows like on a Mac.", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
           {kbd.hook && item("Send system keys", "Win, Win+R, Alt+Space, Alt+Esc, Ctrl+Esc, Print go to the remote computer while this window is active. Ctrl+Alt+Home gives them back to this PC until you click into the picture.", kbd.system_keys, () => onChange({ systemKeys: !kbd.system_keys }))}
@@ -1121,7 +1137,7 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit }: { kbd: KbdSettings; m
 }
 
 /** Ctrl+Alt+Del, lock and restart: disruptive, so grouped, explained and (lock, restart) confirmed. */
-function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent, onAgent }: { windows: boolean; service: boolean; adminOn: boolean | null; onCad: () => void; onElevate: () => void; onAsk: (a: "lock" | "restart") => void; agent: { disabled: boolean; hint: string }; onAgent: () => void }) {
+function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent, onAgent }: { windows: boolean; service: boolean; adminOn: boolean | null; onCad: () => void; onElevate: () => void; onAsk: (a: "lock" | "restart") => void; agent: { disabled: boolean; hint: string } | null; onAgent: () => void }) {
   const [open, setOpen] = useState(false);
   const item = (label: string, hint: string, run: () => void, disabled = false) => (
     <button
@@ -1163,7 +1179,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
             )}
           {item("Lock screen…", service ? "Locks the remote computer" : "You will not be able to sign back in", () => onAsk("lock"))}
           {item("Restart…", "Ends the session", () => onAsk("restart"))}
-          {item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
+          {agent && item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
         </div>
       )}
     </div>

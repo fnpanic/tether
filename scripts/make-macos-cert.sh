@@ -1,13 +1,13 @@
 #!/bin/sh
 # Generate a free self-signed code-signing certificate for Tether's macOS builds (the counterpart of
-# scripts/make-windows-cert.ps1 and the existing MACOS_SIGNING_P12 secret, see docs/macos.md).
+# scripts/make-windows-cert.ps1, see docs/macos.md).
 # Self-signed is free and gives a stable code signature, so Screen Recording / Accessibility survive
 # updates. It is not Apple-notarized (first start still needs the curl install or "Open Anyway");
 # a fully trusted, free Developer ID needs an organization fee waiver (docs/code-signing.md).
 #
 #   sh scripts/make-macos-cert.sh ./secret <p12-password>
 #
-# Output (keep secret, never commit): tether-codesign.p12  -> CI secret MACOS_SIGNING_P12 (base64).
+# Output (keep secret, never commit): tether-codesign.p12  -> for the Mac build runner (docs/code-signing.md).
 set -eu
 out=${1:?usage: make-macos-cert.sh <out-dir> <p12-password>}
 pw=${2:?p12 password required}
@@ -51,7 +51,6 @@ cat > "$out/Trust Tether.mobileconfig" <<EOF
 EOF
 rm -f "$key" "$crt"
 
-echo "P12        : $p12   (secret -> MACOS_SIGNING_P12 = base64 -w0 of this; password -> MACOS_SIGNING_PASSWORD)"
+echo "P12        : $p12   (secret, with its password: for the Mac build runner)"
 echo "Installer  : $out/Trust Tether.mobileconfig   (hand to customers: double-click, Install in System Settings)"
-echo "Note: codesign uses the p12 like today's cert (CI 'Import the code-signing certificate' step trusts it)."
-echo "      The profile trusts the signature; a browser download still needs 'Open Anyway' once unless notarized."
+echo "Note: the profile trusts the signature; a browser download still needs 'Open Anyway' once unless notarized."

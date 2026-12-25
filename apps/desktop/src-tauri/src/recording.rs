@@ -13,8 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::policy;
 
-/// Serialises queue file access between session windows of this process.
+/// Serialises queue file access between session windows of this process. Never held during an
+/// upload: `started` waits for it.
 static LOCK: Mutex<()> = Mutex::new(());
+/// One upload run at a time. Taken before `LOCK`, never while holding it.
+static UPLOADER: Mutex<()> = Mutex::new(());
 
 pub struct Settings {
     /// `none` | `unc` | `https-put`
@@ -76,12 +79,14 @@ pub fn folder() -> PathBuf {
 }
 
 /// Points the core recorder (`video-save-directory`) at the policy folder.
-pub fn apply_folder() {
+pub fn apply_folder() -> Result<(), String> {
     let dir = folder();
-    if let Err(e) = fs::create_dir_all(&dir) {
+    fs::create_dir_all(&dir).map_err(|e| {
         hbb_common::log::warn!("recording folder {}: {e}", dir.display());
-    }
+        format!("Not recording: the folder {} is not available ({e}).", dir.display())
+    })?;
     api::set_local_option("video-save-directory".to_owned(), dir.to_string_lossy().into_owned());
+    Ok(())
 }
 
 fn expand_env(s: &str, var: impl Fn(&str) -> Option<String>) -> String {
@@ -185,7 +190,7 @@ fn rename_nice(p: PathBuf) -> PathBuf {
     dest
 }
 
-/// True while another handle (the recorder) still has the file open.
+/// True while the recorder (of any Tether process) still has the file open.
 fn in_use(p: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -194,8 +199,8 @@ fn in_use(p: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = p;
-        false
+        // The core's recorder holds an exclusive lock on its file (scrap record.rs `mark`).
+        fs::File::open(p).is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
     }
 }
 
@@ -221,6 +226,9 @@ struct State {
     /// Recordings closed after this time (ms since epoch) have not been picked up yet.
     #[serde(default)]
     since_ms: Option<u64>,
+    /// The latest start: its file may not exist yet (the first key frame creates it).
+    #[serde(default)]
+    started_ms: Option<u64>,
 }
 
 fn load(q: &Path) -> State {
@@ -231,7 +239,7 @@ fn save(q: &Path, st: &State) {
     let res = if st.pending.is_empty() && st.since_ms.is_none() {
         fs::remove_file(q).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
     } else {
-        serde_json::to_vec(st).map_err(std::io::Error::other).and_then(|b| fs::write(q, b))
+        serde_json::to_vec(st).map_err(std::io::Error::other).and_then(|b| policy::write_atomic(q, &b))
     };
     if let Err(e) = res {
         hbb_common::log::warn!("recording upload queue {}: {e}", q.display());
@@ -259,45 +267,47 @@ fn upload_one(s: &Settings, file: &Path) -> Result<(), String> {
     }
 }
 
-/// Adds `new` to the persisted queue and tries every queued upload; failures stay queued.
-/// Returns the uploaded files and the failed ones with their error.
-pub fn run_queue(queue: &Path, s: &Settings, new: &[PathBuf]) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
-    let (mut ok, mut failed) = (vec![], vec![]);
+/// Drops the recordings `gone` matches from the queue file.
+fn dequeue(queue: &Path, gone: impl Fn(&PathBuf) -> bool) {
     let mut st = load(queue);
-    let items = &mut st.pending;
+    st.pending.retain(|f| !gone(f));
+    save(queue, &st);
+}
+
+/// Tries every queued upload (`upload_one`) once; failures stay queued. The queue is read and
+/// saved around each file: it can change during an upload, and a crash must not send files again.
+/// Returns the uploaded files and the failed ones with their error.
+fn run_queue(queue: &Path, s: &Settings, upload: impl Fn(&Settings, &Path) -> Result<(), String>) -> (Vec<PathBuf>, Vec<(PathBuf, String)>) {
+    let _one = UPLOADER.lock().unwrap();
+    let (mut ok, mut failed) = (vec![], vec![]);
     if s.upload == "none" || s.upload.is_empty() {
-        items.clear();
-    } else {
-        for f in new {
-            if !items.contains(f) {
-                items.push(f.clone());
+        let _g = LOCK.lock().unwrap();
+        dequeue(queue, |_| true);
+        return (ok, failed);
+    }
+    loop {
+        let next = {
+            let _g = LOCK.lock().unwrap();
+            dequeue(queue, |f| !f.exists());
+            // Not one already sent either: it stays in the file when the queue cannot be saved.
+            load(queue).pending.into_iter().find(|f| !ok.contains(f) && !failed.iter().any(|(x, _)| x == f))
+        };
+        let Some(f) = next else { return (ok, failed) };
+        if let Err(e) = upload(s, &f) {
+            hbb_common::log::warn!("recording upload failed, will retry: {}: {e}", f.display());
+            failed.push((f, e));
+            continue;
+        }
+        hbb_common::log::info!("recording uploaded: {}", f.display());
+        let _g = LOCK.lock().unwrap();
+        if !s.keep_local {
+            if let Err(e) = fs::remove_file(&f) {
+                hbb_common::log::warn!("delete {}: {e}", f.display());
             }
         }
-        items.retain(|f| {
-            if !f.exists() {
-                return false;
-            }
-            match upload_one(s, f) {
-                Ok(()) => {
-                    hbb_common::log::info!("recording uploaded: {}", f.display());
-                    ok.push(f.clone());
-                    if !s.keep_local {
-                        if let Err(e) = fs::remove_file(f) {
-                            hbb_common::log::warn!("delete {}: {e}", f.display());
-                        }
-                    }
-                    false
-                }
-                Err(e) => {
-                    hbb_common::log::warn!("recording upload failed, will retry: {}: {e}", f.display());
-                    failed.push((f.clone(), e));
-                    true
-                }
-            }
-        });
+        dequeue(queue, |x| x == &f);
+        ok.push(f);
     }
-    save(queue, &st);
-    (ok, failed)
 }
 
 /// Deletes recordings in `dir` older than `max_days` (0 = keep forever), except queued uploads.
@@ -321,16 +331,20 @@ fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// A recording is about to start: remember to pick up what gets written from now on.
+/// A recording is asked for or starts: remember to pick up what gets written from now on. Both,
+/// because `collect` can clear the marker while the question waits for its answer.
 pub fn started() {
+    mark_started(&queue_file());
+}
+
+fn mark_started(q: &Path) {
     let _g = LOCK.lock().unwrap();
-    let q = queue_file();
-    let mut st = load(&q);
-    if st.since_ms.is_none() {
-        // Slack for clock granularity between this call and the recorder creating its file.
-        st.since_ms = Some(ms(SystemTime::now()).saturating_sub(5_000));
-        save(&q, &st);
-    }
+    let mut st = load(q);
+    let now = ms(SystemTime::now());
+    st.started_ms = Some(now);
+    // Slack for clock granularity between this call and the recorder creating its file.
+    st.since_ms.get_or_insert(now.saturating_sub(5_000));
+    save(q, &st);
 }
 
 /// Picks up recordings closed since `started`, uploads everything queued, prunes old files.
@@ -338,14 +352,17 @@ pub fn started() {
 /// Tells every window (`recordings` event): `{ saved: Recording[], upload }` once new files are
 /// closed, then `{ uploaded: string[], failed: [name, error][] }` after an upload attempt.
 pub fn after_session() {
-    let _g = LOCK.lock().unwrap();
     let (dir, s, q) = (folder(), Settings::from_policy(), queue_file());
-    let saved: Vec<Recording> = collect(&dir, &q, SystemTime::now()).iter().filter_map(|p| info(p, &[])).collect();
+    let new = {
+        let _g = LOCK.lock().unwrap();
+        collect(&dir, &q, SystemTime::now())
+    };
+    let saved: Vec<Recording> = new.iter().filter_map(|p| info(p, &[])).collect();
     if !saved.is_empty() {
         let upload = if matches!(s.upload.as_str(), "unc" | "https-put") { s.upload.as_str() } else { "none" };
         crate::app::emit("recordings", serde_json::json!({ "saved": saved, "upload": upload }));
     }
-    let (ok, failed) = run_queue(&q, &s, &[]);
+    let (ok, failed) = run_queue(&q, &s, upload_one);
     if !ok.is_empty() || !failed.is_empty() {
         let n = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let failed: Vec<(String, String)> = failed.iter().map(|(p, e)| (n(p), e.clone())).collect();
@@ -420,9 +437,7 @@ pub fn resolve(dir: &Path, name: &str) -> Result<PathBuf, String> {
 pub fn delete_in(dir: &Path, queue: &Path, name: &str) -> Result<(), String> {
     let p = resolve(dir, name)?;
     fs::remove_file(&p).map_err(|e| e.to_string())?;
-    let mut st = load(queue);
-    st.pending.retain(|f| f != &p);
-    save(queue, &st);
+    dequeue(queue, |f| f == &p);
     Ok(())
 }
 
@@ -464,7 +479,8 @@ pub fn open(name: Option<&str>, reveal: bool) -> Result<(), String> {
 
 /// Moves closed recordings written since `since_ms` into the queue (renamed by `nice_name`) and
 /// returns them. While another recording is still open the marker moves to `now`: that file's
-/// last write (and so its mtime) comes later.
+/// last write (and so its mtime) comes later. While one was only just started it moves behind the
+/// collected files, so that they are not queued again after their upload.
 fn collect(dir: &Path, q: &Path, now: SystemTime) -> Vec<PathBuf> {
     let mut st = load(q);
     let Some(since) = st.since_ms else { return vec![] };
@@ -479,7 +495,9 @@ fn collect(dir: &Path, q: &Path, now: SystemTime) -> Vec<PathBuf> {
     let open = fs::read_dir(dir)
         .map(|rd| rd.flatten().any(|e| is_recording(&e.path()) && in_use(&e.path())))
         .unwrap_or(false);
-    st.since_ms = open.then(|| ms(now));
+    let starting = st.started_ms.is_some_and(|s| ms(now) < s + 35_000);
+    let behind = new.iter().filter_map(|f| modified(f)).max().map_or(since, |m| ms(m) + 1);
+    st.since_ms = if open { Some(ms(now)) } else { starting.then_some(behind) };
     save(q, &st);
     new
 }
@@ -529,7 +547,8 @@ mod tests {
         let f = local.join("outgoing_1_a.webm");
         fs::write(&f, b"video").unwrap();
         let q = d.join("q.json");
-        run_queue(&q, &settings("unc", &share, false), &[f.clone()]);
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
+        run_queue(&q, &settings("unc", &share, false), upload_one);
         assert_eq!(fs::read(share.join("outgoing_1_a.webm")).unwrap(), b"video");
         assert!(!f.exists());
         assert!(!q.exists(), "queue is empty after success");
@@ -543,14 +562,122 @@ mod tests {
         let q = d.join("q.json");
         let share = d.join("share-later");
         // Share does not exist yet: the copy fails and the file is persisted in the queue.
-        run_queue(&q, &settings("unc", &share, true), &[f.clone()]);
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
+        run_queue(&q, &settings("unc", &share, true), upload_one);
         assert_eq!(load(&q).pending, vec![f.clone()]);
         // Next start: share is back, nothing new, the queued file goes up and the copy is kept.
         fs::create_dir_all(&share).unwrap();
-        run_queue(&q, &settings("unc", &share, true), &[]);
+        run_queue(&q, &settings("unc", &share, true), upload_one);
         assert!(share.join("outgoing_2_b.webm").exists());
         assert!(f.exists());
         assert!(load(&q).pending.is_empty());
+    }
+
+    #[test]
+    fn a_recording_starts_during_an_upload_and_the_queue_is_saved_after_each_file() {
+        let d = tmp("during");
+        let q = d.join("q.json");
+        let (a, b) = (d.join("outgoing_1_a.webm"), d.join("outgoing_1_b.webm"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: None, ..Default::default() });
+        let (ok, failed) = run_queue(&q, &settings("unc", &d, true), |_, f| {
+            // Another thread, like the Record button: it must not wait for this upload.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let q2 = q.clone();
+            std::thread::spawn(move || {
+                mark_started(&q2);
+                let _ = tx.send(());
+            });
+            rx.recv_timeout(Duration::from_secs(5)).expect("Record waits for the upload");
+            if f == b {
+                assert_eq!(load(&q).pending, vec![b.clone()], "the first upload is already saved");
+            }
+            Ok(())
+        });
+        assert_eq!((ok, failed), (vec![a, b], vec![]));
+        let st = load(&q);
+        assert!(st.pending.is_empty());
+        assert!(st.since_ms.is_some(), "the start during the upload is kept");
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_saved_sends_each_file_once() {
+        let d = tmp("unwritable");
+        let q = d.join("q.json");
+        let (a, b) = (d.join("outgoing_1_a.webm"), d.join("outgoing_1_b.webm"));
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        // The marker keeps the queue from becoming empty, which deletes the file instead.
+        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: Some(1), ..Default::default() });
+        // A folder in the place of the temp file: every save fails, also for an administrator.
+        fs::create_dir(d.join(format!("q.json.{}.tmp", std::process::id()))).unwrap();
+        let sent = std::cell::Cell::new(0);
+        let (ok, failed) = run_queue(&q, &settings("unc", &d, true), |_, _| {
+            sent.set(sent.get() + 1);
+            assert!(sent.get() <= 2, "a file is sent again");
+            Ok(())
+        });
+        assert_eq!((ok, failed), (vec![a, b], vec![]));
+        assert_eq!(load(&q).pending.len(), 2, "the queue really could not be saved");
+    }
+
+    #[test]
+    fn a_recording_that_waits_for_its_answer_or_first_frame_is_collected() {
+        let d = tmp("late");
+        let q = d.join("q.json");
+        mark_started(&q);
+        let now = SystemTime::now();
+        // Another session window opens before the first frame.
+        assert!(collect(&d, &q, now).is_empty());
+        assert!(load(&q).since_ms.is_some(), "no file yet, but it was only just asked for");
+        // The question waits longer than that; `started` comes again when the recording starts.
+        assert!(collect(&d, &q, now + Duration::from_secs(60)).is_empty());
+        assert_eq!(load(&q).since_ms, None);
+        mark_started(&q);
+        fs::write(d.join("outgoing_1_20261105140322123_display0_vp9.webm"), b"x").unwrap();
+        assert_eq!(collect(&d, &q, SystemTime::now()).len(), 1);
+        assert!(collect(&d, &q, now + Duration::from_secs(60)).is_empty());
+        assert_eq!(load(&q).since_ms, None);
+    }
+
+    #[test]
+    fn a_recording_that_starts_while_another_is_collected_is_not_lost() {
+        let d = tmp("second-start");
+        let q = d.join("q.json");
+        let file = |id: u32| d.join(format!("outgoing_{id}_20261105140322123_display0_vp9.webm"));
+        mark_started(&q);
+        fs::write(file(1), b"a").unwrap();
+        mark_started(&q); // the second session, no key frame yet
+        let now = SystemTime::now();
+        let first = collect(&d, &q, now);
+        assert_eq!(first.len(), 1);
+        // Uploaded and kept: not queued a second time.
+        dequeue(&q, |f| first.contains(f));
+        assert!(collect(&d, &q, now).is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(file(2), b"b").unwrap();
+        assert_eq!(collect(&d, &q, SystemTime::now()), vec![d.join("2026-11-05_14-03-22_2.webm")]);
+    }
+
+    #[test]
+    fn a_recording_still_being_written_is_left_alone() {
+        let d = tmp("open");
+        let q = d.join("q.json");
+        let name = "outgoing_1_20261105140322123_display0_vp9.webm";
+        let rec = fs::File::create(d.join(name)).unwrap();
+        // As the core's recorder does; on Windows the open handle is enough.
+        #[cfg(not(windows))]
+        rec.lock().unwrap();
+        save(&q, &State { pending: vec![], since_ms: Some(0), ..Default::default() });
+        let now = SystemTime::now();
+        assert!(collect(&d, &q, now).is_empty());
+        assert!(d.join(name).exists());
+        assert_eq!(load(&q).since_ms, Some(ms(now)), "still to be collected");
+        assert!(list(&d, &q).is_empty());
+        rec.set_modified(now + Duration::from_secs(1)).unwrap();
+        drop(rec);
+        assert_eq!(collect(&d, &q, now).len(), 1);
     }
 
     #[test]
@@ -560,7 +687,7 @@ mod tests {
         let before = d.join("outgoing_1_20261105130000000_display0_vp9.webm");
         fs::write(&before, b"x").unwrap();
         let start = SystemTime::now() + Duration::from_secs(1);
-        save(&q, &State { pending: vec![], since_ms: Some(ms(start)) });
+        save(&q, &State { pending: vec![], since_ms: Some(ms(start)), ..Default::default() });
         let rec = d.join("outgoing_1_20261105140322123_display0_vp9.webm");
         fs::write(&rec, b"x").unwrap();
         fs::File::options().write(true).open(&rec).unwrap().set_modified(start + Duration::from_secs(1)).unwrap();
@@ -599,7 +726,7 @@ mod tests {
         let d = tmp("rename");
         let q = d.join("q.json");
         let start = SystemTime::now() - Duration::from_secs(10);
-        save(&q, &State { pending: vec![], since_ms: Some(ms(start)) });
+        save(&q, &State { pending: vec![], since_ms: Some(ms(start)), ..Default::default() });
         fs::write(d.join("outgoing_999000111_20261105140322123_display0_vp9.webm"), b"x").unwrap();
         let new = collect(&d, &q, SystemTime::now());
         // No saved peer 999000111 here, so no name part.
@@ -617,7 +744,7 @@ mod tests {
         fs::write(&b, b"bb").unwrap();
         fs::write(d.join("notes.txt"), b"x").unwrap();
         fs::create_dir(d.join("2026-11-04_09-00-00_dir_3.webm")).unwrap();
-        save(&q, &State { pending: vec![a.clone()], since_ms: None });
+        save(&q, &State { pending: vec![a.clone()], since_ms: None, ..Default::default() });
         let old = SystemTime::now() - Duration::from_secs(86_400);
         fs::File::options().write(true).open(&a).unwrap().set_modified(old).unwrap();
         let v = list(&d, &q);
@@ -664,7 +791,7 @@ mod tests {
         fs::write(&f, b"x").unwrap();
         fs::write(&outside, b"x").unwrap();
         let q = d.join("q.json");
-        save(&q, &State { pending: vec![f.clone()], since_ms: None });
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
         assert!(delete_in(&dir, &q, &format!("../{name}")).is_err());
         assert!(outside.exists());
         delete_in(&dir, &q, name).unwrap();
@@ -685,7 +812,7 @@ mod tests {
             fs::write(f, b"x").unwrap();
         }
         let q = d.join("q.json");
-        save(&q, &State { pending: vec![queued.clone()], since_ms: None });
+        save(&q, &State { pending: vec![queued.clone()], since_ms: None, ..Default::default() });
         let later = SystemTime::now() + Duration::from_secs(3 * 86_400);
         prune(&d, &q, 0, later);
         assert!(old.exists(), "max-days 0 keeps everything");
