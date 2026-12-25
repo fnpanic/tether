@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { areas, verdict } from "./ci-checks.mjs";
@@ -40,6 +41,12 @@ test("the workflow has a job for each area, and the summary needs every job", ()
   const needs = yml.match(/^  checks:[^]*?needs: \[(.*)\]/m)[1].split(", ");
   assert.deepEqual(needs.toSorted(), jobs.filter((j) => j !== "checks").toSorted());
   for (const a of Object.keys(areas([]))) assert.ok(jobs.includes(a) && yml.includes(`${a}: \${{ steps.areas.outputs.${a} }}`), a);
+});
+
+test("the relay scripts of the install guides can be run as ./install.sh, also from the packed bundle", () => {
+  const files = ["server/backup.sh", "server/install.sh", "server/rotate-key.sh"];
+  const listed = execFileSync("git", ["ls-files", "-s", ...files], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim().split("\n");
+  assert.deepEqual(listed.map((l) => `${l.slice(0, 6)} ${l.split("\t")[1]}`), files.map((f) => `100755 ${f}`));
 });
 
 test("no run loses a push's changes: only pull requests are compared, and only they replace a run", () => {

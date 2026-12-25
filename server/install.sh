@@ -8,7 +8,7 @@
 # before, else this host; see docs/relay-ha.md),
 # PROXY=caddy|nginx (front end; default: the one installed before, else caddy; nginx comes from
 # nginx.org's signed repository, see docs/proxy-benchmark.md), CADDY_VERSION (default below).
-# Safe to re-run; an existing /etc/tether/api.env is kept unless ADMIN_PUB_KEY is given.
+# Safe to re-run; an existing /etc/tether/api.env is kept, ADMIN_PUB_KEY replaces only its own line.
 # Picks bin/ (x86_64) or bin-arm64/ (aarch64, e.g. Oracle Cloud Ampere) automatically.
 set -euo pipefail
 HOST="${1:?usage: install.sh <public-host-name> [bin-dir]}"
@@ -125,7 +125,9 @@ printf 'RELAY_HOST=%s\nRELAY_SERVERS=%s\nPROXY=%s\n' "$HOST" "${RELAY_SERVERS:-$
 [ -z "$other" ] || printf '%s\n' "$other" >> /etc/tether/server.env
 install -m 0644 "$HERE/caddy/Caddyfile" /etc/tether/Caddyfile
 if [ -n "${ADMIN_PUB_KEY:-}" ]; then
+  other="$(grep -v '^ADMIN_PUB_KEY=' /etc/tether/api.env 2>/dev/null || true)"
   echo "ADMIN_PUB_KEY=$ADMIN_PUB_KEY" > /etc/tether/api.env
+  [ -z "$other" ] || printf '%s\n' "$other" >> /etc/tether/api.env
 elif [ ! -f /etc/tether/api.env ]; then
   echo "ADMIN_PUB_KEY=" > /etc/tether/api.env
   echo "note: /etc/tether/api.env has no ADMIN_PUB_KEY; admin endpoints stay disabled until it is set" >&2

@@ -16,19 +16,20 @@ SERVICES="tether-https tether-api tether-hbbs tether-hbbr"
 die() { echo "backup: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
 W=
+RAW=   # set: a database that cannot be copied properly is saved as it is
 clean() { [ -z "$W" ] || rm -rf "$W"; }
 trap clean EXIT
 
 # A consistent copy of a database hbbs is writing to. As the tether user: files SQLite creates beside
 # the database must not belong to root. python3 and not the sqlite3 program, which many servers lack.
 copy_db() { # database, folder
-  command -v python3 >/dev/null || die "python3 is needed to copy the peer database"
+  command -v python3 >/dev/null || { echo "backup: python3 is needed to copy the peer database" >&2; return 1; }
   runuser -u tether -- timeout 120 python3 -I -c '
 import sqlite3, sys
 src, dst = sqlite3.connect(sys.argv[1], timeout=30), sqlite3.connect(sys.argv[2])
 src.backup(dst)
 ok = dst.execute("PRAGMA quick_check").fetchone()[0]
-sys.exit(0 if ok == "ok" else "damaged: " + ok)' "$1" "$2/${1##*/}" || die "could not copy $1"
+sys.exit(0 if ok == "ok" else "damaged: " + ok)' "$1" "$2/${1##*/}"
 }
 
 prune() { # number of archives to keep, the newest
@@ -38,7 +39,6 @@ prune() { # number of archives to keep, the newest
 
 backup() { # sets ARCHIVE
   local need keep host part db rc=0 c
-  [ -s /var/lib/tether/id_ed25519 ] || die "no relay on this machine (/var/lib/tether/id_ed25519 is missing)"
   install -d -m 0700 "$OUT"
   exec 9>"$OUT/.lock"
   flock -n 9 || die "another backup is running"
@@ -55,8 +55,17 @@ backup() { # sets ARCHIVE
   install -d -m 0750 "$c/tether-api/download"
   (cd /var/lib/tether-api && find download -type f \( -name '*.json' -o -name index.html \) -print0 | xargs -0r cp -a --parents -t "$c/tether-api")
   chmod 0711 "$W" "$W/copies" "$W/copies/var" "$c"
-  install -d -o tether -g tether -m 0700 "$c/tether"
-  for db in /var/lib/tether/*.sqlite3; do [ ! -e "$db" ] || copy_db "$db" "$c/tether"; done
+  # No tether user: files were restored here, but install.sh has not run yet.
+  install -d -o tether -g tether -m 0700 "$c/tether" || { [ -n "$RAW" ] && install -d -m 0700 "$c/tether"; }
+  for db in /var/lib/tether/*.sqlite3; do
+    [ -e "$db" ] || continue
+    copy_db "$db" "$c/tether" || {
+      [ -n "$RAW" ] || die "could not copy $db"
+      rm -f "$c/tether/${db##*/}"*
+      cp -p "$db"* "$c/tether/" || die "cannot read $db. Nothing was replaced. To go on without it, move $db* to another folder"
+      echo "Warning: $db is damaged or could not be checked; it is saved as it is"
+    }
+  done
 
   host=$(awk -F '[=,]' '$1 == "RELAY_HOST" {print $2; exit}' /etc/tether/server.env 2>/dev/null | tr -cd 'A-Za-z0-9.-' || true)
   ARCHIVE=$OUT/${host:-relay}-$(date -u +%Y%m%d-%H%M%S).tar.gz
@@ -96,10 +105,13 @@ restore() {
     die "the archive has no server key or no server.env. Nothing was changed"
 
   if [ -n "$live" ]; then
-    if [ -s /var/lib/tether/id_ed25519 ]; then
-      echo "What this relay has now is saved first:"
-      (W=; KEEP=0; trap clean EXIT; backup)   # its own temporary folder; deletes no older archive
-    fi
+    # Also without a server key: the audit logs, enrolments and revocations here may have no other copy.
+    # A damaged relay can lack whole folders, which backup expects.
+    mkdir -p "${DIRS[@]/#//}"
+    # This one stays, and the front end reads it as a member of the group.
+    [ -d /var/lib/tether-api/download ] || install -d -m 0750 /var/lib/tether-api/download
+    echo "What this relay has now is saved first (if that fails, nothing is replaced):"
+    (W=; KEEP=0; RAW=1; trap clean EXIT; backup)   # its own temporary folder; deletes no older archive
     for d in $SERVICES; do ! systemctl is-active -q "$d" || running="$running $d"; done
     # shellcheck disable=SC2086
     systemctl stop $SERVICES 2>/dev/null || true
@@ -126,6 +138,7 @@ restore() {
 
 case "${1:-}" in
   backup)
+    [ -s /var/lib/tether/id_ed25519 ] || die "no relay on this machine (/var/lib/tether/id_ed25519 is missing)"
     backup
     prune "$KEEP"
     ;;
