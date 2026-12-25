@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 pub fn german() -> bool {
     static GERMAN: OnceLock<bool> = OnceLock::new();
     *GERMAN.get_or_init(|| {
-        // Debug builds: the language for tests, as TETHER_PROFILE in main.rs.
-        #[cfg(debug_assertions)]
+        // Also in release builds: the release check (e2e/release-check.mjs) runs the files that are
+        // handed out, on a PC of any language.
         if let Ok(l) = std::env::var("TETHER_LANG") {
             return is_german(&l);
         }

@@ -158,7 +158,7 @@ are in German when the system's language is German, and in English otherwise; th
 Settings are in English. Texts your organisation writes itself are not translated, and details
 from the system or an unknown server answer are shown as they come. The texts are in
 `apps/desktop/src/lib/lang.ts`; the `core.` ones repeat sentences of the Rust code word for word,
-and `cargo test` fails when one no longer matches. Debug builds take `TETHER_LANG=de` or `en`.
+and `cargo test` fails when one no longer matches. The variable `TETHER_LANG=de` or `en` overrides the system language (for tests).
 
 ## 6. Hand it to your users
 
