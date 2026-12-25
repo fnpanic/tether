@@ -5379,7 +5379,7 @@ index c934a79..0817458 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index cf60c1d..8dd0c9d 100644
+index cf60c1d..d1e3119 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -234,6 +234,8 @@ pub enum FS {
@@ -5417,6 +5417,72 @@ index cf60c1d..8dd0c9d 100644
      /// Digest info from CM for overwrite detection
      FileDigestFromCM {
          id: i32,
+@@ -1048,8 +1062,18 @@ async fn handle(data: Data, stream: &mut Connection) {
+                     // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
+                     // distinguish "accepted by daemon" vs "IPC send succeeded" without
+                     // reading back any secret.
+-                    let ack = if updated { "Y" } else { "N" }.to_owned();
+-                    allow_err!(stream.send(&Data::Config((name.clone(), Some(ack)))).await);
++                    let ack = if updated {
++                        "Y"
++                    } else if Config::is_disable_change_permanent_password() {
++                        PASSWORD_LOCKED
++                    } else {
++                        "N"
++                    };
++                    allow_err!(
++                        stream
++                            .send(&Data::Config((name.clone(), Some(ack.to_owned()))))
++                            .await
++                    );
+                 } else if name == "salt" {
+                     let affected =
+                         Config::get_local_permanent_password_storage_and_salt().1 != value;
+@@ -1840,9 +1864,12 @@ pub fn get_fingerprint() -> String {
+         .unwrap_or_default()
+ }
+ 
++/// Tether: the hosting process answers this (instead of "N") when the policy locks the password.
++pub const PASSWORD_LOCKED: &str = "Changing permanent password is disabled";
++
+ pub fn set_permanent_password(v: String) -> ResultType<()> {
+     if Config::is_disable_change_permanent_password() {
+-        bail!("Changing permanent password is disabled");
++        bail!(PASSWORD_LOCKED);
+     }
+     if set_permanent_password_with_ack(v)? {
+         Ok(())
+@@ -1864,6 +1891,9 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
+     if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
+         if name2 == "permanent-password" {
+             let v = v.trim();
++            if v == PASSWORD_LOCKED {
++                bail!(PASSWORD_LOCKED);
++            }
+             let ok = v == "Y";
+             if ok {
+                 #[cfg(target_os = "windows")]
+@@ -1945,6 +1975,11 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
+     Ok(response)
+ }
+ 
++/// Tether: the outermost text of the error when the host saved the change and only the copy in this
++/// user's configuration failed.
++pub const HOST_UPDATED: &str =
++    "Host security update succeeded, but updating the local configuration failed";
++
+ #[cfg(target_os = "windows")]
+ async fn sync_security_config_from_server(
+     connection: &mut ConnectionTmpl<ConnClient>,
+@@ -1968,7 +2003,7 @@ async fn sync_security_config_from_server(
+         }
+     }
+     .await
+-    .context("Host security update succeeded, but updating the local configuration failed")
++    .context(HOST_UPDATED)
+ }
+ 
+ pub fn get_id() -> String {
 diff --git a/src/lan.rs b/src/lan.rs
 index 2a648aa..a5c5eb2 100644
 --- a/src/lan.rs
@@ -11533,10 +11599,10 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..caafc72
+index 0000000..ee01c03
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,542 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -11918,6 +11984,42 @@ index 0000000..caafc72
 +
 +    pub fn set_permanent_password(pw: String) -> bool {
 +        crate::ui_interface::set_permanent_password_with_result(pw)
++    }
++
++    /// The command line's setter, for an administrator: whatever process hosts here (also from
++    /// sudo, where it runs as the signed-in user). Ok(false): it could not be saved.
++    pub fn set_host_password(pw: &str) -> Result<bool, String> {
++        #[cfg(any(target_os = "linux", target_os = "macos"))]
++        let _scope = crate::ipc::UserMainIpcScope::new();
++        match crate::ipc::set_permanent_password_with_ack(pw.to_owned()) {
++            // The host has saved it: that is what was asked for.
++            Err(e) if e.to_string() == crate::ipc::HOST_UPDATED => {
++                hbb_common::log::warn!("{e:#}");
++                Ok(true)
++            }
++            r => r.map_err(|e| e.to_string()),
++        }
++    }
++
++    /// Elevated administrator or SYSTEM; root.
++    pub fn is_admin() -> bool {
++        #[cfg(windows)]
++        if crate::platform::is_elevated(None).unwrap_or(false) {
++            return true;
++        }
++        crate::platform::is_root()
++    }
++
++    /// No connection of any kind to this process, those still signing in included.
++    pub fn host_idle() -> bool {
++        crate::Connection::alive_conns().is_empty()
++    }
++
++    /// The same for the hosts of every signed-in user and the login window, asked by root; false
++    /// when one does not answer.
++    #[cfg(target_os = "macos")]
++    pub fn all_hosts_idle() -> bool {
++        crate::updater::has_no_active_conns_ipc()
 +    }
 +
 +    pub fn get_peer_name(id: &str) -> String {

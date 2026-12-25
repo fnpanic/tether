@@ -63,6 +63,8 @@ Var TetherRelaunch
     nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall-service'
   nsExec::Exec '${TETHER_NETSH} advfirewall firewall delete rule name="${PRODUCTNAME}"'
   !insertmacro TETHER_STOP_ALL
+  ; What the updates by the service left (unattended.rs).
+  RmDir /r "$INSTDIR\update"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

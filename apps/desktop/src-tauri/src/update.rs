@@ -284,10 +284,8 @@ fn index_cache(channel: &str) -> PathBuf {
     Config::path(format!("releases-{channel}.json"))
 }
 
-/// The release to consider: signed index first (highest serial over the relays, never below the
-/// floor), else (no floor yet, D2) the highest legacy manifest.
-fn find_release(relays: &[(String, String)], channel: &str, keys: &[tether_trust::VerifyingKey]) -> Result<Option<Candidate>, String> {
-    let cache = index_cache(channel);
+/// The signed index documents every relay answered with (`(relay base, raw)`), and why others did not.
+fn fetch_indexes(relays: &[(String, String)], channel: &str) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     let mut docs = Vec::new();
     let mut errors = Vec::new();
     // releases-v2.json first (xz copies; `choose` keeps the first of equal serials), then
@@ -304,8 +302,19 @@ fn find_release(relays: &[(String, String)], channel: &str, keys: &[tether_trust
             }
         }
     }
-    let key = format!("technician/{}", target());
-    let pick = |base: &str, ix: &release::Index| ix.releases.get(&key).map(|e| Candidate::from_entry(e, base, ix));
+    (docs, errors)
+}
+
+/// This app's entry for this platform.
+fn pick(base: &str, ix: &release::Index) -> Option<Candidate> {
+    ix.releases.get(&format!("technician/{}", target())).map(|e| Candidate::from_entry(e, base, ix))
+}
+
+/// The release to consider: signed index first (highest serial over the relays, never below the
+/// floor), else (no floor yet, D2) the highest legacy manifest.
+fn find_release(relays: &[(String, String)], channel: &str, keys: &[tether_trust::VerifyingKey]) -> Result<Option<Candidate>, String> {
+    let cache = index_cache(channel);
+    let (docs, errors) = fetch_indexes(relays, channel);
     if !keys.is_empty() {
         match release::choose(&cache, &docs, keys, channel) {
             Ok(Some((base, ix))) => return Ok(pick(&base, &ix)),
@@ -328,14 +337,48 @@ fn find_release(relays: &[(String, String)], channel: &str, keys: &[tether_trust
     Ok(highest(answers)?.and_then(|m| m.candidate()))
 }
 
+/// This device may install `c` now: the rollout reached it, or it is below a minimum version.
+fn reached(c: &Candidate, now: u64) -> bool {
+    let bucket = release::bucket(&policy::install_uuid(), "technician", &c.version);
+    must_update(VERSION, c, &policy::get("update.minimum-version")) || c.eligible(bucket, now, &policy::get("update.rollout"))
+}
+
+/// What the service may install with nobody there (unattended.rs). Stricter than the app: only
+/// from the signed index and never from an expired one (a relay could be hiding a halt).
+fn service_pick(c: Option<Candidate>, enabled: bool, now: u64, reached: impl Fn(&Candidate) -> bool) -> Result<Option<Candidate>, String> {
+    let Some(c) = c.filter(|c| enabled && c.signed() && newer(c)) else { return Ok(None) };
+    if c.stale(now) {
+        return Err(format!("{} is not installed: the release index has expired (Tether Manage signs it again)", c.version));
+    }
+    Ok(Some(c).filter(reached))
+}
+
+/// Asks the relays; an answer is required, the cached index is not enough. Leaves the state the app
+/// shows and enforces (`update-state.json`) alone.
+pub fn service_offer() -> Result<Option<Candidate>, String> {
+    let channel = channel();
+    let (docs, errors) = fetch_indexes(&policy::relay_bases(), &channel);
+    match release::choose(&index_cache(&channel), &docs, &policy::admin_keys(), &channel)? {
+        Some((base, ix)) => service_pick(pick(&base, &ix), policy::on("update.enabled"), now(), |c| reached(c, now())),
+        None if errors.is_empty() => Ok(None),
+        None => Err(errors.join("; ")),
+    }
+}
+
+/// The same from the verified copy [`service_offer`] left, for the Windows helper it started.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn service_cached() -> Result<Option<Candidate>, String> {
+    let channel = channel();
+    let c = release::load(&index_cache(&channel), &policy::admin_keys(), &channel).and_then(|ix| pick("", &ix));
+    service_pick(c, policy::on("update.enabled"), now(), |c| reached(c, now()))
+}
+
 /// Ask every relay (blocking). `Err("offline: …")` when none can be reached.
 pub fn check() -> Result<Value, String> {
     let found = match find_release(&policy::relay_bases(), &channel(), &policy::admin_keys())? {
         Some(c) => {
             let t = now();
-            let bucket = release::bucket(&policy::install_uuid(), "technician", &c.version);
-            let eligible = must_update(VERSION, &c, &policy::get("update.minimum-version")) || c.eligible(bucket, t, &policy::get("update.rollout"));
-            Found { eligible, stale: c.stale(t), release: Some(c) }
+            Found { eligible: reached(&c, t), stale: c.stale(t), release: Some(c) }
         }
         None => Found::default(),
     };
@@ -536,17 +579,42 @@ pub fn hint(host: &str, generation: u64, spread: u32) {
     }
 }
 
-/// Main UI: check on start (after a random 5-60 s), every `update.check-hours` (+0-20 % jitter,
-/// so devices never poll in step), after each policy change and each release hint.
-pub fn start() {
-    // hbbs hints arrive in the `--server` process (rendezvous_mediator.rs) and reach this one
-    // through the option mirror (`start_status_sync`).
-    std::thread::spawn(|| loop {
-        let raw = librustdesk::ui::api::get_option(release::HINT_OPTION.to_owned());
-        for (host, (g, spread)) in release::parse_hints(&raw) {
+/// Turns hbbs's hints, read with `read`, into checks.
+pub fn watch_hints(read: impl Fn() -> String + Send + 'static) {
+    std::thread::spawn(move || loop {
+        for (host, (g, spread)) in release::parse_hints(&read()) {
             hint(&host, g, spread);
         }
         std::thread::sleep(Duration::from_secs(2));
+    });
+}
+
+/// `update.check-hours` with +0-20 % jitter, so devices never poll in step.
+pub fn check_interval() -> Duration {
+    let hours = policy::get("update.check-hours").parse::<u64>().unwrap_or(6).max(1);
+    release::jitter(Duration::from_secs(hours * 3600), 20)
+}
+
+/// Waits at most `wait`; true when a policy change or a release hint asks for a check now.
+pub fn wait_for_check(wait: Duration) -> bool {
+    let (mut woken, _) = WAKE.1.wait_timeout_while(WAKE.0.lock().unwrap(), wait, |w| !*w).unwrap();
+    std::mem::take(&mut *woken)
+}
+
+/// Main UI: check on start (after a random 5-60 s), every [`check_interval`], after each policy
+/// change and each release hint.
+pub fn start() {
+    // hbbs hints arrive in the `--server` process (rendezvous_mediator.rs) and reach this one
+    // through the option mirror (`start_status_sync`).
+    watch_hints(|| librustdesk::ui::api::get_option(release::HINT_OPTION.to_owned()));
+    // A forced update counts down in the main window (UpdateCard.tsx): open it when it is closed to
+    // the tray.
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let s = status();
+        if !s["version"].is_null() && s["forced"] == true && s["busy"] == false {
+            crate::app::open_main_if_closed();
+        }
     });
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(5 + release::uniform_secs(55)));
@@ -554,11 +622,7 @@ pub fn start() {
             if let Err(e) = check() {
                 log::info!("update check: {e}");
             }
-            let hours = policy::get("update.check-hours").parse::<u64>().unwrap_or(6).max(1);
-            let woken = WAKE.0.lock().unwrap();
-            let wait = release::jitter(Duration::from_secs(hours * 3600), 20);
-            let (mut woken, _) = WAKE.1.wait_timeout_while(woken, wait, |w| !*w).unwrap();
-            *woken = false;
+            wait_for_check(check_interval());
         }
     });
 }
@@ -627,6 +691,21 @@ mod tests {
         assert!(must_update("0.5.0", &c("", false), "0.6.0"));
         assert!(!must_update("0.6.0", &c("", false), "0.6.0"));
         assert!(!must_update("0.5.0", &c("", true), "0.6.0"));
+    }
+
+    #[test]
+    fn the_service_installs_only_fresh_signed_newer_releases() {
+        let c = Candidate { version: "999.0.0".into(), serial: 1, expires: 100, ..Default::default() };
+        let pick = |c: Candidate, enabled, reached| service_pick(Some(c), enabled, 100, |_| reached).map(|c| c.is_some());
+        assert_eq!(pick(c.clone(), true, true), Ok(true));
+        assert_eq!(pick(c.clone(), false, true), Ok(false), "update.enabled = N");
+        assert_eq!(pick(c.clone(), true, false), Ok(false), "rollout");
+        assert_eq!(pick(Candidate { halted: true, ..c.clone() }, true, true), Ok(false));
+        assert_eq!(pick(Candidate { version: VERSION.into(), ..c.clone() }, true, true), Ok(false));
+        assert_eq!(pick(Candidate { version: "0.0.1".into(), ..c.clone() }, true, true), Ok(false));
+        assert_eq!(pick(Candidate { serial: 0, ..c.clone() }, true, true), Ok(false), "legacy manifest");
+        assert!(pick(Candidate { expires: 99, ..c }, true, true).unwrap_err().contains("expired"));
+        assert_eq!(service_pick(None, true, 100, |_| true), Ok(None));
     }
 
     #[test]

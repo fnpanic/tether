@@ -48,7 +48,7 @@ const PUBLIC_FILE: &str = "health-agent-status.json";
 const DOWNLOAD_DIR: &str = "health-agent";
 /// Agents before this have no `uninstall --by-tether` (installed by hand only).
 const FIRST_TETHER_AWARE: &str = "0.2.0";
-const BACKOFF: [u64; 3] = [3600, 6 * 3600, 86_400];
+pub(crate) const BACKOFF: [u64; 3] = [3600, 6 * 3600, 86_400];
 const FLOOR_GRACE: u64 = 48 * 3600;
 const INDEX_EVERY: u64 = 6 * 3600;
 const ENROL_EVERY: u64 = 86_400;
@@ -822,6 +822,12 @@ fn inputs(eff: &tether_trust::policy::Effective) -> Inputs {
     }
 }
 
+/// This process is Tether's service `--server` running as LocalSystem (also asked by unattended.rs).
+#[cfg(windows)]
+pub fn service_process() -> bool {
+    win::Real.service_process()
+}
+
 /// After each policy check in the `--server` process. Inert unless the policy asks for something
 /// and this process is Tether's LocalSystem service.
 #[cfg(windows)]
@@ -956,10 +962,87 @@ pub fn install_here() -> AgentAnswer {
     status()
 }
 
+// ----------------------------------------------------------------------------- a program's run
+
+/// What is kept of each of stdout and stderr: the last bytes, cut to whole lines.
+const TAIL: usize = 4096;
+/// After the child ended or was killed, how long its output may still take (a grandchild
+/// holding the pipes would otherwise keep the manager busy for good).
+const DRAIN_AFTER: Duration = Duration::from_secs(3);
+
+/// Starts `exe` directly with a fixed argument list (never a shell), no window; the last
+/// [`TAIL`] bytes of stdout and stderr kept; killed after `timeout`.
+pub(crate) fn run(exe: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) -> Result<Ran, String> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.args(args).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(d) = exe.parent() {
+        cmd.current_dir(d);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
+    type Tail = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+    fn drain(r: Option<impl Read + Send + 'static>) -> (Tail, std::thread::JoinHandle<()>) {
+        let tail = Tail::default();
+        let t = tail.clone();
+        let h = std::thread::spawn(move || {
+            let Some(mut r) = r else { return };
+            let mut buf = [0u8; 8192];
+            while let Ok(n @ 1..) = r.read(&mut buf) {
+                let mut v = t.lock().unwrap_or_else(|e| e.into_inner());
+                v.extend_from_slice(&buf[..n]);
+                if v.len() > TAIL {
+                    let cut = v.len() - TAIL;
+                    v.drain(..cut);
+                }
+            }
+        });
+        (tail, h)
+    }
+    fn text(t: &Tail) -> String {
+        let v = t.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // A cut tail starts in the middle of a line: drop that part.
+        let v = if v.len() >= TAIL { v.iter().position(|&b| b == b'\n').map_or(&v[..], |i| &v[i + 1..]).to_vec() } else { v };
+        String::from_utf8_lossy(&v).into_owned()
+    }
+    let ((out, out_h), (err, err_h)) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let finish = |out_h: std::thread::JoinHandle<()>, err_h: std::thread::JoinHandle<()>| {
+        // Past this the drains are abandoned (they end when the last holder of the pipe does).
+        let end = std::time::Instant::now() + DRAIN_AFTER;
+        while !(out_h.is_finished() && err_h.is_finished()) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    if let (Some(line), Some(mut i)) = (stdin, child.stdin.take()) {
+        let _ = i.write_all(format!("{line}\n").as_bytes());
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{} {} did not finish within {} s", exe.display(), args.first().unwrap_or(&""), timeout.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    finish(out_h, err_h);
+    Ok(Ran { code: status.code().unwrap_or(-1), out: text(&out), err: text(&err) })
+}
+
 // ----------------------------------------------------------------------------- Windows
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::*;
     use crate::agent_elevated::AGENT_FOLDER;
     use std::ptr::null_mut;
@@ -970,7 +1053,6 @@ mod win {
 
     /// Protected: SYSTEM and Administrators full control, inherited by files and folders, nothing else.
     const SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
@@ -1017,7 +1099,7 @@ mod win {
     /// Create `dir` with [`SDDL`]; refuse a junction or link and an owner other than SYSTEM or
     /// Administrators (a standard user can create folders in `%ProgramData%`); then set the DACL
     /// again (an administrator's folder may have had other entries).
-    pub(super) fn secure_dir(dir: &Path) -> Result<(), String> {
+    pub(crate) fn secure_dir(dir: &Path) -> Result<(), String> {
         let w = wide(dir.as_os_str());
         let sddl = wide(std::ffi::OsStr::new(SDDL));
         unsafe {
@@ -1073,7 +1155,7 @@ mod win {
     }
 
     /// [`Sys::file_trusted`].
-    pub(super) fn file_trusted(p: &Path) -> bool {
+    pub(crate) fn file_trusted(p: &Path) -> bool {
         use std::os::windows::fs::MetadataExt;
         match std::fs::symlink_metadata(p) {
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
@@ -1081,77 +1163,9 @@ mod win {
         }
     }
 
-    pub(super) use crate::agent_elevated::win::open_locked;
+    pub(crate) use crate::agent_elevated::win::open_locked;
 
-    /// What is kept of each of stdout and stderr: the last bytes, cut to whole lines.
-    const TAIL: usize = 4096;
-    /// After the child ended or was killed, how long its output may still take (a grandchild
-    /// holding the pipes would otherwise keep the manager busy for good).
-    const DRAIN_AFTER: Duration = Duration::from_secs(3);
-
-    /// CreateProcess on `exe` with a fixed argument list (never a shell), no window; the last
-    /// [`TAIL`] bytes of stdout and stderr kept; killed after `timeout`.
-    pub(super) fn run(exe: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) -> Result<Ran, String> {
-        use std::io::{Read, Write};
-        use std::os::windows::process::CommandExt;
-        use std::process::Stdio;
-        let mut cmd = std::process::Command::new(exe);
-        cmd.args(args).creation_flags(CREATE_NO_WINDOW).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if let Some(d) = exe.parent() {
-            cmd.current_dir(d);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
-        type Tail = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
-        fn drain(r: Option<impl Read + Send + 'static>) -> (Tail, std::thread::JoinHandle<()>) {
-            let tail = Tail::default();
-            let t = tail.clone();
-            let h = std::thread::spawn(move || {
-                let Some(mut r) = r else { return };
-                let mut buf = [0u8; 8192];
-                while let Ok(n @ 1..) = r.read(&mut buf) {
-                    let mut v = t.lock().unwrap_or_else(|e| e.into_inner());
-                    v.extend_from_slice(&buf[..n]);
-                    if v.len() > TAIL {
-                        let cut = v.len() - TAIL;
-                        v.drain(..cut);
-                    }
-                }
-            });
-            (tail, h)
-        }
-        fn text(t: &Tail) -> String {
-            let v = t.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            // A cut tail starts in the middle of a line: drop that part.
-            let v = if v.len() >= TAIL { v.iter().position(|&b| b == b'\n').map_or(&v[..], |i| &v[i + 1..]).to_vec() } else { v };
-            String::from_utf8_lossy(&v).into_owned()
-        }
-        let ((out, out_h), (err, err_h)) = (drain(child.stdout.take()), drain(child.stderr.take()));
-        let finish = |out_h: std::thread::JoinHandle<()>, err_h: std::thread::JoinHandle<()>| {
-            // Past this the drains are abandoned (they end when the last holder of the pipe does).
-            let end = std::time::Instant::now() + DRAIN_AFTER;
-            while !(out_h.is_finished() && err_h.is_finished()) && std::time::Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
-        if let (Some(line), Some(mut i)) = (stdin, child.stdin.take()) {
-            let _ = i.write_all(format!("{line}\n").as_bytes());
-        }
-        let deadline = std::time::Instant::now() + timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{} {} did not finish within {} s", exe.display(), args.first().unwrap_or(&""), timeout.as_secs()));
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        };
-        finish(out_h, err_h);
-        Ok(Ran { code: status.code().unwrap_or(-1), out: text(&out), err: text(&err) })
-    }
+    pub(super) use super::run;
 
     /// The elevated path's machine for this process (a Tether without its service).
     pub struct UserMachine;
