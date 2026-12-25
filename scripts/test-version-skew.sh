@@ -22,6 +22,13 @@ SKIP=(
   admin_auth                                # the version tether-api reports
   audit_log                                 # a session or file record may be 32 KiB, was 8 KiB
   release_upload_nonce_outlives_a_slow_replay # looks into nonces.json, now also nonces.log
+  # Need the small TETHER_TEST_* limits, which only builds with the feature test-hooks read; scripts/test-relay.sh runs them.
+  a_flood_of_reads_is_folded_in_the_team_audit_log
+  a_flood_of_refused_writes_is_folded_in_the_team_audit_log
+  one_address_holds_at_most_its_share_of_nonces
+  one_proposal_list_and_one_team_audit_read_at_a_time
+  the_nonce_log_is_compacted_into_nonces_json
+  the_nonce_map_is_bounded
 )
 
 # test_programs <build-dir>: builds the api, prune and team tests of tether-api into <build-dir>/tests.
