@@ -1552,7 +1552,7 @@ mod tests {
             Ok((std::fs::read(path).map_err(|e| e.to_string())?, Box::new(())))
         }
         fn run(&self, exe: &Path, args: &[&str], stdin: Option<&str>, _timeout: Duration) -> Result<Ran, String> {
-            let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+            let name = exe.to_string_lossy().rsplit(['/', '\\']).next().unwrap().to_owned(); // a Windows path, also when the tests run on a Mac
             if name == STAGED_EXE {
                 assert!(exe.exists(), "the staged file is there while it runs");
             }
