@@ -156,6 +156,14 @@ On macOS the same happens with `Tether_<version>_universal.app.tar.gz`; the upda
 administrators). Unsigned builds lose their Screen Recording / Accessibility permissions with every
 update ([macos.md](macos.md#permissions)).
 
+**Computers with Tether's service** (from 0.7.0): while nobody has Tether open there, the service
+installs the release itself, without a prompt and without a session being cut
+([unattended.md](unattended.md#updates)). Before 0.7.0 such a computer takes updates only through the
+open app or a deployment tool (`setup.exe /S` as administrator).
+
+A forced update counts down in the main window. When that is closed to the tray, Tether opens it
+(from 0.7.0; before, the countdown did not run).
+
 ## TetherQS (portable self-update)
 
 TetherQS has no installer. It checks like the technician app (also after policy changes and

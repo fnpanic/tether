@@ -19,6 +19,7 @@ mod recording;
 mod security;
 mod sink;
 mod team;
+mod unattended;
 mod update;
 
 use std::process::ExitCode;
@@ -90,6 +91,10 @@ fn main() -> ExitCode {
     librustdesk::ui::agent::set_handler(commands::host_agent);
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(unattended::APPLY_ARG) {
+        return unattended::apply();
+    }
     if let Some(code) = cli::run(&args) {
         return code;
     }
@@ -100,6 +105,9 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("--server") {
         // The server role enforces the core options: keep its policy current too.
         policy::start(false);
+    }
+    if matches!(args.first().map(String::as_str), Some("--server" | "--service")) {
+        unattended::start(); // decides itself which of the two it is for
     }
     // macOS launchd roles (unattended access): no tray icon from the core's `--server` loop (as on
     // Windows), no App Nap for the thread that injects input, and make way for an updated bundle.

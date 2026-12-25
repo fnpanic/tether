@@ -161,6 +161,111 @@ Added after the runs above (not part of them; unit tests in `apps/desktop/src-ta
   the person at the computer and uses the Windows elevation prompt instead
   ([health.md](health.md#installing-the-agent-through-tether)). Not run on the test VM yet.
 
+## Updates
+
+From 0.7.0 a computer that runs Tether's service updates itself when nobody uses Tether there
+(`apps/desktop/src-tauri/src/unattended.rs`). Older versions do not: they take updates only through
+the open app, so bring them to 0.7.0 once by hand or with your deployment tool (`setup.exe /S` as
+administrator, [below](#set-up-by-a-script)) before you raise `update.minimum-version`.
+
+**What it installs.** The release the signed index offers this computer: same channel, staged
+rollout, security flag, halt, minimum versions and policy as the app ([updates.md](updates.md)).
+`update.enabled` = `N` switches it off. Not only forced releases: with nobody there, nobody could
+press **Install**. Two rules are stricter than in the app: a relay must have answered (the cached
+index is not enough), and an expired index installs nothing (Tether Manage signs it again when you
+unlock the keys).
+
+**When.** It checks 5-60 s after its start, every `update.check-hours`, after a policy change and
+(Windows) after a release hint. It installs while no session runs in either direction, file
+transfers and port forwards included, and no Tether window or tray icon is open for any signed-in
+user. An open Tether asks its user itself; since 0.7.0 a forced update opens its closed main window
+for the countdown. Otherwise it looks again every minute.
+
+- Windows: from the last check until the service stops, new sessions are refused with "This device is
+  installing an update. Try again in a few minutes."
+- macOS: the agents accept sessions, not the daemon that installs, so nothing is refused. The daemon
+  looks once more right before it swaps the bundles, after all checks, and waits when a session began
+  or Tether was opened. A session that begins in the moment of the swap is not cut: its agent goes on
+  in the old bundle and restarts when it is idle; the old bundle is deleted only after that.
+
+**How.**
+
+| | Windows | macOS |
+|---|---|---|
+| Who | the service's `--server` process (LocalSystem) | the root daemon (`--service`) |
+| Folder | `update` in the program folder; SYSTEM and Administrators only | `/Library/Application Support/Tether-update`; root only (0700) |
+| Refused | the folder is a link or has another owner | the same |
+| Check | downloaded and verified, written there, read back and verified again (size, SHA-256, signature, file name and version); locked until the setup has ended | the same, then: signed with the identity of the installed app, and the new program starts and reports the expected version |
+| Install | a copy of the running program (`tether-update.exe --apply-update`) runs the setup with `/S /UPDATE` | the two app bundles are swapped by renaming; daemon and agent restart themselves within about 10 s |
+| When it fails | the new program must start with the expected version, and within about 2 minutes one and the same `--server` process must answer on Tether's local pipe for 20 s, else the copy ends the new version's processes, puts the old program back and starts the service | nothing was changed, or the old bundle is put back |
+
+ID, passwords, settings and permissions stay: the installer never touches the configuration, and on a
+Mac the signing identity, to which Screen Recording and Accessibility belong, must be the same. A Mac
+build with another identity (or none) is therefore never installed this way.
+
+**Retries.** Each attempt is written to `state.json` in that folder before it starts. After a failed
+download or install the next attempt waits 1 h, then 6 h, then 24 h; after three installs that did
+not work the version is left alone until a newer one is published (delete `state.json` as
+administrator to try again). The new version removes the file, but on Windows only after
+`tether-update.exe` has ended: until then the old version can still come back and needs the count.
+
+**Log.** Lines starting with `unattended update:` in the service's `server` log (Windows) or
+`service` log (macOS), and on Windows the `apply-update` log beside it.
+
+Limits: a new version that hosts for those 20 s (macOS: that starts), but fails later, is not taken
+back; nor is one that hosts but cannot reach a relay. After a rollback on Windows
+the list of installed apps shows the failed version's number. A power cut while the setup writes the
+program can leave the service unable to start, as with an installation by hand. On a computer where
+Tether stays open in the tray and nobody answers it, the app decides, not the service.
+
+Not run yet: neither on the Windows test VM nor on a Mac.
+
+### Testing the updates
+
+With test keys, a local web server and builds that have debug assertions; a release build ignores
+`TETHER_DEV_API`. Use a test machine: such a build trusts the test keys only.
+
+1. Keys: `cargo run --example test_index -- keys <dir>` in `crates/tether-trust` prints
+   `TETHER_ADMIN_PUB_KEY` and `TETHER_UPDATER_PUB_KEY`. Set both, and `TETHER_SERVER` and
+   `TETHER_PUB_KEY` of a test relay.
+2. Two installers from the same tree: `npx tauri build --debug --bundles nsis` (Mac:
+   `--bundles app`, signed with one and the same certificate, archived with
+   `tar -czf Tether.app.tar.gz Tether.app`), once with the checkout's version and once with a higher
+   one in `tauri.conf.json` and `Cargo.toml`.
+3. `cargo run --example test_index -- publish <dir> windows-x86_64 <newer setup.exe> <version>` (Mac:
+   `darwin-universal`), then serve `<dir>/www`, e.g. `python -m http.server 8000` in it.
+4. On the test machine: `setx /M TETHER_DEV_API http://<pc>:8000`, install the older build, install
+   the service, sign out. Mac: `sudo launchctl setenv TETHER_DEV_API http://<pc>:8000`, then restart
+   the daemon (`sudo launchctl kickstart -k system/app.tether.Tether_service`).
+5. The service checks within a minute of its start. For the other cases publish again with `halted`,
+   `expired`, `ramp` (rollout not there yet) or `corrupt` (the file differs from the signed one), delete
+   `state.json` and restart the service.
+6. The way back (Windows): build the newer installer with `std::process::exit(1)` as the first line of
+   the `--server` branch in `main.rs`. After about 2 minutes the `apply-update` log says "does not
+   keep hosting" and "is back in place", the old version hosts again, and `state.json` still has
+   `installs` 1 and a `next_try` an hour ahead.
+
+## Set up by a script
+
+As administrator or SYSTEM (Group Policy startup script, Intune, SCCM; on a Mac an MDM script as root):
+
+```powershell
+$tether = "C:\Program Files\Tether\tether.exe"
+Start-Process .\Tether_0.7.0_x64-setup.exe -ArgumentList '/S' -Wait
+Start-Process $tether -ArgumentList '--install-service' -Wait
+$password | & $tether --set-password | Out-Host      # exit codes: cli.md
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+`--set-password` asks a relay for the policy first, so a policy that forbids the password counts from
+the first minute. Exit code 3 means that no relay answered and no policy is known yet: run it again
+once the computer is online.
+
+The computer accepts that password unless the policy `security.verification-method` is
+`use-temporary-password` ([policy.md](policy.md)). On a Mac *Install as service* still needs a person
+for the administrator prompt; `sudo tether --set-password` works afterwards.
+Not run yet as SYSTEM.
+
 ## Open
 
 - `session_type_text` does not reach **console windows** (PowerShell/cmd, conhost): it injects characters as
