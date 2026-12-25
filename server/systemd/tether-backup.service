@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the relay's key, settings and data to /var/backups/tether-relay
+
+[Service]
+Type=oneshot
+# Root: it reads the private files of both services (server/backup.sh, docs/deployment.md).
+ExecStart=/usr/local/bin/tether-backup backup
+Nice=19
+IOSchedulingClass=idle
+ProtectHome=true
+PrivateTmp=true

@@ -615,7 +615,9 @@ The session audit log ([api.md](api.md), "session audit log"): what the hosts re
 incoming connections, read from **every** relay (`GET /api/admin/audit`, newest 5000 per relay
 and range) and merged. A relay answers at most about 8 MiB of records and marks a cut answer with
 the header `X-Audit-Truncated: 1`; the Sessions page then says "<relay> sent only the newest
-records (answer cut by size); pick a shorter range". A host posts to the first relay of its build only. Records are
+records (answer cut by size); pick a shorter range". A host posts to the first relay of its build, and
+from 0.7.0 to its other relays while that one does not answer, so every relay of the apps (also those
+in the policy's `servers.list`) belongs in this server list. Records are
 deduplicated by their nonce (else host + connection + action + time), so a record two relays have
 is listed once. A relay that does not answer, or runs a tether-api without the audit log (404), is
 named above the list.
@@ -769,7 +771,8 @@ key holder, the proposal (`kind`, `id`, `serial`), its author (`author_oid`) and
 admin key only, with no person named: who did it is known only from who holds the vault and its
 passphrase.
 
-Restoring a backup of a relay's data folder (`team/` in `/var/lib/tether-api`): an older
+Restoring a backup of a relay ([deployment.md](deployment.md#backup-and-restore); here `team/` in
+`/var/lib/tether-api`): an older
 `team.json` is in force again after the restart, and its serial becomes the floor (a document with a
 serial between the restored one and the newest is accepted again), so publish the current document
 afterwards from the PC that published it last. That PC keeps every team document it published

@@ -31,6 +31,7 @@ jobs:
       - name: Test the rollout and key rotation scripts
         run: |
           bash scripts/test-deploy-relay.sh
+          bash scripts/test-relay-restore.sh "$RUNNER_TEMP/relay"
           bash server/rotate-key-test.sh
       - name: Test tether-trust
         working-directory: crates/tether-trust
@@ -51,7 +52,7 @@ jobs:
           d=dist/tether-server
           mkdir -p $d/bin
           cp "$RUNNER_TEMP"/relay/bin/{hbbs,hbbr,tether-api} $d/bin/
-          cp -r server/install.sh server/rotate-key.sh server/systemd server/caddy server/nginx server/sysctl $d/
+          cp -r server/install.sh server/rotate-key.sh server/backup.sh server/systemd server/caddy server/nginx server/sysctl $d/
           tar -C dist -czf tether-server-linux-x86_64.tar.gz tether-server
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: tether-server-linux-x86_64, path: tether-server-linux-x86_64.tar.gz }

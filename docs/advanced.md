@@ -228,7 +228,8 @@ wrote: IDs of 1 to 64 characters of `A-Z a-z 0-9 _ . @ : -`, valid tags only, kn
 at most 500 rules and 500 saved searches, each query at most 1000 characters, at most 5000 tag
 entries. Anything else is dropped.
 
-With several relays the app reads and writes the first relay that answers (as for the policy); the
+With several relays the app reads and writes the first relay that answers (as for the policy; the
+session log of a host is read from every relay and merged, and names a relay it could not read); the
 relays do not copy the shared doc between each other, and organisation devices are those that
 heartbeat to that relay.
 

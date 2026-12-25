@@ -13,9 +13,9 @@ installed clients.
 | Ports | **TCP 443** (Caddy → `/ws/id`, `/ws/relay`; what Tether clients use) and **TCP 80**. `install.sh` only opens port 80; the front end listens there and answers with a redirect to https. On the production relays a firewalld forward of 80 to 443 was added by hand (step 4 below), which is what serves TLS on port 80 for the fallback route in [connection-resilience.md](connection-resilience.md); `install.sh` does not add it (its comment says never to forward 80 to the TLS port). Legacy TCP 21115–21117 and UDP 21116 are still open for stock RustDesk clients and can be closed. |
 | Services | `tether-hbbs`, `tether-hbbr` (patched for WebSocket hosts), `tether-https` (Caddy, Let's Encrypt), `tether-api` (policy, heartbeats, releases, download page, diagnostics; `MemoryMax=64M`), `tether-ddns.timer` (systemd, enabled at boot) |
 | Admin key | `ADMIN_PUB_KEY` in `/etc/tether/api.env`: the public half of the Tether Manage admin key (comma-separated to trust several during a rotation). Without it the admin endpoints answer 503. |
-| Device status | Optional health reports from a monitoring agent ([health.md](health.md)); on by default, needs `ADMIN_PUB_KEY`. Settings in `/etc/tether/api.env`: `STATUS=off` switches it off (every status route answers 503), `STATUS_TARGET_RPS` (default 10 posts per second the devices are paced to), `STATUS_MAX_DEVICES` (default 20000; more needs a larger `MemoryMax` in `tether-api.service`, [scaling.md](scaling.md)). Data in `/var/lib/tether-api/status/`: back up `keys.jsonl` and `revoked.json` with the rest of `/var/lib/tether-api`. Without `keys.jsonl` every device has to enrol again; without `revoked.json` revoked enrolment tokens work again until they expire. The other files there are reports and caches. An unreadable `keys.jsonl` or `revoked.json` locks only the status routes (503) until it is repaired and tether-api restarted ([health.md](health.md#the-locked-state)). Deploy order before the first monitor publish, on every relay: the new tether-api binary first, then the proxy configuration (Caddyfile or nginx.conf, which sends `monitor.json` to tether-api) ([updates.md](updates.md#device-status-agent-monitorjson-and-enrolment-tokens)). Agents that Tether installs enrol with a Tether proof, which tether-api checks against hbbs (`HBBS_PEER_URL`, default `http://127.0.0.1:21122`, fits a relay where both run on one server): [below](#update-the-agent-through-tether-070). |
+| Device status | Optional health reports from a monitoring agent ([health.md](health.md)); on by default, needs `ADMIN_PUB_KEY`. Settings in `/etc/tether/api.env`: `STATUS=off` switches it off (every status route answers 503), `STATUS_TARGET_RPS` (default 10 posts per second the devices are paced to), `STATUS_MAX_DEVICES` (default 20000; more needs a larger `MemoryMax` in `tether-api.service`, [scaling.md](scaling.md)). Data in `/var/lib/tether-api/status/`: in the relay's backup ([Backup and restore](#backup-and-restore)). Without `keys.jsonl` every device has to enrol again; without `revoked.json` revoked enrolment tokens work again until they expire. The other files there are reports and caches. An unreadable `keys.jsonl` or `revoked.json` locks only the status routes (503) until it is repaired and tether-api restarted ([health.md](health.md#the-locked-state)). Deploy order before the first monitor publish, on every relay: the new tether-api binary first, then the proxy configuration (Caddyfile or nginx.conf, which sends `monitor.json` to tether-api) ([updates.md](updates.md#device-status-agent-monitorjson-and-enrolment-tokens)). Agents that Tether installs enrol with a Tether proof, which tether-api checks against hbbs (`HBBS_PEER_URL`, default `http://127.0.0.1:21122`, fits a relay where both run on one server): [below](#update-the-agent-through-tether-070). |
 | Download page | `https://tether-desk.duckdns.org/` (published from Tether Manage; files under `/var/lib/tether-api/download/<channel>/…`) |
-| Data | `/var/lib/tether` (key pair `id_ed25519` + peer DB). Back up `id_ed25519`; losing it means a key rotation ([key-rotation.md](key-rotation.md)). |
+| Data | `/var/lib/tether` (key pair `id_ed25519` + peer DB). Losing `id_ed25519` means a key rotation ([key-rotation.md](key-rotation.md)): keep a copy of the backup elsewhere ([Backup and restore](#backup-and-restore)). |
 | Several organisations | One deployment (relay, keys, roster, builds) per organisation whose technicians must not see another's machines: [several-organisations.md](several-organisations.md). |
 | Server key rotation | `/etc/tether/keys.env` (`KEYS_ACCEPT=<old public key>` while a new key signs), read by hbbs and hbbr; `server/rotate-key.sh switch|retire|rollback`. Steps: [key-rotation.md](key-rotation.md#operator-steps). |
 
@@ -28,9 +28,9 @@ No other paid resources were created.
 ## How it was set up
 
 1. `dist/linux-relay` copied to the VM, then `sudo ./install.sh tether-desk.duckdns.org`. The
-   installer opens firewalld and creates the hardened systemd units. It gives existing key files
-   in `/var/lib/tether` to user `tether` (private ones 0600; hbbs and hbbr exit when they cannot read
-   the key), and ends with an error when one of the four services does not stay up (active 4
+   installer opens firewalld and creates the hardened systemd units. It gives everything in
+   `/var/lib/tether` to user `tether` (private keys 0600; hbbs and hbbr exit when they cannot read
+   the key) and in `/var/lib/tether-api` to `tether-api`, keeps settings added to `server.env`, and ends with an error when one of the four services does not stay up (active 4
    seconds in a row within 30 s). On hosts with raw iptables it inserts its rules before the first
    REJECT rule.
 2. OCI security list: ingress rules for TCP 21115–21117 and UDP 21116 from `0.0.0.0/0`.
@@ -186,6 +186,8 @@ them. At the end all four services must be active, the *running* programs must b
 (SHA-256 of `/proc/<pid>/exe`), and `/readyz` of hbbs and hbbr and `https://<host>/api/policy` must
 answer. Hosts re-register within seconds.
 
+Before it changes anything it makes a [backup](#backup-and-restore) of the relay's key, settings and data,
+and stops when that fails; it also installs the daily backup on a relay that does not have it yet.
 Every run keeps the files it replaced in `/var/backups/tether/<time>/` and prints the command that
 puts them back (`restore.sh` in that folder, then a restart). `scripts/test-deploy-relay.sh` tests two
 rollouts and a rollback against a fake relay. Which build runs: `hbbs --version`, the metric
@@ -195,6 +197,83 @@ built from.
 After both relays: update Tether Manage and the apps, and when every Manage and technician app is
 updated set `TETHER_SIG_V1=off` in `/etc/tether/api.env` and restart tether-api
 ([management.md](management.md), [api.md](api.md)).
+
+## Backup and restore
+
+For relays installed with `server/install.sh` (Docker and Kubernetes: back up the volumes with their
+own tools). `install.sh` and `scripts/deploy-relay-update.sh` put `server/backup.sh` on the relay as
+`tether-backup` and switch on `tether-backup.timer`: one backup a day, the newest 14 are kept (also
+counting those made by hand or by an update).
+
+```bash
+sudo tether-backup backup                  # one now; prints the path of the archive
+systemctl list-timers tether-backup.timer  # when the next one runs
+journalctl -u tether-backup -n 5           # how the last one went
+```
+
+An archive (`/var/backups/tether-relay/<relay>-<UTC time>.tar.gz`) holds:
+
+| Part | Without it |
+| --- | --- |
+| `/var/lib/tether`: server key, peer database | A new key: a forced [key rotation](key-rotation.md). No peers: any computer can take the ID of a host that is offline |
+| `/etc/tether`: settings, admin public key, proxy configuration, DuckDNS token | Everything to be set up again |
+| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, diagnostics, session and team audit logs, release indexes | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
+
+Not in it: the release files (programs) under `download/`, certificates (Caddy gets new ones),
+monitoring data, and units or firewall rules added by hand. The peer database is copied with SQLite's
+own backup function while hbbs runs, so nothing stops. A backup needs `python3`. When less than 2 GB
+would stay free, older archives are deleted first (the newest two stay); if that is not enough, the
+backup is refused.
+
+**The archive contains the relay's private key.** On the relay only root can read it (`0600` in a `0700`
+folder). Keep one copy elsewhere, since a lost disk takes the backups with it, and never store that copy
+unencrypted. From an admin's PC (Git Bash or Linux), so that the plain archive is on no other disk:
+
+```bash
+ssh <user>@<relay> 'sudo sh -c "cat \$(ls -1t /var/backups/tether-relay/*.tar.gz | head -n 1)"' \
+  | gpg --symmetric --cipher-algo AES256 -o relay-backup.tar.gz.gpg      # asks for a passphrase
+gpg -d relay-backup.tar.gz.gpg | tar -tz >/dev/null && echo complete     # check it
+```
+
+Keep the passphrase apart from the file, for example with the one of the Tether Manage keys.
+
+**Restore on a new machine.** Its name must be the one the apps know, so the DNS name moves to it.
+
+1. Copy the install bundle (`dist/linux-relay`, the version that ran before or a newer one) to the machine.
+2. Put the files back. Nothing is started yet:
+   `gpg -d relay-backup.tar.gz.gpg | ssh <user>@<new machine> 'sudo bash linux-relay/backup.sh restore -'`
+3. If the relay does not use DuckDNS, point its DNS name at the new machine. With DuckDNS the next step
+   does it: for a trial beside the running relay, delete `/etc/tether/duckdns.env` first.
+4. `cd linux-relay && sudo ./install.sh <relay name>` (the restore prints the command). It creates the
+   users, gives them the files and starts the services with the restored settings. Open the ports in
+   the cloud firewall.
+5. Check: `cat /var/lib/tether/id_ed25519.pub` shows the old public key, Tether Manage › Status shows
+   the relay, a known host is online and accepts a session.
+6. In Tether Manage publish again what is newer than the backup: the policy, the team document
+   ([Team](management.md#team)) and revocations.
+7. Bring the releases back. The restored relay offers none, since the programs are not in the archive:
+   - Another relay has them: in Tether Manage run **Publish to missing relays** for each release, then
+     publish the download page again. For the monitoring agent run its publish command again
+     ([health.md](health.md#publishing-an-agent-or-a-check-pack-update)).
+   - It is the only relay: before step 4 also put back the signed release indexes, which hold the
+     rollouts and halts (Tether Manage does not publish over a lost one):
+     `gpg -d relay-backup.tar.gz.gpg | ssh <user>@<new machine> "sudo tar -xzp --no-same-owner -C / --wildcards 'var/lib/tether-api/download/*.json' --exclude=latest.json"`.
+     Then publish the current releases and the download page again right after step 5: until then the
+     indexes name programs this relay does not have, and updates fail.
+
+An older state is in force until step 6: a technician removed or a token revoked after the backup is
+accepted again.
+
+`restore` changes nothing on a machine that already has a relay. `--replace-live` (after the archive)
+overrides that: it first makes a backup of the present state, stops the services, replaces key,
+settings and data, and leaves the releases. The relay is down until `install.sh` has run. If a service
+does not stop, it starts the others again and changes nothing.
+
+With two relays, the other one keeps serving, and its server key is the same; restore the lost one
+all the same, for its audit log, device status and settings.
+
+`scripts/test-relay-restore.sh` runs this on empty folders with the real hbbs and tether-api: an existing
+host is accepted by the restored relay, another computer that claims its ID is refused.
 
 ## Update: the agent through Tether (0.7.0)
 

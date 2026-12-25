@@ -21,11 +21,11 @@ declare -A NGX_EXPORTER_SUM=(
   [arm64]=a0b1a5f5bba09483bd2e04c759c1a75fffe46ca72c0314ee2bb925d1742ff23b
 )
 # The front end: as asked, else the one this host already runs, else Caddy.
-PROXY="${PROXY:-$(sed -n 's/^PROXY=//p' /etc/tether/server.env 2>/dev/null)}"
+PROXY="${PROXY:-$(sed -n 's/^PROXY=//p' /etc/tether/server.env 2>/dev/null || true)}"
 PROXY="${PROXY:-caddy}"
 # The relay list: as asked, else the one this host already uses (a re-run must not drop the other
 # relays of an HA setup), else this host alone (below).
-RELAY_SERVERS="${RELAY_SERVERS:-$(sed -n 's/^RELAY_SERVERS=//p' /etc/tether/server.env 2>/dev/null)}"
+RELAY_SERVERS="${RELAY_SERVERS:-$(sed -n 's/^RELAY_SERVERS=//p' /etc/tether/server.env 2>/dev/null || true)}"
 case "$PROXY" in caddy | nginx) ;; *) echo "PROXY must be caddy or nginx" >&2; exit 1 ;; esac
 case "$(uname -m)" in
   x86_64 | amd64) DEFAULT_BIN="$HERE/bin"; GOARCH=amd64 ;;
@@ -51,6 +51,7 @@ install -d -m 0755 /etc/tether
 # Optional Caddy snippets (the monitoring installer puts /_metrics/* and /grafana/* there).
 install -d -m 0755 /etc/tether/caddy.d
 install -m 0755 "$BIN/hbbs" "$BIN/hbbr" "$BIN/tether-api" /usr/local/bin/
+install -m 0755 "$HERE/backup.sh" /usr/local/bin/tether-backup
 
 # Caddy: official static release binary, checked against the release's checksum file. Installed
 # with PROXY=nginx too, so switching back is a re-run without downloads.
@@ -118,7 +119,10 @@ fi
 # Relay list: this relay first (checked locally), then the others, e.g.
 #   RELAY_SERVERS="a.example|http://127.0.0.1:21121/readyz,b.example|https://b.example/readyz/relay"
 # RELAY_HOST is also the name tether-api accepts signed requests for (tether-api.service reads this file).
+# Other settings in it stay (a restored relay has those of its backup).
+other="$(grep -vE '^(RELAY_HOST|RELAY_SERVERS|PROXY)=' /etc/tether/server.env 2>/dev/null || true)"
 printf 'RELAY_HOST=%s\nRELAY_SERVERS=%s\nPROXY=%s\n' "$HOST" "${RELAY_SERVERS:-$HOST|http://127.0.0.1:21121/readyz}" "$PROXY" > /etc/tether/server.env
+[ -z "$other" ] || printf '%s\n' "$other" >> /etc/tether/server.env
 install -m 0644 "$HERE/caddy/Caddyfile" /etc/tether/Caddyfile
 if [ -n "${ADMIN_PUB_KEY:-}" ]; then
   echo "ADMIN_PUB_KEY=$ADMIN_PUB_KEY" > /etc/tether/api.env
@@ -128,7 +132,7 @@ elif [ ! -f /etc/tether/api.env ]; then
 fi
 chmod 0644 /etc/tether/api.env
 
-units=(tether-hbbs.service tether-hbbr.service tether-api.service)
+units=(tether-hbbs.service tether-hbbr.service tether-api.service tether-backup.service tether-backup.timer)
 for u in "${units[@]}"; do install -m 0644 "$HERE/systemd/$u" /etc/systemd/system/; done
 # Same unit name for either front end, so runbooks (systemctl restart tether-https) stay as they are.
 if [ "$PROXY" = nginx ]; then
@@ -149,6 +153,8 @@ if [ -f "$HERE/sysctl/90-tether.conf" ]; then
 fi
 if [ -n "${DUCKDNS_DOMAIN:-}" ] && [ -n "${DUCKDNS_TOKEN:-}" ]; then
   (umask 077; printf 'DUCKDNS_DOMAIN=%s\nDUCKDNS_TOKEN=%s\n' "$DUCKDNS_DOMAIN" "$DUCKDNS_TOKEN" > /etc/tether/duckdns.env)
+fi
+if [ -f /etc/tether/duckdns.env ]; then   # also one restored from a backup
   install -m 0644 "$HERE/systemd/tether-ddns.service" "$HERE/systemd/tether-ddns.timer" /etc/systemd/system/
 fi
 
@@ -198,18 +204,18 @@ elif command -v iptables >/dev/null && iptables -S INPUT | grep -q -- "-j REJECT
   fi
 fi
 
-# hbbs and hbbr exit when they cannot read the key pair (e.g. one restored as root).
+# The services exit or lose data when they cannot read their files (e.g. restored as root).
+chown -R tether:tether /var/lib/tether
+chown -R tether-api:tether-api /var/lib/tether-api
 for f in /var/lib/tether/id_ed25519*; do
-  if [ -e "$f" ]; then
-    chown tether:tether "$f"
-    case "$f" in *.pub) ;; *) chmod 0600 "$f" ;; esac
-  fi
+  case "$f" in *.pub) ;; *) [ ! -e "$f" ] || chmod 0600 "$f" ;; esac
 done
 
 systemctl daemon-reload
 systemctl enable tether-hbbr tether-hbbs tether-api tether-https
 systemctl restart tether-hbbr tether-hbbs tether-api tether-https
 if [ "$PROXY" = nginx ]; then systemctl enable tether-nginx-exporter && systemctl restart tether-nginx-exporter; fi
+systemctl enable --now tether-backup.timer
 [ -f /etc/tether/duckdns.env ] && systemctl enable --now tether-ddns.timer
 # dnf's metadata refresh needs ~700 MB: on a 1 GB VM (Oracle Always Free micro) it runs the box
 # out of memory and stalls SSH and HTTPS for minutes. Updates still work with a manual `dnf upgrade`.

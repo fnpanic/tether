@@ -106,8 +106,8 @@ compromise that reaches content.
 
 ### Session audit log
 
-Every host reports its incoming connections to the first relay of its build
-(`POST /api/audit/conn|file|alarm`, [docs/api.md](docs/api.md)); Tether Manage › Sessions shows them.
+Every host reports its incoming connections to the first relay of its build, or to another of its
+relays while that one does not answer (from 0.7.0) (`POST /api/audit/conn|file|alarm`, [docs/api.md](docs/api.md)); Tether Manage › Sessions shows them.
 
 - **What is logged**: time (relay clock), host Tether ID and base64 machine uuid, connection
   number, the technician's Tether ID, display name and IP address as the host saw them, the
@@ -829,7 +829,8 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   blackbox_exporter probe targets of their choice (`/_metrics/probe`); the password never leaves
   the monitoring node. No firewall port is opened. The passwords
   (`/etc/tether-monitoring/*.pass`) are generated on the node and never committed.
-- Keep `/var/lib/tether/id_ed25519` secret and back it up: with it, whoever controls a rendezvous
+- Keep `/var/lib/tether/id_ed25519` secret and back it up (the daily backup on the relay holds it, readable by root only; encrypt every
+  copy that leaves the server, [docs/deployment.md](docs/deployment.md#backup-and-restore)): with it, whoever controls a rendezvous
   path can impersonate any host. hbbs (or hbbr, if it starts first on a fresh node) creates it `0600` inside the `0750`
   directory; `rotate-key.sh` installs keys `0600`, and `install.sh` corrects owner and mode of
   existing key files. `rotate-key.sh rollback` refuses a second run. Losing it, or a suspected leak, means a
