@@ -272,6 +272,11 @@ impl Machine for Real {
 /// The service's update loop; does nothing in any other process or without the build's keys.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn start() {
+    // shortcut: off on a Mac in release builds, no installed Tether there has been swapped by this
+    // yet; remove after a run on a real one (docs/unattended.md, "Testing the updates").
+    if cfg!(all(target_os = "macos", not(debug_assertions))) {
+        return;
+    }
     let Some(key) = update::UPDATER_KEY.filter(|k| !k.is_empty()) else { return };
     if !os::service_process() {
         return;

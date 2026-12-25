@@ -188,7 +188,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
       {mustTick && (
         <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
           <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-          I checked the relay servers and the minimum version above: devices connect through these servers, and versions below the minimum cannot start or accept sessions. Computers that only run Tether's service update themselves from version 0.7.0 on; update older ones first.
+          I checked the relay servers and the minimum version above: devices connect through these servers, and versions below the minimum cannot start or accept sessions. Windows computers that only run Tether's service update themselves from version 0.7.0 on; update older ones and Macs first.
         </label>
       )}
     </PublishSheet>

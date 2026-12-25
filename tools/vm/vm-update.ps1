@@ -4,7 +4,9 @@
 #   vm-run.ps1 vm-update.ps1 -Dir C:\upd [-Only corrupt,good]
 # <Dir>: test-admin.key, test-updater.key (test_index keys), test_index.exe, and old.exe (0.7.90),
 # new.exe (0.7.91), broken.exe (0.7.92, --server exits at once). -Keep leaves Tether installed.
-param([Parameter(Mandatory)][string]$Dir, [string]$Only = '', [switch]$Keep)
+# -Only session -Tech <tether.exe>: the update waits for a real session, held by that technician app on
+# an invisible desktop here, and installs once it has ended.
+param([Parameter(Mandatory)][string]$Dir, [string]$Only = '', [string]$Tech = '', [switch]$Keep)
 $ErrorActionPreference = 'Stop'
 $script:fail = 0
 function Write-Case($name, $ok, $detail) {
@@ -23,6 +25,7 @@ try {
     $dir = 'C:\Program Files\Tether'; $exe = "$dir\tether.exe"; $upd = "$dir\update"; $state = "$upd\state.json"
     function Get-Ver { if (Test-Path $exe) { (& $exe --version | Out-String).Trim() } else { '' } }
     function Get-Hosts { @(Get-CimInstance Win32_Process -Filter "Name='tether.exe'" | Where-Object { $_.CommandLine -match '--server' }).Count }
+    function Get-Windows { @(Get-CimInstance Win32_Process -Filter "Name='tether.exe'" | Where-Object { $_.CommandLine -notmatch '--(service|server|cm)' }).Count }
     function Get-Svc { [string](Get-Service Tether -ErrorAction SilentlyContinue).Status }
     function Get-UpdLog([datetime]$since) {
       $roots = 'C:\Windows\System32\config\systemprofile\AppData\Roaming\Tether', 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tether', 'C:\ProgramData\Tether'
@@ -84,11 +87,17 @@ while ($true) {
     schtasks /create /tn TetherUpdServe /tr 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\bench\upd\serve.ps1' /sc onstart /ru SYSTEM /rl highest /f | Out-Null
   }
   Publish 'new.exe' '0.7.91' @('halted')
-  Remove-PSSession $s; $s = $null
-  Restart-VM tether-bench -Force
+  # From inside: Restart-VM is a reset and loses what was just written to the registry.
+  $boot = { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+  $before = Invoke-Command -Session $s $boot
+  Invoke-Command -Session $s { shutdown /r /t 1 /f }
+  Remove-PSSession $s -ErrorAction SilentlyContinue; $s = $null
   for ($i = 0; -not $s; $i++) {
     Start-Sleep 5
-    try { $s = New-PSSession -VMName 'tether-bench' -Credential $cred } catch { if ($i -gt 40) { throw } }
+    try {
+      $s = New-PSSession -VMName 'tether-bench' -Credential $cred
+      if ((Invoke-Command -Session $s $boot) -le $before) { Remove-PSSession $s; $s = $null }
+    } catch { $s = $null; if ($i -gt 40) { throw } }
   }
   Invoke-Command -Session $s $helpers
   Start-Sleep 20
@@ -98,7 +107,7 @@ while ($true) {
     for ($i = 0; $i -lt 60 -and ((Get-Svc) -ne 'Running' -or -not (Get-Hosts)); $i++) { Start-Sleep 1 }
     Start-Sleep 5
     # This runs in session 0, like a deployment: no window or tray icon may stay behind there.
-    $left = @(Get-CimInstance Win32_Process -Filter "Name='tether.exe'" | Where-Object { $_.CommandLine -notmatch '--(service|server|cm)' }).Count
+    $left = Get-Windows
     @{ code = $p.ExitCode; left = $left; ver = Get-Ver; svc = Get-Svc; hosts = Get-Hosts; id = (& $exe --get-id | Out-String).Trim() }
   }
   $id = $r.id
@@ -139,18 +148,19 @@ while ($true) {
   if (Test-Wanted 'inuse') {
     Publish 'new.exe' '0.7.91' @()
     $r = Invoke-Command -Session $s {
-      schtasks /create /tn TetherUpdUi /tr "`"$exe`"" /sc once /st 00:00 /ru customer /it /f 2>$null | Out-Null
-      schtasks /run /tn TetherUpdUi | Out-Null
-      Start-Sleep 8
+      Register-ScheduledTask TetherUpdUi -Action (New-ScheduledTaskAction -Execute $exe) -Principal (New-ScheduledTaskPrincipal -UserId customer -LogonType Interactive) -Force | Out-Null
+      Start-ScheduledTask TetherUpdUi
+      Start-Sleep 12
+      $open = Get-Windows
       $t = Restart-Try; $l = Wait-Log $t 'waits until|installing' 100
-      $o = @{ ver = Get-Ver; log = $l; state = Get-StateFile }
+      $o = @{ open = $open; ver = Get-Ver; log = $l; state = Get-StateFile }
       # Closed again while no update may run: the next cases start from here.
       Stop-Service Tether -Force
       Get-Process tether -ErrorAction SilentlyContinue | Stop-Process -Force
       schtasks /delete /tn TetherUpdUi /f | Out-Null
       $o
     }
-    Write-Case 'inuse' ($r.ver -eq '0.7.90' -and [bool]($r.log -match 'waits until')) "state=$($r.state) | $($r.log -join ' / ')"
+    Write-Case 'inuse' ($r.open -and $r.ver -eq '0.7.90' -and [bool]($r.log -match 'waits until')) "windows=$($r.open) state=$($r.state) | $($r.log -join ' / ')"
   }
 
   if (Test-Wanted 'junction') {
@@ -180,17 +190,36 @@ while ($true) {
     Write-Case 'broken' ($r.ver -eq '0.7.90' -and $r.svc -eq 'Running' -and $r.hosts -ge 1 -and $r.id -eq $id -and $r.log -match 'hosts again: true' -and $r.state -match '"installs":1') "$($r.ver) $($r.svc) hosts=$($r.hosts) state=$($r.state) | $($r.log -join ' / ')"
   }
 
+  if ($Tech -and (Test-Wanted 'session')) {
+    Publish 'new.exe' '0.7.91' @()
+    $pw = 'Aa1-' + [guid]::NewGuid().ToString('N')
+    Invoke-Command -Session $s -ArgumentList $pw { param($pw) $pw | & $exe --set-password | Out-Null }
+    $env:TETHER_PROFILE = 'host-tech'; $env:TETHER_E2E_PW = $pw
+    $p = [int](& "$PSScriptRoot\..\..\apps\desktop\e2e\hidden-run.ps1" -Exe $Tech -Args "--connect $id --password-env TETHER_E2E_PW" | Select-Object -Last 1)
+    Start-Sleep 20
+    # The restart cuts the session; the technician's app reconnects before most first checks (5-60 s).
+    $r = Invoke-Command -Session $s { $t = Restart-Try; $l = Wait-Log $t 'waits until|installing' 100; Start-Sleep 20; @{ t = $t; ver = Get-Ver; log = @(Get-UpdLog $t); state = Get-StateFile } }
+    Write-Case 'session' ($r.ver -eq '0.7.90' -and [bool]($r.log -match 'waits until') -and -not ($r.log -match 'installing')) "state=$($r.state) | $($r.log -join ' / ')"
+    Stop-Process -Id $p -Force
+    $r = Invoke-Command -Session $s -ArgumentList $r.t { param($t) $l = Wait-Log $t '0\.7\.91 is installed$' 420; @{ ver = Get-Ver; svc = Get-Svc; log = $l } }
+    Write-Case 'session-ended' ($r.ver -eq '0.7.91' -and $r.svc -eq 'Running') "$($r.ver) $($r.svc) | $($r.log -join ' / ')"
+  }
+
   if (Test-Wanted 'good') {
     Publish 'new.exe' '0.7.91' @()
     $r = Invoke-Command -Session $s {
+      # Nobody signed in: only the logon screen.
+      foreach ($l in (quser 2>$null | Select-Object -Skip 1)) { if ($l -match '\s(\d+)\s+(Active|Disc)') { logoff $Matches[1] } }
+      Start-Sleep 10
+      $users = @(quser 2>$null | Select-Object -Skip 1).Count
       $t = Restart-Try; $l = Wait-Log $t '0\.7\.91 is installed$' 420
       # Who may write in the folder: SYSTEM S-1-5-18, Administrators S-1-5-32-544, TrustedInstaller.
       $acl = Get-Acl $upd
       $others = $acl.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]'Write, Delete, ChangePermissions, TakeOwnership') } |
         ForEach-Object { try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { [string]$_.IdentityReference } } | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0' -and $_ -notlike 'S-1-5-80-*' }
-      @{ ver = Get-Ver; svc = Get-Svc; hosts = Get-Hosts; log = $l; state = Get-StateFile; id = (& $exe --get-id | Out-String).Trim(); others = ($others -join ','); left = (@(Get-ChildItem $upd).Name -join ',') }
+      @{ users = $users; ver = Get-Ver; svc = Get-Svc; hosts = Get-Hosts; log = $l; state = Get-StateFile; id = (& $exe --get-id | Out-String).Trim(); others = ($others -join ','); left = (@(Get-ChildItem $upd).Name -join ',') }
     }
-    Write-Case 'good' ($r.ver -eq '0.7.91' -and $r.svc -eq 'Running' -and $r.hosts -ge 1 -and $r.id -eq $id -and -not $r.state) "$($r.ver) $($r.svc) hosts=$($r.hosts) state=$($r.state) left=$($r.left) | $($r.log -join ' / ')"
+    Write-Case 'good' (-not $r.users -and $r.ver -eq '0.7.91' -and $r.svc -eq 'Running' -and $r.hosts -ge 1 -and $r.id -eq $id -and -not $r.state) "signed in=$($r.users) $($r.ver) $($r.svc) hosts=$($r.hosts) state=$($r.state) left=$($r.left) | $($r.log -join ' / ')"
     Write-Case 'good-acl' (-not $r.others) "others that may write: '$($r.others)'"
   }
 

@@ -163,8 +163,9 @@ Added after the runs above (not part of them; unit tests in `apps/desktop/src-ta
 
 ## Updates
 
-From 0.7.0 a computer that runs Tether's service updates itself when nobody uses Tether there
-(`apps/desktop/src-tauri/src/unattended.rs`). Older versions do not: they take updates only through
+From 0.7.0 a **Windows** computer that runs Tether's service updates itself when nobody uses Tether there
+(`apps/desktop/src-tauri/src/unattended.rs`). **Macs do not yet:** the code below is built but switched
+off in release builds until it has run on a real Mac; update a Mac in the open app or with an MDM. Older versions do not: they take updates only through
 the open app, so bring them to 0.7.0 once by hand or with your deployment tool (`setup.exe /S` as
 administrator, [below](#set-up-by-a-script)) before you raise `update.minimum-version`.
 
@@ -218,7 +219,18 @@ the list of installed apps shows the failed version's number. A power cut while 
 program can leave the service unable to start, as with an installation by hand. On a computer where
 Tether stays open in the tray and nobody answers it, the app decides, not the service.
 
-Not run yet: neither on the Windows test VM nor on a Mac.
+Run on the Windows test VM on 2026-12-25 with `tools/vm/vm-update.ps1` (debug builds, test keys):
+
+| Case | Result |
+|---|---|
+| Corrupt file, halted, expired index, rollout not there yet, `update.enabled` off | not installed, the old version goes on |
+| Tether open; a remote session running (0.6.5 technician) | waits; installs after the session has ended |
+| The update folder is a junction | refused, nothing written behind it |
+| A version whose host process exits at once | the old one is back and hosts after 3 minutes, `installs` 1, next try in 1 h |
+| A good version, nobody signed in | installed in about 30 s, same ID, `state.json` gone, only SYSTEM and Administrators may write in the folder |
+| `--set-password`, also as SYSTEM | exit codes 0, 2, 5, 7 and 9 as in [cli.md](cli.md) |
+
+Not run: a Mac, a power cut during the setup, exit codes 3 (offline) and 8 (not an administrator).
 
 ### Testing the updates
 
@@ -228,7 +240,8 @@ With test keys, a local web server and builds that have debug assertions; a rele
 1. Keys: `cargo run --example test_index -- keys <dir>` in `crates/tether-trust` prints
    `TETHER_ADMIN_PUB_KEY` and `TETHER_UPDATER_PUB_KEY`. Set both, and `TETHER_SERVER` and
    `TETHER_PUB_KEY` of a test relay.
-2. Two installers from the same tree: `npx tauri build --debug --bundles nsis` (Mac:
+2. Two installers from the same tree: `npx tauri build --debug --bundles nsis -- --config
+   profile.dev.package.hbb_common.debug-assertions=false` (a debug build writes no log files without it; Mac:
    `--bundles app`, signed with one and the same certificate, archived with
    `tar -czf Tether.app.tar.gz Tether.app`), once with the checkout's version and once with a higher
    one in `tauri.conf.json` and `Cargo.toml`.
@@ -244,6 +257,8 @@ With test keys, a local web server and builds that have debug assertions; a rele
    the `--server` branch in `main.rs`. After about 2 minutes the `apply-update` log says "does not
    keep hosting" and "is back in place", the old version hosts again, and `state.json` still has
    `installs` 1 and a `next_try` an hour ahead.
+
+In the test VM `tools/vm/vm-update.ps1` runs all of this, with a third installer for step 6.
 
 ## Set up by a script
 
@@ -264,7 +279,7 @@ once the computer is online.
 The computer accepts that password unless the policy `security.verification-method` is
 `use-temporary-password` ([policy.md](policy.md)). On a Mac *Install as service* still needs a person
 for the administrator prompt; `sudo tether --set-password` works afterwards.
-Not run yet as SYSTEM.
+Run as SYSTEM in the test VM (2026-12-25), the session 0 of such a script keeps no Tether window.
 
 ## Open
 

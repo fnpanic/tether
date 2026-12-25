@@ -28,9 +28,9 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
 
 #### Unattended computers
-- Computers with Tether's service (Windows and macOS) install updates themselves while no session runs
-  and nobody has Tether open: same signed release index, staged rollout, halt and policy as the app. On
-  Windows the old version comes back when the new one does not keep hosting. Computers with an older
+- Windows computers with Tether's service install updates themselves while no session runs and nobody
+  has Tether open (Macs follow later): same signed release index, staged rollout, halt and policy as the app.
+  The old version comes back when the new one does not keep hosting. Computers with an older
   version need 0.7.0 installed once by hand or with your deployment tool.
 - `tether --set-password` sets the permanent password from standard input, for scripts run as
   administrator, with documented exit codes ([docs/unattended.md](docs/unattended.md)). It replaces
