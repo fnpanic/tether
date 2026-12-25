@@ -292,7 +292,7 @@ async function run(name) {
   check(tag("while it searches, a software term matches nothing and the line says so"), /Searching installed software on 2 servers… Until it answers, software terms match no computer\./.test(await notes.textContent()) && (await shown()) === 0, `${await shown()}`);
   check(tag("software: is searched after 800 ms, once per relay"), await until(async () => (await swCalls()) === 2, 3000), `${await swCalls()}`);
   check(tag("software:garnet finds the host whose list has it (an unknown uuid ignored)"), await until(async () => (await shown()) === 1 && (await rows().first().textContent()).includes("LAB-ANALYZER-01")));
-  check(tag("the result says when it is from, that it is as of the last upload and that searches are audited"), /Installed software “garnet”: 1 computer, as of \d.*\d \(lists as of each computer's last upload; [\d,]+ computers without a list\)/.test(await notes.textContent()) && /recorded in the team's audit log/.test(await notes.textContent()));
+  check(tag("the result says when it is from, that it is as of the last upload and that searches are audited"), /Installed software “garnet”: 1 computer, as of \d[^()]* \(lists as of each computer's last upload; [\d,]+ computers without a list\)/.test(await notes.textContent()) && /recorded in the team's audit log/.test(await notes.textContent()));
   check(tag("a plain software term adds no note about negation"), !/are not shown either way/.test(await notes.textContent()));
   await setQuery("-software:garnet");
   check(tag("-software: only the hosts with a list without a match, from the cache"), (await until(async () => (await shown()) === 2)) && (await swCalls()) === 2, `${await shown()}`);

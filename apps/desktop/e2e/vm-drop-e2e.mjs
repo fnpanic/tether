@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
+process.env.TETHER_LANG ??= "en"; // the texts looked for here
 
 const { TECH_EXE: TECH, VM_IP, QS_CDP = 9334, DROP_S = 15 } = process.env;
 if (!TECH || !VM_IP) throw new Error("TECH_EXE and VM_IP are needed");
@@ -63,7 +63,8 @@ try {
   qs = await quick();
   if (/wants to see and control/.test(await text(qs))) asked = "Accept on TetherQS";
   const active = await until("active on TetherQS", async () => (await status(qs)).includes("Session active"), 20000).catch(() => false);
-  record("plugged in: back by itself, no password, no Accept", back != null && !asked && !!active, { ms: back, asked, active: !!active });
+  // Without a seen interruption "back" proves nothing.
+  record("plugged in: back by itself, no password, no Accept", seen != null && back != null && !asked && !!active, { ms: back, asked, active: !!active });
 
   await qs.getByRole("button", { name: "Disconnect" }).click();
   await until("Ready", async () => (await status(qs)).includes("Ready"), 15000);

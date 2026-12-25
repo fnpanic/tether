@@ -37,3 +37,17 @@
 | 2026-12-25 05:37 | Tether_0.7.0_universal.app.tar.gz | `13ffd890abde08b0` | CLEAN | 0 malicious, 0 suspicious, 62 undetected | - |
 | 2026-12-25 05:41 | Tether_0.7.0_universal.dmg | `a863dc5f1520b05e` | CLEAN | 0 malicious, 0 suspicious, 58 undetected | - |
 | 2026-12-25 05:43 | TetherQS-0.7.0-universal.zip | `81073d44cc0f91a2` | CLEAN | 0 malicious, 0 suspicious, 66 undetected | - |
+| 2026-12-25 20:13 | Tether_0.6.0_x64-setup.exe | `0a93d41548bb9324` | CLEAN | 0 malicious, 0 suspicious, 70 undetected | - |
+| 2026-12-25 20:17 | Tether_0.6.1_x64-setup.exe | `7de021fecba29bd9` | CLEAN | 0 malicious, 0 suspicious, 65 undetected | - |
+| 2026-12-25 20:19 | TetherQS-0.6.0.exe | `601857d84527e298` | CLEAN | 0 malicious, 0 suspicious, 70 undetected | - |
+| 2026-12-25 20:22 | TetherQS-0.6.1.exe | `3b561986e982a16a` | CLEAN | 0 malicious, 0 suspicious, 70 undetected | - |
+| 2026-12-25 20:24 | Tether Manage 0.6.0.exe | `e51938d53303e0eb` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: suspicious.low.ml.score |
+| 2026-12-25 20:26 | Tether Manage 0.6.1.exe | `d97caa32ca58e977` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: suspicious.low.ml.score |
+| 2026-12-25 20:27 | Tether_0.6.0_universal.app.tar.gz | `d186b4bb44a8efe2` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
+| 2026-12-25 20:29 | Tether_0.6.1_universal.app.tar.gz | `b0aa1f5e2fda1a16` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
+| 2026-12-25 20:33 | TetherQS-0.6.0-universal.zip | `bbb666067179f26a` | CLEAN | 0 malicious, 0 suspicious, 66 undetected | - |
+| 2026-12-25 20:35 | TetherQS-0.6.1-universal.zip | `ae89856d83d548af` | CLEAN | 0 malicious, 0 suspicious, 65 undetected | - |
+| 2026-12-25 20:38 | Tether_0.6.0_universal.dmg | `c7d5ba4b3111fd5b` | FLAGGED | 1 malicious, 0 suspicious, 60 undetected | Microsoft: Trojan:Script/Wacatac.C!ml |
+| 2026-12-25 20:42 | Tether_0.6.1_universal.dmg | `a88d75ffec941de7` | FLAGGED | 1 malicious, 0 suspicious, 52 undetected | Microsoft: Trojan:Script/Wacatac.C!ml |
+| 2026-12-25 20:42 | Tether_0.6.2_universal.dmg | `77a9cffabaad4b4b` | CLEAN | 0 malicious, 0 suspicious, 56 undetected | - |
+| 2026-12-25 20:43 | Tether_0.6.4_universal.dmg | `c4651ff3e4e95029` | FLAGGED | 1 malicious, 0 suspicious, 60 undetected | Microsoft: Trojan:Script/Wacatac.C!ml |

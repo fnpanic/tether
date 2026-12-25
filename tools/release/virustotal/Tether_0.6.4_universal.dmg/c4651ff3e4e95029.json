@@ -1,6 +1,119 @@
 {
  "data": {
   "attributes": {
+   "crowdsourced_ids_results": [
+    {
+     "alert_context": [
+      {
+       "dest_ip": "8.8.4.4",
+       "dest_port": 443
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "protocol-command-decode",
+     "rule_id": "116:58",
+     "rule_msg": "(tcp) experimental TCP options found",
+     "rule_raw": "alert ( gid:116; sid:58; rev:2; msg:\"(tcp) experimental TCP options found\"; metadata: policy max-detect-ips drop, rule-type decode; classtype:protocol-command-decode;)",
+     "rule_source": "Snort registered user ruleset",
+     "rule_url": "https://www.snort.org/downloads/#rule-downloads"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "8.8.4.4",
+       "dest_port": 443,
+       "ja3": [
+        "fb3660676bafc9799c86bd51a1ea12f5"
+       ],
+       "ja3s": [
+        "eb1d94daa7e0344597e756a1fb6e7054"
+       ]
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Misc activity",
+     "rule_id": "1:2047866",
+     "rule_msg": "ET INFO Observed Google DNS over HTTPS Domain (dns .google in TLS SNI)",
+     "rule_raw": "alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:\"ET INFO Observed Google DNS over HTTPS Domain (dns .google in TLS SNI)\"; flow:established,to_server; threshold: type both, track by_src, count 1, seconds 600; tls.sni; dotprefix; content:\".dns.google\"; endswith; reference:url,developers.google.com/speed/public-dns/docs/doh/; classtype:misc-activity; sid:2047866; rev:4; metadata:affected_product Any, attack_target Client_Endpoint, created_at 2022_02_07, deployment Perimeter, performance_impact Low, confidence High, signature_severity Informational, tag DoH, updated_at 2023_10_05, reviewed_at 2023_10_05, former_sid 2851058; target:src_ip;)",
+     "rule_references": [
+      "https://developers.google.com/speed/public-dns/docs/doh/"
+     ],
+     "rule_source": "Proofpoint Emerging Threats Open",
+     "rule_url": "https://rules.emergingthreats.net/"
+    },
+    {
+     "alert_context": [
+      {
+       "src_ip": "8.8.4.4",
+       "src_port": 443
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Generic Protocol Command Decode",
+     "rule_id": "1:2210022",
+     "rule_msg": "SURICATA STREAM ESTABLISHED SYNACK resend",
+     "rule_raw": "alert tcp any any -> any any (msg:\"SURICATA STREAM ESTABLISHED SYNACK resend\"; stream-event:est_synack_resend; classtype:protocol-command-decode; sid:2210022; rev:2;)",
+     "rule_source": "Suricata",
+     "rule_url": "https://www.openinfosecfoundation.org/"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "8.8.4.4",
+       "dest_port": 443
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Generic Protocol Command Decode",
+     "rule_id": "1:2210026",
+     "rule_msg": "SURICATA STREAM ESTABLISHED SYN resend",
+     "rule_raw": "alert tcp any any -> any any (msg:\"SURICATA STREAM ESTABLISHED SYN resend\"; stream-event:est_syn_resend; classtype:protocol-command-decode; sid:2210026; rev:2;)",
+     "rule_source": "Suricata",
+     "rule_url": "https://www.openinfosecfoundation.org/"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "92.5.231.71",
+       "dest_port": 80
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Generic Protocol Command Decode",
+     "rule_id": "1:2260000",
+     "rule_msg": "SURICATA Applayer Mismatch protocol both directions",
+     "rule_raw": "alert ip any any -> any any (msg:\"SURICATA Applayer Mismatch protocol both directions\"; flow:established; app-layer-event:applayer_mismatch_protocol_both_directions; flowint:applayer.anomaly.count,+,1; classtype:protocol-command-decode; sid:2260000; rev:1;)",
+     "rule_source": "Suricata",
+     "rule_url": "https://www.openinfosecfoundation.org/"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "46.224.17.114",
+       "dest_port": 443,
+       "ja3": [
+        "88144d27c9fbde68ad900ad4e664950e"
+       ],
+       "ja3s": [
+        "f4febc55ea12b31ae17cfb7e614afda8"
+       ]
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Potentially Bad Traffic",
+     "rule_id": "1:2610556",
+     "rule_msg": "TGI HUNT Dynamic DNS Domain in SNI",
+     "rule_raw": "alert tls any any -> any any (msg:\"TGI HUNT Dynamic DNS Domain in SNI\"; flow:established,to_server; tls_sni; content:\"duckdns.org\"; endswith; classtype:bad-unknown; sid:2610556;)",
+     "rule_source": "Travis Green: Threat hunting rules",
+     "rule_url": "https://raw.githubusercontent.com/travisbgreen/hunting-rules/master/hunting.rules"
+    }
+   ],
+   "crowdsourced_ids_stats": {
+    "high": 0,
+    "info": 0,
+    "low": 6,
+    "medium": 0
+   },
    "dmg_info": {
     "blkx": [
      {
@@ -701,7 +814,7 @@
     "type-unsupported": 12,
     "undetected": 60
    },
-   "last_modification_date": 1798149247,
+   "last_modification_date": 1798156443,
    "last_submission_date": 1798149201,
    "magic": "DOS/MBR boot sector, extended partition table (last) (zlib compressed data)",
    "magika": "DMG",
@@ -756,7 +869,8 @@
     "dmg",
     "contains-macho",
     "signed",
-    "self-signed"
+    "self-signed",
+    "service-scan"
    ],
    "times_submitted": 1,
    "tlsh": "T10C8733FA449A2BCEF94DC2BA29500D50BCA14AC3F2D5E516C97B577EFC4C6823C30699",

@@ -8,7 +8,7 @@
 #    (relay-harness) on the new relay, and new peers on the released relay.
 # The released version is built from its tag on the first run; <old-build-dir> can be kept (CI caches it).
 set -euo pipefail
-OLD_TAG=v0.6.4 # raise it with each release (docs/updates.md)
+OLD_TAG=v0.7.0 # raise it with each release (docs/updates.md)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# = 2 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
@@ -22,6 +22,13 @@ SKIP=(
   admin_auth                                # the version tether-api reports
   audit_log                                 # a session or file record may be 32 KiB, was 8 KiB
   release_upload_nonce_outlives_a_slow_replay # looks into nonces.json, now also nonces.log
+  # Need the small TETHER_TEST_* limits, which only builds with the feature test-hooks read; scripts/test-relay.sh runs them.
+  a_flood_of_reads_is_folded_in_the_team_audit_log
+  a_flood_of_refused_writes_is_folded_in_the_team_audit_log
+  one_address_holds_at_most_its_share_of_nonces
+  one_proposal_list_and_one_team_audit_read_at_a_time
+  the_nonce_log_is_compacted_into_nonces_json
+  the_nonce_map_is_bounded
 )
 
 # test_programs <build-dir>: builds the api, prune and team tests of tether-api into <build-dir>/tests.

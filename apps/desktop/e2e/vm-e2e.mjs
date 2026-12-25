@@ -9,7 +9,7 @@ import { existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from "nod
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
+process.env.TETHER_LANG ??= "en"; // the texts looked for here
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VM_IP = process.env.VM_IP || "172.30.252.30";
