@@ -815,7 +815,7 @@ mod with_the_mock {
         }
         assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404, "nothing was published");
         // Proposals: who may write which kind.
-        for (k, kind, d, code) in [(&editor, "policy", &policy, 200), (&editor, "team", &json!({"serial": 2, "members": []}), 200), (&publisher, "release", &json!({"channel": "stable", "version": "0.7.0"}), 200), (&editor, "release", &json!({}), 403), (&publisher, "policy", &policy, 403), (&auditor, "policy", &policy, 403), (&operator, "team", &json!({"serial": 2, "members": []}), 403), (&holder, "policy", &policy, 403)] {
+        for (k, kind, d, code) in [(&editor, "policy", &policy, 200), (&editor, "team", &json!({"serial": 2, "members": []}), 200), (&publisher, "release", &json!({"channel": "stable", "version": "0.7.0", "files": [{"name": "a.exe", "sha256": "ab".repeat(32)}]}), 200), (&editor, "release", &json!({}), 403), (&publisher, "policy", &policy, 403), (&auditor, "policy", &policy, 403), (&operator, "team", &json!({"serial": 2, "members": []}), 403), (&holder, "policy", &policy, 403)] {
             assert_eq!(put(k, kind, d).status, code, "{kind}");
         }
         // Validated like a publish; bounded.

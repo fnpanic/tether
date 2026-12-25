@@ -208,6 +208,28 @@ impl App {
             .filter_map(|e| Some((e.path().file_stem()?.to_str()?.parse().ok()?, e.path())))
             .collect()
     }
+    /// The newest team document this PC published with the current admin key: its serial and the
+    /// document. Copies that name another admin key (another organisation's vault was used in this data
+    /// folder, or the key was rotated) do not count; the second value is the highest serial of those
+    /// above the copy returned.
+    fn team_copy(&self) -> (Option<(u64, R<TeamDoc>)>, Option<u64>) {
+        let keys = self.verify_keys();
+        let mut other = None;
+        let copy = self.published("team/published").into_iter().rev().find_map(|(serial, p)| {
+            let raw = fs::read(&p).unwrap_or_default();
+            let doc = match serde_json::from_slice::<tether_trust::team::Upload>(&raw) {
+                Ok(up) if tether_trust::key_from_b64(&up.team.key).is_ok_and(|k| !keys.contains(&k)) => {
+                    other.get_or_insert(serial);
+                    return None;
+                }
+                Ok(_) => tether_trust::team::open_stored(&raw, &keys).ok().map(|(d, _)| d),
+                // Earlier versions kept the document without its signature: which key is not known.
+                Err(_) => serde_json::from_slice(&raw).ok(),
+            };
+            Some((serial, doc.ok_or_else(|| format!("{}: not readable; repair it or move it away", p.display()))))
+        });
+        (copy, other)
+    }
     fn custom_local(&self, id: &str) -> Option<CustomLocal> {
         fs::read(self.path(&format!("custom/{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
@@ -866,15 +888,15 @@ fn newest_policy(docs: &[LiveDoc]) -> Option<&Bundle> {
 
 /// Policy and team: refuses to publish over a live document the admin has not seen. `reviewed` is the
 /// one the list of changes was made against, and the ones other relays serve with the same serial
-/// ([`split`]): each of them must have been reviewed. A lower live serial is no conflict: a relay
-/// that was rolled back gets the newer document back.
+/// ([`split`]): each of them must have been reviewed, also when a document with a higher serial was
+/// (a relay was rolled back): another key holder may have published on the older one since.
 fn check_reviewed<T: PartialEq>(what: &str, live: &[(u64, &T)], reviewed: &[(u64, &T)]) -> R<()> {
     let Some(l) = live.iter().map(|(s, _)| *s).max() else { return Ok(()) };
-    if reviewed.iter().any(|(r, _)| *r > l) || live.iter().filter(|(s, _)| *s == l).all(|d| reviewed.contains(d)) {
+    if live.iter().filter(|(s, _)| *s == l).all(|d| reviewed.contains(d)) {
         return Ok(());
     }
     Err(format!(
-        "Not published: the live {what} is not the one you reviewed (it is serial {l} now; another key holder may have published it). The changes above are now compared with it: review them again. What the other publish changed is listed there as undone by yours."
+        "Not published: the live {what} is not the one you reviewed (it is serial {l} now; another key holder may have published it, or a relay was rolled back). The changes above are now compared with it: review them again. What the other publish changed is listed there as undone by yours."
     ))
 }
 
@@ -1277,9 +1299,10 @@ struct ReleaseArgs {
     /// Security release: skips the ramp.
     #[serde(default)]
     security: bool,
-    /// A reviewed release proposal's files: each file read is signed only if its SHA-256 is one of them.
+    /// A reviewed release proposal's files: each file read is signed only if its SHA-256 is one of
+    /// them. `None`: no proposal is under review.
     #[serde(default)]
-    expect: Vec<FileHash>,
+    expect: Option<Vec<FileHash>>,
     /// The admin confirmed that the version is lower than the published one.
     #[serde(default)]
     allow_lower: bool,
@@ -1306,9 +1329,13 @@ async fn file_hashes(paths: Vec<String>) -> R<Vec<FileHash>> {
 }
 
 /// Before signing a file of a reviewed proposal: its SHA-256 must be one the proposal names.
-fn expected(expect: &[FileHash], file: &str, data: &[u8]) -> R<()> {
+fn expected(expect: Option<&[FileHash]>, file: &str, data: &[u8]) -> R<()> {
+    let Some(expect) = expect else { return Ok(()) };
+    if expect.is_empty() {
+        return Err(format!("The proposal names no files, so {file} cannot be checked against it: nothing was published. Ask for a new proposal, or press Stop reviewing to publish without one."));
+    }
     let h = proposals::sha256_hex(data);
-    if expect.is_empty() || expect.iter().any(|f| f.sha256.eq_ignore_ascii_case(&h)) {
+    if expect.iter().any(|f| f.sha256.eq_ignore_ascii_case(&h)) {
         return Ok(());
     }
     let names: Vec<&str> = expect.iter().map(|f| f.name.as_str()).collect();
@@ -1452,7 +1479,7 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
     let rollout = release::rollout(&a.rollout, if a.rollout_start == 0 { api::now() } else { a.rollout_start })?;
     let (dir, name) = release::target(&a.kind, &a.platform, &a.version)?;
     let data = fs::read(&a.file).map_err(|e| format!("Could not read the file: {e}"))?;
-    expected(&a.expect, &a.file, &data)?;
+    expected(a.expect.as_deref(), &a.file, &data)?;
     let targets = check_release(&app, &a, &data, chosen).await?;
     let sign = |bytes: &[u8], file: &str| -> R<String> {
         // No server yet: the sheet shows "Signing <file>".
@@ -1467,7 +1494,7 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
         let dmg_name = release::dmg_name(&a.version);
         let path = std::path::Path::new(&a.file).with_file_name(&dmg_name);
         let bytes = fs::read(&path).map_err(|_| format!("Put {dmg_name} next to the .app.tar.gz (scripts/build-macos.sh writes both to dist/macos)."))?;
-        expected(&a.expect, &dmg_name, &bytes)?;
+        expected(a.expect.as_deref(), &dmg_name, &bytes)?;
         let dmg_sig = sign(&bytes, &dmg_name)?;
         files.push((dmg_name.clone(), bytes));
         files.push((format!("{dmg_name}.sig"), dmg_sig.into_bytes()));
@@ -3070,11 +3097,12 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
 
 /// The team document of every relay (`GET /api/admin/team`): the newest one (a plain roster is
 /// shown as the first document it would become), the hash of what each relay serves (what a
-/// proposal is based on), the relays whose document differs (`split`: with the same serial) and
-/// those that failed. When this PC
+/// proposal is based on), the relays whose document differs (`split`: those of them that serve the
+/// newest live serial, with their document) and those that failed. When this PC
 /// published a higher serial than any relay serves (`team/published/`: a relay lost its document
 /// or was rolled back), this PC's copy is the base instead, with `rolled_back` saying so: edits
-/// and proposals are then reviewed against it, and publishing puts it back.
+/// and proposals are then reviewed against it and against the live document (`split`), and
+/// publishing puts it back. `ignored`: this PC holds a higher serial signed with another admin key.
 #[tauri::command]
 async fn team_load(app: State<'_, App>) -> R<Value> {
     load_team(&app).await
@@ -3093,17 +3121,19 @@ async fn load_team(app: &App) -> R<Value> {
     }
     let best = docs.iter().max_by_key(|(_, d, _, _)| d.serial).ok_or_else(|| failed.join("; "))?;
     let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h)| (sv, h)).collect();
-    let (base, signed, rolled_back) = match app.published("team/published").pop_last().filter(|(f, _)| *f > best.1.serial) {
-        Some((floor, p)) => {
-            let mine: TeamDoc = fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{}: not readable; repair it or move it away", p.display()))?;
-            let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back.", best.1.serial);
+    let (copy, other) = app.team_copy();
+    let (base, signed, rolled_back) = match copy.filter(|(f, _)| *f > best.1.serial) {
+        Some((floor, mine)) => {
+            let mine = mine?;
+            let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back. Another key holder may have published serial {0} after the rollback: the review also lists what changes against that one.", best.1.serial);
             (mine, true, Some(why))
         }
         None => (best.1.clone(), best.2, None),
     };
     let differ: Vec<&String> = docs.iter().filter(|(_, d, _, _)| d != &base).map(|(sv, ..)| sv).collect();
-    let split = split((base.serial, &base), docs.iter().map(|(sv, d, ..)| (sv, d.serial, d)));
-    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back }))
+    let ignored = other.filter(|o| *o > base.serial).map(|o| format!("This PC also holds a published copy of team document serial {o}, signed with another admin key. It is ignored. If you replaced the admin key, compare the members, roles and deny list below with that document before you publish."));
+    let split = split((best.1.serial, &base), docs.iter().map(|(sv, d, ..)| (sv, d.serial, d)));
+    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back, "ignored": ignored }))
 }
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
@@ -3134,15 +3164,18 @@ async fn publish_team(app: &App, doc: TeamDoc, skip: Option<Vec<String>>, review
     check_reviewed("team document", &live.iter().map(|d| (d.serial, d)).collect::<Vec<_>>(), &reviewed.iter().map(|d| (d.serial, d)).collect::<Vec<_>>())?;
     // A proposal's serial is not taken: a huge one would leave no serial above it. Above this PC's
     // own published ones too: a relay rolled back to an older document must not set the serial.
-    let doc = TeamDoc { serial: next_serial(live.iter().chain(&reviewed).map(|d| d.serial).chain(app.published("team/published").into_keys()), "team document")?, ..doc };
+    let doc = TeamDoc { serial: next_serial(live.iter().chain(&reviewed).map(|d| d.serial).chain(app.team_copy().0.map(|(f, _)| f)), "team document")?, ..doc };
     let up = team_upload(&doc, &admin)?;
     let (to, left) = app.chosen(&skip)?;
-    let mut out = app.fan_out_to(&to, "PUT", "/api/admin/team", up, "application/json").await;
+    let mut out = app.fan_out_to(&to, "PUT", "/api/admin/team", up.clone(), "application/json").await;
     match none_ok(&out) {
         Some(e) => Err(e),
         None => {
             // This PC's floor and copy (load_team): a relay serving an older one was rolled back.
-            app.write(&format!("team/published/{}.json", doc.serial), &serde_json::to_vec(&doc).map_err(err)?)?;
+            // Signed, so team_copy knows which admin key it belongs to.
+            // shortcut: one file per serial, so it replaces another admin key's copy with the same
+            // serial, a folder per key when one data folder is to serve several organisations.
+            app.write(&format!("team/published/{}.json", doc.serial), &up)?;
             out.extend(left);
             Ok(json!({ "serial": doc.serial, "relays": out }))
         }
@@ -4023,7 +4056,8 @@ mod tests {
         let (x, y) = (Bundle { serial: 3, ..with_minimum("0.6.1") }, Bundle { serial: 3, ..with_minimum("0.6.2") });
         assert!(check_reviewed("policy", &[(3, &x)], &[(3, &y)]).is_err());
         assert!(check_reviewed("policy", &[(3, &x)], &[(3, &x)]).is_ok());
-        assert!(check_reviewed("policy", &[(2, &x)], &[(3, &y)]).is_ok());
+        assert!(check_reviewed("policy", &[(2, &x)], &[(3, &y)]).is_err(), "a higher reviewed serial does not cover it");
+        assert!(check_reviewed("policy", &[(2, &x)], &[(3, &y), (2, &x)]).is_ok());
     }
 
     #[test]
@@ -4048,16 +4082,7 @@ mod tests {
 
     #[test]
     fn the_second_admin_reviews_the_team_document_the_first_published() {
-        let served: std::sync::Arc<Mutex<Vec<u8>>> = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
-        let s = served.clone();
-        let (r, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
-            ("GET", "/api/admin/team") => (200, s.lock().unwrap().clone()),
-            ("PUT", "/api/admin/team") => {
-                *s.lock().unwrap() = body.to_vec();
-                (204, Vec::new())
-            }
-            _ => (404, b"not found".to_vec()),
-        });
+        let (r, served) = team_relay();
         let (a, b) = two_admins("team-race", &[&r]);
         let seen = reviewed_team(&b);
         let doc = |deny: &[&str]| TeamDoc { deny: deny.iter().map(|d| d.to_string()).collect(), ..seen[0].clone() };
@@ -4200,14 +4225,11 @@ mod tests {
         assert_eq!(dels, [Some(tether_trust::team::key_id(&signin::SESSION_KEY.verifying_key()).as_str()), None]);
     }
 
-    /// The team document's floor on this PC (M1-1): after the relay was rolled back to an older
-    /// document it signed, Manage neither reuses a serial nor builds on the older document: it
-    /// loads this PC's copy, says why, and publishes above this PC's serial.
-    #[test]
-    fn a_rolled_back_team_document_is_not_built_on() {
-        let served: std::sync::Arc<Mutex<Vec<u8>>> = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
+    /// A relay with a team document (a plain roster at first), and what it serves.
+    fn team_relay() -> (String, std::sync::Arc<Mutex<Vec<u8>>>) {
+        let served = std::sync::Arc::new(Mutex::new(br#"{"members":[]}"#.to_vec()));
         let s = served.clone();
-        let (a, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
+        let (r, _) = api::tests::fake_relay(move |m, p, body| match (m, p) {
             ("GET", "/api/admin/team") => (200, s.lock().unwrap().clone()),
             ("PUT", "/api/admin/team") => {
                 *s.lock().unwrap() = body.to_vec();
@@ -4215,6 +4237,70 @@ mod tests {
             }
             _ => (404, b"not found".to_vec()),
         });
+        (r, served)
+    }
+
+    fn team_doc(serial: u64, deny: &[&str]) -> TeamDoc {
+        TeamDoc { serial, oidc: None, roles: BTreeMap::new(), deny: deny.iter().map(|d| d.to_string()).collect(), oidc_only: false, members: Vec::new() }
+    }
+
+    #[test]
+    fn a_publish_after_a_rollback_is_reviewed_before_this_pcs_copy_replaces_it() {
+        let (r, served) = team_relay();
+        let (a, b) = two_admins("team-rollback", &[&r]);
+        let publish = |app: &App, d: TeamDoc, seen: Vec<TeamDoc>| tauri::async_runtime::block_on(publish_team(app, d, None, seen));
+        for _ in 0..3 {
+            publish(&a, team_doc(0, &[]), reviewed_team(&a)).unwrap();
+        }
+        // Restored from a backup; then B, whose PC knows of no higher serial, blocks a person.
+        *served.lock().unwrap() = br#"{"members":[]}"#.to_vec();
+        let old = reviewed_team(&a);
+        let blocked = "00000000-0000-0000-0000-000000000001";
+        assert_eq!(publish(&b, team_doc(0, &[blocked]), reviewed_team(&b)).unwrap()["serial"], 1);
+        let before = served.lock().unwrap().clone();
+        for seen in [old, vec![team_doc(3, &[])]] {
+            let e = publish(&a, team_doc(0, &[]), seen).unwrap_err();
+            assert!(e.contains("not the one you reviewed") && e.contains("serial 1 now"), "{e}");
+        }
+        assert_eq!(*served.lock().unwrap(), before, "the deny list is still in force");
+        let l = tauri::async_runtime::block_on(load_team(&a)).unwrap();
+        assert_eq!((&l["doc"]["serial"], &l["split"]), (&json!(3), &json!([{ "server": r, "doc": team_doc(1, &[blocked]) }])), "listed for comparison");
+        assert_eq!(publish(&a, team_doc(0, &[blocked]), reviewed_team(&a)).unwrap()["serial"], 4);
+    }
+
+    #[test]
+    fn team_copies_made_with_another_admin_key_do_not_count() {
+        let (r, _) = team_relay();
+        let app = with_relays("team-keys", &[&r]);
+        // Another organisation's copy with a higher serial in the same data folder.
+        let first = app.keys.lock().unwrap().replace(Keys::generate().unwrap()).unwrap().admin;
+        app.write("team/published/30.json", &team_upload(&team_doc(30, &[]), &first).unwrap()).unwrap();
+        let load = || tauri::async_runtime::block_on(load_team(&app));
+        let l = load().unwrap();
+        assert_eq!((&l["rolled_back"], &l["doc"]["serial"]), (&Value::Null, &json!(0)));
+        assert!(l["ignored"].as_str().unwrap().contains("serial 30, signed with another admin key"), "{l}");
+        assert_eq!(tauri::async_runtime::block_on(publish_team(&app, team_doc(0, &[]), None, reviewed_team(&app))).unwrap()["serial"], 1, "not above the other key's serial");
+        // One this key signed counts, and so does one kept without its signature by an earlier version.
+        app.write("team/published/7.json", &team_upload(&team_doc(7, &[]), &app.admin_key().unwrap()).unwrap()).unwrap();
+        assert_eq!(load().unwrap()["doc"]["serial"], 7);
+        app.write("team/published/8.json", &serde_json::to_vec(&team_doc(8, &[])).unwrap()).unwrap();
+        assert_eq!(load().unwrap()["doc"]["serial"], 8);
+        use base64::Engine;
+        // Damaged copies of this key are an error, not another key's: broken JSON, or a signature that does not match.
+        let mut changed: Value = serde_json::from_slice(&team_upload(&team_doc(9, &[]), &app.admin_key().unwrap()).unwrap()).unwrap();
+        changed["team"]["payload"] = json!(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&team_doc(9, &["x"])).unwrap()));
+        for damaged in [b"{".to_vec(), serde_json::to_vec(&changed).unwrap()] {
+            app.write("team/published/9.json", &damaged).unwrap();
+            assert!(load().unwrap_err().contains("9.json: not readable"));
+        }
+    }
+
+    /// The team document's floor on this PC (M1-1): after the relay was rolled back to an older
+    /// document it signed, Manage neither reuses a serial nor builds on the older document: it
+    /// loads this PC's copy, says why, and publishes above this PC's serial.
+    #[test]
+    fn a_rolled_back_team_document_is_not_built_on() {
+        let (a, served) = team_relay();
         let app = with_relays("team-floor", &[&a]);
         let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
         let anna = member("Anna", &app.admin_key().unwrap().verifying_key());
@@ -4252,9 +4338,10 @@ mod tests {
     #[test]
     fn a_proposals_files_are_checked_by_hash_before_signing() {
         let f = vec![FileHash { name: "Tether_0.7.0_x64-setup.exe".into(), sha256: proposals::sha256_hex(b"build").to_uppercase() }];
-        assert!(expected(&f, "C:\\dist\\x.exe", b"build").is_ok());
-        assert!(expected(&[], "x.exe", b"other").is_ok(), "no proposal: nothing to compare");
-        let e = expected(&f, "x.exe", b"other").unwrap_err();
+        assert!(expected(Some(&f), "C:\\dist\\x.exe", b"build").is_ok());
+        assert!(expected(None, "x.exe", b"other").is_ok(), "no proposal: nothing to compare");
+        assert!(expected(Some(&[]), "x.exe", b"other").unwrap_err().contains("names no files"), "a proposal without files");
+        let e = expected(Some(&f), "x.exe", b"other").unwrap_err();
         assert!(e.contains("Tether_0.7.0_x64-setup.exe") && e.contains(&proposals::sha256_hex(b"other")) && e.ends_with("nothing was published."), "{e}");
     }
 

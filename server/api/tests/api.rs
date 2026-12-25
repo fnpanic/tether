@@ -1899,14 +1899,20 @@ fn the_admin_device_list_is_recorded() {
     assert_eq!(recs[0]["actor"]["name"], "admin");
 }
 
-/// A release proposal's document is at most 64 KiB; the list keeps each document as stored and
+/// A release proposal's document is at most 64 KiB and names its files' SHA-256; the list keeps each document as stored and
 /// names a file that cannot be read by its id (it counts toward the limit), which DELETE removes.
 #[test]
 fn proposals_list_raw_documents_and_unreadable_files() {
     let (s, k) = admin_server();
     let put = |doc: serde_json::Value| s.admin(&k, "PUT", "/api/admin/proposals/release", serde_json::json!({"note": "n", "doc": doc}).to_string().as_bytes());
     assert_eq!(put(serde_json::json!({"files": "x".repeat(70_000)})).status, 400);
-    let r = put(serde_json::json!({"serial": 3, "files": [{"name": "a.exe", "sha256": "ab"}], "z": 1.50}));
+    let sha = "ab".repeat(32);
+    for files in [serde_json::Value::Null, serde_json::json!([]), serde_json::json!([{"name": "a.exe", "sha256": "ab"}]), serde_json::json!([{"name": "a.exe", "sha256": sha}, {"name": "b.exe"}])] {
+        let r = put(serde_json::json!({"files": files}));
+        assert_eq!(r.status, 400, "{files}");
+        assert!(String::from_utf8_lossy(&r.body).contains("SHA-256"));
+    }
+    let r = put(serde_json::json!({"serial": 3, "files": [{"name": "a.exe", "sha256": sha}], "z": 1.50}));
     assert_eq!(r.status, 200);
     let id = r.json()["id"].as_str().unwrap().to_owned();
     std::fs::write(s.dir.join("proposals/release/0123456789abcdef.json"), b"{not json").unwrap();

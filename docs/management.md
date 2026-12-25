@@ -159,7 +159,8 @@ where the files are, and each file's name and SHA-256 (Tether Manage hashes the 
 staff sessions never write into the relays' download folder. The key holder's **Review…** fills in
 the release form and says "The proposal carries no files: choose them below. Tether Manage signs a
 file only if its SHA-256 is one the proposal names (…)"; then it signs, uploads and publishes as
-in [Releases](#releases).
+in [Releases](#releases). The relays refuse a release proposal that names no files, and Tether Manage
+signs nothing for one: ask for a new proposal, or press **Stop reviewing** to publish without it.
 
 ## Data folder
 
@@ -175,7 +176,7 @@ Keys, settings, the policy draft and local copies of published policies live in
 | `policy/draft.json` | The policy being edited |
 | `policy/draft-unreadable-<time>.json` | A draft this version could not read, kept when a new draft was saved |
 | `policy/published/<serial>.json` | Every policy this PC published |
-| `team/published/<serial>.json` | Every team document this PC published: the newest is the floor below which a relay's document counts as rolled back (see [Team](#team)) |
+| `team/published/<serial>.json` | Every team document this PC published, signed: the newest one of the current admin key (or without a signature, from an earlier version) is the floor below which a relay's document counts as rolled back (see [Team](#team)). A newer one signed with another admin key is ignored, and **Team** says so: after a change of the admin key, compare the members, roles and deny list before you publish |
 | `releases/<channel>.serial`, `releases/<channel>.live` | Per channel: the last release index serial this PC signed, and the last one a relay accepted from this PC (see "A relay that may hold a newer index" under [Keys](#keys)) |
 | `custom/<id>.json` | Custom apps created on this PC: profile (logo, colour, settings), token, expiry |
 | `health-grants.json` | Journal of the enrolment grants made on this PC ([Health monitoring agent](#health-monitoring-agent)): id, label, layer, customer, creation, expiry, state and the relays it was revoked on; never the grant itself. A damaged journal stops grant actions and publishing with a message (it is not read as empty) |
@@ -788,8 +789,9 @@ afterwards from the PC that published it last. That PC keeps every team document
 (`team/published/`): when every relay serves an older serial than its newest, **Team** loads this
 PC's copy instead of the relays' and says so ("The relays serve team document serial M but this PC
 published serial N: a relay lost its document or was rolled back to an older one … Below is this
-PC's copy of serial N; sign and publish it to put it back."), changes and proposals are reviewed
-against that copy, and **Sign and publish…** is offered without a change. A publish takes a serial
+PC's copy of serial N; sign and publish it to put it back. …"), changes and proposals are reviewed
+against that copy and also against the live document, which another key holder may have published after
+the rollback, and **Sign and publish…** is offered without a change. A publish takes a serial
 above both the relays' and this PC's newest. Another PC sees only the restored document: publish
 from the one that published last, or compare the members and deny list with what they should be. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
 plain roster back, and plain rosters are accepted again until the next signed document.
