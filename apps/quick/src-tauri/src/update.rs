@@ -23,9 +23,11 @@ use std::{
 #[cfg(test)]
 use hbb_common::base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::{Deserialize, Serialize};
+use reqwest::blocking::RequestBuilder;
 use tether_trust::{
+    policy::Effective,
     release::{self, Candidate},
-    version,
+    version, VerifyingKey,
 };
 
 use crate::{
@@ -107,6 +109,10 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 /// The newer release this device may install (eligible, not halted).
 static MANIFEST: Mutex<Option<Candidate>> = Mutex::new(None);
+/// The version that did not start here: not installed by itself again until TetherQS is restarted.
+static FAILED: Mutex<Option<String>> = Mutex::new(None);
+/// One install at a time (the customer's click and a forced update).
+static INSTALL: Mutex<()> = Mutex::new(());
 /// One forced-update waiter at a time.
 static FORCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -114,7 +120,7 @@ pub fn state() -> State {
     STATE.lock().unwrap().clone()
 }
 
-/// Accepting incoming sessions is blocked (enforced in `sink`, not only in the UI).
+/// Accepting incoming sessions is blocked (enforced by the core and in `sink`, not only in the UI).
 pub fn blocked() -> bool {
     STATE.lock().unwrap().required || version::below_minimum(VERSION, policy::current().get("update.minimum-version"))
 }
@@ -132,6 +138,35 @@ pub fn evaluate(current: &str, m: &Candidate, policy_min: &str, eligible: bool) 
 /// it updates, so the (not halted) release is offered whatever the rollout stage says.
 fn eligible(current: &str, m: &Candidate, policy_min: &str, rollout: bool) -> bool {
     rollout || (!m.halted && (version::below_minimum(current, &m.minimum_version) || version::below_minimum(current, policy_min)))
+}
+
+/// `(newer, eligible, required)`: what release `m` means for this device (`uuid`) at time `t`.
+fn judge(m: &Candidate, eff: &Effective, uuid: &str, t: u64) -> (bool, bool, bool) {
+    let min = eff.get("update.minimum-version");
+    let bucket = release::bucket(uuid, "customer", &m.version);
+    let eligible = eligible(VERSION, m, min, m.eligible(bucket, t, eff.get("update.rollout")));
+    // `update.enabled` off: nothing is required by `mandatory`, a minimum version still counts.
+    let (newer, required) = evaluate(VERSION, m, min, eff.on("update.enabled") && eligible);
+    (newer, eligible, required)
+}
+
+/// Before the core starts: the last verified release index counts at once, not only after the first
+/// check. Without one (first start), or offline, nothing is required but by policy.
+pub fn load_cached() {
+    let eff = policy::current();
+    let path = index_path(channel(eff.get("update.channel")));
+    use_cached(&path, &policy::trusted_keys(), policy::base_url().as_deref(), &eff, &policy::device_uuid());
+    policy::apply_incoming();
+}
+
+fn use_cached(path: &Path, keys: &[VerifyingKey], base: Option<&str>, eff: &Effective, uuid: &str) {
+    let Some(m) = base.and_then(|b| cached(path, keys, channel(eff.get("update.channel")), b)) else { return };
+    let (newer, eligible, required) = judge(&m, eff, uuid, now());
+    let mut s = STATE.lock().unwrap();
+    s.required = required;
+    s.available = (eff.on("update.enabled") && newer && eligible).then_some(m.version);
+    s.notes = m.notes;
+    s.serial = m.serial;
 }
 
 /// Heartbeat fields: `(update_state, release serial, version in flight)`.
@@ -228,6 +263,21 @@ pub fn swap(exe: &Path, new: &Path) -> io::Result<()> {
         let _ = std::fs::rename(&old, exe);
         return Err(e);
     }
+    Ok(())
+}
+
+/// Undo [`stage`] at `unit`: the new program did not start, the previous one gets its name back. A
+/// first install into the fallback folder has none and is only removed.
+fn unstage(unit: &Path) -> io::Result<()> {
+    let (old, new) = (with_suffix(unit, ".old"), with_suffix(unit, ".new"));
+    let _ = remove_any(&new);
+    // Not fatal: a virus scanner may have taken the new one away already.
+    let _ = std::fs::rename(unit, &new);
+    if old.exists() {
+        std::fs::rename(&old, unit)?;
+    }
+    // Still open for a moment on Windows: then `cleanup_old` removes it at the next start.
+    let _ = remove_any(&new);
     Ok(())
 }
 
@@ -357,13 +407,9 @@ fn highest_manifest(urls: &[String], get: impl Fn(&str) -> Result<Option<Manifes
 /// Per URL: ETag and manifest of the last 200 (each relay has its own ETags).
 static ETAGS: Mutex<Option<HashMap<String, (String, Manifest)>>> = Mutex::new(None);
 
-fn get_manifest(client: &reqwest::blocking::Client, url: &str) -> Result<Option<Manifest>, String> {
+fn get_manifest(client: &policy::Http, url: &str) -> Result<Option<Manifest>, String> {
     let etag = ETAGS.lock().unwrap().as_ref().and_then(|m| m.get(url)).map(|e| e.0.clone());
-    let mut rq = client.get(url);
-    if let Some(t) = &etag {
-        rq = rq.header("If-None-Match", t);
-    }
-    let resp = rq.send().map_err(|e| crate::commands::with_causes(&e))?;
+    let resp = client.api(url, |c, u| if_changed(c.get(u), etag.as_deref()))?;
     match resp.status().as_u16() {
         304 => Ok(ETAGS.lock().unwrap().as_ref().and_then(|m| m.get(url)).map(|e| e.1.clone())),
         404 => Ok(None),
@@ -380,6 +426,13 @@ fn get_manifest(client: &reqwest::blocking::Client, url: &str) -> Result<Option<
     }
 }
 
+fn if_changed(rq: RequestBuilder, etag: Option<&str>) -> RequestBuilder {
+    match etag {
+        Some(t) => rq.header("If-None-Match", t),
+        None => rq,
+    }
+}
+
 /// One check against every server (highest version wins). Returns the text for
 /// "Check for updates"; the same text (or the error) is kept in the state for the help page.
 pub fn check() -> Result<Both, Both> {
@@ -392,13 +445,20 @@ pub fn check() -> Result<Both, Both> {
 }
 
 fn check_inner() -> Result<Both, Both> {
+    let r = check_servers();
+    // `required` may have changed.
+    policy::apply_incoming();
+    r
+}
+
+fn check_servers() -> Result<Both, Both> {
     let eff = policy::current();
     let key = PUBKEY.ok_or_else(|| both!("updates are not configured in this build", "In dieser Version sind keine Updates eingerichtet."))?;
     // Off: still checked, so a release minimum version blocks as in the technician app; nothing is
     // offered, downloaded or required by `mandatory` (the organisation deploys updates).
     let enabled = eff.on("update.enabled");
     let channel = channel(eff.get("update.channel"));
-    let client = policy::http()?;
+    let client = policy::http();
     let bases = policy::base_urls();
     let Some(m) = find_release(&client, &bases, channel)? else {
         *MANIFEST.lock().unwrap() = None;
@@ -410,11 +470,10 @@ fn check_inner() -> Result<Both, Both> {
         return Ok(both!("TetherQS {v} is up to date (no release on channel \"{c}\").", "TetherQS {v} ist aktuell (keine Version im Kanal „{c}“).", v = VERSION, c = channel));
     };
     let t = now();
-    let bucket = release::bucket(&policy::device_uuid(), "customer", &m.version);
-    let eligible = eligible(VERSION, &m, eff.get("update.minimum-version"), m.eligible(bucket, t, eff.get("update.rollout")));
-    let (newer, required) = evaluate(VERSION, &m, eff.get("update.minimum-version"), enabled && eligible);
+    let (newer, eligible, required) = judge(&m, &eff, &policy::device_uuid(), t);
     let offer = enabled && newer && eligible;
-    let auto = offer && (m.forced || (required && eff.on("update.force")));
+    let failed = FAILED.lock().unwrap().as_deref() == Some(&m.version);
+    let auto = offer && !failed && (m.forced || (required && eff.on("update.force")));
     // Superseded or installed downloads (the running exe is the new one after a swap).
     release::prune_staged(&fallback_dir(), staged_path(&m).filter(|_| offer).as_deref());
     // Verified, not only present: a broken or foreign file is downloaded again.
@@ -431,6 +490,7 @@ fn check_inner() -> Result<Both, Both> {
             _ if m.halted && version::compare(&m.version, VERSION) == Some(std::cmp::Ordering::Greater) => "halted",
             _ if newer && !eligible => "waiting-rollout",
             _ if s.stale => "stale",
+            _ if failed => "failed",
             _ if is_staged => "staged",
             _ => "idle",
         }
@@ -467,14 +527,10 @@ fn index_path(channel: &str) -> PathBuf {
 }
 
 /// The release index `name` of one relay (`Ok(None)`: none published there).
-pub(crate) fn get_index(client: &reqwest::blocking::Client, base: &str, channel: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn get_index(client: &policy::Http, base: &str, channel: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
     let url = format!("{base}/download/{channel}/{name}");
     let etag = INDEX_ETAGS.lock().unwrap().as_ref().and_then(|m| m.get(&url)).map(|e| e.0.clone());
-    let mut rq = client.get(&url);
-    if let Some(t) = &etag {
-        rq = rq.header("If-None-Match", t);
-    }
-    let resp = rq.send().map_err(|e| crate::commands::with_causes(&e))?;
+    let resp = client.api(&url, |c, u| if_changed(c.get(u), etag.as_deref()))?;
     match resp.status().as_u16() {
         304 => Ok(INDEX_ETAGS.lock().unwrap().as_ref().and_then(|m| m.get(&url)).map(|e| e.1.clone())),
         404 => Ok(None),
@@ -490,9 +546,19 @@ pub(crate) fn get_index(client: &reqwest::blocking::Client, base: &str, channel:
     }
 }
 
+/// This platform's release in an index that came from `base`.
+fn from_index(base: &str, ix: &release::Index) -> Option<Candidate> {
+    ix.releases.get(&format!("customer/{PLATFORM}")).map(|e| Candidate::from_entry(e, base, ix))
+}
+
+/// The release in the cached index, if that is still valid.
+fn cached(path: &Path, keys: &[VerifyingKey], channel: &str, base: &str) -> Option<Candidate> {
+    release::load(path, keys, channel).and_then(|ix| from_index(base, &ix))
+}
+
 /// The release to consider: from the signed index when any relay has one (or this device ever
 /// accepted one: then never from `latest.json` again), else the highest legacy manifest.
-fn find_release(client: &reqwest::blocking::Client, bases: &[String], channel: &str) -> Result<Option<Candidate>, String> {
+fn find_release(client: &policy::Http, bases: &[String], channel: &str) -> Result<Option<Candidate>, String> {
     let keys = policy::trusted_keys();
     let path = index_path(channel);
     let mut docs = Vec::new();
@@ -511,7 +577,6 @@ fn find_release(client: &reqwest::blocking::Client, bases: &[String], channel: &
         }
     }
     let chosen = if keys.is_empty() { Ok(None) } else { release::choose(&path, &docs, &keys, channel) };
-    let from_index = |base: &str, ix: &release::Index| ix.releases.get(&format!("customer/{PLATFORM}")).map(|e| Candidate::from_entry(e, base, ix));
     match chosen {
         Ok(Some((base, ix))) => return Ok(from_index(&base, &ix)),
         Err(e) => hbb_common::log::warn!("release index: {e}"),
@@ -584,7 +649,7 @@ fn forced_when_idle(secs: u64) {
         return;
     }
     std::thread::spawn(move || {
-        let r = forced_loop(secs, busy, || STATE.lock().unwrap().waiting_idle = busy(), |at| STATE.lock().unwrap().forced_at = at, || std::thread::sleep(Duration::from_secs(1)), install);
+        let r = forced_loop(secs, busy, failed_here, || STATE.lock().unwrap().waiting_idle = busy(), |at| STATE.lock().unwrap().forced_at = at, || std::thread::sleep(Duration::from_secs(1)), install);
         if let Err(e) = r {
             hbb_common::log::error!("forced update failed: {e}");
         }
@@ -592,10 +657,17 @@ fn forced_when_idle(secs: u64) {
     });
 }
 
+/// The version on offer already did not start here: only the customer's click tries it again.
+fn failed_here() -> bool {
+    let offered = MANIFEST.lock().unwrap().as_ref().map(|m| m.version.clone());
+    offered.is_some() && offered == *FAILED.lock().unwrap()
+}
+
 /// The countdown logic of [`forced_when_idle`], with the clock and the install injected (tests).
 fn forced_loop(
     secs: u64,
     busy: impl Fn() -> bool,
+    failed: impl Fn() -> bool,
     mark: impl Fn(),
     set_at: impl Fn(Option<u64>),
     tick: impl Fn(),
@@ -608,10 +680,15 @@ fn forced_loop(
             tick();
             continue;
         }
+        // Also in the middle of the countdown: the customer clicked Update, and it did not start.
+        if failed() {
+            set_at(None);
+            return Ok(());
+        }
         set_at(Some(now() + secs));
         for _ in 0..secs {
             tick();
-            if busy() {
+            if busy() || failed() {
                 continue 'wait;
             }
         }
@@ -624,8 +701,12 @@ fn forced_loop(
     }
 }
 
-/// Download, verify, swap and relaunch. Only returns on failure.
+/// Download, verify, swap and relaunch. Only returns on failure, with this version still running and
+/// back in its place.
 pub fn install() -> Result<(), Both> {
+    let Ok(_one) = INSTALL.try_lock() else {
+        return Err(both!("The update is already being installed.", "Das Update wird bereits installiert."));
+    };
     let r = (|| {
         let key = PUBKEY.ok_or_else(|| both!("no updater key in this build", "In dieser Version sind keine Updates eingerichtet."))?;
         // Re-check right before installing: a halted rollout stops here (R2).
@@ -642,6 +723,7 @@ pub fn install() -> Result<(), Both> {
         if busy() {
             return Err(session_runs());
         }
+        let one = crate::one_relaunch()?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let replace = |e: io::Error| both!("could not replace the program: {e}", "Das Programm konnte nicht ersetzt werden: {e}", e = e);
         let u = unit(&exe).map_err(replace)?;
@@ -650,12 +732,10 @@ pub fn install() -> Result<(), Both> {
         } else {
             stage(&u, &bytes, &fallback_dir(), |p, b| write_exe(p, b, crate::custom::doc()))
         };
-        let target = exe_in(&staged.map_err(replace)?, &exe);
-        if let Some(p) = staged_path(&c) {
-            let _ = std::fs::remove_file(p);
-        }
-        hbb_common::log::info!("updated to {}, restarting {}", c.version, target.display());
-        crate::relaunch(&target, false)
+        let staged = staged.map_err(replace)?;
+        // The new version removes the staged download at its first check: kept for another try.
+        hbb_common::log::info!("updated to {}, starting {}", c.version, staged.display());
+        start_or_undo(&staged, &c.version, |u| crate::relaunch(&exe_in(u, &exe), false, &one))
     })();
     let mut s = STATE.lock().unwrap();
     s.installing = false;
@@ -663,6 +743,28 @@ pub fn install() -> Result<(), Both> {
     // Waiting for the session is not a failure.
     s.error = r.as_ref().err().filter(|e| **e != session_runs()).cloned();
     r
+}
+
+/// Start the version staged at `unit` (`start` returns only on failure); when that fails, put this
+/// one back and say so.
+fn start_or_undo(unit: &Path, version: &str, start: impl Fn(&Path) -> Result<(), Both>) -> Result<(), Both> {
+    let Err(why) = start(unit) else { return Ok(()) };
+    *FAILED.lock().unwrap() = Some(version.to_owned());
+    hbb_common::log::error!("{version} did not start: {why}");
+    Err(match unstage(unit) {
+        Ok(()) => Both {
+            en: format!("Version {version} did not start, so version {VERSION} stays in use: {}", why.en),
+            de: format!("Version {version} ist nicht gestartet. Version {VERSION} bleibt in Betrieb: {}", why.de),
+        },
+        Err(e) => both!(
+            "Version {new} did not start, and version {v} could not get its name back ({e}). It is in {old}.",
+            "Version {new} ist nicht gestartet, und Version {v} konnte ihren Namen nicht zurückbekommen ({e}). Sie liegt in {old}.",
+            new = version,
+            v = VERSION,
+            e = e,
+            old = with_suffix(unit, ".old").display()
+        ),
+    })
 }
 
 /// Each source in turn (the packed copy first, https only), then the verified bytes.
@@ -717,12 +819,7 @@ fn download_one(url: &str, c: &Candidate, packed: bool, timeout: Duration) -> Re
     if !url.starts_with("https://") && policy::dev_apis().is_none() {
         return Err(both!("update URL must be https", "Die Download-Adresse des Updates ist nicht sicher (https fehlt)."));
     }
-    let mut resp = policy::http()?
-        .get(url)
-        .timeout(timeout)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| failed(crate::commands::with_causes(&e)))?;
+    let mut resp = policy::http().download(url, timeout).map_err(failed)?;
     // Relays serve a few hundred KB/s: show progress, the download can take minutes. A gzip
     // transfer (relay `precompressed`) is decoded by reqwest; its Content-Length is the packed size.
     let limit = c.limit(packed).min(MAX_EXE as u64);
@@ -743,8 +840,9 @@ fn download_one(url: &str, c: &Candidate, packed: bool, timeout: Duration) -> Re
     Ok(bytes)
 }
 
-/// Check at start (after a random 0-60 s), every `update.check-hours` (+0-20 % jitter), after a
-/// policy change ([`wake`]), and 15 minutes after a failed check.
+/// Check at start (at once: a customer is connected within a minute), every `update.check-hours`
+/// (+0-20 % jitter), after a policy change ([`wake`]), and 15 minutes after a failed check (1 minute
+/// after the first: the network may just be coming up).
 pub fn spawn() {
     std::thread::spawn(|| {
         cleanup_old();
@@ -753,7 +851,7 @@ pub fn spawn() {
             return;
         }
         watch_hints();
-        std::thread::sleep(Duration::from_secs(release::uniform_secs(60)));
+        let mut retry = 60;
         loop {
             let eff = policy::current();
             let hours: u64 = eff.get("update.check-hours").parse().unwrap_or(6);
@@ -765,7 +863,7 @@ pub fn spawn() {
                 // No network yet or every server down: try again soon, not in `check-hours`.
                 Err(e) => {
                     hbb_common::log::warn!("update check: {e}");
-                    release::jitter(Duration::from_secs(15 * 60), 20)
+                    release::jitter(Duration::from_secs(std::mem::replace(&mut retry, 15 * 60)), 20)
                 }
             };
             let woken = WAKE.0.lock().unwrap();
@@ -844,6 +942,7 @@ mod tests {
         let r = forced_loop(
             3,
             &busy,
+            || false,
             || {},
             |at| log.borrow_mut().push(at.is_some()),
             || t.set(t.get() + 1),
@@ -865,14 +964,26 @@ mod tests {
     fn forced_update_waits_again_when_install_finds_a_session() {
         use std::cell::Cell;
         let attempts = Cell::new(0);
-        let r = forced_loop(1, || false, || {}, |_| {}, || {}, || {
+        let r = forced_loop(1, || false, || false, || {}, |_| {}, || {}, || {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 { Err(session_runs()) } else { Ok(()) }
         });
         assert!(r.is_ok());
         assert_eq!(attempts.get(), 2);
         // Any other failure ends the loop.
-        assert_eq!(forced_loop(1, || false, || {}, |_| {}, || {}, || Err("no network".to_owned().into())), Err("no network".to_owned().into()));
+        assert_eq!(forced_loop(1, || false, || false, || {}, |_| {}, || {}, || Err("no network".to_owned().into())), Err("no network".to_owned().into()));
+    }
+
+    /// The customer clicked Update during the countdown and the new version did not start: the
+    /// countdown ends without trying it again.
+    #[test]
+    fn a_countdown_ends_when_the_version_did_not_start() {
+        use std::cell::Cell;
+        for fails_at in [0, 2, 5] {
+            let (t, at) = (Cell::new(0), Cell::new(None));
+            let r = forced_loop(5, || false, || t.get() >= fails_at, || {}, |x| at.set(x), || t.set(t.get() + 1), || panic!("installed again"));
+            assert_eq!((r, t.get(), at.get()), (Ok(()), fails_at, None));
+        }
     }
 
     #[test]
@@ -918,11 +1029,11 @@ mod tests {
     #[test]
     #[ignore]
     fn prod_release() {
-        let client = policy::http().unwrap();
+        let client = policy::http();
         for base in policy::base_urls() {
             let m = get_manifest(&client, &manifest_url(&base, "stable")).unwrap().expect("no release");
             let p = &m.platforms[PLATFORM];
-            let bytes = client.get(&p.url).timeout(Duration::from_secs(600)).send().unwrap().bytes().unwrap();
+            let bytes = client.download(&p.url, Duration::from_secs(600)).unwrap().bytes().unwrap();
             m.candidate().unwrap().verify(&bytes, PUBKEY.unwrap()).unwrap();
             println!("{base}: {} {} bytes, signature ok, newer than {VERSION}: {:?}", m.version, bytes.len(), evaluate(VERSION, &m.candidate().unwrap(), "", true).0);
         }
@@ -978,6 +1089,75 @@ mod tests {
         assert_eq!(target, fb.join("TetherQS.exe"));
         assert_eq!(std::fs::read(&target).unwrap(), b"v3");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The new version does not start: the old file is back under its name, a second try works, and
+    /// a forced update leaves that version alone.
+    #[test]
+    fn a_version_that_does_not_start_is_undone() {
+        let dir = std::env::temp_dir().join(format!("tetherqs-undo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("TetherQS.exe");
+        std::fs::write(&exe, b"v1").unwrap();
+        let fb = dir.join("fallback");
+        let write = |p: &Path, b: &[u8]| std::fs::write(p, b);
+        for _ in 0..2 {
+            let u = stage(&exe, b"v2", &fb, write).unwrap();
+            let e = start_or_undo(&u, "9.9.9", |u| {
+                assert_eq!(std::fs::read(u).unwrap(), b"v2");
+                Err("blocked".to_owned().into())
+            })
+            .unwrap_err();
+            assert!(e.en.contains("9.9.9 did not start") && e.en.contains("blocked") && e.de.contains("9.9.9 ist nicht gestartet"), "{e}");
+            assert_eq!(std::fs::read(&exe).unwrap(), b"v1");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left behind");
+        }
+        for (offered, failed) in [("9.9.9", true), ("9.9.10", false)] {
+            *MANIFEST.lock().unwrap() = Some(cand(offered, false, ""));
+            assert_eq!(failed_here(), failed, "{offered}");
+        }
+        *MANIFEST.lock().unwrap() = None;
+        assert!(!failed_here());
+        // A virus scanner removed the new file.
+        let u = stage(&exe, b"v2", &fb, write).unwrap();
+        std::fs::remove_file(&u).unwrap();
+        unstage(&u).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"v1");
+        // The fallback folder had none: nothing stays there.
+        let u = stage(&exe.join("TetherQS.exe"), b"v2", &fb, write).unwrap();
+        unstage(&u).unwrap();
+        assert_eq!(std::fs::read_dir(&fb).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A cached index that requires a newer version blocks before any request; without one, or with
+    /// one of another signer, nothing is required.
+    #[test]
+    fn the_cached_index_counts_at_start() {
+        let k = tether_trust::generate_key();
+        let t = now();
+        let doc = serde_json::json!({
+            "type": release::INDEX_TYPE, "channel": "stable", "serial": 7, "issued": t, "expires": t + 86400,
+            "releases": { format!("customer/{PLATFORM}"): {
+                "version": "99.0.0", "file": "TetherQS-99.0.0.exe", "size": 1, "sha256": "0".repeat(64), "signature": "c2ln",
+                "urls": ["https://{relay}/download/stable/customer/x/TetherQS-99.0.0.exe"], "mandatory": true,
+                "rollout": { "start": 0, "steps": [[0, 100]] },
+            } },
+        });
+        let path = std::env::temp_dir().join(format!("tetherqs-index-test-{}.json", std::process::id()));
+        let eff = tether_trust::policy::resolve(None, tether_trust::policy::PROFILE_CUSTOMER, "u", None);
+        let base = Some("https://relay.example");
+        use_cached(&path, &[k.verifying_key()], base, &eff, "u");
+        assert!(!blocked(), "no index yet");
+        std::fs::write(&path, serde_json::to_vec(&tether_trust::envelope::sign(doc.to_string().as_bytes(), &k)).unwrap()).unwrap();
+        use_cached(&path, &[tether_trust::generate_key().verifying_key()], base, &eff, "u");
+        assert!(!blocked(), "another signer");
+        use_cached(&path, &[k.verifying_key()], base, &eff, "u");
+        assert!(blocked());
+        assert_eq!(state().available.as_deref(), Some("99.0.0"));
+        STATE.lock().unwrap().required = false;
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

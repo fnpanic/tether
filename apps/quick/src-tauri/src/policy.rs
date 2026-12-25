@@ -8,10 +8,11 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Mutex, RwLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use hbb_common::config::{Config, LocalConfig, DEFAULT_SETTINGS, OVERWRITE_SETTINGS};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use tether_trust::{
     envelope,
     policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
@@ -98,20 +99,89 @@ fn apply_servers(eff: &Effective) -> bool {
     true
 }
 
-/// HTTPS client through the detected system proxy (same detection as the relay connection).
-pub fn http() -> Result<reqwest::blocking::Client, String> {
+/// HTTPS requests that take the routes of the relay connection (as `api_via` and `fetch` of the
+/// technician app): through the detected system proxy, then direct; to a relay on port 443, then 80.
+/// TLS is always verified.
+pub struct Http {
+    proxy: Option<String>,
+    https_only: bool,
+}
+
+/// The route that worked last is tried first: `(through the proxy, port 443)`.
+static ROUTE: Mutex<(bool, bool)> = Mutex::new((true, true));
+
+/// Detects the proxy (same detection as the relay connection).
+pub fn http() -> Http {
     let target = base_url().unwrap_or_else(|| "https://example.com".into());
-    let mut b = reqwest::blocking::Client::builder()
-        .use_native_tls() // Windows trust store: corporate TLS-inspection roots work.
-        .https_only(dev_apis().is_none())
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .user_agent(concat!("TetherQS/", env!("CARGO_PKG_VERSION")));
-    b = match crate::netpolicy::detect_proxy(&format!("{target}/")) {
-        Some(p) => b.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?),
-        None => b.no_proxy(),
-    };
-    b.build().map_err(|e| e.to_string())
+    Http { proxy: crate::netpolicy::detect_proxy(&format!("{target}/")), https_only: dev_apis().is_none() }
+}
+
+impl Http {
+    /// Request to a relay's API: the first route with an answer counts, whatever its status.
+    pub fn api(&self, url: &str, build: impl Fn(&Client, &str) -> RequestBuilder) -> Result<Response, String> {
+        self.api_within(url, Duration::from_secs(30), Duration::from_secs(120), build)
+    }
+
+    /// [`Http::api`] with limits for one route and for all of them.
+    pub fn api_within(&self, url: &str, each: Duration, all: Duration, build: impl Fn(&Client, &str) -> RequestBuilder) -> Result<Response, String> {
+        self.send(url, true, each, all, build)
+    }
+
+    /// GET of a release file, also from a CDN: only success counts, and only port 443 is tried.
+    pub fn download(&self, url: &str, all: Duration) -> Result<Response, String> {
+        self.send(url, false, all, all, |c, u| c.get(u))
+    }
+
+    fn send(&self, url: &str, api: bool, each: Duration, all: Duration, build: impl Fn(&Client, &str) -> RequestBuilder) -> Result<Response, String> {
+        let end = Instant::now() + all;
+        let mut routes = Vec::new();
+        for proxy in self.proxy.as_deref().map(Some).into_iter().chain([None]) {
+            routes.push((proxy, true, url.to_owned()));
+            routes.extend(on_port_80(url).filter(|_| api).map(|u| (proxy, false, u)));
+        }
+        let good = *ROUTE.lock().unwrap();
+        routes.sort_by_key(|(p, tls_port, _)| (p.is_some(), *tls_port) != good);
+        let mut error = None;
+        for (proxy, tls_port, u) in routes {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let r = self.client(proxy, api).and_then(|c| build(&c, &u).timeout(each.min(left)).send()).and_then(|r| if api { Ok(r) } else { r.error_for_status() });
+            match r {
+                Ok(r) => {
+                    *ROUTE.lock().unwrap() = (proxy.is_some(), tls_port);
+                    return Ok(r);
+                }
+                // Of the first route: the others fail on most networks for a reason of their own.
+                Err(e) => drop(error.get_or_insert_with(|| crate::commands::with_causes(&e))),
+            }
+        }
+        Err(error.unwrap_or_else(|| "timed out".into()))
+    }
+
+    fn client(&self, proxy: Option<&str>, api: bool) -> reqwest::Result<Client> {
+        let mut b = Client::builder()
+            .use_native_tls() // Windows trust store: corporate TLS-inspection roots work.
+            .https_only(self.https_only)
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .user_agent(concat!("TetherQS/", env!("CARGO_PKG_VERSION")));
+        if api {
+            // To the relay itself, never where it points.
+            b = b.redirect(reqwest::redirect::Policy::none());
+        }
+        if let Some(p) = proxy {
+            b = b.proxy(reqwest::Proxy::all(p)?);
+        }
+        b.build()
+    }
+}
+
+/// The same request to a relay's port 80 (TLS too); None for a URL that names a port, or is not https.
+fn on_port_80(url: &str) -> Option<String> {
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    (!host.contains(':')).then(|| format!("https://{host}:80/{path}"))
 }
 
 pub fn trusted_keys() -> Vec<VerifyingKey> {
@@ -167,9 +237,37 @@ fn set(bundle: Option<&Bundle>) {
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
     *EFFECTIVE.write().unwrap() = Some(eff);
+    apply_incoming();
     crate::commands::revoke_denied(&current());
     if servers_changed {
         librustdesk::ui::api::restart_rendezvous();
+    }
+}
+
+/// Why new sessions are refused: the reason for the window, and the text the technician sees (the
+/// technician app's `incoming_refusal`).
+fn refusal_for(incoming_on: bool, update_required: bool) -> Option<(&'static str, &'static str)> {
+    if !incoming_on {
+        Some(("incoming-disabled", "This device does not accept incoming sessions (set by its organisation)."))
+    } else if update_required {
+        Some(("update-required", "This device must be updated before it accepts sessions."))
+    } else {
+        None
+    }
+}
+
+pub fn refusal() -> Option<(&'static str, &'static str)> {
+    refusal_for(current().on("connect.incoming"), crate::update::blocked())
+}
+
+/// Tells the core whether to refuse new sessions before any login (`Connection::on_open`): after
+/// every policy and update check.
+pub fn apply_incoming() {
+    let text = refusal().map_or("", |r| r.1);
+    // Always present (empty = accept): a value stored in the config file never counts.
+    let old = OVERWRITE_SETTINGS.write().unwrap().insert("tether-refuse-incoming".to_owned(), text.to_owned());
+    if old.as_deref().unwrap_or_default() != text {
+        hbb_common::log::warn!("incoming sessions: {}", if text.is_empty() { "accepted again" } else { text });
     }
 }
 
@@ -233,10 +331,10 @@ fn apply_server_keys(keys: &[VerifyingKey]) {
 /// `GET /api/server-keys` from the first server that answers; a newer list replaces the cache.
 fn fetch_server_keys(keys: &[VerifyingKey]) -> Result<(), String> {
     let serial = SERVER_KEYS_SERIAL.load(Ordering::Relaxed);
-    let client = http()?;
+    let client = http();
     let mut resp = Err("no server".to_owned());
     for base in base_urls() {
-        resp = client.get(format!("{base}/api/server-keys")).header("If-None-Match", format!("\"{serial}\"")).send().map_err(|e| e.to_string());
+        resp = client.api(&format!("{base}/api/server-keys"), |c, u| c.get(u).header("If-None-Match", format!("\"{serial}\"")));
         if resp.is_ok() {
             break;
         }
@@ -266,11 +364,11 @@ pub fn load_cached() {
 
 fn fetch(keys: &[VerifyingKey]) -> Result<bool, String> {
     let serial = current().serial;
-    let client = http()?;
+    let client = http();
     // First server that answers.
     let mut resp = Err("no server".to_owned());
     for base in base_urls() {
-        resp = client.get(format!("{base}/api/policy")).header("If-None-Match", format!("\"{serial}\"")).send().map_err(|e| e.to_string());
+        resp = client.api(&format!("{base}/api/policy"), |c, u| c.get(u).header("If-None-Match", format!("\"{serial}\"")));
         if resp.is_ok() {
             *LAST_BASE.lock().unwrap() = base;
             break;
@@ -325,8 +423,8 @@ fn heartbeat() -> Result<(), String> {
             body["update_version"] = serde_json::json!(version);
         }
     }
-    let client = http()?;
-    let send = |b: &serde_json::Value| client.post(format!("{base}/api/heartbeat")).json(b).send().map_err(|e| e.to_string());
+    let client = http();
+    let send = |b: &serde_json::Value| client.api(&format!("{base}/api/heartbeat"), |c, u| c.post(u).json(b));
     let mut resp = send(&body)?;
     if new_relay && resp.status().as_u16() == 400 {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);
@@ -380,6 +478,46 @@ mod tests {
     fn doc(serial: u64, key: &tether_trust::SigningKey, extra: &str) -> Vec<u8> {
         let payload = format!(r#"{{"serial":{serial},"issued_at":0,"profiles":{{"customer":{{{extra}}}}}}}"#);
         serde_json::to_vec(&envelope::sign(payload.as_bytes(), key)).unwrap()
+    }
+
+    /// One route each: a proxy that is gone does not stop a request, a relay's redirect is not
+    /// followed, port 80 is only for relays.
+    #[test]
+    fn a_dead_proxy_does_not_stop_requests() {
+        use std::io::{Read, Write};
+        let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/policy", relay.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in relay.incoming() {
+                let mut s = s.unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let http = Http { proxy: Some(format!("http://{dead}")), https_only: false };
+        assert_eq!(http.api(&url, |c, u| c.get(u)).unwrap().status().as_u16(), 302);
+        assert_eq!(*ROUTE.lock().unwrap(), (false, true), "tried first next time");
+        // Not without TLS outside the tests' stand-ins.
+        assert!(Http { proxy: None, https_only: true }.api(&url, |c, u| c.get(u)).is_err());
+        assert_eq!(on_port_80("https://relay.example/api/policy").as_deref(), Some("https://relay.example:80/api/policy"));
+        assert_eq!((on_port_80("https://relay.example:8443/x"), on_port_80(&url)), (None, None));
+    }
+
+    #[test]
+    fn a_switched_off_or_outdated_app_refuses_before_the_login() {
+        assert_eq!(refusal_for(true, false), None);
+        assert_eq!(refusal_for(true, true).unwrap().0, "update-required");
+        assert_eq!(refusal_for(false, true).unwrap().0, "incoming-disabled");
+        // Every one of these texts reaches the technician's window as it is.
+        assert!(refusal_for(true, true).unwrap().1.contains("must be updated"));
+        // The core gets it with the policy.
+        let k = tether_trust::generate_key();
+        let b = open(&doc(1, &k, r#""connect.incoming":{"state":"off"}"#), &[k.verifying_key()]).unwrap();
+        set(Some(&b));
+        let told = OVERWRITE_SETTINGS.read().unwrap().get("tether-refuse-incoming").cloned();
+        set(None);
+        assert_eq!(told.as_deref(), Some(refusal_for(false, false).unwrap().1));
     }
 
     /// Only the built-in wording is translated, never the organisation's own, also when it chose

@@ -35,6 +35,8 @@ export interface State {
   version: string;
   elevated: boolean;
   blocked: boolean;
+  /** Policy connect.incoming is off: every connection is refused. */
+  incoming_off: boolean;
   /** macOS only. */
   mac: { screen: boolean; accessibility: boolean } | null;
   branding: {
@@ -125,7 +127,7 @@ export function onAgentConsent(cb: () => void) {
   return listen("health_agent_consent", () => cb());
 }
 
-/** Connection-manager events: add_connection, remove_connection, refused, policy, record_consent_request. */
+/** Connection-manager events: add_connection, remove_connection, refused, policy, record_consent_request, health_agent. */
 export function onCm(cb: (name: string, payload: any) => void) {
   return listen<{ name: string; payload: any }>("cm", (e) => cb(e.payload.name, e.payload.payload));
 }

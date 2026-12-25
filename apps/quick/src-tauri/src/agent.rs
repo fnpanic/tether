@@ -98,7 +98,7 @@ mod win {
             crate::sink::front_main_window()
         }
         fn fetch_index(&self, channel: &str) -> Vec<(String, Vec<u8>)> {
-            let Ok(client) = crate::policy::http() else { return Vec::new() };
+            let client = crate::policy::http();
             crate::policy::base_urls()
                 .into_iter()
                 .filter_map(|base| match crate::update::get_index(&client, &base, channel, release::MONITOR_INDEX_FILE) {

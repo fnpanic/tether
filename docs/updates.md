@@ -38,7 +38,7 @@ download sandbox never finished analysing it ("Wir überprüfen diese Datei…")
 | --- | --- | --- |
 | **hbbs push**: tether-api bumps the release generation `G` on every index or manifest change and writes `/var/lib/tether-api/release-generation`; hbbs reads it every 5 s and sends `ReleaseHint{G, spread}` to every host registered over the WebSocket, and once to every host right after it registers | < 2 min (hint within 5 s, then a random wait of 0–`RELEASE_HINT_SPREAD` s, default 60) | one 10-byte frame per device |
 | **Heartbeat answer**: `POST /api/heartbeat` answers `200 {"releases": G}` | ≤ `policy.refresh-minutes` (15) | none (the heartbeat is sent anyway) |
-| **Poll**: at start (random 5–60 s), every `update.check-hours` (+0–20 % jitter), after a policy change | ≤ `update.check-hours` | `If-None-Match`, mostly `304` |
+| **Poll**: at start (random 5–60 s; TetherQS from 0.7.1 at once), every `update.check-hours` (+0–20 % jitter), after a policy change | ≤ `update.check-hours` | `If-None-Match`, mostly `304` |
 
 A hint only means "look again" (it is unsigned): at most one hint-triggered check per relay per
 minute. Each check asks **every** relay for `releases.json` (`If-None-Match: "<serial>"`); the
@@ -133,7 +133,8 @@ enforces it without network access:
   with code 6.
 - **Incoming sessions**: the connection manager closes every incoming connection while the update
   is required.
-- TetherQS closes incoming connections in the backend and disables **Accept**.
+- TetherQS (from 0.7.1) refuses new sessions before the login, with the reason for the technician, and
+  disables **Accept**. The cached release index counts from the start, also offline.
 
 ## Technician app (installer)
 
@@ -180,6 +181,12 @@ hints) and on **Help → Check for updates**. If the device is eligible for a ne
 4. Restart. The new process keeps the ID and the one-time password (hand-over file, valid 60 s),
    so a technician can reconnect with the same credentials. `.old` and `.new` are deleted at the
    next start.
+5. The old process ends only after the new one has taken over. If that one cannot be started, ends at
+   once or does not answer within 45 s, `.old` gets its name back, the old version keeps running and
+   says so, and it does not try that version again by itself until it is restarted (from 0.7.1; the version
+   that is being replaced decides, so this works for updates **from** 0.7.1 on). A countdown that is
+   already running ends as well; only **Update** tries the version again. Closing the window or signing
+   out of Windows in those 45 s also puts the old version back.
 
 If the folder of the exe is not writable, the new exe goes to the fallback folder
 `%LOCALAPPDATA%\Tether-QS\TetherQS.exe` and is started from there. No admin rights are needed.

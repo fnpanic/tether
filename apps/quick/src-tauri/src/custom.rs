@@ -115,11 +115,11 @@ fn from_bundle(exe: &Path, keys: &[VerifyingKey], cache_path: impl Fn(&str) -> P
 
 /// `GET https://<relay>/q/m/<mac id>` from each relay in turn (first start only).
 fn fetch(id: &str) -> Result<Vec<u8>, String> {
-    let client = crate::policy::http()?;
+    let client = crate::policy::http();
     let mut err = "no relay in this build".to_owned();
     for base in crate::policy::base_urls() {
-        let r = client.get(format!("{base}/q/m/{id}")).timeout(Duration::from_secs(10)).send().and_then(|r| r.error_for_status());
-        match r.map_err(|e| e.to_string()).and_then(|r| tether_trust::read_limited(r, MAX_PROFILE_BYTES)) {
+        let r = client.api_within(&format!("{base}/q/m/{id}"), Duration::from_secs(10), Duration::from_secs(20), |c, u| c.get(u));
+        match r.and_then(|r| r.error_for_status().map_err(|e| e.to_string())).and_then(|r| tether_trust::read_limited(r, MAX_PROFILE_BYTES)) {
             Ok(b) => return Ok(b),
             Err(e) => err = format!("{base}: {e}"),
         }

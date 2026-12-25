@@ -13,6 +13,13 @@ export const TEXTS = {
   "chat.new": { en: "New message from your technician", de: "Neue Nachricht von Ihrem Techniker" },
   "refused.update": { en: "A connection was refused: update TetherQS first.", de: "Eine Verbindung wurde abgelehnt: Bitte aktualisieren Sie zuerst TetherQS." },
   "refused.off": { en: "Incoming sessions are turned off by your administrator.", de: "Ihr Administrator hat eingehende Verbindungen ausgeschaltet." },
+  // How a technician's install or removal of the health monitoring agent ended.
+  "agent.installed": { en: "The technician installed the health monitoring program on this computer.", de: "Der Techniker hat das Programm zur Überwachung dieses Computers installiert." },
+  "agent.install.failed": { en: "The health monitoring program could not be installed.", de: "Das Programm zur Überwachung dieses Computers konnte nicht installiert werden." },
+  "agent.install.asked": { en: "The technician asked to install the health monitoring program.", de: "Der Techniker wollte das Programm zur Überwachung dieses Computers installieren." },
+  "agent.removed": { en: "The technician removed the health monitoring program from this computer.", de: "Der Techniker hat das Programm zur Überwachung dieses Computers entfernt." },
+  "agent.remove.failed": { en: "The health monitoring program could not be removed.", de: "Das Programm zur Überwachung dieses Computers konnte nicht entfernt werden." },
+  "agent.remove.asked": { en: "The technician asked to remove the health monitoring program.", de: "Der Techniker wollte das Programm zur Überwachung dieses Computers entfernen." },
   "question.closed": { en: "That question is no longer open.", de: "Diese Frage ist nicht mehr offen." },
 
   "id": { en: "ID", de: "ID" },
