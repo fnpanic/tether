@@ -28,9 +28,13 @@ export function unchecked(live: Live | null): string | null {
 /** Worth asking again soon: the last check failed or a relay did not answer it. */
 export const incomplete = (live: Live | null, error: string | null) => !!error || !!live?.relays.some((r) => !r.reachable || unread(r));
 
+/** The backend's error while no relay is set (main.rs NO_RELAY): a step to do, not a failure. */
+export const noRelay = (error: string | null) => !!error?.startsWith("No relay is set");
+
 /** The policy bar's live part. Nothing found on relays that could not be read is "could not
  *  check", never "nothing published yet". */
 export function liveLine(live: Live | null, error: string | null): { tone: "ok" | "warn" | "danger" | "muted"; text: string } {
+  if (noRelay(error)) return { tone: "muted", text: "Live: no relay yet" };
   if (!live) return error ? { tone: "danger", text: `Live: could not check (${error})` } : { tone: "muted", text: "Live: checking…" };
   const { on, of } = liveCount(live);
   const why = unchecked(live);

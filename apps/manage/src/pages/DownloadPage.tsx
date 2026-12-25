@@ -126,7 +126,7 @@ export function DownloadPage() {
   const blocked = design === "custom" ? !template || !!filled?.errors.length : !technician && !customer;
   return (
     <>
-      <PageHeader title="Download page" sub={`Served at ${state.servers.map((x) => `${host(x)}/`).join(" and ")} — the current stable release for Windows and macOS; visitors see their own OS first.`}>
+      <PageHeader title="Download page" sub={`Served at ${state.servers.map((x) => `${host(x)}/`).join(" and ") || "your relay"} — the current stable release for Windows and macOS; visitors see their own OS first.`}>
         <Button onClick={render}>Preview</Button>
         <Button variant="primary" disabled={!title.trim() || blocked} onClick={() => setReviewing(true)}>
           Publish…

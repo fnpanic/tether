@@ -17,6 +17,7 @@ mod lang;
 mod netpolicy;
 mod oidc;
 mod policy;
+mod proxy;
 mod recording;
 mod security;
 mod sink;

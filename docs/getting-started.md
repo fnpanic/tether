@@ -56,7 +56,8 @@ cd apps/manage && npm ci && npx tauri build
 
 Start it, choose **Create keys** and set a passphrase. Then **Keys → Export backup…** and store
 the backup and the passphrase in two separate places: without them you cannot publish policies or
-updates to installed apps any more ([management.md](management.md#first-run-keys-and-passphrase)).
+updates to installed apps any more ([management.md](management.md#first-run-keys-and-passphrase)). The backup holds only the
+keys; [what else to copy](management.md#data-folder).
 The **Keys** page shows the admin public key and the update signing public key.
 
 ## 3. Install the relay
@@ -89,7 +90,8 @@ several relays and Kubernetes: [deployment.md](deployment.md), [relay-ha.md](rel
 `server/docker-compose.yml` starts only `hbbs` and `hbbr`, without `tether-api` and the front
 end on 443. That is enough for stock RustDesk clients, not for a Tether deployment.
 
-In Tether Manage, add the relay under **Status and relays** and save the list. Its row should
+In Tether Manage, add the relay under **Status and relays** and save the list (Tether Manage contacts
+no server before that). Its row should
 say "Admin key accepted".
 
 ## 4. Build the apps

@@ -70,6 +70,23 @@ try {
     }
     await ctx.close();
   }
+  // A server key list signed with a previous admin key: said on the page, published again after a tick.
+  const p = await browser.newPage();
+  await p.goto(`${URL}&previouskey`);
+  await p.fill("input[type=password]", "x");
+  await p.keyboard.press("Enter");
+  await p.getByRole("button", { name: "Keys", exact: true }).click();
+  const marked = p.getByTestId("sk-relays").getByText("Signed with a previous admin key");
+  await marked.first().waitFor();
+  await p.getByRole("button", { name: "Publish this list again…" }).click();
+  const go = p.getByRole("dialog").getByRole("button", { name: /^Publish/ });
+  await p.waitForTimeout(500);
+  check("key list again: waits for the tick", await go.isDisabled());
+  await p.getByRole("dialog").getByRole("checkbox").check();
+  await p.screenshot({ path: join(OUT, "key-list-again.png") });
+  await go.click();
+  await p.getByRole("button", { name: "Done" }).click();
+  check("key list again: signed with the present key", (await marked.count()) === 0 && (await p.getByRole("button", { name: "Publish this list again…" }).count()) === 0);
 } finally {
   await browser.close();
 }

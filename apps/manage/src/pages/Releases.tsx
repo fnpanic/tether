@@ -9,7 +9,7 @@ import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
 import { PublishSheet, RelayResults } from "../components/publish";
 import { CleanupSheet } from "../components/cleanup";
-import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
+import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, haltNote, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Segmented, Select, Sub, Table, TextArea, TextField, Toggle } from "../components/ui";
 import { Proposals, ProposeSheet, removeProposal, useProposals } from "../components/proposals";
 
@@ -979,7 +979,7 @@ function Rollouts() {
   const [view, setView] = useState<IndexView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
-  const [results, setResults] = useState<{ title: string; results: RelayResult[] } | null>(null);
+  const [results, setResults] = useState<{ title: string; note: string; results: RelayResult[] } | null>(null);
   const load = (ch = channel) => invoke<IndexView>("release_index", { channel: ch.trim() }).then(setView, (e) => setError(e.message));
   useEffect(() => void load(), []);
   const control = async (key: string, action: string, preset?: string) => {
@@ -995,10 +995,9 @@ function Rollouts() {
     setError(null);
     try {
       const r = await invoke<RelayResult[]>("release_control", { channel: ch, key, action, preset });
-      // The download page is built when it is published: it keeps linking a halted release.
-      const page = action === "halt" && ch === "stable" ? " Publish the download page again so it no longer offers this release." : "";
-      if (r.every((x) => x.ok)) toast(`${what} ${key}: done.${page}`);
-      else setResults({ title: `${what} ${key}: not on every relay`, results: r });
+      const note = action === "halt" ? haltNote(key, ch) : "";
+      if (r.every((x) => x.ok)) toast(`${what} ${key}: done.${note}`);
+      else setResults({ title: `${what} ${key}: not on every relay`, note, results: r });
       await load(ch);
     } catch (e: any) {
       setError(e.message);
@@ -1067,7 +1066,7 @@ function Rollouts() {
       {results && (
         <Modal onClose={() => setResults(null)} width={560}>
           <h2 className="mb-3 text-headline font-semibold">{results.title}</h2>
-          <p className="mb-3 text-caption text-muted">Devices that ask a relay marked failed still get its old release index. Do it again once that relay answers.</p>
+          <p className="mb-3 text-caption text-muted">Devices that ask a relay marked failed still get its old release index. Do it again once that relay answers.{results.note}</p>
           <RelayResults results={results.results} ok={() => "Release index updated"} />
           <div className="mt-6 flex justify-end">
             <Button variant="primary" onClick={() => setResults(null)}>
@@ -1116,10 +1115,10 @@ function CdnSettings() {
       </div>
       <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3">
         <Label text="Address">
-          <TextField value={s.base} onChange={(e) => setS({ ...s, base: e.target.value })} />
+          <TextField value={s.base} placeholder="https://tether-dl.example.workers.dev" onChange={(e) => setS({ ...s, base: e.target.value })} />
         </Label>
         <Label text="Worker">
-          <TextField value={s.worker} onChange={(e) => setS({ ...s, worker: e.target.value })} />
+          <TextField value={s.worker} placeholder="tether-dl" onChange={(e) => setS({ ...s, worker: e.target.value })} />
         </Label>
         <Label text="Credentials file" hint="cf.env with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; stored sealed with the key passphrase.">
           <div className="flex gap-2">

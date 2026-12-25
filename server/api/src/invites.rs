@@ -364,12 +364,12 @@ fn hex_key(s: &str) -> Option<tether_trust::VerifyingKey> {
     tether_trust::VerifyingKey::from_bytes(&b).ok()
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 /// The published policy (its signature was checked against the admin keys when it was stored).
-fn published(data: &Path) -> Option<Bundle> {
+pub(crate) fn published(data: &Path) -> Option<Bundle> {
     let doc: envelope::Signed = serde_json::from_slice(&std::fs::read(data.join("policy.json")).ok()?).ok()?;
     let key = tether_trust::key_from_b64(&doc.key).ok()?;
     Bundle::from_json(&envelope::open(&doc, &[key]).ok()?).ok()

@@ -28,7 +28,10 @@ const FEATURES: Feature[] = [
 
 const R1 = "https://tether-desk.duckdns.org";
 const R2 = "https://tether-desk2.duckdns.org";
-let servers = [R1, R2];
+// `?norelay`: a new vault without a relay. `?previouskey`: what is live was signed with a previous admin key.
+const param = (name: string) => typeof location !== "undefined" && new URLSearchParams(location.search).has(name);
+let servers = param("norelay") ? [] : [R1, R2];
+let previousKey = param("previouskey");
 let unlocked = false;
 let liveBundle: Bundle = {
   serial: 4, issued_at: 1793700000,
@@ -193,6 +196,8 @@ let custom: any[] = [
   { id: "p0x7n2", name: "Praxis Weber", token: "UHJheGlzLVdlYmVyLXByZXZpZXctdG9rZW4tMDAwMDAy", expires: now + 86400 * 4, channel: "stable", created: now - 86400 * 26, downloads: 1, last_download: now - 86400 * 20, local: null },
 ];
 
+let customSynced = false;
+
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
 const TEAM_B = { name: "Ben Kraus", key: "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=", write: false, audit: false };
@@ -202,7 +207,8 @@ const SK_OLD = "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=";
 let skRotation: Record<string, unknown> = {};
 let skList: { serial: number; keys: { key: string; expires?: number }[] } = { serial: 1, keys: [{ key: SK_OLD }] };
 // hbbs signs with the new key on R1 once its list was announced; R2 stays on the old key.
-const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified: true, signing: s === R1 && skList.keys.length > 1 ? skList.keys[1].key : SK_OLD, ...(s === R2 && skList.serial > 1 ? { serial: skList.serial - 1, keys: [{ key: SK_OLD }] } : skList) }));
+let skAgain = false;
+const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified: true, previous_key: param("previouskey") && !skAgain, signing: s === R1 && skList.keys.length > 1 ? skList.keys[1].key : SK_OLD, ...(s === R2 && skList.serial > 1 ? { serial: skList.serial - 1, keys: [{ key: SK_OLD }] } : skList) }));
 
 // Staff sign-in (`?signin=auditor|operator|policy-editor|publisher|key-holder`): offered by the relays;
 // with the parameter the person is signed in with that Tether Manage role.
@@ -270,10 +276,12 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     serverkeys_delete_files: () => null,
     serverkeys_generate: () => "Qm9vbXRvd25OZXdTZXJ2ZXJLZXlGb3JQcmV2aWV3MDE=",
     serverkeys_publish: () => {
+      skAgain = true;
       skList = { serial: skList.serial + 1, keys: a.keys };
       return { serial: skList.serial, relays: servers.map((s) => ok(s, { serial: skList.serial })), signing_checked: true };
     },
     keys_lock: () => (unlocked = false),
+    keys_passphrase: () => (a.old === "wrong" ? (() => { throw new Error("Wrong passphrase, or the key file is damaged."); })() : null),
     keys_import_check: () => [],
     settings_set: () => (servers = String(a.settings.server).split(",").map((s: string) => s.trim()).filter(Boolean)),
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
@@ -283,7 +291,10 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     text_save: () => null,
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
     features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
-    policy_draft: () => draft,
+    policy_draft: () => {
+      if (!servers.length) throw new Error("No relay is set. Add yours under Status and relays.");
+      return draft;
+    },
     // `?nosave`: the draft cannot be saved.
     policy_save_draft: () => {
       if (new URLSearchParams(location.search).has("nosave")) throw new Error("The disk is full");
@@ -304,6 +315,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     policy_preview: () => resolve(a.bundle, a.profile, a.device),
     policy_diff: () => diff(a.from, a.to),
     policy_live: () => {
+      if (!servers.length) throw new Error("No relay is set. Add yours under Status and relays.");
       const eff = (p: string) => {
         const e = resolve(liveBundle, p, "");
         return Object.entries(e.values).map(([id, value]) => ({ id, value, locked: e.locked.includes(id), hidden: e.hidden.includes(id), source: liveBundle.profiles[p]?.[id] ? "profile" : "default" }));
@@ -315,9 +327,11 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
         unconfigured: ["tether-desk3.duckdns.org"].filter((h) => !servers.includes(`https://${h}`)),
         bundle: liveBundle,
         split: [],
+        previous_key: previousKey,
       };
     },
     policy_publish: () => {
+      previousKey = false;
       const serial = liveBundle.serial + 1;
       liveBundle = { ...a.bundle, serial, issued_at: now };
       servers.forEach((s) => (relaySerial[s] = serial));
@@ -397,7 +411,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     },
     release_prune: () => servers.map((s) => ok(s, { deleted: a.delete, kept: [], gone: [], failed: [], freed_bytes: a.delete.length * 34_898_944 })),
     release_index_refresh: () => [],
-    cdn_state: () => ({ enabled: false, base: "https://tether-dl.thomas-schend.workers.dev", worker: "tether-dl", credentials: null }),
+    cdn_state: () => ({ enabled: false, base: "", worker: "", credentials: null }),
     cdn_configure: () => null,
     page_render: async () => (await import("./mock-page.html?raw")).default,
     page_publish: () => servers.map((s) => ok(s)),
@@ -410,10 +424,18 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     page_template_delete: () => void delete templates[a.file],
     page_template_read: () => templates[a.file] ?? (() => { throw new Error("missing"); })(),
     page_data: () => {
-      const r = (file: string, cdn = false) => ({ version: "0.5.24", file, size: 24_100_000, sha256: "9f".repeat(32), notes: "Faster reconnects.", minimum_version: "", mandatory: false, date: now - 7200, cdn_url: cdn ? `https://tether-dl.thomas-schend.workers.dev/stable/technician/windows-x86_64/${file}` : null });
+      const r = (file: string, cdn = false) => ({ version: "0.5.24", file, size: 24_100_000, sha256: "9f".repeat(32), notes: "Faster reconnects.", minimum_version: "", mandatory: false, date: now - 7200, cdn_url: cdn ? `https://tether-dl.example.workers.dev/stable/technician/windows-x86_64/${file}` : null });
       return { "technician/windows-x86_64": r("Tether_0.5.24_x64-setup.exe", true), "customer/windows-x86_64": r("TetherQS-0.5.24.exe"), "technician/darwin-universal": r("Tether_0.5.24_universal.dmg") };
     },
-    custom_list: () => custom.map((c) => ({ ...c, link: `${R1}/q/${c.token}`, status: c.expires > now ? "active" : "expired" })),
+    // Relay 2 missed the first app until "Bring up to date".
+    custom_list: () => custom.map((c, i) => {
+      const relays = servers.map((s) => ({ server: s, state: i === 0 && s === R2 && !customSynced ? "missing" : "ok" }));
+      return { ...c, link: `${R1}/q/${c.token}`, status: c.expires > now ? "active" : "expired", relays, behind: relays.filter((r) => r.state !== "ok").map((r) => r.server) };
+    }),
+    custom_sync: () => {
+      customSynced = true;
+      return [ok(R2)];
+    },
     custom_save: () => {
       const id = a.args.id ?? Math.random().toString(36).slice(2, 18);
       const token = "TmV3LXByZXZpZXctdG9rZW4tZm9yLXRoZS1tb2NrLTAx";
@@ -425,7 +447,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       custom = custom.filter((c) => c.id !== a.id);
       return servers.map((s) => ok(s));
     },
-    team_load: () => ({ doc: teamDoc, signed: teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
+    team_load: () => ({ doc: teamDoc, signed: teamSigned || param("previouskey"), previous_key: param("previouskey") && !teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
     team_publish: () => {
       teamDoc = { ...a.doc, serial: teamDoc.serial + 1 };
       teamSigned = true;

@@ -78,7 +78,7 @@ pub fn scan(download: &Path) -> BTreeMap<(String, String), Vec<DirFile>> {
 
 /// The stored index, verified against the key it names (it was checked against the trusted keys
 /// on upload; an index from a rotated-out key still protects what it names). `Err`: unreadable.
-fn stored_index(raw: &[u8], apps: &[&str]) -> Result<release::Index, ()> {
+pub(crate) fn stored_index(raw: &[u8], apps: &[&str]) -> Result<release::Index, ()> {
     let doc: envelope::Signed = serde_json::from_slice(raw).map_err(drop)?;
     let key = tether_trust::key_from_b64(&doc.key).map_err(drop)?;
     release::Index::from_json_for(&envelope::open(&doc, &[key]).map_err(drop)?, apps).map_err(drop)

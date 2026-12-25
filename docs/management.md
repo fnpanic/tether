@@ -36,7 +36,7 @@ a feature of this policy. Update the relay first, then publish again."
 | Download page | Generate and publish the page at `https://<relay>/` |
 | Custom apps | Branded TetherQS downloads (name, logo, colour, settings) behind private, expiring links |
 | Diagnostics | Open support tickets and read the diagnostics bundles users send |
-| Keys | Public keys to deploy, server key rotation, key backup |
+| Keys | Public keys to deploy, server key rotation, key backup, passphrase |
 
 A bar at the top of every screen shows the policy state, for example
 **Draft has 3 changes · Live: serial 4 on 1/2 relays**, with one **Publish…** button (see
@@ -169,17 +169,24 @@ Keys, settings, the policy draft and local copies of published policies live in
 
 | File | Content |
 | --- | --- |
-| `keys.json` | Admin key, updater key and server keys generated for a rotation, encrypted with the passphrase |
+| `keys.json` | Admin key, updater key, server keys generated for a rotation and the CDN credentials, encrypted with the passphrase |
 | `server-keys/rotation.json`, `server-keys/published/<serial>.json` | Progress of a server key rotation; every key list this PC published |
-| `settings.json` | Relay list (default `https://tether-desk.duckdns.org`), download page texts |
+| `settings.json` | Relay list (empty until you add a relay), download page texts, CDN settings. When it is there but cannot be read, Status and relays says so and nothing overwrites it |
 | `keys-before-import-<time>.tmkeys` | The keys this PC had before an import, still encrypted with their own passphrase. Delete them once the imported keys are known to be the right ones |
 | `policy/draft.json` | The policy being edited |
 | `policy/draft-unreadable-<time>.json` | A draft this version could not read, kept when a new draft was saved |
 | `policy/published/<serial>.json` | Every policy this PC published |
-| `team/published/<serial>.json` | Every team document this PC published, signed: the newest one of the current admin key (or without a signature, from an earlier version) is the floor below which a relay's document counts as rolled back (see [Team](#team)). A newer one signed with another admin key is ignored, and **Team** says so: after a change of the admin key, compare the members, roles and deny list before you publish |
+| `team/published/<serial>.json` | Every team document this PC published, signed: the newest one of the current admin key (or without a signature, from an earlier version) is the floor below which a relay's document counts as rolled back (see [Team](#team)). A newer one signed with another admin key is ignored, and **Team** says so: after a change of the admin key, compare the members, roles and deny list before you publish ([Changing the admin key](#changing-the-admin-key)) |
 | `releases/<channel>.serial`, `releases/<channel>.live` | Per channel: the last release index serial this PC signed, and the last one a relay accepted from this PC (see "A relay that may hold a newer index" under [Keys](#keys)) |
-| `custom/<id>.json` | Custom apps created on this PC: profile (logo, colour, settings), token, expiry |
+| `custom/<id>.json` | Custom apps created on this PC: profile (logo, colour, settings), token, expiry, and whether it was revoked here |
+| `cdn-assets.json` | The files of the last CDN version this PC deployed; what another PC published is taken over from the relays' release index ([updates.md](updates.md#cdn-cloudflare-workers-static-assets-decision-d1)) |
+| `page-templates/` | Custom download page templates |
 | `health-grants.json` | Journal of the enrolment grants made on this PC ([Health monitoring agent](#health-monitoring-agent)): id, label, layer, customer, creation, expiry, state and the relays it was revoked on; never the grant itself. A damaged journal stops grant actions and publishing with a message (it is not read as empty) |
+
+**What a key backup lacks.** The exported `.tmkeys` file is only `keys.json`. Everything else in the
+table (relay list, page texts and templates, custom apps with their settings, the grant journal, the
+copies of what was published, which protect against a relay that goes back) is lost with the PC. Copy
+the whole folder too, and keep the copy as private as the keys: it holds the links of custom apps.
 
 Set `TETHER_MANAGE_DIR` to use a different folder: a separate vault for tests or for several
 deployments on one PC.
@@ -227,6 +234,13 @@ After creating the keys, immediately:
 
 On later starts, **Unlock** asks for the passphrase. The keys stay in memory until the app closes.
 
+**Change the passphrase** under **Keys → Passphrase**. It seals the same keys with the new
+passphrase; relays and apps notice nothing. Files made before (backups, copies of the folder,
+`keys-before-import-….tmkeys`) still open with the old passphrase, so export a new backup and destroy
+the old ones. Scripts that unlock the vault take the new one too (`MANAGE_PASSPHRASE`). A new
+passphrase does not help when somebody already has the key file and the old passphrase: then
+[change the keys](#changing-the-admin-key).
+
 **Import a backup** (first run, or **Keys → Import backup…**) needs the backup file and
 the passphrase it was exported with. It replaces the keys on this PC. Before that, the Keys page
 says what differs (another admin or update key, a server key or CDN credentials the backup lacks),
@@ -254,6 +268,37 @@ relays still serve the index signed with the old key: with the old key listed, t
 with the new key keeps every release in it and takes a serial above it. If a relay serves an index
 that no listed key verifies, Manage refuses to publish ("… no trusted admin key verifies …")
 instead of starting a new index without those releases.
+
+### Changing the admin key
+
+Tether Manage reads what the relays serve with its own key and with every key it was built with
+(`TETHER_ADMIN_PUB_KEY`), and signs only with its own. So a new key goes on where the old one stopped:
+
+1. Finish a running server key rotation first. Copy the whole [data folder](#data-folder), delete
+   `keys.json` in the copy, start Tether Manage with `TETHER_MANAGE_DIR` set to the copy, choose
+   **Create keys** and export the backup. Relay list, custom apps and templates come along; the update signing
+   key is new too, and CDN credentials have to be entered again. The old folder stays as it is.
+2. On every relay: `ADMIN_PUB_KEY=<new>,<old>` in `/etc/tether/api.env`, then
+   `sudo systemctl restart tether-api`. Relays first: without this they refuse the new key.
+3. Build Tether, TetherQS and Tether Manage with `TETHER_ADMIN_PUB_KEY=<new>,<old>` and the new
+   `TETHER_UPDATER_PUB_KEY`. Publish the apps with the **old** vault: installed apps still accept only
+   the old keys. Wait until the devices run that version (**Devices**).
+4. Start the new Tether Manage with the new folder. The top bar shows "Signed with a previous admin
+   key", the Team page and the server key list say the same. Publish the policy, the team document and
+   the server key list (**Keys → Server key → Publish this list again…**) again. The reviews list
+   everything the documents contain, not only what changed, and want a tick: whoever has the old key could have changed it.
+   The next serials follow the ones on the relays. The release index is signed with the new key by
+   the next release or by any action under **Releases → Rollouts**.
+5. Renew the enrolment grants of the health monitoring agent (Policy page; the old ones block
+   publishing), publish the agent releases again ([updates.md](updates.md)), and open and save every
+   custom app once (**Edit**, **Review…**, **Save**; the link stays): their profiles are signed with the old key.
+6. When nothing signed with the old key is served any more and every device has the new version, take
+   the old key out of `ADMIN_PUB_KEY` on every relay, and out of the next build.
+
+If the old key is **in the wrong hands**, do not wait for the last devices: take it out of
+`ADMIN_PUB_KEY` on every relay as soon as step 4 is done and build without it. Devices that still trust it must be
+updated or installed again. If the old key is **lost** (no backup), step 3 is not possible as an
+update: installed apps have to be installed again with the new build.
 
 **Releases on several relays.** The files go to every relay first. The index points devices at the
 relay it came from, so it must never name files that relay lacks: before a new index (publish,
@@ -360,6 +405,17 @@ address must be `https://host` with an optional port and nothing else (no path, 
 or fragment; `server_ok`), and must be the relay's own address: requests are signed for that host
 name and redirects are not followed.
 
+A new Tether Manage has no relay and contacts no server until you add one and save the list. (A build
+made with `TETHER_SERVER` uses that relay for a folder from before 0.7.2 that never saved a list.)
+
+**Proxy.** Requests to the relays, to Cloudflare and for the staff sign-in go through the system
+proxy of Windows (a set proxy with its exceptions, automatic detection or a PAC script), or
+`HTTPS_PROXY`/`ALL_PROXY`. Hosts in `NO_PROXY` are always reached directly. A proxy that is gone, refuses
+the relay or wants a sign-in is left out and Manage connects directly; a change is noticed within a
+minute or two. A name and password work only in the variable (`http://user:password@proxy:3128`). Not
+supported: SOCKS proxies, and proxies that want a Windows sign-in (NTLM, Kerberos); let this PC reach
+the relays without a sign-in there.
+
 Each relay row shows its health from `GET /api/admin/status` ("Admin key accepted" or the error),
 relay API version, the policy serial it serves (**Live** or **Behind**), device count, free disk
 (highlighted below 2 GiB, where uploads are refused) and uptime.
@@ -445,8 +501,9 @@ through. The machine policy layer is not part of the preview.
 **Policy → Live policy** is read-only and shows what devices get now:
 
 - every relay's public `GET /api/policy`, verified with this app's admin key: serial, issue time,
-  **Verified** or why not (for example "Signed by a different admin key": after new keys, devices
-  built with the new key reject the old document), **Live** / **Behind**;
+  **Verified** or why not (for example "Signed by a different admin key"; a policy signed with a
+  previous admin key this Manage was built with is shown and marked, see
+  [Changing the admin key](#changing-the-admin-key)), **Live** / **Behind**;
 - **Draft compared with live**: the changes Publish would make, in plain words
   (`Technician profile · Allow clipboard sync  off → on`);
 - **Effective live values** per profile for a device without a group (`policy::resolve`), with the
@@ -1003,13 +1060,16 @@ all buttons at the same height. Signatures and updater archives are not on the p
 the updater; see Releases).
 A small inline script detects the visitor's OS
 (`navigator.userAgentData.platform`, else the user agent), shows that section first and marks it
-"Your computer"; the **Windows / macOS** switch shows the other. Without JavaScript both sections
+"Your computer"; the **Windows / macOS** switch shows the other. On a phone or tablet a line says that the
+programs run on Windows and Mac computers. Without JavaScript both sections
 are shown and the switch jumps to them. An app without a stable release for an OS shows "Not
 available yet". The links point to the current **stable** release; **Publish** fails only if no
-offered app has a stable release on any OS. Republish the page after every release (file names
+offered app has a stable release on any OS. When the current release is halted, the page links the newest
+older one that is still on the relays, was not halted itself and is not below the release's minimum version. Republish the page after every release (file names
 contain the version) and after changing the texts. **Publish…** opens the review sheet and
 uploads the page to every relay; its links are relative, so each relay serves its own files
-(publish releases to every relay first). When only some relays took it, the message says so
+(publish releases to every relay first): a relay that lacks a linked file keeps the page it has, and the
+result names the file. When only some relays took it, the message says so
 ("Download page published on 1 of 2 relays only"). The file names come from the relays' unsigned
 `latest.json`: a release is linked only when the name there is exactly the name Tether Manage
 publishes for that app, platform and version. The preview in Tether Manage shows the page without its
@@ -1049,6 +1109,9 @@ it only to the customer it is for.
 The list shows logo, name, link (copy), expiry, downloads and status. **Edit** changes the app and
 keeps the link (tick "Issue a new link" to replace it), **+30 days** extends the link, **New link**
 replaces the token (the old link stops working at once), **Revoke** deletes it on every relay.
+A relay that missed one of these is named under the status ("not on this relay", "still has another
+link", "not revoked yet"); **Bring up to date** (after a revoke: **Finish revoking**) sends it this PC's copy with
+the same link. A revoke that reached no relay changes nothing: do it again. If the app was revoked on another PC meanwhile, use **Revoke** instead.
 Downloaded apps keep working after a revoke (on macOS: once started; a copy never started before
 the revoke or a new link starts as plain TetherQS). Apps created on another PC can be revoked but not
 edited (their settings are only on that PC).

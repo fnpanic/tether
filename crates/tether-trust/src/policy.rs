@@ -206,11 +206,20 @@ pub fn feature(id: &str) -> Option<&'static Feature> {
     FEATURES.iter().find(|f| f.id == id)
 }
 
-fn plain_text(v: &str) -> bool {
-    v.len() <= 1024 && !v.chars().any(|c| crate::hidden_char(c) && c != '\n')
+/// Prose may hold U+200C and U+200D: Persian and Hindi words need them, joined emoji the second.
+fn plain_text(v: &str, prose: bool) -> Result<(), String> {
+    if v.len() > 1024 {
+        return Err("the text is longer than 1024 bytes".into());
+    }
+    let hidden = |c: &char| crate::hidden_char(*c) && *c != '\n' && !(prose && matches!(c, '\u{200c}' | '\u{200d}'));
+    match v.chars().find(hidden) {
+        Some(c) => Err(format!("the text has an invisible character (U+{:04X}); type the text again", c as u32)),
+        None => Ok(()),
+    }
 }
 
-fn check_value(f: &Feature, v: &str) -> Result<(), String> {
+/// `strict`: for whoever writes or accepts a policy. The apps read text more leniently.
+fn check_value(f: &Feature, v: &str, strict: bool) -> Result<(), String> {
     let ok = match (f.id, f.kind) {
         (SERVERS_LIST, _) => return parse_servers(v).map(|_| ()).map_err(|e| format!("feature {}: {e}", f.id)),
         // Free text that does not parse would silently never block (`version::below_minimum`).
@@ -222,9 +231,13 @@ fn check_value(f: &Feature, v: &str) -> Result<(), String> {
         (_, Kind::Bool) => v == "Y" || v == "N",
         (_, Kind::Choice) => f.choices.contains(&v),
         (_, Kind::Number) => v.parse::<u32>().is_ok(),
-        // Prose only: Persian and Hindi words need U+200C and U+200D, joined emoji the second.
-        ("customer.title" | "customer.welcome" | "recording.consent-text", _) => plain_text(&v.replace(['\u{200c}', '\u{200d}'], "")) && v.len() <= 1024,
-        (_, Kind::Text) => plain_text(v),
+        // Policies published before 0.7.0 may hold invisible characters: dropping such a text on a
+        // device would silently undo the rule, so only publishing refuses it.
+        (_, Kind::Text) if !strict => v.len() <= 1024 && !v.chars().any(|c| c.is_control() && c != '\n'),
+        (id, Kind::Text) => {
+            let prose = matches!(id, "customer.title" | "customer.welcome" | "recording.consent-text");
+            return plain_text(v, prose).map_err(|e| format!("feature {id}: {e}"));
+        }
     };
     if ok {
         Ok(())
@@ -294,10 +307,10 @@ pub fn parse_servers(s: &str) -> Result<Vec<String>, String> {
 }
 
 /// The feature of one rule, if this build knows it and the rule is valid for it.
-fn check_rule(id: &str, rule: &Rule) -> Result<&'static Feature, String> {
+fn check_rule(id: &str, rule: &Rule, strict: bool) -> Result<&'static Feature, String> {
     let f = feature(id).ok_or_else(|| format!("unknown feature {id:?}"))?;
     if let Some(v) = &rule.value {
-        check_value(f, v)?;
+        check_value(f, v, strict)?;
     }
     if rule.state == State::Locked && rule.value.is_none() && f.kind != Kind::Bool {
         return Err(format!("locked feature {id} needs a value"));
@@ -307,7 +320,7 @@ fn check_rule(id: &str, rule: &Rule) -> Result<&'static Feature, String> {
 
 fn check_layer(layer: &Layer, ctx: &str) -> Result<(), String> {
     for (id, rule) in layer {
-        check_rule(id, rule).map_err(|e| format!("{ctx}: {e}"))?;
+        check_rule(id, rule, true).map_err(|e| format!("{ctx}: {e}"))?;
     }
     Ok(())
 }
@@ -436,7 +449,7 @@ impl Effective {
 fn apply(eff: &mut Effective, layer: &Layer, source: String) {
     for (id, rule) in layer {
         // Rule by rule: one bad or unknown rule must not drop the rest of its layer.
-        let f = match check_rule(id, rule) {
+        let f = match check_rule(id, rule, false) {
             Ok(f) => f,
             Err(e) => {
                 eff.rejected.push(format!("{source}: {e}"));
@@ -591,7 +604,7 @@ mod tests {
         let mut ids = BTreeSet::new();
         for f in FEATURES {
             assert!(ids.insert(f.id), "duplicate feature {}", f.id);
-            assert!(check_value(f, f.default).is_ok(), "bad default for {}", f.id);
+            assert!(check_value(f, f.default, true).is_ok(), "bad default for {}", f.id);
             if let Some(o) = f.option {
                 assert!(!FLOOR.contains(&o), "{} maps to floor option {o}", f.id);
             }
@@ -796,7 +809,7 @@ mod tests {
 
     #[test]
     fn minimum_version_and_channel_must_parse() {
-        let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v).is_ok();
+        let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v, true).is_ok();
         for ok in ["", "0.5.35", "0.5.0-test.1", "1.0", " 0.5.35 "] {
             assert!(check("update.minimum-version", ok), "{ok:?}");
         }
@@ -814,8 +827,19 @@ mod tests {
     }
 
     #[test]
+    fn apps_keep_a_text_that_publishing_now_refuses() {
+        let old = "{\"serial\":4,\"issued_at\":0,\"profiles\":{\"customer\":{\"customer.welcome\":{\"state\":\"locked\",\"value\":\"Fern\u{ad}wartung\"},\"customer.title\":{\"state\":\"locked\",\"value\":\"a\\tb\"}}}}";
+        let mut b = Bundle::from_json(old.as_bytes()).unwrap();
+        let e = resolve(Some(&b), PROFILE_CUSTOMER, "d", None);
+        assert_eq!(e.get("customer.welcome"), "Fern\u{ad}wartung");
+        assert!(e.is_locked("customer.welcome") && !e.is_locked("customer.title"), "control characters stay refused: {:?}", e.rejected);
+        b.profiles.get_mut(PROFILE_CUSTOMER).unwrap().remove("customer.title");
+        assert_eq!(b.validate().unwrap_err(), "profile customer: feature customer.welcome: the text has an invisible character (U+00AD); type the text again");
+    }
+
+    #[test]
     fn text_values_refuse_format_and_separator_characters() {
-        let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v).is_ok();
+        let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v, true).is_ok();
         for ok in ["Hallo\nÄrger, 你好", "\u{1f469}\u{200d}\u{1f4bb} Support", "می\u{200c}خواهم", "क्\u{200d}ष"] {
             for id in ["customer.title", "customer.welcome", "recording.consent-text"] {
                 assert!(check(id, ok), "a line break and any script stay allowed: {id} {ok:?}");

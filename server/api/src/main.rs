@@ -22,7 +22,7 @@ mod status;
 mod team;
 mod teamaudit;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
@@ -38,7 +38,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tether_trust::{custom, envelope, policy::Bundle, release, reqauth, serverkeys::KeyList, VerifyingKey};
+use tether_trust::policy::{resolve, Bundle, PROFILE_CUSTOMER};
+use tether_trust::version::{below_minimum, compare};
+use tether_trust::{custom, envelope, release, reqauth, serverkeys::KeyList, VerifyingKey};
 use tiny_http::{Header, Request, Response, Server};
 
 const DAY: u64 = 86_400;
@@ -72,6 +74,11 @@ const LIMIT_RELEASE: u64 = 200 << 20;
 const LIMIT_CUSTOM: u64 = 300 << 10;
 const CUSTOM_MAX_DAYS: u64 = 366;
 const Q_IP_PER_MIN: u32 = 30;
+/// A prepared `/q/` copy goes when its app was not downloaded for this long (about 35-70 MB each;
+/// the next download prepares it again).
+const QCACHE_IDLE: u64 = 7 * DAY;
+/// Never removed when newer than this.
+const QCACHE_FRESH: Duration = Duration::from_secs(3600);
 
 /// Requests served at once; more get 503. Each holds at most one in-memory body (LIMIT_PAGE).
 const MAX_WORKERS: usize = 32;
@@ -1850,7 +1857,8 @@ impl App {
     /// `/q/<token>/mac`, `/q/m/<mac id>` (the signed profile of a macOS custom app), and `/q/i` (the
     /// invitation page, invites.rs). One rate limit for all of them.
     fn q(&mut self, rq: &Request, rest: &str) -> Result<Resp, Resp> {
-        if !rate_ok(&mut self.q_hits, rate_ip(rq), now(), Q_IP_PER_MIN) {
+        let limited = !rate_ok(&mut self.q_hits, rate_ip(rq), now(), Q_IP_PER_MIN);
+        if limited && (rest == "i" || rest.starts_with("m/")) {
             return Err(text(429, "too many requests"));
         }
         if let Some(id) = rest.strip_prefix("m/") {
@@ -1859,14 +1867,21 @@ impl App {
         if rest == "i" {
             return self.invite_page();
         }
+        if limited {
+            return Err(q_error(429));
+        }
+        let ua = header(rq, "User-Agent").unwrap_or_default();
         let (token, mac) = match rest.split_once('/') {
             // Mac browsers (Safari, Chrome, Firefox, Edge) all say "Macintosh"; iPhones say "like Mac OS X".
-            None => (rest, header(rq, "User-Agent").is_some_and(|ua| ua.contains("Macintosh"))),
+            None => (rest, ua.contains("Macintosh")),
             Some((t, "windows")) => (t, false),
             Some((t, "mac")) => (t, true),
-            _ => return Err(not_found()),
+            _ => return Err(q_error(404)),
         };
-        self.custom_download(rq, token, mac)
+        // shortcut: an iPad that asks for desktop pages (its default) says "Macintosh" and gets the
+        // Mac file; a hint for it needs a page with a script in front of every Mac download.
+        let phone = token == rest && ["iPhone", "iPad", "iPod", "Android"].iter().any(|p| ua.contains(p));
+        self.custom_download(rq, token, mac, phone)
     }
 
     /// The signed profile of the custom app whose token gives this mac id (`custom::mac_id`).
@@ -1884,17 +1899,20 @@ impl App {
     /// The channel's current TetherQS.exe plus the signed profile trailer, or for macOS its
     /// TetherQS zip with the `.app` named `<Name>-Support [<mac id>].app`. Unknown, revoked and
     /// expired tokens get the same 404. Reading the release and preparing the copy (up to 200 MB,
-    /// with fsync) run after the state lock is released.
-    fn custom_download(&mut self, rq: &Request, token: &str, mac: bool) -> Result<Resp, Resp> {
+    /// with fsync) run after the state lock is released. A `phone` gets a page, not a file.
+    fn custom_download(&mut self, rq: &Request, token: &str, mac: bool, phone: bool) -> Result<Resp, Resp> {
         let t = now();
         if !custom::valid_token(token) {
-            return Err(not_found());
+            return Err(q_error(404));
         }
-        let c = self.custom.iter().find(|c| c.token == token && t < c.expires).ok_or_else(not_found)?.clone();
+        let c = self.custom.iter().find(|c| c.token == token && t < c.expires).ok_or_else(|| q_error(404))?.clone();
+        if phone {
+            return Ok(q_phone(&c.name, token));
+        }
         let (data, token) = (self.data.clone(), token.to_owned());
         let accel = header(rq, "X-Tether-Accel").as_deref() == Some("1");
         self.defer(move |app| {
-            let resp = custom_file(&data, &c, &token, mac, accel)?;
+            let resp = custom_file(&data, &c, &token, mac, accel).map_err(|r| q_error(r.status_code().0))?;
             lock(app).count_download(&c.id, &token, t);
             Ok(resp)
         })
@@ -1920,6 +1938,7 @@ impl App {
         self.use_nonce(nonce.clone(), 60 + LIMIT_RELEASE / (64 << 10) + reqauth::MAX_SKEW_SECS, None)?;
         let index = self.index_channel(dest);
         let mut new_index = None;
+        let mut indexes = Vec::new();
         if let Some(ch) = &index {
             // Before it is read into memory (under the state lock): an upload may be 200 MiB.
             if *len > release::MAX_INDEX as u64 {
@@ -1940,6 +1959,11 @@ impl App {
                 rec.event = "release-index-publish";
                 rec.detail = serde_json::json!({"channel": ch.0, "file": ch.1, "serial": ix.serial, "expires": ix.expires});
             }
+            if ch.1 == release::INDEX_FILE {
+                // The one it replaces too: it may be from before this record was kept.
+                indexes.extend(fs::read(dest).ok().and_then(|raw| prune::stored_index(&raw, apps).ok()));
+                indexes.push(ix);
+            }
         }
         mkdirs(dest.parent().expect("under download/"), 0o750).map_err(internal)?;
         fs::rename(tmp, dest).map_err(internal)?;
@@ -1947,8 +1971,28 @@ impl App {
         if let Some(((ch, name), m)) = new_index {
             self.index_map_mut(&name).insert(ch, m);
         }
+        self.note_releases(&indexes);
         self.bump_generation(dest);
         Ok(empty(204))
+    }
+
+    /// Remembers per version whether it was halted when an index last named it: an index has only the
+    /// newest version, and [`customer_release`] must not go back to one that was halted as well.
+    // shortcut: this relay's own memory; a Halt that never reached it is unknown here. Upgrade by
+    // carrying the halted versions in the signed index.
+    fn note_releases(&self, indexes: &[release::Index]) {
+        if indexes.is_empty() {
+            return;
+        }
+        let mut seen = releases_seen(&self.data);
+        for ix in indexes {
+            for (app, e) in &ix.releases {
+                seen.entry(format!("{}/{app}", ix.channel)).or_default().insert(e.version.clone(), e.halted);
+            }
+        }
+        if let Err(e) = self.save(RELEASES_SEEN, &seen) {
+            eprintln!("{RELEASES_SEEN}: {e}");
+        }
     }
 
     fn index_map(&self, name: &str) -> &HashMap<String, (u64, u64)> {
@@ -2024,6 +2068,7 @@ impl App {
 
     fn list_releases(&self) -> Result<Resp, Resp> {
         let root = self.data.join("download");
+        let seen = releases_seen(&self.data);
         let mut out = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
@@ -2036,7 +2081,15 @@ impl App {
                 let rel = p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().into_owned();
                 let Some((channel, path)) = rel.split_once('/') else { continue }; // index.html
                 let modified = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-                out.push(serde_json::json!({"channel": channel, "path": path, "size": meta.len(), "modified": modified}));
+                let mut row = serde_json::json!({"channel": channel, "path": path, "size": meta.len(), "modified": modified});
+                if path.rsplit_once('/').and_then(|(dir, file)| {
+                    let (app, platform) = dir.split_once('/')?;
+                    Some(held(&seen, &format!("{channel}/{dir}"), &release::file_version(app, platform, file)?))
+                }) == Some(true)
+                {
+                    row["held"] = true.into();
+                }
+                out.push(row);
             }
         }
         out.sort_by(|a, b| (a["channel"].as_str(), a["path"].as_str()).cmp(&(b["channel"].as_str(), b["path"].as_str())));
@@ -2114,9 +2167,23 @@ impl App {
             let tickets = self.tickets.clone();
             let _ = self.save("diag/tickets.json", &tickets).map_err(internal);
         }
+        self.qcache_sweep(t);
         self.flush_devices();
         // Last: it queues the status writer's tick, whose writes then do not overlap the fsyncs above.
         self.status_maintain(t);
+    }
+
+    /// Removes prepared `/q/` copies nobody needs: of deleted or expired apps, and of apps not
+    /// downloaded for [`QCACHE_IDLE`]. Not a fresh one: its first download may still be running.
+    fn qcache_sweep(&self, t: u64) {
+        for e in fs::read_dir(self.data.join("qcache")).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let used = self.custom.iter().any(|c| t < c.expires && c.last_download.unwrap_or(c.created) + QCACHE_IDLE > t && name.starts_with(&format!("{}--", c.id)));
+            let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).unwrap_or_default();
+            if !used && age > QCACHE_FRESH {
+                let _ = fs::remove_file(e.path());
+            }
+        }
     }
 
     fn flush_devices(&mut self) {
@@ -2131,12 +2198,85 @@ impl App {
 }
 
 
+/// Per `<channel>/<app>/<platform>` the versions the stored indexes named, and whether halted.
+type Seen = BTreeMap<String, BTreeMap<String, bool>>;
+const RELEASES_SEEN: &str = "releases-seen.json";
+
+fn releases_seen(data: &Path) -> Seen {
+    fs::read(data.join(RELEASES_SEEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Not to be offered instead of a halted version: `version` was halted itself, or no index ever
+/// named it (a cancelled publish). Versions below the oldest one noted are from before the record.
+fn held(seen: &Seen, app: &str, version: &str) -> bool {
+    let Some(seen) = seen.get(app) else { return false };
+    seen.get(version).copied().unwrap_or_else(|| seen.keys().any(|v| compare(v, version).is_some_and(std::cmp::Ordering::is_lt)))
+}
+
 /// The file of the TetherQS published in `channel` for `platform`, and its version (`latest.json`).
+/// While that version is halted: the newest older one still here that was published and not halted,
+/// if the minimum versions allow it.
 fn customer_release(data: &Path, channel: &str, platform: &str) -> Option<(PathBuf, String)> {
     let dir = data.join("download").join(channel).join("customer").join(platform);
     let m: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("latest.json")).ok()?).ok()?;
     let file = dir.join(m["platforms"][platform]["url"].as_str()?.rsplit('/').next().filter(|f| valid_segment(f))?);
-    file.is_file().then(|| (file, m["version"].as_str().unwrap_or_default().to_owned()))
+    let version = m["version"].as_str().unwrap_or_default().to_owned();
+    let index = fs::read(data.join("download").join(channel).join(release::INDEX_FILE)).ok().and_then(|raw| prune::stored_index(&raw, release::index_apps(release::INDEX_FILE)?).ok());
+    let halted = index.and_then(|mut ix| ix.releases.remove(&format!("customer/{platform}"))).filter(|e| e.halted && e.version == version);
+    let Some(halted) = halted else { return file.is_file().then_some((file, version)) };
+    let policy = resolve(invites::published(data).as_ref(), PROFILE_CUSTOMER, "", None);
+    let too_old = |v: &str| [halted.minimum_version.as_str(), policy.get("update.minimum-version")].iter().any(|min| below_minimum(v, min));
+    let (seen, key) = (releases_seen(data), format!("{channel}/customer/{platform}"));
+    let older = fs::read_dir(&dir).ok()?.flatten().filter_map(|e| {
+        let (app, p, v) = release::build_of(e.file_name().to_str()?)?;
+        (app == "customer" && p == platform && compare(&v, &version).is_some_and(std::cmp::Ordering::is_lt) && !too_old(&v) && !held(&seen, &key, &v)).then(|| (e.path(), v))
+    });
+    older.max_by(|a, b| compare(&a.1, &b.1).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// A small page for whoever opened a `/q/` link in a browser, in English and German.
+fn q_page(code: u16, title: &str, body: &str) -> Resp {
+    let title = invites::escape(title);
+    let html = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex\">\n<title>{title}</title>\n\
+         <style>:root {{ color-scheme: light dark; }} body {{ max-width: 36rem; margin: 0 auto; padding: 2.5rem 1.25rem; font: 17px/1.5 system-ui, -apple-system, \"Segoe UI\", sans-serif; }}</style>\n\
+         </head>\n<body>\n<main>\n<h1>{title}</h1>\n{body}\n</main>\n</body>\n</html>\n"
+    );
+    Response::from_string(html)
+        .with_status_code(code)
+        .with_header(hdr("Content-Type", "text/html; charset=utf-8"))
+        .with_header(hdr("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
+        .with_header(hdr("Cache-Control", "no-store"))
+        .with_header(hdr("Referrer-Policy", "no-referrer"))
+        .with_header(hdr("X-Content-Type-Options", "nosniff"))
+        .boxed()
+}
+
+/// Why a `/q/` link gives no file. Every link that is not valid gets the same answer.
+fn q_error(code: u16) -> Resp {
+    let (en, de) = match code {
+        404 => (
+            "This link is no longer valid. Ask your support contact for a new one.",
+            "Dieser Link ist nicht mehr gültig. Bitten Sie Ihren Support um einen neuen.",
+        ),
+        429 => (
+            "Too many requests from your network. Please wait a minute and try again.",
+            "Zu viele Anfragen aus Ihrem Netzwerk. Bitte warten Sie eine Minute und versuchen Sie es noch einmal.",
+        ),
+        _ => (
+            "This download is not available at the moment. Please try again later or ask your support contact.",
+            "Dieser Download ist zurzeit nicht verfügbar. Bitte versuchen Sie es später noch einmal oder fragen Sie Ihren Support.",
+        ),
+    };
+    q_page(code, "Download", &format!("<p>{en}</p>\n<p lang=\"de\">{de}</p>"))
+}
+
+fn q_phone(name: &str, token: &str) -> Resp {
+    let body = format!(
+        "<p>Open this link on the computer that needs help.</p>\n<p lang=\"de\">Öffnen Sie diesen Link auf dem Computer, der Hilfe braucht.</p>\n\
+         <p>Files for the computer: <a href=\"/q/{token}/windows\">Windows</a>, <a href=\"/q/{token}/mac\">Mac</a></p>"
+    );
+    q_page(200, name, &body)
 }
 
 /// The `/q/` download of custom app `c` (no state lock held: reads the release and the profile,
@@ -2154,8 +2294,8 @@ fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool)
         Some((f, meta, path.file_name()?.to_str()?.to_owned()))
     })();
     let Some((mut f, meta, file)) = exe else {
-        eprintln!("custom app {} (token {}…): no {platform} TetherQS release in channel {}", c.id, token_hint(token), c.channel);
-        return Err(not_found());
+        eprintln!("custom app {} (token {}…): no {platform} TetherQS release in channel {}, or it is halted and there is no older one", c.id, token_hint(token), c.channel);
+        return Err(text(503, "no release"));
     };
     // Deleted since the lookup: the same 404 as an unknown token.
     let doc = serde_json::to_vec(&read_custom(data, &c.id).map_err(|_| not_found())?.profile).map_err(internal)?;
@@ -2173,7 +2313,7 @@ fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool)
     // Authenticode table if the exe is signed, which changes two 4-byte size fields).
     let rel = if mac {
         let bundle = custom::mac_bundle_name(&base, &custom::mac_id(token));
-        qcache(data, id, &key, &file, &meta, |out| maczip::rename_app(&mut f, out, &bundle).map(drop))
+        qcache(data, id, &key, &file, &meta, |out| maczip::rename_app(&mut f, out, &bundle).map(drop))?
     } else {
         qcache(data, id, &key, &file, &meta, |out| {
             let (patches, tail) = custom::attach_plan(&mut f, &doc)?;
@@ -2185,12 +2325,8 @@ fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool)
             }
             out.seek(io::SeekFrom::End(0))?;
             out.write_all(&tail)
-        })
-    }
-    .map_err(|e| {
-        eprintln!("custom app {id}: could not prepare the download from {file}: {e}");
-        not_found()
-    })?;
+        })?
+    };
     if accel {
         return Ok(accel_resp(&rel));
     }
@@ -2205,17 +2341,15 @@ fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool)
 /// removed, and every profile or token change drops them all. Concurrent first downloads each
 /// write their own temp file and rename it into place. The directory is not under `download/`,
 /// so it is reachable only through the X-Accel-Redirect of a valid token.
-fn qcache(data: &Path, id: &str, key: &str, file: &str, meta: &fs::Metadata, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<String> {
+fn qcache(data: &Path, id: &str, key: &str, file: &str, meta: &fs::Metadata, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<String, Resp> {
     let dir = data.join("qcache");
-    mkdirs(&dir, 0o750)?;
+    mkdirs(&dir, 0o750).map_err(internal)?;
     let name = format!("{id}--{key}--{file}");
     let dest = dir.join(&name);
     let fresh = fs::metadata(&dest).is_ok_and(|m| m.modified().ok() >= meta.modified().ok());
     if !fresh {
-        // shortcut: a copy that finishes after its app was deleted stays on disk (unreachable: no
-        // token names it) until an app with that id prepares one; sweep qcache/ in maintain() if
-        // deletes during first downloads become common.
         qcache_drop(data, id, Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or(""), &name);
+        check_space(data, meta.len()).inspect_err(|_| eprintln!("custom app {id}: no space to prepare the download from {file}"))?;
         let tmp = tmp_path(data);
         let r = (|| {
             let mut f = OpenOptions::new().write(true).create_new(true).mode(0o640).open(&tmp)?;
@@ -2223,10 +2357,11 @@ fn qcache(data: &Path, id: &str, key: &str, file: &str, meta: &fs::Metadata, wri
             f.sync_all()?;
             fs::rename(&tmp, &dest)
         })();
-        if r.is_err() {
+        if let Err(e) = r {
             let _ = fs::remove_file(&tmp);
+            eprintln!("custom app {id}: could not prepare the download from {file}: {e}");
+            return Err(text(503, "not prepared"));
         }
-        r?;
     }
     Ok(format!("/qcache/{name}"))
 }

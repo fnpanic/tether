@@ -9,6 +9,10 @@ mod keys;
 mod live;
 mod private;
 mod proposals;
+#[path = "../../../desktop/src-tauri/src/proxy.rs"]
+mod proxy;
+#[cfg(test)]
+mod relay_tests;
 mod release;
 mod signin;
 // The desktop's staff sign-in (OpenID Connect), shared: it calls `crate::policy` and `crate::team`
@@ -33,11 +37,23 @@ use tether_trust::serverkeys::{KeyList, ServerKey};
 use tether_trust::team::{Roster, TeamDoc, TeamMember};
 use tether_trust::{envelope, SigningKey, VerifyingKey};
 
-const DEFAULT_SERVER: &str = "https://tether-desk.duckdns.org";
 /// The admin keys the apps are built with (comma-separated, as for Tether and TetherQS). After an
 /// admin key rotation the relays still serve release indexes signed with the old key; Manage builds
 /// on them only when it was built with that key listed here (docs/management.md).
 const TRUSTED_ADMIN_KEYS: Option<&str> = option_env!("TETHER_ADMIN_PUB_KEY");
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: what [`TRUSTED_ADMIN_KEYS`] is (this thread only).
+    static TEST_ADMIN_KEYS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn built_in_keys() -> String {
+    #[cfg(test)]
+    return TEST_ADMIN_KEYS.with(|k| k.borrow().clone());
+    #[cfg(not(test))]
+    TRUSTED_ADMIN_KEYS.unwrap_or("").to_owned()
+}
 
 struct App {
     dir: PathBuf,
@@ -69,19 +85,29 @@ impl App {
         r.map_err(err)
     }
     fn settings(&self) -> Value {
-        let mut s: Value = fs::read(self.path("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
-        if s.get("server").and_then(Value::as_str).map_or(true, str::is_empty) {
-            s["server"] = json!(DEFAULT_SERVER);
-        }
+        let mut s = read_settings(&self.dir).unwrap_or(json!({}));
+        s["server"] = json!(self.servers().join(","));
         s
     }
-    fn server(&self) -> String {
-        self.servers().remove(0)
-    }
     /// Every relay node, in order (setting "server" may be a comma-separated list; see
-    /// docs/relay-ha.md). The first one is used for reads.
+    /// docs/relay-ha.md). The first one is used for reads. Empty: none was added yet.
     fn servers(&self) -> Vec<String> {
         servers_in(&self.dir)
+    }
+    /// [`App::servers`] for what needs a relay.
+    fn relays(&self) -> R<Vec<String>> {
+        read_settings(&self.dir)?;
+        Some(self.servers()).filter(|v| !v.is_empty()).ok_or_else(|| NO_RELAY.to_owned())
+    }
+    /// A new vault: its relays are the ones the administrator adds, not those of whoever built
+    /// this app ([`build_relays`]).
+    fn start_without_relays(&self) -> R<()> {
+        let mut s = read_settings(&self.dir)?;
+        if s.get("server").is_none() {
+            s["server"] = json!("");
+            self.write("settings.json", &serde_json::to_vec_pretty(&s).unwrap())?;
+        }
+        Ok(())
     }
     /// The vault's admin key: everything that signs a document or an admin request as the admin.
     /// While a person is signed in, only with the KeyHolder role (design 12.4); without sign-in
@@ -102,13 +128,24 @@ impl App {
             Err(e) => Err(e),
         }
     }
-    /// The admin keys live documents are verified with: the vault's, else the compiled-in ones and
-    /// the vault key remembered on this PC.
+    fn own_key(&self) -> Option<VerifyingKey> {
+        self.keys.lock().unwrap().as_ref().map(|k| k.admin.verifying_key())
+    }
+    /// The admin keys live documents are verified with: the vault's (first) and the compiled-in
+    /// ones, so that after an admin key rotation what the previous key signed can still be read and
+    /// signed again; without the vault the compiled-in ones and the key remembered on this PC.
     fn verify_keys(&self) -> Vec<VerifyingKey> {
-        match self.keys.lock().unwrap().as_ref() {
-            Some(k) => vec![k.admin.verifying_key()],
+        match self.own_key() {
+            Some(k) => trusted_admin_keys(k, &built_in_keys()),
             None => policy::admin_keys(),
         }
+    }
+    /// Whether another admin key than the unlocked vault's signed `raw` (a signed document, or a
+    /// team upload): the views mark it, and it is reviewed as new before the vault signs it.
+    fn previous_key(&self, raw: &[u8]) -> bool {
+        let v: Value = serde_json::from_slice(raw).unwrap_or_default();
+        let key = v["key"].as_str().or(v["team"]["key"].as_str()).and_then(|k| tether_trust::key_from_b64(k).ok());
+        matches!((key, self.own_key()), (Some(k), Some(own)) if k != own)
     }
     /// Reads give up after [`api::QUICK`] (a relay that never answers must not hold up a view),
     /// small writes after [`api::WRITE`]. Diagnostics zips: [`api::admin_download`]; release files:
@@ -123,7 +160,7 @@ impl App {
     /// every node at once (each keeps a full copy of policy, releases, download page and tickets),
     /// so any node can serve clients alone, and one silent node fails after [`api::WRITE`].
     async fn call(&self, method: &str, path: &str, body: Vec<u8>, ct: &str) -> R<Vec<u8>> {
-        let servers = self.servers();
+        let servers = self.relays()?;
         if method.eq_ignore_ascii_case("GET") {
             let got = futures_util::future::join_all(servers.iter().map(|sv| self.call_on(sv, method, path, Vec::new(), ct))).await;
             let mut last = String::new();
@@ -182,7 +219,7 @@ impl App {
     /// others anyway"), and a result for each one left out.
     fn chosen(&self, skip: &Option<Vec<String>>) -> R<(Vec<String>, Vec<RelayResult>)> {
         let skip = skip.as_deref().unwrap_or_default();
-        let (left, to): (Vec<String>, Vec<String>) = self.servers().into_iter().partition(|s| skip.contains(s));
+        let (left, to): (Vec<String>, Vec<String>) = self.relays()?.into_iter().partition(|s| skip.contains(s));
         if to.is_empty() {
             return Err("Every relay was left out; nothing was published.".into());
         }
@@ -196,8 +233,8 @@ impl App {
         }
         let k = self.keys.lock().unwrap();
         let c = k.as_ref()?.cdn.clone()?;
-        let worker = s["cdn"]["worker"].as_str().unwrap_or(cdn::DEFAULT_WORKER).to_owned();
-        Some((cdn::Creds { account_id: c.account_id, token: c.token, worker }, s["cdn"]["base"].as_str().unwrap_or(cdn::DEFAULT_BASE).to_owned()))
+        let set = |k: &str| s["cdn"][k].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+        Some((cdn::Creds { account_id: c.account_id, token: c.token, worker: set("worker")? }, set("base")?))
     }
     /// This PC's published copies in `dir` (`policy/published`, `team/published`) by serial.
     fn published(&self, dir: &str) -> BTreeMap<u64, PathBuf> {
@@ -213,7 +250,7 @@ impl App {
     /// folder, or the key was rotated) do not count; the second value is the highest serial of those
     /// above the copy returned.
     fn team_copy(&self) -> (Option<(u64, R<TeamDoc>)>, Option<u64>) {
-        let keys = self.verify_keys();
+        let keys = self.own_key().map_or_else(policy::admin_keys, |k| vec![k]);
         let mut other = None;
         let copy = self.published("team/published").into_iter().rev().find_map(|(serial, p)| {
             let raw = fs::read(&p).unwrap_or_default();
@@ -235,12 +272,35 @@ impl App {
     }
 }
 
-/// Every relay of the settings in `dir` (setting "server", comma-separated), in order.
+const NO_RELAY: &str = "No relay is set. Add yours under Status and relays.";
+
+/// The settings of `dir`, `{}` when there are none yet. One that cannot be read is an error:
+/// saving over it would lose the relay list, the page texts and the CDN settings.
+fn read_settings(dir: &std::path::Path) -> R<Value> {
+    let p = dir.join("settings.json");
+    let bad = |e: String| format!("{} could not be read ({e}). Repair it or move it away; until then no relay is contacted and settings cannot be saved.", p.display());
+    match fs::read(&p) {
+        Ok(b) => serde_json::from_slice::<serde_json::Map<String, Value>>(&b).map(Value::Object).map_err(|e| bad(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(bad(e.to_string())),
+    }
+}
+
+/// Every relay of the settings in `dir` (setting "server", comma-separated), in order. A vault from
+/// before 0.7.2 that never saved a list used a built-in one: it keeps the relays of this build.
 fn servers_in(dir: &std::path::Path) -> Vec<String> {
-    let s: Value = fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
-    let list = s["server"].as_str().filter(|s| !s.is_empty()).unwrap_or(DEFAULT_SERVER).to_owned();
-    let v: Vec<String> = list.split(',').map(|s| s.trim().trim_end_matches('/').to_owned()).filter(|s| !s.is_empty()).collect();
-    if v.is_empty() { vec![DEFAULT_SERVER.to_owned()] } else { v }
+    let Ok(s) = read_settings(dir) else { return Vec::new() };
+    let list = match s["server"].as_str() {
+        Some(l) => l.to_owned(),
+        None if dir.join("keys.json").exists() => build_relays(option_env!("TETHER_SERVER").unwrap_or("")),
+        None => String::new(),
+    };
+    list.split(',').map(|s| s.trim().trim_end_matches('/').to_owned()).filter(|s| !s.is_empty()).collect()
+}
+
+/// `TETHER_SERVER` (host names or `wss://` addresses, as the apps are built with) as relay addresses.
+fn build_relays(list: &str) -> String {
+    list.split(',').map(|s| tether_trust::policy::server_host(s.trim())).filter(|h| !h.is_empty()).map(|h| format!("https://{h}")).collect::<Vec<_>>().join(",")
 }
 
 /// Whether the vault may sign: always without a sign-in (break-glass), with one only for KeyHolder.
@@ -285,6 +345,9 @@ const SKIPPED: &str = "skipped (not reachable)";
 
 /// Error text when a write reached no relay at all; otherwise the per-relay results go to the UI.
 fn none_ok(results: &[RelayResult]) -> Option<String> {
+    if results.is_empty() {
+        return Some(NO_RELAY.into());
+    }
     (!results.iter().any(|r| r.ok)).then(|| results.iter().map(|r| format!("{}: {}", r.server, r.error.as_deref().unwrap_or("failed"))).collect::<Vec<_>>().join("; "))
 }
 
@@ -300,6 +363,7 @@ fn state(app: State<App>) -> Value {
         "updater_pub": k.as_ref().map(|k| k.updater_pub()),
         "server_keys": k.as_ref().map(|k| k.server_pubs()),
         "settings": app.settings(),
+        "settings_error": read_settings(&app.dir).err(),
         "servers": app.servers(),
         "data_dir": app.dir,
         "signin": signin_json(),
@@ -355,6 +419,7 @@ fn keys_create(app: State<App>, passphrase: String) -> R<()> {
         return Err("Keys already exist. Unlock them or import a backup.".into());
     }
     let k = Keys::generate()?;
+    app.start_without_relays()?;
     app.write("keys.json", &k.seal(&passphrase)?)?;
     signin::remember_admin(k.admin.verifying_key());
     *app.keys.lock().unwrap() = Some(k);
@@ -373,6 +438,28 @@ fn keys_unlock(app: State<App>, passphrase: String) -> R<()> {
 #[tauri::command]
 fn keys_lock(app: State<App>) {
     *app.keys.lock().unwrap() = None;
+}
+
+/// Seals the key file with another passphrase. Copies made before (backups) keep the old one.
+#[tauri::command]
+fn keys_passphrase(app: State<App>, old: String, new: String) -> R<()> {
+    reseal(&app, &old, &new, |_| ())
+}
+
+/// Opens the key file with `old`, applies `change` and seals it with `new`, only when it is the
+/// vault that is unlocked now.
+fn reseal<T>(app: &App, old: &str, new: &str, change: impl FnOnce(&mut Keys) -> T) -> R<T> {
+    let data = fs::read(app.path("keys.json")).map_err(|_| "No keys yet.".to_owned())?;
+    let mut keys = Keys::open(&data, old)?;
+    let mut guard = app.keys.lock().unwrap();
+    let current = guard.as_ref().ok_or("Unlock the keys first.")?;
+    if keys.admin.to_bytes() != current.admin.to_bytes() {
+        return Err("The key file on disk is not the one that is unlocked. Unlock again.".into());
+    }
+    let out = change(&mut keys);
+    app.write("keys.json", &keys.seal(new)?)?;
+    *guard = Some(keys);
+    Ok(out)
 }
 
 /// The backup is the sealed key file itself: still encrypted with the passphrase.
@@ -422,7 +509,10 @@ fn import_keys(app: &App, data: &[u8], passphrase: &str) -> R<Option<String>> {
             app.write(&name, &old)?;
             Some(name)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            app.start_without_relays()?;
+            None
+        }
         Err(e) => return Err(format!("The keys on this PC could not be kept, so nothing was imported: {e}")),
     };
     app.write("keys.json", data)?;
@@ -437,6 +527,7 @@ fn settings_set(app: State<App>, settings: Value) -> R<()> {
     for sv in server.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         server_ok(sv)?;
     }
+    read_settings(&app.dir)?;
     app.write("settings.json", &serde_json::to_vec_pretty(&settings).unwrap())
 }
 
@@ -479,7 +570,7 @@ async fn relays_check(app: State<'_, App>) -> R<Vec<RelayResult>> {
 #[tauri::command]
 async fn devices_all(app: State<'_, App>) -> R<Value> {
     let (mut lists, mut failed) = (Vec::new(), Vec::new());
-    let servers = app.servers();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/devices", Vec::new(), "application/json"))).await;
     for (sv, r) in servers.iter().zip(got) {
         match r {
@@ -498,7 +589,7 @@ async fn devices_all(app: State<'_, App>) -> R<Value> {
 #[tauri::command]
 async fn audit_all(app: State<'_, App>, since: u64, limit: u32) -> R<Value> {
     let (mut events, mut failed, mut truncated, mut answered) = (Vec::new(), Vec::new(), Vec::new(), 0);
-    let servers = app.servers();
+    let servers = app.relays()?;
     let path = format!("/api/admin/audit?since={since}&limit={limit}");
     let key = app.request_key()?;
     // The relay cuts a large answer by size and says so in this header.
@@ -536,25 +627,17 @@ fn text_save(path: String, text: String) -> R<()> {
 /// only the decrypted keys are kept in memory.
 #[tauri::command]
 fn serverkeys_generate(app: State<App>, passphrase: String) -> R<String> {
-    let data = fs::read(app.path("keys.json")).map_err(|_| "No keys yet.".to_owned())?;
-    let mut keys = Keys::open(&data, &passphrase)?;
-    let mut guard = app.keys.lock().unwrap();
-    let current = guard.as_ref().ok_or("Unlock the keys first.")?;
-    if keys.admin.to_bytes() != current.admin.to_bytes() {
-        return Err("The key file on disk is not the one that is unlocked. Unlock again.".into());
-    }
-    let public = keys.add_server_key();
-    app.write("keys.json", &keys.seal(&passphrase)?)?;
-    *guard = Some(keys);
-    Ok(public)
+    reseal(&app, &passphrase, &passphrase, Keys::add_server_key)
 }
 
-/// The signed key list every relay serves (`GET /api/server-keys`), verified with this admin key.
-async fn live_server_keys(server: &str, key: &VerifyingKey) -> Value {
+/// The signed key list every relay serves (`GET /api/server-keys`), verified with `keys` (the
+/// vault's first).
+async fn live_server_keys(server: &str, keys: &[VerifyingKey]) -> Value {
     match api::public_quick(server, "/api/server-keys").await {
         Ok(None) => json!({ "server": server, "reachable": true, "note": "No server key list published" }),
-        Ok(Some(raw)) => match KeyList::open(&raw, &[*key]) {
-            Ok(l) => json!({ "server": server, "reachable": true, "verified": true, "serial": l.serial, "issued_at": l.issued_at, "keys": l.keys }),
+        Ok(Some(raw)) => match KeyList::open(&raw, keys) {
+            Ok(l) => json!({ "server": server, "reachable": true, "verified": true, "serial": l.serial, "issued_at": l.issued_at, "keys": l.keys,
+                "previous_key": KeyList::open(&raw, &keys[..1]).is_err() }),
             Err(e) => json!({ "server": server, "reachable": true, "verified": false, "serial": unverified_header(&raw).map(|h| h.0),
                 "note": if e.contains("untrusted") { "Signed by a different admin key".to_owned() } else { format!("Not a valid server key list: {e}") } }),
         },
@@ -598,10 +681,11 @@ fn parse_signing_key(raw: &[u8]) -> Option<String> {
 
 #[tauri::command]
 async fn serverkeys_live(app: State<'_, App>) -> R<Value> {
-    let key = app.admin_key()?.verifying_key();
+    app.admin_key()?;
+    let keys = app.verify_keys();
     // Every relay and both reads at once, each bounded by api::QUICK.
-    let servers = app.servers();
-    let got = futures_util::future::join_all(servers.iter().map(|sv| futures_util::future::join(live_server_keys(sv, &key), signing_key(sv)))).await;
+    let servers = app.relays()?;
+    let got = futures_util::future::join_all(servers.iter().map(|sv| futures_util::future::join(live_server_keys(sv, &keys), signing_key(sv)))).await;
     let mut relays = Vec::new();
     for (mut r, signing) in got {
         match signing {
@@ -638,9 +722,10 @@ async fn serverkeys_publish(app: State<'_, App>, keys: Vec<ServerKey>, skip: Opt
     // Only serials of lists signed by this admin key count: a relay can report or serve any
     // number, and a huge one would end rotations for good (devices never accept a lower serial).
     let vk = admin.verifying_key();
+    let trusted = app.verify_keys();
     let (servers, left) = app.chosen(&skip)?;
     let (live, signing) = futures_util::future::join(
-        futures_util::future::join_all(servers.iter().map(|sv| live_server_keys(sv, &vk))),
+        futures_util::future::join_all(servers.iter().map(|sv| live_server_keys(sv, &trusted))),
         futures_util::future::join_all(servers.iter().map(|sv| signing_key(sv))),
     )
     .await;
@@ -659,7 +744,7 @@ async fn serverkeys_publish(app: State<'_, App>, keys: Vec<ServerKey>, skip: Opt
     let results = futures_util::future::join_all(servers.iter().map(|sv| async move {
         let r = match app.call_on(sv, "PUT", "/api/admin/server-keys", doc.clone(), "application/json").await {
             Err(e) => Err(e),
-            Ok(_) => match verified_serial(&live_server_keys(sv, vk).await) {
+            Ok(_) => match verified_serial(&live_server_keys(sv, std::slice::from_ref(vk)).await) {
                 Some(s) if s == serial => Ok(json!({ "serial": s })),
                 s => Err(format!("Uploaded, but the relay still serves serial {}", s.map_or("none".into(), |s| s.to_string()))),
             },
@@ -754,7 +839,7 @@ async fn load_draft(app: &App, live: bool) -> R<Bundle> {
             Err(e) => return Err(format!("The policy draft on this PC could not be read: {e}")),
         }
     }
-    let (keys, servers) = (app.verify_keys(), app.servers());
+    let (keys, servers) = (app.verify_keys(), app.relays()?);
     let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, &keys))).await;
     if let Some(b) = newest_policy(&docs) {
         return Ok(b.clone());
@@ -917,7 +1002,7 @@ async fn policy_live(app: State<'_, App>) -> R<Value> {
 async fn load_live(app: &App) -> R<Value> {
     let admin = app.request_key()?;
     let key = app.verify_keys();
-    let servers = app.servers();
+    let servers = app.relays()?;
     let mut relays = Vec::new();
     // All relays at once, each request bounded by api::QUICK: one slow or dead relay must not
     // hold up the others (the view shows nothing until every relay has answered).
@@ -936,6 +1021,7 @@ async fn load_live(app: &App) -> R<Value> {
         }));
     }
     let best = newest_policy(&docs);
+    let previous_key = docs.iter().find(|d| d.bundle.is_some() && d.bundle.as_ref() == best).and_then(|d| d.raw.as_deref()).is_some_and(|raw| app.previous_key(raw));
     let split = best.map(|x| split((x.serial, x), servers.iter().zip(&docs).filter_map(|(sv, d)| d.bundle.as_ref().map(|b| (sv, b.serial, b))))).unwrap_or_default();
     let draft: Option<Bundle> = fs::read(app.path(DRAFT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let known: Vec<&Bundle> = best.into_iter().chain(draft.iter()).collect();
@@ -950,6 +1036,7 @@ async fn load_live(app: &App) -> R<Value> {
         "unconfigured": live::unconfigured_hosts(&servers, &known),
         "bundle": best,
         "split": split,
+        "previous_key": previous_key,
     }))
 }
 
@@ -966,7 +1053,7 @@ async fn policy_minimum_check(app: State<'_, App>, bundle: Bundle) -> R<Vec<Stri
 }
 
 async fn minimum_check(app: &App, bundle: &Bundle) -> R<Vec<String>> {
-    let servers = app.servers();
+    let servers = app.relays()?;
     let rows = live::minimums(bundle);
     // Each channel once and all at once: a silent relay costs one api::QUICK, not one per layer.
     let channels: std::collections::BTreeSet<&String> = rows.iter().map(|(.., channel)| channel).collect();
@@ -1005,13 +1092,13 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>, reviewed:
     publish_check(app, &b)?;
     let key = app.admin_key()?;
     // An unreachable relay gets the document later (policy_sync); the serial only has to be above
-    // every policy this admin key signed that a relay serves, and this PC's own published ones.
+    // every policy a trusted admin key signed that a relay serves, and this PC's own published ones.
     // Not `/api/admin/status` policy_serial: that is whatever the relay claims (see next_serial).
-    let vk = key.verifying_key();
+    let trusted = app.verify_keys();
     let (servers, left) = app.chosen(&skip)?;
     // The relays left out are read too: one may serve a newer policy than the one reviewed.
     let all = app.servers();
-    let docs = futures_util::future::join_all(all.iter().map(|sv| live_doc(sv, std::slice::from_ref(&vk)))).await;
+    let docs = futures_util::future::join_all(all.iter().map(|sv| live_doc(sv, &trusted))).await;
     let live: Vec<_> = docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| (b.serial, b))).collect();
     check_reviewed("policy", &live, &reviewed.iter().map(|b| (b.serial, b)).collect::<Vec<_>>())?;
     b.serial = next_serial(live.iter().map(|(s, _)| *s).chain(reviewed.iter().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
@@ -1062,7 +1149,7 @@ async fn policy_sync(app: State<'_, App>) -> R<Vec<RelayResult>> {
 
 async fn sync(app: &App) -> R<Vec<RelayResult>> {
     let key = app.admin_key()?.verifying_key();
-    let servers = app.servers();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, std::slice::from_ref(&key)))).await;
     let docs: Vec<(String, LiveDoc)> = servers.into_iter().zip(got).collect();
     let Some((serial, raw)) = docs.iter().filter_map(|(_, d)| Some((d.bundle.as_ref()?.serial, d.raw.clone()?))).max_by_key(|(s, _)| *s) else {
@@ -1076,6 +1163,12 @@ async fn sync(app: &App) -> R<Vec<RelayResult>> {
     }
     let behind: Vec<String> = docs.iter().filter(|(_, d)| d.bundle.as_ref().map(|b| b.serial) != Some(serial)).map(|(s, _)| s.clone()).collect();
     let mut out = put_policy(app, &behind, &raw, serial, &key).await;
+    // A relay refuses a text that Tether Manage before 0.7.0 let through: say what to do about it.
+    if let Some(Err(e)) = first.map(Bundle::validate) {
+        for why in out.iter_mut().filter_map(|r| r.error.as_mut()) {
+            *why += &format!(" The live policy holds a value that can no longer be published: {e}. Change it under Policy and publish again; that brings every relay up to date.");
+        }
+    }
     for (sv, _) in docs.iter().filter(|(s, _)| !behind.contains(s)) {
         out.push(RelayResult::of(sv, Ok(json!({ "serial": serial, "already": true }))));
     }
@@ -1172,7 +1265,7 @@ async fn grants_revoke_pending(app: State<'_, App>) -> R<Vec<RelayResult>> {
 /// One result per relay and grant, with the grant's `id` in `detail`.
 async fn revoke_pending(app: &App) -> R<Vec<RelayResult>> {
     let key = app.admin_key()?.verifying_key();
-    let servers = app.servers();
+    let servers = app.relays()?;
     let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, std::slice::from_ref(&key)))).await;
     let served = servers.into_iter().zip(docs).map(|(sv, d)| (sv, d.bundle.as_ref().map(grants::ids_in))).collect();
     let (done, _) = revoke_grants(app, served).await?;
@@ -1265,14 +1358,15 @@ async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
 }
 
 /// Content of a published version: the local copy, else the signed document kept by the server
-/// (verified against this app's admin key, so a tampered server copy is never republished).
+/// (verified with the admin keys this app trusts, so a tampered server copy is never republished).
 #[tauri::command]
 async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
     if let Some(p) = app.published("policy/published").remove(&serial) {
         return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
     }
     let doc = app.call("GET", &format!("/api/admin/policy-history/{serial}"), Vec::new(), "application/json").await?;
-    let payload = envelope::open_json(&doc, &[app.admin_key()?.verifying_key()])?;
+    app.admin_key()?;
+    let payload = envelope::open_json(&doc, &app.verify_keys())?;
     Bundle::from_json(&payload)
 }
 
@@ -1558,7 +1652,7 @@ async fn check_release(app: &App, a: &ReleaseArgs, data: &[u8], targets: (Vec<St
     release::check_file(&a.kind, &a.platform, &a.version, &file, data)?;
     let key = release::index_key(&a.kind, &a.platform);
     let (chosen, mut left) = targets;
-    let (live, unread) = fetch_indexes_why(app, &a.channel, &app.servers()).await?;
+    let (live, unread) = fetch_indexes_why(app, &a.channel, &app.relays()?).await?;
     let (to, others): (Vec<_>, Vec<_>) = live.into_iter().partition(|(sv, _)| chosen.contains(sv));
     let mut live = usable_indexes(to, &a.channel)?;
     live.extend(others.into_iter().map(|(sv, i)| (sv, i.ok().flatten())));
@@ -1679,10 +1773,11 @@ async fn publish_upload(app: &App, ui: &AppHandle, u: &Upload, security: bool, r
     };
     let cdn_base = match cdn_base {
         Ok(b) => {
-            if let Some(b) = &b {
-                extra.push(RelayResult::of("CDN", Ok(json!({ "base": b, "note": note }))));
-            }
-            b
+            b.map(|(b, warnings)| {
+                let note: Vec<String> = note.into_iter().chain(warnings).collect();
+                extra.push(RelayResult::of("CDN", Ok(json!({ "base": b, "note": (!note.is_empty()).then(|| note.join("; ")) }))));
+                b
+            })
         }
         Err(e) => {
             // The relays carry the release alone; clients use the relay URL.
@@ -1756,24 +1851,71 @@ async fn publish_upload(app: &App, ui: &AppHandle, u: &Upload, security: bool, r
 }
 
 /// The CDN's next version: the release's update file plus what the CDN already holds. `Ok(None)`:
-/// no CDN configured.
-async fn cdn_publish(app: &App, ui: &AppHandle, u: &Upload, relays: &[String], files: &[(String, &[u8])]) -> R<Option<String>> {
+/// no CDN configured. With the CDN's address: what could not be kept on it.
+async fn cdn_publish(app: &App, ui: &AppHandle, u: &Upload, relays: &[String], files: &[(String, &[u8])]) -> R<Option<(String, Vec<String>)>> {
     let Some((creds, base)) = app.cdn_config() else { return Ok(None) };
-    let r = cdn_deploy(app, ui, u, creds, relays, files).await;
+    let r = cdn_deploy(app, ui, u, creds, &base, relays, files).await;
     // Same events as a relay, target "CDN": the progress view and its finished list show it.
     emit(ui, Progress { done: true, error: r.as_ref().err().cloned(), ..Progress::new(u, "CDN", "") });
-    r.map(|()| Some(base))
+    r.map(|w| Some((base, w)))
 }
 
-async fn cdn_deploy(app: &App, ui: &AppHandle, u: &Upload, creds: cdn::Creds, relays: &[String], files: &[(String, &[u8])]) -> R<()> {
+/// `cdn-assets.json` is this PC's list, and a deploy replaces everything the CDN holds: puts into
+/// `next` the files that the release indexes on `relays` name under the CDN address `base` and the
+/// list lacks (published from another PC, or the list was lost). Answers what could not be kept.
+/// An error, before anything is deployed, when a relay could not be asked what there is.
+async fn cdn_adopt(app: &App, relays: &[String], dead: &Dead, base: &str, next: &mut cdn::Assets) -> R<Vec<String>> {
+    let unknown = |errors: Vec<String>| format!("Left as it was: could not check which files it has to keep. Devices get this release from the relays. {}", errors.join("; "));
+    let mut warnings = Vec::new();
+    let (channels, errors) = index_channels(app, relays).await;
+    if !errors.is_empty() {
+        return Err(unknown(errors));
+    }
+    for ch in channels {
+        for name in [tether_trust::release::INDEX_FILE, tether_trust::release::INDEX_V2_FILE] {
+            let (live, unread) = fetch_named_indexes(app, &ch, relays, name).await?;
+            if !unread.is_empty() {
+                return Err(unknown(unread.into_iter().map(|(sv, e)| format!("{sv}: {e}")).collect()));
+            }
+            for (sv, e) in live.iter().filter_map(|(sv, i)| Some((sv, i.as_ref().err()?))) {
+                warnings.push(format!("{sv}: {ch}/{name} is not signed by a trusted admin key ({e}); files only it names are no longer on the CDN"));
+            }
+            let Some(ix) = live.into_iter().filter_map(|(_, i)| i.ok().flatten().map(|i| i.0)).max_by_key(|i| i.serial) else { continue };
+            for (key, e) in &ix.releases {
+                let files = e.urls.iter().map(|u| (u, &e.sha256)).chain(e.packed.iter().flat_map(|p| p.urls.iter().map(|u| (u, &p.sha256))));
+                let files: Vec<(String, &String)> = files.filter_map(|(u, h)| Some((u.strip_prefix(base).filter(|p| p.starts_with('/'))?.to_owned(), h))).collect();
+                for (path, sha256) in files {
+                    if next.contains_key(&path) {
+                        continue;
+                    }
+                    let why = match fetch_file(relays, dead, &format!("/download{path}")).await {
+                        Ok(Some(b)) if tether_trust::release::sha256_hex(&b) == *sha256 => {
+                            next.insert(path.clone(), cdn::Asset { hash: cdn::asset_hash(&b, &path), size: b.len() as u64, group: format!("{ch}/{key}"), version: e.version.clone() });
+                            continue;
+                        }
+                        Ok(Some(_)) => "a relay has another file of that name".to_owned(),
+                        Ok(None) => "no relay has it".to_owned(),
+                        Err(e) if e == api::CANCELLED => return Err(e),
+                        Err(e) => e,
+                    };
+                    warnings.push(format!("{path} is no longer on the CDN ({why}); devices get it from the relays"));
+                }
+            }
+        }
+    }
+    Ok(warnings)
+}
+
+async fn cdn_deploy(app: &App, ui: &AppHandle, u: &Upload, creds: cdn::Creds, base: &str, relays: &[String], files: &[(String, &[u8])]) -> R<Vec<String>> {
     let files: Vec<(String, &[u8])> = files.iter().map(|(f, b)| (format!("/{}/{}/{}", u.channel, u.dir, f), *b)).collect();
     let current: cdn::Assets = fs::read(app.path("cdn-assets.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let next = cdn::next_assets(&current, &format!("{}/{}", u.channel, u.dir), &u.version, &files)?;
-    let new: std::sync::Arc<BTreeMap<String, Vec<u8>>> = std::sync::Arc::new(files.iter().map(|(p, b)| (p.clone(), b.to_vec())).collect());
+    let mut next = cdn::next_assets(&current, &format!("{}/{}", u.channel, u.dir), &u.version, &files)?;
     let relays = std::sync::Arc::new((relays.to_vec(), Dead::default()));
+    let warnings = cdn_adopt(app, &relays.0, &relays.1, base, &mut next).await?;
+    let new: std::sync::Arc<BTreeMap<String, Vec<u8>>> = std::sync::Arc::new(files.iter().map(|(p, b)| (p.clone(), b.to_vec())).collect());
     let (ui2, base) = (ui.clone(), Progress::new(u, "CDN", ""));
     let on: cdn::OnProgress = std::sync::Arc::new(move |step: &str, sent, total| emit(&ui2, Progress { file: step.to_owned(), sent, total, ..base.clone() }));
-    cdn::deploy(api::shared(), cdn::API, &creds, &next, move |p: String| {
+    cdn::deploy(api::client(cdn::API).await, cdn::API, &creds, &next, move |p: String| {
         let (new, relays) = (new.clone(), relays.clone());
         async move {
             if let Some(b) = new.get(&p) {
@@ -1784,7 +1926,8 @@ async fn cdn_deploy(app: &App, ui: &AppHandle, u: &Upload, creds: cdn::Creds, re
         }
     }, on)
     .await?;
-    app.write("cdn-assets.json", &serde_json::to_vec_pretty(&next).unwrap())
+    app.write("cdn-assets.json", &serde_json::to_vec_pretty(&next).unwrap())?;
+    Ok(warnings)
 }
 
 /// The sources that failed during one copy (relay, error): not asked again for its other files,
@@ -1854,10 +1997,7 @@ async fn fetch_indexes_why(app: &App, channel: &str, servers: &[String]) -> R<(V
 /// [`fetch_indexes_why`] for the index file `name` (releases.json or releases-v2.json).
 async fn fetch_named_indexes(app: &App, channel: &str, servers: &[String], name: &str) -> R<(Vec<(String, R<LiveIndex>)>, BTreeMap<String, String>)> {
     // Signed in without the keys (a read-only view): the compiled-in keys and the remembered vault key.
-    let keys = match app.admin_key() {
-        Ok(k) => trusted_admin_keys(k.verifying_key(), TRUSTED_ADMIN_KEYS.unwrap_or("")),
-        Err(_) => app.verify_keys(),
-    };
+    let keys = app.verify_keys();
     let path = format!("/download/{channel}/{name}");
     let raw = futures_util::future::join_all(servers.iter().map(|sv| api::public_quick(sv, &path))).await;
     let mut errors = BTreeMap::new();
@@ -1920,23 +2060,7 @@ async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[
     }
     // A relay that did not answer the read just now is not checked or written.
     let (reached, silent): (Vec<String>, Vec<String>) = targets.iter().cloned().partition(|sv| !unread.contains_key(sv));
-    // Every relay and file at once (each check bounded by api::QUICK).
-    let checks = futures_util::future::join_all(reached.iter().map(|sv| futures_util::future::join_all(paths.iter().map(move |p| api::exists(sv, p))))).await;
-    let mut missing = BTreeMap::new();
-    let mut gone = BTreeMap::new();
-    for (sv, got) in reached.iter().zip(checks) {
-        let mut m = Vec::new();
-        for (p, r) in paths.iter().zip(got) {
-            match r {
-                Ok(true) => {}
-                Ok(false) => m.push(p.clone()),
-                Err(e) => {
-                    gone.entry(sv.clone()).or_insert(e);
-                }
-            }
-        }
-        missing.insert(sv.clone(), m);
-    }
+    let (missing, gone) = lacking(&reached, &paths).await;
     let reached: Vec<String> = reached.into_iter().filter(|sv| !gone.contains_key(sv)).collect();
     let (send, mut out) = index_targets(&reached, &missing);
     for (sv, e) in silent.into_iter().map(|sv| (sv.clone(), unread[&sv].clone())).chain(gone) {
@@ -1977,6 +2101,28 @@ async fn publish_index(app: &App, channel: &str, servers: &[String], targets: &[
     }
     out.extend(send.into_iter().zip(put));
     Ok(out)
+}
+
+/// Per relay which of the files `paths` it lacks, and the relays that did not answer. Every relay
+/// and file at once (each check bounded by api::QUICK).
+async fn lacking(relays: &[String], paths: &[String]) -> (BTreeMap<String, Vec<String>>, BTreeMap<String, String>) {
+    let checks = futures_util::future::join_all(relays.iter().map(|sv| futures_util::future::join_all(paths.iter().map(move |p| api::exists(sv, p))))).await;
+    let mut missing = BTreeMap::new();
+    let mut gone = BTreeMap::new();
+    for (sv, got) in relays.iter().zip(checks) {
+        let mut m = Vec::new();
+        for (p, r) in paths.iter().zip(got) {
+            match r {
+                Ok(true) => {}
+                Ok(false) => m.push(p.clone()),
+                Err(e) => {
+                    gone.entry(sv.clone()).or_insert(e);
+                }
+            }
+        }
+        missing.insert(sv.clone(), m);
+    }
+    (missing, gone)
 }
 
 /// The last serial a relay took from this PC (`releases/<channel>.live`); 0 while that file does
@@ -2061,7 +2207,7 @@ async fn release_index(app: State<'_, App>, channel: String) -> R<Value> {
     if !release::valid_channel(&channel) {
         return Err("invalid channel".into());
     }
-    let servers = app.servers();
+    let servers = app.relays()?;
     let (live, why) = fetch_indexes_why(&app, &channel, &servers).await?;
     let relays: Vec<Value> = live.iter().map(|(s, i)| json!({ "server": s, "serial": i.as_ref().ok().and_then(Option::as_ref).map(|i| i.0.serial), "error": i.as_ref().err().or(why.get(s)) })).collect();
     let Some(ix) = live.into_iter().filter_map(|(_, i)| i.ok().flatten().map(|i| i.0)).max_by_key(|i| i.serial) else {
@@ -2090,7 +2236,7 @@ async fn control_release(app: &App, channel: String, key: String, action: String
     if !release::valid_channel(&channel) {
         return Err("invalid channel".into());
     }
-    let servers = app.servers();
+    let servers = app.relays()?;
     let preset = preset.unwrap_or_default();
     let ramp = if action == "ramp" { Some(release::rollout(&preset, api::now())?) } else { None };
     let per = publish_index(app, &channel, &servers, &servers, false, action == "halt", None, |r| {
@@ -2117,26 +2263,31 @@ async fn control_release(app: &App, channel: String, key: String, action: String
     Ok(out)
 }
 
+/// The channels with a release index on any of `servers`, and the relays that could not say.
+async fn index_channels(app: &App, servers: &[String]) -> (Vec<String>, Vec<String>) {
+    let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/releases", Vec::new(), "application/json"))).await;
+    let (mut channels, mut errors): (Vec<String>, Vec<String>) = Default::default();
+    for (sv, r) in servers.iter().zip(got) {
+        let files = r.and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(err)).unwrap_or_else(|e| {
+            errors.push(format!("{sv}: {e}"));
+            Vec::new()
+        });
+        for f in files {
+            if let Some(c) = f["channel"].as_str().filter(|c| f["path"] == "releases.json" && !channels.iter().any(|x| x == c)) {
+                channels.push(c.to_owned());
+            }
+        }
+    }
+    (channels, errors)
+}
+
 /// After unlocking: re-sign every channel's index that expires within 15 days (D3: clients only
 /// warn after expiry, so this keeps "update information is out of date" from showing).
 #[tauri::command]
 async fn release_index_refresh(app: State<'_, App>) -> R<Vec<Value>> {
     let servers = app.servers();
-    let mut channels: Vec<String> = Vec::new();
-    let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/releases", Vec::new(), "application/json"))).await;
-    for r in got {
-        if let Ok(b) = r {
-            for f in serde_json::from_slice::<Vec<Value>>(&b).unwrap_or_default() {
-                if f["path"] == "releases.json" {
-                    if let Some(c) = f["channel"].as_str().filter(|c| !channels.iter().any(|x| x == c)) {
-                        channels.push(c.to_owned());
-                    }
-                }
-            }
-        }
-    }
     let mut out = Vec::new();
-    for ch in channels {
+    for ch in index_channels(&app, &servers).await.0 {
         let live = relay_indexes(&app, &ch, &servers).await?;
         let Some(expires) = live.iter().filter_map(|(_, i)| i.as_ref()).max_by_key(|i| i.0.serial).map(|i| i.0.expires) else { continue };
         if expires > api::now() + 15 * 86_400 {
@@ -2158,8 +2309,8 @@ fn cdn_state(app: State<App>) -> Value {
     let k = app.keys.lock().unwrap();
     json!({
         "enabled": s["cdn"]["enabled"].as_bool().unwrap_or(false),
-        "base": s["cdn"]["base"].as_str().unwrap_or(cdn::DEFAULT_BASE),
-        "worker": s["cdn"]["worker"].as_str().unwrap_or(cdn::DEFAULT_WORKER),
+        "base": s["cdn"]["base"].as_str().unwrap_or(""),
+        "worker": s["cdn"]["worker"].as_str().unwrap_or(""),
         "credentials": k.as_ref().map(|k| k.cdn.as_ref().map(|c| c.account_id.clone())),
     })
 }
@@ -2183,10 +2334,11 @@ fn cdn_store(app: &App, creds: keys::CdnCreds, pass: &str) -> R<()> {
 /// passphrase), from the fields or a `cf.env` file; base URL and worker name in the settings.
 #[tauri::command]
 fn cdn_configure(app: State<App>, enabled: bool, base: String, worker: String, account_id: Option<String>, token: Option<String>, env_file: Option<String>, passphrase: Option<String>) -> R<()> {
-    if !base.starts_with("https://") || base.contains(char::is_whitespace) {
+    let mut s = read_settings(&app.dir)?;
+    if (enabled || !base.is_empty()) && (!base.starts_with("https://") || base.contains(char::is_whitespace)) {
         return Err("The CDN address must start with https://".into());
     }
-    if worker.is_empty() || !worker.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+    if (enabled && worker.is_empty()) || !worker.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return Err("Worker name: lowercase letters, digits and dashes.".into());
     }
     let creds = match (env_file.filter(|f| !f.is_empty()), account_id.filter(|a| !a.is_empty()), token.filter(|t| !t.is_empty())) {
@@ -2201,7 +2353,6 @@ fn cdn_configure(app: State<App>, enabled: bool, base: String, worker: String, a
     if enabled && app.keys.lock().unwrap().as_ref().is_some_and(|k| k.cdn.is_none()) {
         return Err("Store the Cloudflare credentials first.".into());
     }
-    let mut s = app.settings();
     s["cdn"] = json!({ "enabled": enabled, "base": base.trim_end_matches('/'), "worker": worker });
     app.write("settings.json", &serde_json::to_vec_pretty(&s).unwrap())
 }
@@ -2236,7 +2387,7 @@ async fn release_scan(app: State<'_, App>, folder: String, channel: String) -> R
     files_below(root, 2, &mut files);
     let mut out = Vec::new();
     let builds = release::latest_builds(files);
-    let servers = app.servers();
+    let servers = app.relays()?;
     let dirs = builds.iter().map(|((kind, platform), (version, _))| release::target(kind, platform, version).map(|t| t.0)).collect::<R<Vec<_>>>()?;
     // Every relay's latest.json of every build at once, each bounded by api::QUICK.
     let ch = channel.as_str();
@@ -2263,7 +2414,7 @@ async fn release_scan(app: State<'_, App>, folder: String, channel: String) -> R
 /// `latest.json` publishes now.
 #[tauri::command]
 async fn releases_overview(app: State<'_, App>) -> R<Value> {
-    let servers = app.servers();
+    let servers = app.relays()?;
     let mut listings: Vec<Option<Vec<(String, String)>>> = Vec::new();
     let mut errors = Vec::new();
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/releases", Vec::new(), "application/json"))).await;
@@ -2563,7 +2714,7 @@ async fn prune_plan(app: &App, keep: usize) -> R<(Value, Vec<PruneVer>)> {
     let pin = cdn_pins(&assets);
     let body = serde_json::to_vec(&json!({ "dry_run": true, "keep": keep, "pin": pin })).unwrap();
     let mut plans = Vec::new();
-    let servers = app.servers();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "POST", "/api/admin/releases/prune", body.clone(), "application/json"))).await;
     let mut blocked = Vec::new();
     for (sv, out) in servers.into_iter().zip(got) {
@@ -2699,18 +2850,23 @@ async fn auto_prune(app: &App, left_out: bool) -> Option<RelayResult> {
 
 #[tauri::command]
 async fn page_render(app: State<'_, App>, title: String, intro: String, technician: bool, customer: bool, skip: Option<Vec<String>>) -> R<String> {
-    let servers = app.chosen(&skip)?.0;
+    render_page(&app, &title, &intro, technician, customer, &skip).await
+}
+
+async fn render_page(app: &App, title: &str, intro: &str, technician: bool, customer: bool, skip: &Option<Vec<String>>) -> R<String> {
+    let servers = app.chosen(skip)?.0;
     const OS: [(&str, &str, &str); 2] = [("windows", "Windows", release::WINDOWS), ("macos", "macOS", release::MAC)];
     const APPS: [(&str, &str); 2] = [("technician", "Tether for technicians"), ("customer", "Tether Quick Support")];
     let path = |kind: &str, platform: &str| format!("/download/stable/{kind}/{platform}/latest.json");
     // Every read at once (the index and each latest.json on every relay), each bounded by
     // api::QUICK: one silent relay costs one QUICK, not one per read.
     let reads = OS.iter().flat_map(|(_, _, p)| APPS.iter().map(move |(k, _)| (*k, *p))).flat_map(|(k, p)| servers.iter().map(move |sv| (sv, path(k, p))));
-    let (indexes, got) = futures_util::future::join(relay_indexes(&app, "stable", &servers), futures_util::future::join_all(reads.map(|(sv, p)| async move { api::public_quick(sv, &p).await }))).await;
+    let (indexes, got) = futures_util::future::join(relay_indexes(app, "stable", &servers), futures_util::future::join_all(reads.map(|(sv, p)| async move { api::public_quick(sv, &p).await }))).await;
     // Halt changes only the signed index, not latest.json.
     let ix = indexes?.into_iter().filter_map(|(_, i)| i.map(|i| i.0)).max_by_key(|i| i.serial);
     let mut got = got.into_iter();
     let mut halted = vec![];
+    let mut stored = None;
     let mut sections = vec![];
     for (id, name, platform) in OS {
         let mut offers = vec![];
@@ -2726,14 +2882,22 @@ async fn page_render(app: State<'_, App>, title: String, intro: String, technici
                 Some(b) => Some(serde_json::from_slice(&b).map_err(|_| format!("{path} is not valid JSON"))?),
                 None => None,
             };
-            let version = m.as_ref().and_then(|m| m["version"].as_str()).unwrap_or("?").to_owned();
-            if is_halted(ix.as_ref(), kind, platform, &version) {
-                halted.push(format!("{label} {version} ({name})"));
-                continue;
-            }
+            let mut version = m.as_ref().and_then(|m| m["version"].as_str()).unwrap_or("?").to_owned();
             // The updater artifact latest.json points at; uploaded before latest.json by
             // release_publish, so it exists when the manifest does.
-            let artifact = m.as_ref().and_then(|m| published_artifact(m, kind, platform));
+            let mut artifact = m.as_ref().and_then(|m| published_artifact(m, kind, platform));
+            if let Some(e) = halted_entry(ix.as_ref(), kind, platform, &version) {
+                if stored.is_none() {
+                    stored = Some(stable_files(app, &servers).await?);
+                }
+                match older_release(stored.as_deref().unwrap_or_default(), kind, platform, e) {
+                    Some((v, a)) => (version, artifact) = (v, Some(a)),
+                    None => {
+                        halted.push(format!("{label} {version} ({name})"));
+                        continue;
+                    }
+                }
+            }
             let detail = match (kind, platform) {
                 ("technician", release::WINDOWS) => format!("Windows installer · version {version}"),
                 ("technician", _) => format!("Disk image for Apple silicon and Intel · version {version}"),
@@ -2746,12 +2910,39 @@ async fn page_render(app: State<'_, App>, title: String, intro: String, technici
         sections.push(release::OsSection { id, name, offers });
     }
     if !halted.is_empty() {
-        return Err(format!("{} halted in the stable release index. Resume it or publish a newer version, then publish the download page.", halted.join(", ") + if halted.len() > 1 { " are" } else { " is" }));
+        return Err(format!("{} halted in the stable release index, and the relays have no older version to offer instead. Private links of custom apps are affected too. Publish the version before it again, or a newer one, then publish the download page.", halted.join(", ") + if halted.len() > 1 { " are" } else { " is" }));
     }
     if sections.iter().flat_map(|s| &s.offers).all(|o| o.href.is_none()) {
         return Err("There is no stable release of the offered apps yet. Publish one first.".into());
     }
-    Ok(release::download_page(&title, &intro, &sections))
+    Ok(release::download_page(title, intro, &sections))
+}
+
+/// The release files (`<app>/<platform>/<file>`) of channel stable on each of `servers`, without
+/// those of versions the relay never offers instead of a halted one (`held`).
+async fn stable_files(app: &App, servers: &[String]) -> R<Vec<Vec<String>>> {
+    let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/releases", Vec::new(), "application/json"))).await;
+    servers.iter().zip(got).map(|(sv, r)| {
+        let list = r.and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).map_err(err)).map_err(|e| format!("{sv}: {e}"))?;
+        Ok(list.iter().filter(|f| f["channel"] == "stable" && f["held"] != true).filter_map(|f| f["path"].as_str().map(str::to_owned)).collect())
+    }).collect()
+}
+
+/// The newest version below the halted release `e` whose download every relay has (`stored`), and
+/// its artifact: what `/q/` links serve meanwhile (tether-api `customer_release`).
+fn older_release(stored: &[Vec<String>], kind: &str, platform: &str, e: &tether_trust::release::Entry) -> Option<(String, String)> {
+    use tether_trust::version::{below_minimum, compare};
+    let dir = format!("{kind}/{platform}/");
+    let versions = stored.first()?.iter().filter_map(|f| tether_trust::release::build_of(f.strip_prefix(&dir)?).map(|b| b.2));
+    let v = versions
+        .filter(|v| compare(v, &e.version).is_some_and(|o| o.is_lt()) && !below_minimum(v, &e.minimum_version))
+        .filter(|v| {
+            let name = release::target(kind, platform, v).map(|t| t.1).ok();
+            page_files(kind, platform, v, name.as_deref()).is_some_and(|href| stored.iter().all(|files| files.iter().any(|f| href.strip_prefix("/download/stable/") == Some(f))))
+        })
+        .max_by(|a, b| compare(a, b).unwrap_or(std::cmp::Ordering::Equal))?;
+    let name = release::target(kind, platform, &v).ok()?.1;
+    Some((v, name))
 }
 
 /// The artifact file name in a relay's `latest.json`, only when it is exactly the name Manage
@@ -2775,9 +2966,9 @@ fn first_answer(servers: &[String], got: Vec<R<Option<Vec<u8>>>>) -> R<Option<Ve
     Err(errors.join("; "))
 }
 
-/// `version` of `kind/platform` is halted in the signed index.
-fn is_halted(ix: Option<&tether_trust::release::Index>, kind: &str, platform: &str, version: &str) -> bool {
-    ix.and_then(|i| i.releases.get(&release::index_key(kind, platform))).is_some_and(|e| e.halted && e.version == version)
+/// The signed index's entry of `kind/platform` when it halts `version`.
+fn halted_entry<'a>(ix: Option<&'a tether_trust::release::Index>, kind: &str, platform: &str, version: &str) -> Option<&'a tether_trust::release::Entry> {
+    ix.and_then(|i| i.releases.get(&release::index_key(kind, platform))).filter(|e| e.halted && e.version == version)
 }
 
 /// The primary download of a release and the files that belong to it ("More files").
@@ -2793,8 +2984,43 @@ fn page_files(kind: &str, platform: &str, version: &str, artifact: Option<&str>)
 
 #[tauri::command]
 async fn page_publish(app: State<'_, App>, html: String, skip: Option<Vec<String>>) -> R<Vec<RelayResult>> {
-    let (servers, left) = app.chosen(&skip)?;
+    publish_page(&app, html, skip).await
+}
+
+/// The release files (`/download/…`) a page links on the relay that serves it: relative links, and
+/// absolute ones that name one of `relays`.
+fn page_links(html: &str, relays: &[String]) -> Vec<String> {
+    let end = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '\\' | '`' | '=' | ',' | ';');
+    let mut out: Vec<String> = Vec::new();
+    for (at, _) in html.match_indices("/download/") {
+        let start = html[..at].rfind(end).map_or(0, |i| i + html[i..].chars().next().map_or(1, char::len_utf8));
+        let base = &html[start..at];
+        if !base.is_empty() && !relays.iter().any(|r| r == base) {
+            continue;
+        }
+        let path = html[at..].split(|c| end(c) || matches!(c, '?' | '#' | '&')).next().unwrap_or_default().to_owned();
+        if path.rsplit('/').next().is_some_and(|f| f.contains('.')) && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// A relay that lacks a file the page links keeps its page: its visitors would get dead links.
+async fn publish_page(app: &App, html: String, skip: Option<Vec<String>>) -> R<Vec<RelayResult>> {
+    let (chosen, left) = app.chosen(&skip)?;
+    let (missing, gone) = lacking(&chosen, &page_links(&html, &app.servers())).await;
+    let kept: Vec<RelayResult> = chosen.iter().filter_map(|sv| {
+        let why = match (gone.get(sv), missing.get(sv).filter(|m| !m.is_empty())) {
+            (Some(e), _) => format!("not reachable ({e}); the page was not updated there. Publish it again once the relay answers."),
+            (None, Some(m)) => format!("the relay lacks {}; the page was not updated there. Use Publish to missing relays under Releases, then publish the page again.", m.join(", ")),
+            _ => return None,
+        };
+        Some(RelayResult::of(sv, Err(why)))
+    }).collect();
+    let servers: Vec<String> = chosen.into_iter().filter(|sv| !kept.iter().any(|r| &r.server == sv)).collect();
     let mut out = app.fan_out_to(&servers, "PUT", "/api/admin/download-page", html.into_bytes(), "text/html; charset=utf-8").await;
+    out.extend(kept);
     match none_ok(&out) {
         Some(e) => Err(e),
         None => Ok({
@@ -2929,6 +3155,9 @@ struct CustomLocal {
     token: String,
     expires: u64,
     channel: String,
+    /// Revoked here, but not yet on every relay.
+    #[serde(default)]
+    revoked: bool,
 }
 
 #[derive(Deserialize)]
@@ -2984,7 +3213,7 @@ async fn custom_save(app: State<'_, App>, args: CustomArgs, skip: Option<Vec<Str
     }
     let id = a.id.unwrap_or_else(new_custom_id);
     let token = match existing {
-        Some(e) if !a.new_link => e.token,
+        Some(e) if !a.new_link && !e.revoked => e.token,
         _ => custom::new_token(),
     };
     let profile = CustomProfile { id: id.clone(), name: a.name.trim().to_owned(), accent: a.accent.trim().to_owned(), welcome: a.welcome.trim().to_owned(), logo_png: a.logo_png, layer: a.layer, issued_at: now };
@@ -2995,81 +3224,161 @@ async fn custom_save(app: State<'_, App>, args: CustomArgs, skip: Option<Vec<Str
         return Err(e);
     }
     results.extend(left);
-    let local = CustomLocal { profile, token: token.clone(), expires, channel: a.channel };
+    let link = format!("{}/q/{token}", results.iter().find(|r| r.ok).map_or("", |r| r.server.as_str()));
+    let local = CustomLocal { profile, token, expires, channel: a.channel, revoked: false };
     app.write(&format!("custom/{id}.json"), &serde_json::to_vec_pretty(&local).unwrap())?;
-    // The first relay that got it: a left-out relay would not know the link.
-    Ok(json!({ "id": id, "link": format!("{}/q/{token}", servers[0]), "relays": results }))
+    Ok(json!({ "id": id, "link": link, "relays": results }))
 }
 
-/// Add another relay's download counters into `base` (same id and token; each relay counts the
-/// downloads it served itself).
-fn add_downloads(base: &mut Value, other: &Value) {
-    for row in base.as_array_mut().into_iter().flatten() {
-        let Some(o) = other.as_array().into_iter().flatten().find(|o| o["id"] == row["id"] && o["token"] == row["token"]) else { continue };
-        row["downloads"] = json!(row["downloads"].as_u64().unwrap_or(0) + o["downloads"].as_u64().unwrap_or(0));
-        if o["last_download"].as_u64() > row["last_download"].as_u64() {
-            row["last_download"] = o["last_download"].clone();
-        }
-    }
+/// What a relay lists of a custom app (`GET /api/admin/custom`).
+#[derive(Deserialize, Clone)]
+struct CustomRow {
+    id: String,
+    name: String,
+    token: String,
+    expires: u64,
+    channel: String,
+    #[serde(default)]
+    created: u64,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    last_download: Option<u64>,
 }
 
-/// The first relay's list (download counters summed over all relays) merged with the local copies
-/// (logo, colours, settings).
-#[tauri::command]
-/// `skip`: relays left out (a publish's download page render); they get no request.
-async fn custom_list(app: State<'_, App>, skip: Option<Vec<String>>) -> R<Vec<Value>> {
-    let first = app.server();
-    let servers = app.chosen(&skip)?.0;
+/// One custom app over all relays (`lists`: per relay its rows, `None`: it did not answer) and this
+/// PC's copy. What counts is this copy, unless a relay took another link after it was saved here
+/// (another PC changed the app); without a copy the newest link. `relays` says per relay: `ok`,
+/// `missing`, `old-link`, `differs` (expiry, channel or name), `still-active` (revoked here) or
+/// `unknown`; `behind`: the relays "Bring up to date" would write to.
+fn custom_view(id: &str, lists: &[(String, Option<Vec<CustomRow>>)], local: Option<&CustomLocal>, now: u64) -> Value {
+    let on = |l: &Option<Vec<CustomRow>>| l.as_ref().and_then(|l| l.iter().find(|r| r.id == id)).cloned();
+    let rows: Vec<CustomRow> = lists.iter().filter_map(|(_, l)| on(l)).collect();
+    let newest = rows.iter().max_by_key(|r| r.created).cloned();
+    let mine = local.filter(|l| newest.as_ref().is_none_or(|n| n.token == l.token || n.created <= l.profile.issued_at));
+    let revoked = mine.is_some_and(|l| l.revoked);
+    let want = match (mine, newest) {
+        (Some(l), n) => CustomRow { id: id.into(), name: l.profile.name.clone(), token: l.token.clone(), expires: l.expires, channel: l.channel.clone(), created: n.map_or(l.profile.issued_at, |n| n.created), downloads: 0, last_download: None },
+        (None, Some(n)) => n,
+        (None, None) => return Value::Null,
+    };
+    let same = |r: &CustomRow| (&r.token, r.expires, &r.channel, &r.name) == (&want.token, want.expires, &want.channel, &want.name);
+    let relays: Vec<(&String, &str)> = lists.iter().map(|(sv, l)| (sv, match (l, on(l)) {
+        (None, _) => "unknown",
+        (_, None) if revoked => "ok",
+        (_, Some(_)) if revoked => "still-active",
+        (_, None) => "missing",
+        (_, Some(r)) if r.token != want.token => "old-link",
+        (_, Some(r)) if !same(&r) => "differs",
+        _ => "ok",
+    })).collect();
+    let status = if rows.is_empty() { "not-on-relay" } else if revoked { "revoked" } else if want.expires <= now { "expired" } else { "active" };
+    // An expired app has to be extended (edited), a relay takes no past expiry.
+    let fixable = mine.is_some() && matches!(status, "active" | "revoked");
+    let behind: Vec<&String> = relays.iter().filter(|(_, s)| fixable && !matches!(*s, "ok" | "unknown")).map(|(sv, _)| *sv).collect();
+    let served: Vec<&CustomRow> = rows.iter().filter(|r| r.token == want.token).collect();
+    let host = lists.iter().find(|(_, l)| on(l).is_some_and(|r| r.token == want.token)).or(lists.first()).map_or("", |(sv, _)| sv.as_str());
+    json!({
+        "id": id, "name": want.name, "token": want.token, "expires": want.expires, "channel": want.channel, "created": want.created,
+        "downloads": served.iter().map(|r| r.downloads).sum::<u64>(), "last_download": served.iter().filter_map(|r| r.last_download).max(),
+        "link": format!("{host}/q/{}", want.token), "status": status, "local": local.map(|l| &l.profile),
+        "relays": relays.iter().map(|(sv, s)| json!({ "server": sv, "state": s })).collect::<Vec<_>>(), "behind": behind,
+    })
+}
+
+/// Every relay's custom apps; `None` for a relay that did not answer. An error when none did.
+async fn custom_rows(app: &App, servers: &[String]) -> R<Vec<(String, Option<Vec<CustomRow>>)>> {
     // Every relay at once, each bounded by api::QUICK.
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/custom", Vec::new(), "application/json"))).await;
     let (mut lists, mut errors) = (Vec::new(), Vec::new());
     for (sv, r) in servers.iter().zip(got) {
-        match r {
-            Ok(b) => lists.push(serde_json::from_slice::<Value>(&b).map_err(|_| format!("{sv}: unexpected custom app list"))?),
-            Err(e) => errors.push(format!("{sv}: {e}")),
-        }
+        let r = r.map_err(|e| errors.push(format!("{sv}: {e}"))).ok();
+        lists.push((sv.clone(), r.map(|b| serde_json::from_slice(&b).map_err(|_| format!("{sv}: unexpected custom app list"))).transpose()?));
     }
-    let mut server = lists.first().cloned().ok_or_else(|| errors.join("; "))?;
-    // `server` is the first relay's list that answered: start from zero, then add every relay.
-    for row in server.as_array_mut().into_iter().flatten() {
-        row["downloads"] = json!(0);
+    if lists.iter().all(|(_, l)| l.is_none()) {
+        return Err(errors.join("; "));
     }
-    for l in &lists {
-        add_downloads(&mut server, l);
-    }
-    let mut local: BTreeMap<String, CustomLocal> = fs::read_dir(app.path("custom"))
+    Ok(lists)
+}
+
+/// The custom apps of every relay merged with the local copies (logo, colours, settings).
+/// `skip`: relays left out (a publish's download page render); they get no request.
+#[tauri::command]
+async fn custom_list(app: State<'_, App>, skip: Option<Vec<String>>) -> R<Vec<Value>> {
+    list_custom(&app, &skip).await
+}
+
+async fn list_custom(app: &App, skip: &Option<Vec<String>>) -> R<Vec<Value>> {
+    let lists = custom_rows(app, &app.chosen(skip)?.0).await?;
+    let local: BTreeMap<String, CustomLocal> = fs::read_dir(app.path("custom"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| serde_json::from_slice::<CustomLocal>(&fs::read(e.path()).ok()?).ok())
         .map(|c| (c.profile.id.clone(), c))
         .collect();
-    let now = api::now();
-    let mut out = Vec::new();
-    for row in server.as_array().into_iter().flatten() {
-        let mut r = row.clone();
-        let id = r["id"].as_str().unwrap_or_default().to_owned();
-        r["link"] = json!(format!("{first}/q/{}", r["token"].as_str().unwrap_or_default()));
-        r["status"] = json!(if r["expires"].as_u64().unwrap_or(0) <= now { "expired" } else { "active" });
-        r["local"] = local.remove(&id).map_or(Value::Null, |c| json!(c.profile));
-        out.push(r);
+    // Revoked here and by now gone from every relay.
+    let (gone, local): (BTreeMap<_, _>, BTreeMap<_, _>) = local.into_iter().partition(|(id, c)| c.revoked && skip.is_none() && lists.iter().all(|(_, l)| l.as_ref().is_some_and(|l| l.iter().all(|r| &r.id != id))));
+    for id in gone.keys() {
+        let _ = fs::remove_file(app.path(&format!("custom/{id}.json")));
     }
-    // Saved here but unknown to the relay (revoked from another PC, or relay data lost).
-    for (id, c) in local {
-        out.push(json!({ "id": id, "name": c.profile.name, "token": c.token, "expires": c.expires, "channel": c.channel, "link": format!("{first}/q/{}", c.token), "status": "not-on-relay", "local": c.profile }));
+    let mut ids: Vec<&String> = Vec::new();
+    for id in lists.iter().flat_map(|(_, l)| l.iter().flatten().map(|r| &r.id)).chain(local.keys()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
     }
-    Ok(out)
+    Ok(ids.into_iter().map(|id| custom_view(id, &lists, local.get(id), api::now())).collect())
+}
+
+/// "Bring up to date": the relays that are behind get this PC's copy again (the same link), or,
+/// after a revoke that did not reach every relay, the revoke.
+#[tauri::command]
+async fn custom_sync(app: State<'_, App>, id: String) -> R<Vec<RelayResult>> {
+    sync_custom(&app, &id).await
+}
+
+async fn sync_custom(app: &App, id: &str) -> R<Vec<RelayResult>> {
+    custom_id_ok(id)?;
+    let local = app.custom_local(id).ok_or("This custom app was created on another PC; its settings are not here.")?;
+    if local.revoked {
+        return revoke_custom(app, id).await;
+    }
+    let view = custom_view(id, &custom_rows(app, &app.relays()?).await?, Some(&local), api::now());
+    let behind: Vec<String> = serde_json::from_value(view["behind"].clone()).unwrap_or_default();
+    if behind.is_empty() {
+        return Err("Nothing to bring up to date: reload the list. If another PC changed this app, bring it up to date there.".into());
+    }
+    let body = custom_body(&local.profile, &app.admin_key()?, &local.token, local.expires, &local.channel)?;
+    Ok(app.fan_out_to(&behind, "PUT", &format!("/api/admin/custom/{id}"), serde_json::to_vec(&body).unwrap(), "application/json").await)
 }
 
 #[tauri::command]
 async fn custom_delete(app: State<'_, App>, id: String) -> R<Vec<RelayResult>> {
+    revoke_custom(&app, &id).await
+}
+
+fn custom_id_ok(id: &str) -> R<()> {
     if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return Err("invalid id".into());
     }
-    let out = app.fan_out("DELETE", &format!("/api/admin/custom/{id}"), Vec::new(), "").await;
+    Ok(())
+}
+
+async fn revoke_custom(app: &App, id: &str) -> R<Vec<RelayResult>> {
+    custom_id_ok(id)?;
+    let out = app.fan_out_to(&app.relays()?, "DELETE", &format!("/api/admin/custom/{id}"), Vec::new(), "").await;
+    let file = format!("custom/{id}.json");
     // Unknown on a relay (404) counts as revoked there.
-    if out.iter().all(|r| r.ok || r.error.as_deref().is_some_and(|e| e.contains("HTTP 404"))) {
-        let _ = fs::remove_file(app.path(&format!("custom/{id}.json")));
+    let gone = |r: &RelayResult| r.ok || r.error.as_deref().is_some_and(|e| e.contains("HTTP 404"));
+    if !out.iter().any(gone) {
+        // The link still works everywhere: the copy stays as it is.
+        return Err(none_ok(&out).unwrap_or_default());
+    }
+    if out.iter().all(gone) {
+        let _ = fs::remove_file(app.path(&file));
+    } else if let Some(local) = app.custom_local(id) {
+        app.write(&file, &serde_json::to_vec_pretty(&CustomLocal { revoked: true, ..local }).unwrap())?;
     }
     Ok(out)
 }
@@ -3110,17 +3419,17 @@ async fn team_load(app: State<'_, App>) -> R<Value> {
 
 async fn load_team(app: &App) -> R<Value> {
     let keys = app.verify_keys();
-    let servers = app.servers();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/team", Vec::new(), "application/json"))).await;
     let (mut docs, mut failed) = (Vec::new(), Vec::new());
     for (sv, r) in servers.into_iter().zip(got) {
-        match r.and_then(|b| team_doc_of(&b, &keys).map(|d| (d, proposals::sha256_hex(&b)))) {
-            Ok(((d, signed), hash)) => docs.push((sv, d, signed, hash)),
+        match r.and_then(|b| team_doc_of(&b, &keys).map(|d| (d, proposals::sha256_hex(&b), app.previous_key(&b)))) {
+            Ok(((d, signed), hash, previous)) => docs.push((sv, d, signed, hash, previous)),
             Err(e) => failed.push(format!("{sv}: {e}")),
         }
     }
-    let best = docs.iter().max_by_key(|(_, d, _, _)| d.serial).ok_or_else(|| failed.join("; "))?;
-    let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h)| (sv, h)).collect();
+    let best = docs.iter().max_by_key(|(_, d, ..)| d.serial).ok_or_else(|| failed.join("; "))?;
+    let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h, _)| (sv, h)).collect();
     let (copy, other) = app.team_copy();
     let (base, signed, rolled_back) = match copy.filter(|(f, _)| *f > best.1.serial) {
         Some((floor, mine)) => {
@@ -3130,10 +3439,11 @@ async fn load_team(app: &App) -> R<Value> {
         }
         None => (best.1.clone(), best.2, None),
     };
-    let differ: Vec<&String> = docs.iter().filter(|(_, d, _, _)| d != &base).map(|(sv, ..)| sv).collect();
+    let differ: Vec<&String> = docs.iter().filter(|(_, d, ..)| d != &base).map(|(sv, ..)| sv).collect();
+    let previous_key = rolled_back.is_none() && best.4;
     let ignored = other.filter(|o| *o > base.serial).map(|o| format!("This PC also holds a published copy of team document serial {o}, signed with another admin key. It is ignored. If you replaced the admin key, compare the members, roles and deny list below with that document before you publish."));
     let split = split((best.1.serial, &base), docs.iter().map(|(sv, d, ..)| (sv, d.serial, d)));
-    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back, "ignored": ignored }))
+    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back, "ignored": ignored, "previous_key": previous_key }))
 }
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
@@ -3157,8 +3467,8 @@ async fn team_publish(app: State<'_, App>, doc: TeamDoc, skip: Option<Vec<String
 /// compared with.
 async fn publish_team(app: &App, doc: TeamDoc, skip: Option<Vec<String>>, reviewed: Vec<TeamDoc>) -> R<Value> {
     let admin = app.admin_key()?;
-    let keys = [admin.verifying_key()];
-    let servers = app.servers();
+    let keys = app.verify_keys();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", "/api/admin/team", Vec::new(), "application/json"))).await;
     let live: Vec<TeamDoc> = got.iter().filter_map(|r| r.as_ref().ok().and_then(|b| team_doc_of(b, &keys).ok())).map(|(d, _)| d).collect();
     check_reviewed("team document", &live.iter().map(|d| (d.serial, d)).collect::<Vec<_>>(), &reviewed.iter().map(|d| (d.serial, d)).collect::<Vec<_>>())?;
@@ -3232,7 +3542,7 @@ async fn diag_open(app: State<'_, App>, ticket: String, relay: Option<String>) -
     let servers = match relay {
         // Only a configured relay gets this signed request.
         Some(r) => vec![app.servers().into_iter().find(|s| *s == r).ok_or("This relay is not in the relay list.")?],
-        None => app.servers(),
+        None => app.relays()?,
     };
     let many = servers.len() > 1;
     let (key, path) = (&key, &path);
@@ -3281,7 +3591,7 @@ fn read_upload(zip: &[u8]) -> R<(Vec<DiagFile>, Option<String>)> {
 async fn diag_list(app: State<'_, App>, archived: bool) -> R<Value> {
     let path = if archived { "/api/admin/diag?archived=1" } else { "/api/admin/diag" };
     let (mut lists, mut failed) = (Vec::new(), Vec::new());
-    let servers = app.servers();
+    let servers = app.relays()?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", path, Vec::new(), "application/json"))).await;
     for (sv, r) in servers.into_iter().zip(got) {
         match r {
@@ -3367,6 +3677,7 @@ fn main() {
             keys_create,
             keys_unlock,
             keys_lock,
+            keys_passphrase,
             keys_export,
             keys_import_check,
             keys_import,
@@ -3420,6 +3731,7 @@ fn main() {
             page_template_delete,
             custom_save,
             custom_list,
+            custom_sync,
             custom_delete,
             team_load,
             team_check,
@@ -3457,12 +3769,10 @@ mod server_list_tests {
     }
 
     #[test]
-    fn several_relays_in_order_default_when_empty() {
+    fn several_relays_in_order_none_when_empty() {
         let a = app_with(Some(" https://a.example/ , https://b.example,,"));
         assert_eq!(a.servers(), vec!["https://a.example", "https://b.example"]);
-        assert_eq!(a.server(), "https://a.example");
-        let b = app_with(None);
-        assert_eq!(b.servers(), vec![DEFAULT_SERVER]);
+        assert!(app_with(Some(" , ")).servers().is_empty());
     }
 
     /// The vault signs without a sign-in (break-glass) and, while someone is signed in, only for a
@@ -3750,10 +4060,10 @@ mod tests {
     fn halted_releases_are_not_offered_on_the_download_page() {
         let k = tether_trust::generate_key();
         let ix = tether_trust::release::Index::open(&signed_index(&k, 1, &[("technician/windows-x86_64", "0.5.24", true), ("customer/windows-x86_64", "0.5.24", false)]), &[k.verifying_key()], "stable").unwrap();
-        assert!(is_halted(Some(&ix), "technician", release::WINDOWS, "0.5.24"));
-        assert!(!is_halted(Some(&ix), "technician", release::WINDOWS, "0.5.23"), "latest.json already points elsewhere");
-        assert!(!is_halted(Some(&ix), "customer", release::WINDOWS, "0.5.24"));
-        assert!(!is_halted(None, "technician", release::WINDOWS, "0.5.24"));
+        assert!(halted_entry(Some(&ix), "technician", release::WINDOWS, "0.5.24").is_some());
+        assert!(halted_entry(Some(&ix), "technician", release::WINDOWS, "0.5.23").is_none(), "latest.json already points elsewhere");
+        assert!(halted_entry(Some(&ix), "customer", release::WINDOWS, "0.5.24").is_none());
+        assert!(halted_entry(None, "technician", release::WINDOWS, "0.5.24").is_none());
     }
 
     #[test]
@@ -3793,12 +4103,10 @@ mod tests {
 
     #[test]
     fn custom_downloads_sum_over_relays_same_token_only() {
-        let mut base = json!([{"id":"a","token":"t1","downloads":0,"last_download":null}]);
-        add_downloads(&mut base, &json!([{"id":"a","token":"t1","downloads":2,"last_download":5}]));
-        add_downloads(&mut base, &json!([{"id":"a","token":"t1","downloads":1,"last_download":9}]));
-        add_downloads(&mut base, &json!([{"id":"a","token":"old","downloads":7,"last_download":99}]));
-        assert_eq!(base[0]["downloads"], 3);
-        assert_eq!(base[0]["last_download"], 9);
+        let row = |token: &str, created: u64, downloads: u64, last: u64| Some(vec![CustomRow { id: "a".into(), name: "A".into(), token: token.into(), expires: 9, channel: "stable".into(), created, downloads, last_download: Some(last) }]);
+        let v = custom_view("a", &[("r1".into(), row("old", 1, 7, 99)), ("r2".into(), row("t1", 2, 2, 5)), ("r3".into(), row("t1", 2, 1, 9)), ("r4".into(), None)], None, 0);
+        assert_eq!((&v["token"], &v["downloads"], &v["last_download"], &v["link"]), (&json!("t1"), &json!(3), &json!(9), &json!("r2/q/t1")));
+        assert_eq!((&v["relays"][0]["state"], &v["relays"][3]["state"], &v["behind"]), (&json!("old-link"), &json!("unknown"), &json!([])), "no copy here: nothing to send");
     }
 
     #[test]

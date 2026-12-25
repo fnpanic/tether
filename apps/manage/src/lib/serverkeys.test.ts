@@ -1,9 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { announceList, confirmed, currentKey, fromProblem, isKey, newest, notSwitched, retireCommands, retireList, step, switchCommands } from "./serverkeys.ts";
+import { againList, announceList, confirmed, currentKey, fromProblem, isKey, newest, notSwitched, retireCommands, retireList, step, switchCommands } from "./serverkeys.ts";
 
 const A = "A".repeat(43) + "=";
 const B = "B".repeat(43) + "=";
+
+test("a list signed with a previous admin key can be published again as it is", () => {
+  const relay = (serial: number, previous_key: boolean, keys: object[]) => ({ server: "https://r", reachable: true, verified: true, serial, previous_key, keys }) as any;
+  assert.deepEqual(againList([relay(2, true, [{ key: B }]), relay(3, true, [{ key: A, expires: 10_000 }, { key: B, not_before: 5 }])], 1000), [{ key: A, expires: 10_000 }, { key: B, not_before: 5 }]);
+  assert.deepEqual(againList([relay(3, true, [{ key: A, expires: 900 }, { key: B }])], 1000), [{ key: B }]);
+  assert.equal(againList([relay(3, true, [{ key: B }]), relay(4, false, [{ key: B }])]), null);
+  assert.equal(againList([]), null);
+});
 
 test("steps follow what the relays serve", () => {
   assert.equal(step({}, null), "generate");

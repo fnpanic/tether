@@ -73,6 +73,8 @@ export interface AppState {
   /** The relay list parsed from settings.server (first = reads). */
   servers: string[];
   data_dir: string;
+  /** settings.json is there but cannot be read: nothing overwrites it. */
+  settings_error?: string | null;
   /** Staff sign-in (no token): offered by the relays, the person and their Tether Manage roles. */
   signin: SignIn;
   /** Where the source code of this build is. */
@@ -113,6 +115,8 @@ export interface Live {
   bundle: Bundle | null;
   /** Relays that serve another policy than `bundle` with the same serial: two key holders published at once. */
   split: { server: string; doc: Bundle }[];
+  /** `bundle` was signed with a previous admin key: publish it again with the present one. */
+  previous_key?: boolean;
 }
 export interface Change {
   scope: string;

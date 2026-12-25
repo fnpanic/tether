@@ -613,9 +613,12 @@ watches it in production).
   ~€6.49/month with 1 TB egress included; one full rollout = 0.35 TB) and point
   `platforms.*.url` in `latest.json` there; the updaters accept any https URL because the files
   are signed. The relays then serve only the manifest. As a safety net the nginx config caps
-  `/download/` and `/q/` per node at 32 parallel downloads × 512 KB/s = 128 Mbit/s (13 % of the
-  port; more get 503 and the updaters retry on their next check), so even a forced update served
-  from a front leaves the relayed sessions ≥ 87 % of the port. The manifest is never limited.
+  the downloads of a node at 512 KB/s each with two budgets: 32 at a time for the updaters
+  (`/download/` without a browser's `User-Agent`), 16 for people (a browser on `/download/`, and
+  every `/q/` link), and at most 6 of each per address (IPv6: per /64). Together 192 Mbit/s (19 % of the
+  port), so even a forced update served from a front leaves the relayed sessions ≥ 80 % of it, and
+  a rollout never keeps a customer from TetherQS, not even at an address whose devices update. More get 503: the updaters retry on their next
+  check, a person sees a short page that asks to try again in a minute. The manifest is never limited.
 - **API storms**: all 10 000 devices within 20 s = 1 500 req/s: tether-api 0.9 core +
   nginx 0.12 core on front 1 (Measured › tether-api, proxy-benchmark.md (e)): 20 % of an AX41 on
   top of the worst-case 53 % lands at ~70 % for the 20 s of the storm, then back. If front 1 is
@@ -734,7 +737,8 @@ hbbr last (it drains). Checks: `/readyz` on 21121/21122, `/api/policy`, a `/q/` 
 - *Heartbeats 429 for a whole site*: new devices behind one IP are limited to 30/min; they appear
   over the next minutes.
 - *Release day*: publish per channel, files on object storage. Served by an nginx front, downloads
-  are capped at 128 Mbit/s per node (32 × 512 KB/s; the 33rd gets 503 and retries later); a
+  are capped at 192 Mbit/s per node (32 updaters + 16 people × 512 KB/s, 6 of each per address; more get 503
+  and retry later); a
   Caddy front has no cap and a forced update to all devices saturates it for ~50 minutes.
 - Load test a change: `tools/load/hosts-run.sh`, `relay-run.sh`, `relay-ab.sh` (two builds),
   `api-run.sh`, `qdl-run.sh`, `dl-run.sh`, `restart-run.sh`; profile hbbr with `relay-perf.sh`.

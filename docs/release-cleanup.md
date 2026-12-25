@@ -150,7 +150,8 @@ recognise (`latest.json`, `releases.json`, `index.html`, anything unknown) are n
 - **Pinned versions per policy**: do not exist (only channels). The pin list (K6) covers the
   admin's own wishes per run; a stored pin list is not proposed.
 - **Custom apps**: use the K2 exe; their `qcache/` copy is outside `download/` and already
-  replaced on change (`qcache_drop`). Out of scope.
+  replaced on change (`qcache_drop`); since 0.7.2 tether-api also removes the copies of deleted and
+  expired apps and of apps nobody downloaded for 7 days (`qcache_sweep`). Out of scope.
 - **Download page assets** (`index.html`): never deleted (unknown name); K5 keeps what it links.
 
 ## 3. Who executes it: options

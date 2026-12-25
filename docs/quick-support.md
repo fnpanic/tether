@@ -306,7 +306,9 @@ and stored on every relay together with a private, expiring download link
 [api.md](api.md#custom-apps-branded-tetherqs-downloads)). The relay serves the channel's current
 `TetherQS-<v>.exe` with the signed profile appended (`<signed JSON><u32 LE length>TQSPROF1`) as
 `<Name>-Support.exe`, and to a Mac browser the TetherQS zip as `<Name>-Support.zip` holding
-`<Name>-Support [<mac id>].app` (`/q/<token>/mac` and `/q/<token>/windows` choose explicitly). Unknown, revoked and expired links all answer `404`; 30 requests per minute
+`<Name>-Support [<mac id>].app` (`/q/<token>/mac` and `/q/<token>/windows` choose explicitly). A phone gets a page that says to open the link on the computer that needs help. While
+the current version is halted, the link serves the newest older one the relay still has that was published and not halted itself. Unknown, revoked and
+expired links all answer `404` with the same short page; 30 requests per minute
 per IP; the admin sees download counts. The exe itself stays the same build: no per-customer compilation. If
 the release exe is Authenticode-signed (`scripts/sign-windows.ps1`, see
 [code-signing.md](code-signing.md#custom-tetherqs-apps)), the trailer goes at the end of its certificate

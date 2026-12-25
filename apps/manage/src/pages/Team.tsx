@@ -25,6 +25,8 @@ interface Loaded {
   rolled_back?: string | null;
   /** This PC holds a higher serial signed with another admin key, which is not used. */
   ignored?: string | null;
+  /** The document was signed with a previous admin key: publish it again with the present one. */
+  previous_key?: boolean;
 }
 
 /** Fingerprints of the given keys, computed as they appear. */
@@ -184,7 +186,7 @@ export function Team() {
     if (draft) invoke("team_check", { doc: draft }).then(() => setProblem(null), (e) => setProblem(e.message));
   }, [draft]);
 
-  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed || loaded.rolled_back));
+  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed || loaded.rolled_back || loaded.previous_key));
   const changed = useRef(false);
   changed.current = !!draft && (!loaded || dirty);
   useEffect(() => () => void (changed.current || setDraft(null)), []);
@@ -196,7 +198,7 @@ export function Team() {
   const edit = (f: (d: TeamDoc) => TeamDoc) => draft && setDraft(f(draft));
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
-  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...teamChanges(loaded.signed ? loaded.doc : null, draft)] : [];
+  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft)] : [];
   const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft) })) : [];
   const older = loaded?.differ.filter((s) => !split.some((x) => x.server === s)) ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
@@ -253,6 +255,7 @@ export function Team() {
         <p className="mb-3 text-caption text-warn">The relays still use a plain roster. Below is the first team document it becomes (every entry keeps today's rights); signing and publishing it switches the relays to signed documents for good.</p>
       )}
       {loaded?.rolled_back && <p className="mb-3 select-text text-caption text-warn">{loaded.rolled_back}</p>}
+      {loaded?.previous_key && <p className="mb-3 text-caption text-warn">This document was signed with a previous admin key. Check every entry, then sign and publish it with the present key.</p>}
       {loaded?.ignored && <p className="mb-3 select-text text-caption text-warn">{loaded.ignored}</p>}
       {older.map((s) => (
         <p key={s} className="text-caption text-warn">
@@ -455,7 +458,7 @@ export function Team() {
           {mustTick && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-              I checked the sign-in settings and the KeyHolder mapping above: they decide who can sign in and who signs for the organisation.
+              I checked {loaded.previous_key ? "every entry, the sign-in settings" : "the sign-in settings"} and the KeyHolder mapping above: they decide who can sign in and who signs for the organisation.
             </label>
           )}
         </PublishSheet>

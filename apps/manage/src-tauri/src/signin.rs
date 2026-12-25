@@ -84,8 +84,12 @@ fn roles_at(relays: &[String]) -> Vec<String> {
 }
 
 
-fn client() -> R<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent(concat!("tether-manage/", env!("CARGO_PKG_VERSION"))).build().map_err(|e| e.to_string())
+fn client(relay: &str) -> R<reqwest::blocking::Client> {
+    let mut b = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent(concat!("tether-manage/", env!("CARGO_PKG_VERSION")));
+    if let Some(p) = crate::api::route(relay) {
+        b = b.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?);
+    }
+    b.build().map_err(|e| e.to_string())
 }
 
 fn answer(r: reqwest::Result<reqwest::blocking::Response>) -> R<(u16, Vec<u8>)> {
@@ -98,7 +102,7 @@ fn answer(r: reqwest::Result<reqwest::blocking::Response>) -> R<(u16, Vec<u8>)> 
 fn signed(relay: &str, method: &str, path: &str, body: &[u8]) -> R<(u16, Vec<u8>)> {
     let sig = reqauth::sign_request_for_kid(&SESSION_KEY, relay, method, path, body, crate::api::now());
     let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-    let mut rq = client()?.request(m, format!("{}{path}", relay.trim_end_matches('/'))).header(reqauth::HEADER, sig);
+    let mut rq = client(relay)?.request(m, format!("{}{path}", relay.trim_end_matches('/'))).header(reqauth::HEADER, sig);
     if !body.is_empty() {
         rq = rq.header("Content-Type", "application/json").body(body.to_vec());
     }
@@ -126,9 +130,11 @@ pub mod policy {
         crate::servers_in(&dir()).into_iter().map(|s| (s.clone(), s)).collect()
     }
 
-    /// Manage has no proxy setting: the provider is reached directly.
+    /// The system proxy for the sign-in provider (oidc.rs tries it first, then the direct way).
+    // shortcut: asked for Microsoft's address whatever the provider is; pass the provider's own
+    // when a proxy file (PAC) sends another provider elsewhere.
     pub fn proxy_url() -> Option<String> {
-        None
+        crate::api::route("https://login.microsoftonline.com/")
     }
 
     pub fn write_atomic(path: &PathBuf, data: &[u8]) -> std::io::Result<()> {
@@ -149,7 +155,7 @@ pub mod team {
     }
 
     pub fn config_get(relay: &str) -> R<(u16, Vec<u8>)> {
-        answer(client()?.get(format!("{}/api/team/config", relay.trim_end_matches('/'))).send())
+        answer(client(relay)?.get(format!("{}/api/team/config", relay.trim_end_matches('/'))).send())
     }
 
     /// `POST /api/team/session`: the access token and the session key, signed by it with `kid`.
