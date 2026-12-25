@@ -6273,7 +6273,7 @@ index acf86ab..52d5fce 100644
    set sh4 to "cp -rf " & prefs2_toml & " /var/root/Library/Preferences/com.carriez.RustDesk/;"
  
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index a09783d..42d2870 100644
+index a09783d..ff4e33f 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
 @@ -2172,6 +2172,11 @@ pub fn prepare_custom_client_update() -> ResultType<bool> {
@@ -6288,7 +6288,19 @@ index a09783d..42d2870 100644
      let mut exe = std::env::current_exe()?.to_str().unwrap_or("").to_owned();
      // if defined portable appname entry, replace original executable name with it.
      if let Ok(portable_exe) = std::env::var(PORTABLE_APPNAME_RUNTIME_ENV_KEY) {
-@@ -4201,7 +4206,7 @@ pub fn message_box(text: &str) {
+@@ -4106,6 +4111,11 @@ sc start {app_name}
+ }
+ 
+ fn run_after_run_cmds(silent: bool) {
++    // Session 0 (a deployment script, a service): nobody would see the window or the icon, and they
++    // would keep the computer "in use" for the unattended update until the next restart.
++    if get_current_process_session_id() == Some(0) {
++        return;
++    }
+     let (_, _, _, exe) = get_install_info();
+     if !silent {
+         log::debug!("Spawn new window");
+@@ -4201,7 +4211,7 @@ pub fn message_box(text: &str) {
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
@@ -6297,7 +6309,7 @@ index a09783d..42d2870 100644
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
-@@ -4432,7 +4437,7 @@ pub fn try_set_window_foreground(window: HWND) {
+@@ -4432,7 +4442,7 @@ pub fn try_set_window_foreground(window: HWND) {
  }
  
  pub mod reg_display_settings {
@@ -6306,7 +6318,7 @@ index a09783d..42d2870 100644
      use serde_derive::{Deserialize, Serialize};
      use std::collections::HashMap;
      use winreg::{enums::*, RegValue};
-@@ -4496,6 +4501,7 @@ pub mod reg_display_settings {
+@@ -4496,6 +4506,7 @@ pub mod reg_display_settings {
      }
  
      pub fn restore_reg_connectivity(reg_recovery: RegRecovery, force: bool) -> ResultType<()> {
@@ -6314,7 +6326,7 @@ index a09783d..42d2870 100644
          let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
          let reg_item = hklm.open_subkey_with_flags(&reg_recovery.path, KEY_READ | KEY_WRITE)?;
          if !force {
-@@ -4537,6 +4543,60 @@ pub mod reg_display_settings {
+@@ -4537,6 +4548,60 @@ pub mod reg_display_settings {
              _ => RegType::REG_NONE,
          }
      }
@@ -6375,7 +6387,7 @@ index a09783d..42d2870 100644
  }
  
  pub fn get_printer_names() -> ResultType<Vec<String>> {
-@@ -4893,6 +4953,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
+@@ -4893,6 +4958,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
  mod tests {
      use super::*;
  

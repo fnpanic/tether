@@ -25,7 +25,11 @@ try {
       if ($had) { Wait-For $running }
     }
     if ($action -eq 'service') { Start-Process $exe -ArgumentList '--install-service'; Wait-For $running; Start-Sleep 5 }
-    if ($action -eq 'password') { "password: $((& $exe --password $value | Out-String).Trim())" }
+    if ($action -eq 'password') { 
+      # --password until 0.6.x, --set-password (standard input) since 0.7.0.
+      if ([version](& $exe --version | Out-String).Trim() -ge [version]'0.7.0') { $value | & $exe --set-password | Out-Null; "password: exit code $LASTEXITCODE" }
+      else { "password: $((& $exe --password $value | Out-String).Trim())" }
+    }
     if ($action -eq 'uninstall' -and (Test-Path "$dir\uninstall.exe")) {
       Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
       Wait-For { -not (Get-Service Tether -ErrorAction SilentlyContinue) -and -not (Test-Path $exe) }
