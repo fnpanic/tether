@@ -206,7 +206,7 @@ const APPS = {
         ["idle-copied", "quick", "/", { state: qstate(), act: async (p) => { await btn(p, /^(Show password|Passwort anzeigen)$/); await btn(p, /^(Copy ID|ID kopieren)$/); } }],
         ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`request-${n}`, "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "", ...c })] }, { approve_mode: "click" }) }]),
         // Still there after 4 s.
-        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }], act: async (p) => { await sleep(3600); if (!(await p.getByRole("status").isVisible())) throw new Error("the message is gone"); } }],
+        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }], act: async (p) => { await sleep(3600); if (!(await p.locator("[role=status][popover]").isVisible())) throw new Error("the message is gone"); } }],
         ["idle-incoming-off", "quick", "/", { state: qstate({ incoming_off: true }) }],
         ["idle-update-failed", "quick", "/", { state: qstate({ blocked: true }, {}, { available: "0.5.27", error: tr("Version 0.5.27 did not start, so version 0.5.26 stays in use: could not restart: no answer within 45 s", "Version 0.5.27 ist nicht gestartet. Version 0.5.26 bleibt in Betrieb: TetherQS konnte nicht neu starten: keine Antwort innerhalb von 45 s") }) }],
         ["session-agent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "health_agent", payload: { id: 1, action: "install", outcome: "installed" } }] }],
