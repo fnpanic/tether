@@ -16,9 +16,9 @@
 //! - The system proxy (env, Windows static/PAC/WPAD, macOS) is detected (proxy.rs) and used automatically;
 //!   a proxy configured explicitly by the user still wins.
 
-use std::time::Duration;
-
 use hbb_common::config::{DEFAULT_SETTINGS, OVERWRITE_LOCAL_SETTINGS, OVERWRITE_SETTINGS};
+
+use crate::proxy::{self, Found};
 
 /// Relay host compiled into this build (also used by hbb_common for the rendezvous server).
 const RELAY: Option<&str> = option_env!("TETHER_SERVER");
@@ -37,12 +37,11 @@ pub fn apply() {
         l.insert(k.to_owned(), "N".to_owned());
     }
     drop(l);
-    refresh_system_proxy();
-    // Laptops move between office, home and VPN: keep the detected proxy current.
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(60));
-        refresh_system_proxy();
-    });
+    let target = || {
+        let host = crate::policy::primary_host();
+        format!("https://{}/", if host.is_empty() { "example.com" } else { host })
+    };
+    proxy::watch(target, librustdesk::platform::is_root(), proxy_failing, set_system_proxy);
 }
 
 /// Windows firewall rule the installer creates for the direct listener (hooks.nsh).
@@ -136,17 +135,22 @@ fn enforced(relay: Option<&str>) -> Vec<(String, String)> {
     v.into_iter().map(|(k, val)| (k.to_owned(), val)).collect()
 }
 
-fn refresh_system_proxy() {
-    let host = crate::policy::primary_host();
-    let target = format!("https://{}/", if host.is_empty() { "example.com" } else { host });
-    let detected = crate::proxy::detect_proxy(&target, librustdesk::platform::is_root(), false);
+/// The last attempt through the proxy failed (the relay connection's, `hbb_common::websocket`).
+fn proxy_failing() -> bool {
+    hbb_common::websocket::route_attempts().iter().rev().find(|a| a.via_proxy).is_some_and(|a| !a.ok)
+}
+
+fn set_system_proxy(found: Option<&Found>) {
+    // Reaches the window with the options of the hosting process; always present, so never stored.
+    OVERWRITE_SETTINGS.write().unwrap().insert(PROXY_NOTICE.to_owned(), proxy::notice(found).to_owned());
     let mut d = DEFAULT_SETTINGS.write().unwrap();
-    match detected {
-        Some(url) => {
-            if d.get("proxy-url") != Some(&url) {
-                hbb_common::log::info!("using system proxy {}", crate::diag::without_credentials(&url));
+    match found {
+        Some(f) => {
+            if d.get("proxy-url") != Some(&f.url) {
+                // Without user:password: the logs go into support bundles.
+                hbb_common::log::info!("using system proxy {}", crate::diag::without_credentials(&proxy::real(&f.url)));
             }
-            d.insert("proxy-url".to_owned(), url);
+            d.insert("proxy-url".to_owned(), f.url.clone());
         }
         None => {
             if d.remove("proxy-url").is_some() {
@@ -155,6 +159,9 @@ fn refresh_system_proxy() {
         }
     }
 }
+
+/// Option with what the user must know about the proxy (`proxy::notice`).
+pub const PROXY_NOTICE: &str = "tether-proxy-notice";
 
 #[cfg(test)]
 mod tests {

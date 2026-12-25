@@ -15,14 +15,13 @@ use hbb_common::config::{Config, LocalConfig, DEFAULT_SETTINGS, OVERWRITE_SETTIN
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use tether_trust::{
     envelope,
-    policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
+    policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, MAX_DOC, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
     serverkeys,
     VerifyingKey,
 };
 
 const ADMIN_KEYS: Option<&str> = option_env!("TETHER_ADMIN_PUB_KEY");
 const SERVER: Option<&str> = option_env!("TETHER_SERVER");
-const MAX_DOC: usize = 256 * 1024;
 
 static EFFECTIVE: RwLock<Option<Effective>> = RwLock::new(None);
 /// Core options this module put into OVERWRITE_SETTINGS, removed again when policy unlocks them.
@@ -110,10 +109,9 @@ pub struct Http {
 /// The route that worked last is tried first: `(through the proxy, port 443)`.
 static ROUTE: Mutex<(bool, bool)> = Mutex::new((true, true));
 
-/// Detects the proxy (same detection as the relay connection).
+/// Through the proxy of the relay connection (`netpolicy::apply`).
 pub fn http() -> Http {
-    let target = base_url().unwrap_or_else(|| "https://example.com".into());
-    Http { proxy: crate::netpolicy::detect_proxy(&format!("{target}/")), https_only: dev_apis().is_none() }
+    Http { proxy: DEFAULT_SETTINGS.read().unwrap().get("proxy-url").cloned(), https_only: dev_apis().is_none() }
 }
 
 impl Http {

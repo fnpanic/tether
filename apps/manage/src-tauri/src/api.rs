@@ -2,8 +2,6 @@
 //! path (with query) and body bytes that go on the wire.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,7 +24,10 @@ pub fn route(address: &str) -> Option<String> {
     let find = {
         let origin = origin.clone();
         move || {
-            let p = crate::proxy::detect_proxy(&format!("{origin}/"), false, true).filter(|p| proxy_works(p, &url));
+            // One that is gone or refuses the address must not cut Manage off where the direct way works.
+            let p = crate::proxy::detect_proxy(&format!("{origin}/"), false, true)
+                .filter(|f| f.answer == crate::proxy::Answer::Open && f.url.starts_with("http")) // this client speaks no SOCKS
+                .map(|f| f.url);
             ROUTES.lock().unwrap().insert(origin, (Instant::now(), p.clone()));
             p
         }
@@ -40,27 +41,6 @@ pub fn route(address: &str) -> Option<String> {
             p
         }
         None => find(),
-    }
-}
-
-/// Whether `proxy` lets this PC through to `target`: one that is gone or refuses the address must
-/// not cut Manage off where the direct way works. A slow answer counts as yes, and so does a wish for
-/// a password when the proxy's address has one (this client signs in no other way).
-fn proxy_works(proxy: &str, target: &reqwest::Url) -> bool {
-    let Ok(p) = reqwest::Url::parse(proxy) else { return false };
-    match p.scheme() {
-        "http" => {}
-        "https" => return true,
-        _ => return false, // this client speaks no SOCKS
-    }
-    let (Ok(addrs), Some(host)) = (p.socket_addrs(|| Some(80)), target.host_str()) else { return false };
-    let Some(mut s) = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(3)).ok()) else { return false };
-    let to = format!("{host}:{}", target.port_or_known_default().unwrap_or(443));
-    let mut head = [0; 12];
-    let answer = s.set_read_timeout(Some(Duration::from_secs(5))).and_then(|_| write!(s, "CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n\r\n")).and_then(|_| s.read_exact(&mut head));
-    match answer {
-        Ok(()) => head[9] == b'2' || (&head[9..] == b"407" && !p.username().is_empty()),
-        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
     }
 }
 
@@ -468,12 +448,6 @@ pub(crate) mod tests {
             });
             url
         };
-        let target = reqwest::Url::parse("https://relay.invalid/").unwrap();
-        let wants_password = proxy("407");
-        assert!(proxy_works(&proxy("200"), &target) && proxy_works(&wants_password.replace("//", "//user:pw@"), &target));
-        assert!(!proxy_works(&wants_password, &target) && !proxy_works(&proxy("403"), &target) && !proxy_works("http://127.0.0.1:9", &target) && !proxy_works("socks5://127.0.0.1:9", &target));
-        seen.lock().unwrap().clear();
-
         ROUTES.lock().unwrap().insert("https://relay.invalid".into(), (Instant::now(), Some(proxy("200"))));
         assert!(tauri::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
         assert_eq!(seen.lock().unwrap().first().map(String::as_str), Some("CONNECT relay.invalid:443 HTTP/1.1"));

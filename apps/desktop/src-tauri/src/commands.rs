@@ -63,6 +63,8 @@ pub struct Status {
     /// A server knows this ID as another device: "" | "held <code>" | "held-partly <code>" (another
     /// server accepts it) | "moved" (this device took a new ID).
     id_notice: String,
+    /// What the hosting process says about the proxy: "" | "sign-in" | "pac" | "wpad" (`proxy::notice`).
+    proxy_notice: String,
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
     installed: bool,
     /// Windows asks for an administrator before protected settings change.
@@ -81,6 +83,7 @@ fn status() -> Status {
         status: s.status_num,
         key_confirmed: s.key_confirmed,
         id_notice: api::id_notice(),
+        proxy_notice: api::get_option(crate::netpolicy::PROXY_NOTICE),
         installed: api::is_service_installed(),
         needs_admin: crate::admin_settings::needs_administrator(),
         version: env!("CARGO_PKG_VERSION").to_owned(),

@@ -1,6 +1,6 @@
 // Settings → Diagnostics: what support needs to know about this install and its network path.
 import { useEffect, useState } from "react";
-import { invoke } from "../lib/ipc";
+import { invoke, proxyText } from "../lib/ipc";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { Button, StatusDot, TextField, Toggle } from "../components/ui";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
@@ -21,6 +21,7 @@ interface Info {
   policy: { serial: number; group: string | null; sources: string[] };
   relay: string;
   proxy: string | null;
+  proxyNotice: string;
   dns: { host: string; addrs?: string[]; error?: string; ms: number };
   routes: Route[];
   errors: string[];
@@ -108,7 +109,10 @@ export function Diagnostics() {
           {info ? `serial ${info.policy.serial}${info.policy.group ? `, group ${info.policy.group}` : ""} (${info.policy.sources.join(", ")})` : ""}
         </Line>
         <Line k="Server">{info?.relay}</Line>
-        <Line k="Proxy">{info ? info.proxy ?? "none, direct connection" : ""}</Line>
+        <Line k="Proxy">
+          {info ? info.proxy ?? "none, direct connection" : ""}
+          {proxyText(info?.proxyNotice) && <div className="mt-1 font-sans text-warn">{proxyText(info?.proxyNotice)}</div>}
+        </Line>
         <Line k="DNS">{info ? (info.dns.error ? `failed: ${info.dns.error}` : `${info.dns.addrs?.join(", ")} (${info.dns.ms} ms)`) : ""}</Line>
       </section>
 

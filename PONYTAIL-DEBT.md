@@ -13,15 +13,13 @@ shortcut) and 4 kept, each now with a trigger that can be observed. Regenerated 
 `review-fixes`): 3 new markers (`server/api/src/main.rs:75`, `hooks.nsh:79`, `team.rs:71`), and 2 markers that
 the list did not have (`update-e2e.mjs:307`, `crates/tether-trust/src/custom.rs:110`).
 
-## Open (10)
+## Open (11)
 
-- `apps/desktop/src-tauri/src/netpolicy.rs:217` and `apps/quick/src-tauri/src/netpolicy.rs:213`:
-  corporate proxy on macOS. ceiling: static HTTPS proxy from `scutil --proxy` only; a network that
-  only offers PAC/WPAD goes direct. upgrade: when a customer's Macs show
-  `ProxyAutoConfigEnable : 1` in `scutil --proxy` (no customer has PAC today). KEPT. The two files
-  differ in the firewall rule name, how the target URL is built and the Windows service's machine
-  proxy (desktop only), and they live in two crates without a shared one that both could use for
-  this, so they stay two files.
+- `apps/desktop/src-tauri/src/proxy.rs` (`MacSettings`): Auto Proxy Discovery (WPAD) on macOS. ceiling:
+  seen and named in Diagnostics, not used; PAC files and static proxies are. upgrade: when a
+  network offers Macs nothing else.
+- `apps/desktop/src-tauri/src/proxy.rs` (`connect`): the page of a `407`. ceiling: read only with a
+  `Content-Length`. upgrade: when a proxy that signs in sends that page in chunks.
 - `apps/desktop/src-tauri/src/policy.rs:410`: machine policy on macOS read via `defaults`, no plist
   crate. ceiling: one string key (`PolicyJson`, the only one read). upgrade: when a second managed
   key or a non-string value is read. KEPT.

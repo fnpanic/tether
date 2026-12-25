@@ -63,6 +63,9 @@ pub struct Bundle {
     pub assignments: BTreeMap<String, String>,
 }
 
+/// Largest signed policy: the relays (`LIMIT_POLICY`) and TetherQS take no more.
+pub const MAX_DOC: usize = 256 << 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {

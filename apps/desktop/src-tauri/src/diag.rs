@@ -21,7 +21,7 @@ fn relay_host() -> &'static str {
 
 /// Proxy without credentials.
 fn proxy_shown() -> Option<String> {
-    Some(without_credentials(&policy::proxy_url()?))
+    Some(without_credentials(&crate::proxy::real(&policy::proxy_url()?)))
 }
 
 /// A URL without `user:pass@`, for logs and the diagnostics page (the logs go into support bundles).
@@ -67,6 +67,8 @@ pub fn info() -> Value {
         "update": crate::update::status(),
         "relay": relay_host(),
         "proxy": proxy_shown(),
+        // The hosting process may be the service, whose proxy and account are others than this one's.
+        "proxyNotice": Some(librustdesk::ui::api::get_option(crate::netpolicy::PROXY_NOTICE)).filter(|n| !n.is_empty()).unwrap_or_else(|| Config::get_option(crate::netpolicy::PROXY_NOTICE)),
         "dns": dns(),
         "routes": websocket::route_attempts(),
         "errors": last_errors(40),

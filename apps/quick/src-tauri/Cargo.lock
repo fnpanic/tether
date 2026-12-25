@@ -9608,6 +9608,7 @@ dependencies = [
 name = "tether-quick"
 version = "0.7.2"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
  "hbb_common",
  "lzma-rs",

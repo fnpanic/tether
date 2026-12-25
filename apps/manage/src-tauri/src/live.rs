@@ -21,6 +21,9 @@ pub struct Change {
     pub risk: bool,
     /// Changes where devices connect or which versions still work: the review needs an explicit tick before signing.
     pub confirm: bool,
+    /// The devices (uuids) of a change that is the same for several.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
 }
 
 /// Features whose change a reviewer must not miss: where devices connect and take policy and
@@ -70,7 +73,7 @@ fn layer_changes(scope: &str, from: &Layer, to: &Layer, out: &mut Vec<Change>) {
         let label = f.map_or(id.as_str(), |f| f.en).to_owned();
         let (fw, tw) = (rule_words(f, a), rule_words(f, b));
         let (risk, confirm) = risky(id);
-        out.push(Change { scope: scope.into(), text: format!("{scope}: {label}: {fw} → {tw}"), label: Some(label), from: Some(fw), to: Some(tw), risk, confirm });
+        out.push(Change { scope: scope.into(), text: format!("{scope}: {label}: {fw} → {tw}"), label: Some(label), from: Some(fw), to: Some(tw), risk, confirm, devices: Vec::new() });
     }
 }
 
@@ -105,13 +108,13 @@ pub fn changes(live: Option<&Bundle>, draft: &Bundle) -> Vec<Change> {
         let scope = format!("Group {g}");
         match (live.groups.get(g), draft.groups.get(g)) {
             (None, Some(d)) => {
-                out.push(Change { scope: scope.clone(), label: None, from: None, to: None, text: format!("{scope} created for {} devices", d.profile), risk: false, confirm: false });
+                out.push(Change { scope: scope.clone(), label: None, from: None, to: None, text: format!("{scope} created for {} devices", d.profile), risk: false, confirm: false, devices: Vec::new() });
                 layer_changes(&scope, &none, &d.overrides, &mut out);
             }
-            (Some(_), None) => out.push(Change { scope: scope.clone(), label: None, from: None, to: None, text: format!("{scope} deleted"), risk: false, confirm: false }),
+            (Some(_), None) => out.push(Change { scope: scope.clone(), label: None, from: None, to: None, text: format!("{scope} deleted"), risk: false, confirm: false, devices: Vec::new() }),
             (Some(l), Some(d)) => {
                 if l.profile != d.profile {
-                    out.push(Change { scope: scope.clone(), label: None, from: Some(l.profile.clone()), to: Some(d.profile.clone()), text: format!("{scope} now targets {} devices (was {})", d.profile, l.profile), risk: false, confirm: false });
+                    out.push(Change { scope: scope.clone(), label: None, from: Some(l.profile.clone()), to: Some(d.profile.clone()), text: format!("{scope} now targets {} devices (was {})", d.profile, l.profile), risk: false, confirm: false, devices: Vec::new() });
                 }
                 layer_changes(&scope, &l.overrides, &d.overrides, &mut out);
             }
@@ -119,15 +122,25 @@ pub fn changes(live: Option<&Bundle>, draft: &Bundle) -> Vec<Change> {
         }
     }
     let devices: BTreeSet<&String> = live.assignments.keys().chain(draft.assignments.keys()).collect();
+    // Many devices with the same move are one line with a list, or nobody reads the review.
+    let mut moves: BTreeMap<(Option<&String>, Option<&String>), Vec<String>> = BTreeMap::new();
     for d in devices {
         let (a, b) = (live.assignments.get(d), draft.assignments.get(d));
-        let text = match (a, b) {
-            (None, Some(g)) => format!("Device {} added to group {g}", short(d)),
-            (Some(g), None) => format!("Device {} removed from group {g}", short(d)),
-            (Some(x), Some(y)) if x != y => format!("Device {} moved from group {x} to {y}", short(d)),
-            _ => continue,
+        if a != b {
+            moves.entry((a, b)).or_default().push(d.clone());
+        }
+    }
+    for ((a, b), mut devices) in moves {
+        let who = if let [one] = &devices[..] { format!("Device {}", short(one)) } else { format!("{} devices", devices.len()) };
+        let what = match (a, b) {
+            (Some(x), Some(y)) => format!("moved from group {x} to {y}"),
+            (Some(g), None) => format!("removed from group {g}"),
+            (_, g) => format!("added to group {}", g.map_or("", |g| g)),
         };
-        out.push(Change { scope: "Devices".into(), label: None, from: a.cloned(), to: b.cloned(), text, risk: false, confirm: false });
+        if devices.len() == 1 {
+            devices.clear();
+        }
+        out.push(Change { scope: "Devices".into(), label: None, from: a.cloned(), to: b.cloned(), text: format!("{who} {what}"), risk: false, confirm: false, devices });
     }
     // What a reviewer must not miss first (stable: the order within each part stays).
     out.sort_by_key(|c| !c.risk);
@@ -286,6 +299,16 @@ mod tests {
         assert!(changes(Some(&draft), &Bundle { serial: 1, ..draft.clone() }).is_empty());
         assert_eq!(changes(None, &draft).len(), 7);
         assert!(changes(None, &Bundle::default()).is_empty());
+    }
+
+    #[test]
+    fn many_devices_are_one_change() {
+        let live = Bundle { assignments: [("away".to_owned(), "desk".to_owned())].into(), ..Default::default() };
+        let mut draft = Bundle::default();
+        draft.assignments.extend((0..500).map(|i| (format!("device-{i:03}"), "desk".to_owned())));
+        let all = changes(Some(&live), &draft);
+        assert_eq!(all.iter().map(|c| (c.text.as_str(), c.devices.len())).collect::<Vec<_>>(), [("500 devices added to group desk", 500), ("Device away removed from group desk", 0)]);
+        assert_eq!(all[0].devices[499], "device-499");
     }
 
     #[test]

@@ -36,6 +36,18 @@ export const TEXTS = {
     en: "No connection to the support server, so your technician cannot connect yet. Please check your internet connection.",
     de: "Keine Verbindung zum Support-Server. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte prüfen Sie Ihre Internetverbindung.",
   },
+  "offline.proxy": {
+    en: "The proxy of this network asks for a sign-in that TetherQS cannot give, so your technician cannot connect. Please ask your IT to let the support server through without a sign-in.",
+    de: "Der Proxy dieses Netzwerks verlangt eine Anmeldung, die TetherQS nicht leisten kann. Ihr Techniker kann sich deshalb nicht verbinden. Bitte lassen Sie Ihre IT den Support-Server ohne Anmeldung freigeben.",
+  },
+  "offline.pac": {
+    en: "This Mac uses an automatic proxy configuration (PAC) that TetherQS could not read. Please ask your IT to check it, or enter the HTTPS proxy in System Settings › Network.",
+    de: "Dieser Mac verwendet eine automatische Proxy-Konfiguration (PAC), die TetherQS nicht lesen konnte. Bitte lassen Sie Ihre IT sie prüfen, oder tragen Sie den HTTPS-Proxy in den Systemeinstellungen unter „Netzwerk“ ein.",
+  },
+  "diag.proxy.wpad": {
+    en: "This Mac looks for a proxy by itself (Auto Proxy Discovery). TetherQS does not use that; if this network needs a proxy, enter it in System Settings › Network.",
+    de: "Dieser Mac sucht selbst nach einem Proxy (automatische Proxy-Entdeckung). TetherQS nutzt das nicht. Braucht dieses Netzwerk einen Proxy, tragen Sie ihn in den Systemeinstellungen unter „Netzwerk“ ein.",
+  },
   "id.moved": {
     en: "This device has a new ID, because the server knows the old one as another device.",
     de: "Dieses Gerät hat eine neue ID, weil der Server die alte als anderes Gerät kennt.",

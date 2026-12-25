@@ -63,6 +63,8 @@ pub struct State {
     id: String,
     /// The ID was replaced, because a server knows the old one as another device.
     moved: bool,
+    /// Why the proxy keeps this computer offline: "" | "sign-in" | "pac" | "wpad" (`proxy::notice`).
+    proxy: String,
     password: String,
     /// -1 offline, 0 connecting, 1 ready
     status: i32,
@@ -155,6 +157,7 @@ fn state() -> State {
         lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         moved: api::id_notice() == "moved",
+        proxy: hbb_common::config::Config::get_option(crate::netpolicy::PROXY_NOTICE),
         password: api::temporary_password(),
         // Not ready while the relay has not confirmed this device's key.
         status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },
@@ -347,6 +350,7 @@ pub(crate) struct Diagnostics {
     fingerprint: String,
     servers: Vec<String>,
     pub(crate) proxy: Both,
+    proxy_notice: String,
     elevated: bool,
     policy_serial: u64,
     policy_group: Option<String>,
@@ -361,7 +365,8 @@ pub(crate) fn diagnostics() -> Diagnostics {
         id: api::get_id(),
         fingerprint: api::get_fingerprint(),
         servers: policy::base_urls(),
-        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
+        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(&crate::proxy::real(p))).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
+        proxy_notice: hbb_common::config::Config::get_option(crate::netpolicy::PROXY_NOTICE),
         elevated: elevated(),
         policy_serial: e.serial,
         policy_group: e.group,

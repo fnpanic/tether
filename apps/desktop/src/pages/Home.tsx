@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Copy, Eye, EyeOff, FolderSync, LayoutList, Lock, MoreHorizontal, RefreshCw, Search, Settings as SettingsIcon, Trash2, Video } from "lucide-react";
-import { api, formatId, invoke, type Peer, type Status } from "../lib/ipc";
+import { api, formatId, invoke, proxyText, type Peer, type Status } from "../lib/ipc";
 import { Button, copyText, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, useToast } from "../components/ui";
 import { Settings } from "./Settings";
 import { UpdateCard } from "../components/UpdateCard";
@@ -37,8 +37,10 @@ function useStatus() {
 
 const OFFLINE = "No connection to your server: others cannot reach this device. Check this computer's network connection; Settings › Diagnostics shows more.";
 const NO_HOST = "Tether's background process does not answer: others cannot reach this device. Restart Tether; if that does not help, restart this computer.";
+/** The proxy that keeps this device offline (a Mac's search for one is no fault). */
+const proxyFault = (s: Status | null) => (s && s.status !== 1 && s.status !== -1 && s.proxy_notice !== "wpad" ? proxyText(s.proxy_notice) : "");
 /** -2: not registered at a relay. -1: the hosting process of this computer does not answer. */
-const offlineText = (s: Status | null) => (s?.status === -1 ? NO_HOST : OFFLINE);
+const offlineText = (s: Status | null) => proxyFault(s) || (s?.status === -1 ? NO_HOST : OFFLINE);
 const isOffline = (s: Status | null) => !!s && s.status < 0;
 
 function StatusPill({ s }: { s: Status | null }) {
@@ -92,7 +94,7 @@ function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: 
       </div>
 
       <div role="status" className="mt-auto flex items-center gap-2 pt-8 text-caption text-muted short:pt-4">
-        {isOffline(s) ? (
+        {isOffline(s) || proxyFault(s) ? (
           <span className="text-danger">{offlineText(s)}</span>
         ) : (
           <>

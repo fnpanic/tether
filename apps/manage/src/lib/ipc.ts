@@ -61,6 +61,10 @@ export interface Device {
   server_keys_serial?: number;
   ip: string;
   last_seen: number;
+  /** docs/api.md "Heartbeat"; "" or absent: the app or its relay is older. */
+  update_state?: string;
+  /** The version `update_state` is about. */
+  update_version?: string;
 }
 /** What one relay says about devices that ask for a known ID with another key (host_keys_all). */
 export interface HostKeyRelay {
@@ -157,6 +161,8 @@ export interface Change {
   risk?: boolean;
   /** Where devices connect, or the minimum version: an explicit tick before publishing. */
   confirm?: boolean;
+  /** Uuids of the devices, when the change is about several. */
+  devices?: string[];
 }
 
 export const PROFILES = ["technician", "customer"] as const;

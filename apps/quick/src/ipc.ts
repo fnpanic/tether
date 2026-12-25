@@ -31,6 +31,8 @@ export interface State {
   id: string;
   /** The ID was replaced, because a server knows the old one as another device. */
   moved: boolean;
+  /** What stands in the way at the proxy: a key of PROXY (App.tsx), or "". */
+  proxy: string;
   password: string;
   /** 1 registered at a relay, 0 connecting, below 0 offline. */
   status: number;
@@ -76,6 +78,7 @@ export interface Diagnostics {
   fingerprint: string;
   servers: string[];
   proxy: string;
+  proxy_notice: string;
   elevated: boolean;
   policy_serial: number;
   policy_group: string | null;
