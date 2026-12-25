@@ -11,24 +11,25 @@ cd "$W"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
 # Ports away from the defaults so a running relay on this machine does not interfere.
-P=ws://127.0.0.1:41219 B=ws://127.0.0.1:41319
-start_primary() { HEALTH_PORT=41221 "$BIN/hbbr" -p 41217 -k _ >primary.log 2>&1 & primary=$!; pids+=($primary); }
-HEALTH_PORT=0 "$BIN/hbbs" -p 41116 -k _ \
-  -r "$P|http://127.0.0.1:41221/readyz,$B|http://127.0.0.1:41321/readyz|backup" >hbbs.log 2>&1 &
+# Below 32768: Linux gives the ports from there on to outgoing connections, so one could be taken.
+P=ws://127.0.0.1:28219 B=ws://127.0.0.1:28319
+start_primary() { HEALTH_PORT=28221 "$BIN/hbbr" -p 28217 -k _ >primary.log 2>&1 & primary=$!; pids+=($primary); }
+HEALTH_PORT=0 "$BIN/hbbs" -p 28116 -k _ \
+  -r "$P|http://127.0.0.1:28221/readyz,$B|http://127.0.0.1:28321/readyz|backup" >hbbs.log 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do [ -s id_ed25519.pub ] && break; sleep 0.1; done
 KEY="$(cat id_ed25519.pub)"
 start_primary
-HEALTH_PORT=41321 "$BIN/hbbr" -p 41317 -k _ >backup.log 2>&1 &
+HEALTH_PORT=28321 "$BIN/hbbr" -p 28317 -k _ >backup.log 2>&1 &
 pids+=($!)
 sleep 4  # first health round
 
 relay_of_new_session() {
-  "$BIN/relay-harness" hbbs=ws://127.0.0.1:41118 key="$KEY" sessions=1 seconds=2 |
+  "$BIN/relay-harness" hbbs=ws://127.0.0.1:28118 key="$KEY" sessions=1 seconds=2 |
     tr -d ' \n' | grep -o '"relays":\["[^"]*"' | cut -d'"' -f4
 }
 expect() {
-  local got; got="$(relay_of_new_session)"
+  local got; got="$(relay_of_new_session)" || true  # no answer: reported below, with the log
   if [ "$got" != "$1" ]; then
     echo "FAIL ($2): expected $1, got '${got}'"; tail -n 30 hbbs.log; exit 1
   fi
