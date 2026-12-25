@@ -23,6 +23,8 @@ SKIP=(
   audit_log                                 # a session or file record may be 32 KiB, was 8 KiB
   slow_uploads_leave_workers_for_heartbeats # uploads without Tether-Body-Sha256 share one slot, were 4
   release_upload_nonce_outlives_a_slow_replay # looks into nonces.json, now also nonces.log
+  custom_apps                               # a private link without a release to serve: 503, was 404
+  file_work_runs_without_the_state_lock     # the same
   # Need the small TETHER_TEST_* limits, which only builds with the feature test-hooks read; scripts/test-relay.sh runs them.
   a_flood_of_reads_is_folded_in_the_team_audit_log
   a_flood_of_refused_writes_is_folded_in_the_team_audit_log
