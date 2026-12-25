@@ -1,3 +1,5 @@
+import { fromCore, t } from "./lang";
+
 /**
  * Windows admin prompts (UAC) on a TetherQS host. The core reports them as msgboxes
  * (`custom-uac-nocancel`, `custom-elevated-foreground-nocancel`) and withdraws them with
@@ -13,16 +15,14 @@ export function hostNote(typeOrTag: string): HostNote | null {
 }
 
 export const NOTE_TEXT: Record<HostNote, string> = {
-  uac: "An admin prompt (UAC) is open on the remote computer. You cannot see or answer it from here: the person there has to click Yes or No.",
-  "elevated-window":
-    "The window in front runs as administrator: Windows ignores your mouse and keyboard in it. Request admin access (Remote actions) or switch to another window.",
+  uac: t("uac.note"),
+  "elevated-window": t("uac.window"),
 };
 
-export const ADMIN_ON = "Admin access is on: admin windows and UAC prompts now work in this session.";
-export const DECLINED =
-  "Admin access was declined on the remote computer (or its prompt was closed). The session continues without admin rights; you can request it again under Remote actions.";
+export const ADMIN_ON = t("uac.on");
+export const DECLINED = t("uac.declined");
 // Any other prompt (a program, a protected folder): its answer stays on the remote computer.
-export const CLOSED = "The admin prompt on the remote computer was answered or closed.";
+export const CLOSED = t("uac.closed");
 
 /** Time for the host to report admin access after a UAC prompt closed (helper start, 1 s polling). */
 export const UAC_SETTLE_MS = 5000;
@@ -39,7 +39,7 @@ export function uacOutcome(adminOn: boolean, requested: boolean): string | null 
 
 /** The host's answer to "Request admin access" (core ElevationResponse) when it failed. */
 export function elevationError(text: string): string {
-  if (/no need/i.test(text)) return "Admin access is already on for this remote computer.";
-  if (/no permission/i.test(text)) return "Admin access cannot be requested: the person at the remote computer has turned off mouse and keyboard control.";
-  return `Admin access could not be requested: ${text}`;
+  if (/no need/i.test(text)) return t("uac.already");
+  if (/no permission/i.test(text)) return t("uac.nocontrol");
+  return t("uac.failed", { error: fromCore(text) });
 }

@@ -3,6 +3,7 @@
 // none of them reaches the webview.
 import { create } from "zustand";
 import { invoke } from "./ipc";
+import { t } from "./lang";
 import { clean } from "./hosts/sbom";
 
 export interface RelayAnswer {
@@ -42,8 +43,8 @@ export type Perms = Record<Perm, boolean>;
 export const PERM_TEXT: Record<Perm, { what: string; missing: string }> = {
   write: { what: "change shared tags and links", missing: "Your team role does not allow changes (write)." },
   audit: { what: "read a computer's session log", missing: "Your team role does not include session logs (audit)." },
-  sbom: { what: "software lists and software search", missing: "Your team role does not include software lists (sbom)." },
-  agent: { what: "install or remove the health monitoring agent", missing: "Your team role does not allow installing or removing the health monitoring agent (agent)." },
+  sbom: { what: "software lists and software search", missing: t("software.role") },
+  agent: { what: "install or remove the health monitoring agent", missing: t("agent.menu.role") },
 };
 
 /** This app's permissions as the backend knows them (the session's, else the roster entry's; all

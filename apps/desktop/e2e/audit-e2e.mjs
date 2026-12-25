@@ -18,6 +18,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const T = "C:\\cargo-target\\audit";
 const TECH = process.env.TECH_EXE || `${T}\\debug\\tether.exe`;

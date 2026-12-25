@@ -537,7 +537,7 @@ fn main_fit(cur: (f64, f64), area: Option<(f64, f64)>, advanced: bool) -> ((f64,
 }
 
 fn cm_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let w = base(app, "cm", "/cm")?
+    let w = base(app, "cm", if crate::lang::german() { "/cm?lang=de" } else { "/cm" })?
         .inner_size(380.0, 560.0)
         .resizable(false)
         .always_on_top(true)
@@ -739,6 +739,9 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
     }
     if c.relay {
         route.push_str("&relay=1");
+    }
+    if crate::lang::german() {
+        route.push_str("&lang=de");
     }
     let w = match base(app, &label, &route).and_then(|b| {
         b.fullscreen(c.fullscreen)

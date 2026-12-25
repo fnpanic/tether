@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const { OLD_SETUP, NEW_SETUP, OLD_EXE, TECH_EXE: NEW_EXE } = process.env;
 if (!OLD_SETUP || !NEW_SETUP || !OLD_EXE || !NEW_EXE) throw new Error("OLD_SETUP, NEW_SETUP, OLD_EXE and TECH_EXE are needed");

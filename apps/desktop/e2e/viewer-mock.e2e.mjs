@@ -363,6 +363,26 @@ async function inputAndErrors(browser, name) {
   await ctx.close();
 }
 
+/** On a German system: the smallest window, the shortcut to the toolbar, a refusal in the core's words. */
+async function german(browser, name) {
+  const tag = (s) => `[${name}] German window: ${s}`;
+  const p = await browser.newPage({ viewport: { width: 640, height: 400 } });
+  await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&lang=de`, { timeout: 120000 });
+  await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"));
+  await p.mouse.click(320, 300);
+  await p.keyboard.press("Control+Alt+Home");
+  check(tag("Ctrl+Alt+Home gives the keyboard to the toolbar"), await until(() => p.getByText("Tastatur: dieses Fenster").isVisible(), 2000));
+  const out = await p.evaluate(() => [...document.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.width && (r.left < 0 || r.right > innerWidth)).map(([n]) => n));
+  check(tag("every button of the toolbar is inside"), out.length === 0 && (await p.evaluate(() => document.documentElement.lang)) === "de", out.join(", "));
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?nohost=1#/session/mock2?peer=902114538&lang=de`);
+  for (const [text, shown] of [["Connection not allowed", "Verbindung nicht erlaubt"], ["Maintenance until noon", "Maintenance until noon"]]) {
+    await until(() => p.evaluate(async (text) => ((await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", title: "Connection Error", text, retry: false }), !!document.querySelector("[role=alert]")), text));
+    check(tag(`"${text}" is shown as "${shown}"`), await until(async () => (await p.getByRole("alert").innerText()).includes(shown), 2000), await p.getByRole("alert").innerText());
+  }
+  await p.close();
+}
+
 /** The file transfer window: how jobs end, a lost connection, overwrite answers, deletes, big folders. */
 async function fileTransfers(browser, name) {
   const tag = (s) => `[${name}] file transfer: ${s}`;
@@ -553,6 +573,7 @@ async function run(name) {
   await windowsSessions(browser, name);
   await recordingAndTyping(browser, name);
   await inputAndErrors(browser, name);
+  await german(browser, name);
   await fileTransfers(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));

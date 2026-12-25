@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Copy, Link2, RotateCcw, Trash2, Unlink } from "lucide-react";
 import { Button, IconButton, Modal } from "../ui";
 import { invoke } from "../../lib/ipc";
+import { fromCore, locale, t } from "../../lib/lang";
 import { errorText } from "../../lib/policy";
 import { checksOf, clip, groupChecks, healthText, linkedText, linkState, pick } from "../../lib/hosts/health";
 import { label, type CheckState, type Host, type ReportCheck, type StatusHostReply, type StatusSummary } from "../../lib/hosts/model";
@@ -14,13 +15,13 @@ import { ago, day, Fold, HealthDot } from "./bits";
 
 type Lang = "de" | "en";
 const ICON: Record<CheckState, "crit" | "warn" | "ok" | "setup"> = { crit: "crit", warn: "warn", ok: "ok", unknown: "setup" };
-const WORD: Record<CheckState, string> = { crit: "Critical", warn: "Warning", ok: "OK", unknown: "Unknown" };
+const WORD: Record<CheckState, string> = { crit: t("health.crit"), warn: t("health.warn"), ok: t("health.ok"), unknown: t("health.unknown") };
 
 /** A device time (RFC 3339) as a short local date and time; anything else as clipped text. */
-function when(t: string | undefined): string {
-  if (!t) return "";
-  const d = Date.parse(t);
-  return Number.isNaN(d) ? clip(t, 40) : new Date(d).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+function when(time: string | undefined): string {
+  if (!time) return "";
+  const d = Date.parse(time);
+  return Number.isNaN(d) ? clip(time, 40) : new Date(d).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
 /** `team_status_host` for this host: on mount (the detail panel is mounted per host) and again when
@@ -34,17 +35,17 @@ export function useStatusHost(h: Host): StatusHostReply | string | null {
     if (!relay || !uuid) return;
     let live = true;
     // Arrow keys move through hosts quickly: only a host the cursor rests on is asked for.
-    const t = setTimeout(
+    const timer = setTimeout(
       () =>
         invoke<StatusHostReply>("team_status_host", { relay, uuid }).then(
-          (x) => live && setR(x ?? "No report."),
-          (e) => live && setR(errorText(e).replace(/^[a-z-]+: /, "")),
+          (x) => live && setR(x ?? t("health.noreport")),
+          (e) => live && setR(fromCore(errorText(e).replace(/^[a-z-]+: /, ""))),
         ),
       250,
     );
     return () => {
       live = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [relay, uuid, seen]);
   return r;
@@ -66,7 +67,7 @@ function Check({ c, lang, hint = true }: { c: ReportCheck; lang: Lang; hint?: bo
           <div className="break-words text-footnote text-muted">
             {value}
             {value && since ? " · " : ""}
-            {since && `since ${since}`}
+            {since && t("health.since", { time: since })}
           </div>
         )}
         {h && <div className="mt-0.5 whitespace-pre-line break-words text-footnote text-ink-80">{h}</div>}
@@ -78,6 +79,7 @@ function Check({ c, lang, hint = true }: { c: ReportCheck; lang: Lang; hint?: bo
 type Ask = "link" | "unlink" | "remove";
 
 /** Who this agent is linked to, and the team actions on it: confirm a claim (link), unlink, remove.
+ *  The actions show only in the host list (a session window has no `team.me`), so their texts are English.
  *  Nothing links by itself: a member with write decides, after one explicit confirmation. */
 function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: StatusHostReply | null; nameOf?: (id: string) => string | undefined; holderOf?: (id: string) => StatusSummary | "conflict" | undefined; ask: Ask | null; setAsk: (a: Ask | null) => void }) {
   const write = useHosts((s) => !!s.team.me?.write);
@@ -226,8 +228,8 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
     // Oldest first from the relay: shown newest first.
     return list
       .filter((x) => {
-        const t = x && typeof x.id === "string" ? (x.at ?? Date.parse(x.time) / 1000) : -Infinity;
-        return (Number.isNaN(t) || t >= from) && (!f || x.id.toLowerCase().includes(f));
+        const at = x && typeof x.id === "string" ? (x.at ?? Date.parse(x.time) / 1000) : -Infinity;
+        return (Number.isNaN(at) || at >= from) && (!f || x.id.toLowerCase().includes(f));
       })
       .reverse();
   }, [rep, filter]);
@@ -235,24 +237,24 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
   const titleOf = new Map(checks.map((c) => [c.id, clip(pick(c.title, lang), 120)]));
 
   return (
-    <section aria-label="Health" className="mt-5" data-testid="health-section">
+    <section aria-label={t("health")} className="mt-5" data-testid="health-section">
       <div className="flex items-baseline justify-between gap-2 text-footnote">
-        <span className="font-semibold text-muted">Health</span>
-        <span className="min-w-0 truncate text-right text-muted" title={new Date(s.last_seen * 1000).toLocaleString()}>
-          reported {ago(s.last_seen, now)}, agent {clip(s.agent, 32)}
+        <span className="font-semibold text-muted">{t("health")}</span>
+        <span className="min-w-0 truncate text-right text-muted" title={new Date(s.last_seen * 1000).toLocaleString(locale)}>
+          {t("health.reported", { ago: ago(s.last_seen, now), version: clip(s.agent, 32) })}
         </span>
       </div>
-      {s.customer && <div className="mt-0.5 text-right text-footnote text-muted">Customer {clip(s.customer, 32)}</div>}
+      {s.customer && <div className="mt-0.5 text-right text-footnote text-muted">{t("health.customer", { name: clip(s.customer, 32) })}</div>}
       <div className="mt-1 flex items-center gap-1.5 text-caption">
         <HealthDot s={h.health} />
         <span className={h.health === "ok" || h.health === "setup" ? "text-ink-80" : "text-ink"}>{healthText(h, now)}</span>
       </div>
       <LinkPart h={h} rep={rep} nameOf={nameOf} holderOf={holderOf} ask={ask} setAsk={setAsk} />
 
-      {reply === null && <div className="mt-2 text-footnote text-muted">Loading report…</div>}
+      {reply === null && <div className="mt-2 text-footnote text-muted">{t("health.loading")}</div>}
       {typeof reply === "string" && <div className="mt-2 text-footnote text-warn">{clip(reply, 300)}</div>}
-      {rep && !rep.report && <div className="mt-2 text-footnote text-muted">No full report yet.</div>}
-      {rep?.report && checks.length === 0 && <div className="mt-2 text-footnote text-muted">This report lists no checks.</div>}
+      {rep && !rep.report && <div className="mt-2 text-footnote text-muted">{t("health.nofull")}</div>}
+      {rep?.report && checks.length === 0 && <div className="mt-2 text-footnote text-muted">{t("health.nochecks")}</div>}
 
       {view.faults.map((g) => (
         <div key={g.name} className="mt-3">
@@ -269,17 +271,17 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
 
       {view.setup.length > 0 && (
         <div className="mt-3">
-          <div className="text-footnote font-semibold text-ink-80">Setup</div>
+          <div className="text-footnote font-semibold text-ink-80">{t("health.setup.title")}</div>
           <ul>
             {view.setup.map((c) => (
-              <Check key={c.id} c={{ ...c, value: c.value || "not configured" }} lang={lang} />
+              <Check key={c.id} c={{ ...c, value: c.value || t("health.setup.value") }} lang={lang} />
             ))}
           </ul>
         </div>
       )}
       {view.unknown.length > 0 && (
         <div className="mt-2">
-          <Fold label={`${view.unknown.length} unknown (not counted as a fault)`} open={!!open.unknown} onToggle={() => flip("unknown")} />
+          <Fold label={t("health.unknown.n", { n: view.unknown.length })} open={!!open.unknown} onToggle={() => flip("unknown")} />
           {open.unknown && (
             <ul className="pl-4">
               {view.unknown.map((c) => (
@@ -292,11 +294,11 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
 
       {view.passed.length > 0 && (
         <div className="mt-3">
-          <div className="text-footnote font-semibold text-ink-80">Passed</div>
+          <div className="text-footnote font-semibold text-ink-80">{t("health.passed")}</div>
           {view.passed.map((g) => (
             <div key={g.name}>
               <Fold
-                label={`${clip(g.name, 80)}: ${g.checks.length} ${g.checks.length === 1 ? "check" : "checks"} passed`}
+                label={t(g.checks.length === 1 ? "health.passed.1" : "health.passed.n", { group: clip(g.name, 80), n: g.checks.length })}
                 open={!!open[`g:${g.name}`]}
                 onToggle={() => flip(`g:${g.name}`)}
                 extra={<HealthDot s="ok" size={12} label="" />}
@@ -313,24 +315,24 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
         </div>
       )}
 
-      {s.sbom && (sbom ? <SoftwarePart key={s.uuid} h={h} /> : <div className="mt-3 border-t border-hairline pt-2 text-footnote text-muted" data-testid="software-not-permitted">Software: {PERM_TEXT.sbom.missing}</div>)}
+      {s.sbom && (sbom ? <SoftwarePart key={s.uuid} h={h} /> : <div className="mt-3 border-t border-hairline pt-2 text-footnote text-muted" data-testid="software-not-permitted">{t("software.no", { why: PERM_TEXT.sbom.missing })}</div>)}
 
       {rep && (
         <div className="mt-3 border-t border-hairline pt-2">
-          <Fold label="History (90 days)" open={!!open.history} onToggle={() => flip("history")} />
+          <Fold label={t("health.history.90")} open={!!open.history} onToggle={() => flip("history")} />
           {open.history && (
             <div className="pb-2">
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value.slice(0, 64))}
                 onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Filter by check"
-                aria-label="Filter history by check"
+                placeholder={t("health.filter")}
+                aria-label={t("health.filter.label")}
                 spellCheck={false}
                 className="mt-1 h-8 w-full rounded-xl border border-hairline bg-parchment px-3 font-mono text-footnote text-ink outline-none placeholder:font-sans placeholder:text-faint focus-visible:border-focus"
               />
-              {history.length === 0 && <div className="mt-1 text-footnote text-muted">No changes{filter ? " for this check" : ""}.</div>}
-              <ul aria-label="History" className="mt-1 max-h-[240px] space-y-1 overflow-y-auto">
+              {history.length === 0 && <div className="mt-1 text-footnote text-muted">{t(filter ? "health.nochanges.filter" : "health.nochanges")}</div>}
+              <ul aria-label={t("health.history")} className="mt-1 max-h-[240px] space-y-1 overflow-y-auto">
                 {history.slice(0, 500).map((x, i) => (
                   <li key={i} className="text-footnote">
                     <div className="flex justify-between gap-2">
@@ -347,24 +349,24 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
               </ul>
             </div>
           )}
-          <Fold label={`All checks (${checks.length})`} open={!!open.all} onToggle={() => flip("all")} />
+          <Fold label={t("health.all.n", { n: checks.length })} open={!!open.all} onToggle={() => flip("all")} />
           {open.all && (
-            <ul aria-label="All checks" className="pb-2">
+            <ul aria-label={t("health.all")} className="pb-2">
               {checks.map((c) => (
                 <Check key={c.id} c={c} lang={lang} hint={false} />
               ))}
             </ul>
           )}
-          <Fold label="Raw report" open={!!open.raw} onToggle={() => flip("raw")} />
+          <Fold label={t("health.raw")} open={!!open.raw} onToggle={() => flip("raw")} />
           {open.raw && (
             <div className="relative pb-2">
               {rep.report ? (
                 <>
-                  <pre aria-label="Raw report" tabIndex={0} className="max-h-[320px] overflow-auto rounded-xl border border-hairline bg-parchment p-3 font-mono text-[11px] leading-[1.45] text-ink-80">
+                  <pre aria-label={t("health.raw")} tabIndex={0} className="max-h-[320px] overflow-auto rounded-xl border border-hairline bg-parchment p-3 font-mono text-[11px] leading-[1.45] text-ink-80">
                     {raw}
                   </pre>
                   <IconButton
-                    label={copied === "ok" ? "Raw report copied" : "Copy raw report"}
+                    label={copied === "ok" ? t("health.raw.copied") : t("health.raw.copy")}
                     className="!absolute right-1.5 top-1.5 !h-7 !w-7 bg-parchment"
                     onClick={() =>
                       navigator.clipboard.writeText(raw).then(
@@ -377,12 +379,12 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
                   </IconButton>
                   {copied === "failed" && (
                     <div role="alert" className="mt-1 text-footnote text-danger">
-                      Could not copy. Please try again.
+                      {t("copy.failed")}
                     </div>
                   )}
                 </>
               ) : (
-                <div className="text-footnote text-muted">No full report yet.</div>
+                <div className="text-footnote text-muted">{t("health.nofull")}</div>
               )}
             </div>
           )}

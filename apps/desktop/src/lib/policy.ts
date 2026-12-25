@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { inTauri, invoke } from "./ipc";
+import { fromCore, t } from "./lang";
 
 export interface Effective {
   profile: string;
@@ -48,9 +49,9 @@ export function usePolicy() {
   return usePolicyStore((s) => s.eff);
 }
 
-/** Backend errors look like `locked:<feature>: <text>`; show only the text. */
+/** Backend errors look like `locked:<feature>: <text>` or `locked: <text>`; show only the text. */
 export function errorText(e: unknown): string {
   const s = String(e);
-  const m = /^locked:[^:]+: (.*)$/s.exec(s);
-  return m ? m[1] : s.replace(/^offline: /, "Cannot reach the server: ");
+  if (s.startsWith("offline: ")) return t("offline", { error: s.slice(9) });
+  return fromCore(/^locked:(?:[^ :][^:]*:)? (.*)$/s.exec(s)?.[1] ?? s);
 }

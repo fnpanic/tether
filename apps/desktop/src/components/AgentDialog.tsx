@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui";
 import { invoke } from "../lib/ipc";
+import { t } from "../lib/lang";
 import { errorText } from "../lib/policy";
 import { clean } from "../lib/hosts/sbom";
 import { agentConfirm, agentView, OFFER_LABEL, PROGRESS, type AgentAction, type AgentAnswer, type AgentOffer } from "../lib/agent";
@@ -59,19 +60,19 @@ export function AgentBody({ r, busy, err, ask, onOffer, onConfirm, onBack, onClo
   const c = ask && r ? agentConfirm(ask, r.a) : null;
   const v = r && !busy ? agentView(r.a, r.did) : null;
   return (
-    <div ref={box} role="dialog" aria-label={c ? c.title : "Health monitoring agent"} data-testid="agent-dialog" className="animate-rise absolute left-1/2 top-16 z-30 w-[400px] max-w-[calc(100%-32px)] -translate-x-1/2 rounded-2xl border border-white/10 glass p-4 shadow-float">
-      <div className="text-callout font-semibold">{c ? c.title : "Health monitoring agent"}</div>
+    <div ref={box} role="dialog" aria-label={c ? c.title : t("agent")} data-testid="agent-dialog" className="animate-rise absolute left-1/2 top-16 z-30 max-h-[calc(100%-72px)] w-[400px] max-w-[calc(100%-32px)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-white/10 glass p-4 shadow-float">
+      <div className="text-callout font-semibold">{c ? c.title : t("agent")}</div>
       {c ? (
         <>
           {c.warn && (
             <p role="alert" className="mt-2 rounded-xl bg-black/30 px-3 py-2 text-caption font-semibold text-warn">
-              Warning: {c.warn}
+              {t("agent.warning", { text: c.warn })}
             </p>
           )}
           <p className="mt-2 text-caption text-white/70">{c.text}</p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" size="sm" className="!text-white/70 hover:!bg-white/10" autoFocus onClick={onBack}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button variant="primary" size="sm" onClick={() => onConfirm(c.action)}>
               {c.button}
@@ -84,12 +85,12 @@ export function AgentBody({ r, busy, err, ask, onOffer, onConfirm, onBack, onClo
             {busy ? (
               <p className="text-white/70">{PROGRESS[busy]}</p>
             ) : err ? (
-              <p className="break-words text-warn">Could not ask the remote computer: {clean(err, 300)}</p>
+              <p className="break-words text-warn">{t("agent.error", { error: clean(err, 300) })}</p>
             ) : (
               v && (
                 <>
                   <p className={v.problem ? "text-warn" : "text-white/85"}>{v.text}</p>
-                  {v.detail && <p className="mt-1 break-words text-footnote text-white/55">The remote computer says: “{v.detail}”</p>}
+                  {v.detail && <p className="mt-1 break-words text-footnote text-white/55">{t("agent.says", { text: v.detail })}</p>}
                 </>
               )
             )}
@@ -97,7 +98,7 @@ export function AgentBody({ r, busy, err, ask, onOffer, onConfirm, onBack, onClo
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             {!busy && err && (
               <Button size="sm" variant="ghost" className="!text-white/70 hover:!bg-white/10" onClick={() => onOffer("again")}>
-                Ask again
+                {t("agent.offer.again")}
               </Button>
             )}
             {!busy &&
@@ -108,7 +109,7 @@ export function AgentBody({ r, busy, err, ask, onOffer, onConfirm, onBack, onClo
                 </Button>
               ))}
             <Button data-close variant="ghost" size="sm" className="!text-white/70 hover:!bg-white/10" onClick={onClose}>
-              Close
+              {t("close")}
             </Button>
           </div>
         </>

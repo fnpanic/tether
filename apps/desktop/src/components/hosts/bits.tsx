@@ -1,6 +1,7 @@
 // Small pieces of the Advanced mode UI: tag chips, key hints, status dots, the tag input.
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleDot, CircleX, Minus, TriangleAlert, Unlink2, X } from "lucide-react";
+import { locale, t } from "../../lib/lang";
 import { normTag, tagColor, type HealthState, type Online, type Store } from "../../lib/hosts/model";
 
 export function TagDot({ tag, meta, size = 7 }: { tag: string; meta: Store["tags"]; size?: number }) {
@@ -50,28 +51,28 @@ export function OnlineDot({ s }: { s: Online }) {
 }
 
 /** Health of a row: shape and colour differ per state, and the label names it (never colour alone). */
-export const HEALTH_LABEL: Record<HealthState, string> = { crit: "Critical", warn: "Warning", stale: "Not reporting", setup: "Setup needed", ok: "OK", none: "No agent", conflict: "Link conflict" };
+export const HEALTH_LABEL: Record<HealthState, string> = { crit: t("health.crit"), warn: t("health.warn"), stale: t("health.stale"), setup: t("health.setup"), ok: t("health.ok"), none: t("health.none"), conflict: t("health.conflict") };
 const HEALTH_ICON = { crit: [CircleX, "text-danger"], warn: [TriangleAlert, "text-warn"], stale: [CircleDashed, "text-muted"], setup: [CircleDot, "text-muted"], ok: [CircleCheck, "text-ok"], none: [Minus, "text-faint"], conflict: [Unlink2, "text-danger"] } as const;
 
 /** `label`: another name for the same shape (a single check's state); "" when the control around it is named. */
 export function HealthDot({ s, size = 13, label }: { s: HealthState; size?: number; label?: string }) {
   const [Icon, c] = HEALTH_ICON[s];
-  const t = label ?? `Health: ${HEALTH_LABEL[s]}`;
+  const name = label ?? t("health.is", { state: HEALTH_LABEL[s] });
   return (
-    <span {...(t ? { role: "img", "aria-label": t, title: t } : { "aria-hidden": true })} className={`inline-grid shrink-0 place-items-center ${c}`}>
+    <span {...(name ? { role: "img", "aria-label": name, title: name } : { "aria-hidden": true })} className={`inline-grid shrink-0 place-items-center ${c}`}>
       <Icon size={size} strokeWidth={2.25} aria-hidden />
     </span>
   );
 }
 
-export function ago(t: number, now = Date.now() / 1000): string {
-  if (!t) return "—";
-  const s = Math.max(0, now - t);
-  if (s < 90) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 45) return `${Math.round(s / 86400)} d ago`;
-  return new Date(t * 1000).toLocaleDateString();
+export function ago(at: number, now = Date.now() / 1000): string {
+  if (!at) return "—";
+  const s = Math.max(0, now - at);
+  if (s < 90) return t("ago.now");
+  if (s < 3600) return t("ago.min", { n: Math.round(s / 60) });
+  if (s < 86400) return t("ago.h", { n: Math.round(s / 3600) });
+  if (s < 86400 * 45) return t("ago.d", { n: Math.round(s / 86400) });
+  return new Date(at * 1000).toLocaleDateString(locale);
 }
 
 /** Add tags: type, Enter/comma/Tab commits; suggestions from the tags in use. */
@@ -161,4 +162,4 @@ export function Fold({ label, open, onToggle, extra }: { label: string; open: bo
 }
 
 /** A unix time as a medium local date and short time; "" for none. */
-export const day = (t: number | null | undefined) => (t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+export const day = (at: number | null | undefined) => (at ? new Date(at * 1000).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "");

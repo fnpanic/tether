@@ -6,6 +6,7 @@ import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
 import { ConnectionManager } from "./pages/ConnectionManager";
 import { inTauri, invoke } from "./lib/ipc";
+import { lang, t } from "./lib/lang";
 import { useMode } from "./lib/mode";
 import { useToast } from "./components/ui";
 import { errorText } from "./lib/policy";
@@ -56,6 +57,7 @@ function Main() {
 }
 
 applyTheme();
+document.documentElement.lang = lang;
 
 function route() {
   const hash = window.location.hash.replace(/^#/, "") || "/";
@@ -79,10 +81,10 @@ class Crash extends React.Component<{ children: React.ReactNode }, { error: stri
     if (!this.state.error) return this.props.children;
     return (
       <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-ink">
-        <div className="text-callout font-semibold">Something went wrong in this window</div>
+        <div className="text-callout font-semibold">{t("crash")}</div>
         <pre className="max-h-48 max-w-full overflow-auto whitespace-pre-wrap text-left font-mono text-footnote text-muted">{this.state.error}</pre>
         <button className="rounded-full bg-accent px-4 py-1.5 text-caption text-on-accent" onClick={() => location.reload()}>
-          Reload
+          {t("crash.reload")}
         </button>
       </div>
     );

@@ -13,6 +13,7 @@ mod hosts;
 mod instance;
 mod invites;
 mod keys;
+mod lang;
 mod netpolicy;
 mod oidc;
 mod policy;

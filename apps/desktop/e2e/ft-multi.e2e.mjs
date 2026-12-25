@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const EXE = process.env.TECH_EXE || "C:\\cargo-target\\ftmulti\\debug\\tether.exe";
 const HIDDEN = resolve(import.meta.dirname, "hidden-run.ps1");

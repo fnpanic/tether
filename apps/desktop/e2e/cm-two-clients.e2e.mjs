@@ -1,6 +1,6 @@
 // Two connections at once: each one's permissions can be seen and changed, and the switch sends
 // cm_permission for that connection. TetherQS (apps/quick, 420x560 window, Tauri IPC replaced by a
-// stand-in in the page) and the technician app's connection window (/cm, mock mode). Starts its own
+// stand-in in the page) and the technician app's connection window (/cm, mock mode, English and German). Starts its own
 // Vite dev servers; headless Chromium and WebKit.
 //
 //   node e2e/cm-two-clients.e2e.mjs [chromium|webkit]
@@ -67,18 +67,18 @@ function fakeTauri(state) {
 }
 
 /** Two technicians ask to record, the first one twice; a double click on Allow answers only the first. */
-async function questions(p, tag, cmd, ask) {
+async function questions(p, tag, cmd, ask, allow = "Allow") {
   for (const id of [1, 2, 1]) await ask({ conn_id: id, peer_name: `Technician ${id}`, text: "" });
   await sleep(700);
   const dlg = p.getByRole("dialog");
   check(tag("asked again: the question on screen stays the first technician's"), /Technician 1/.test(await dlg.innerText()));
   await p.evaluate(() => ((window.__calls ?? window.__mockCalls).length = 0));
   const answers = async () => JSON.stringify((await calls(p)).filter((c) => c.cmd === cmd).map((c) => [c.args.connId ?? c.args.id, c.args.allow]));
-  await dlg.getByRole("button", { name: "Allow", exact: true }).dblclick();
+  await dlg.getByRole("button", { name: allow, exact: true }).dblclick();
   await sleep(200);
   check(tag("a double click on Allow answers one question"), (await answers()) === "[[1,true]]" && /Technician 2/.test(await dlg.innerText()), await answers());
   await sleep(500);
-  await dlg.getByRole("button", { name: "Allow", exact: true }).click();
+  await dlg.getByRole("button", { name: allow, exact: true }).click();
   await sleep(200);
   check(tag("the next question can be answered after a moment"), (await answers()) === "[[1,true],[2,true]]" && !(await dlg.isVisible()), await answers());
 }
@@ -135,12 +135,12 @@ async function quick(name, port) {
   await browser.close();
 }
 
-async function cm(name, port) {
+async function cm(name, port, german) {
   const browser = await { chromium, webkit }[name].launch();
   const p = await browser.newPage({ viewport: { width: 380, height: 560 } });
   await p.addInitScript(() => (window.__mockCalls = []));
-  await p.goto(`http://localhost:${port}/#/cm`, { timeout: 120000 });
-  const tag = (s) => `[${name}] technician-app connection window ${s}`;
+  await p.goto(`http://localhost:${port}/#/cm${german ? "?lang=de" : ""}`, { timeout: 120000 });
+  const tag = (s) => `[${name}] technician-app connection window${german ? " in German" : ""} ${s}`;
   const tabs = p.locator("button", { hasText: /@/ });
   await tabs.nth(1).waitFor({ timeout: 10000 }).catch(() => {});
   check(tag("one tab per connection"), (await tabs.count()) === 2, String(await tabs.count()));
@@ -148,12 +148,12 @@ async function cm(name, port) {
     if ((await tabs.count()) < 2) break;
     await tabs.nth(i).click();
     await p.evaluate(() => (window.__mockCalls.length = 0));
-    const clicked = await p.getByRole("switch", { name: "Use clipboard" }).click({ timeout: 3000 }).then(() => true, (e) => String(e.message).split("\n")[0]);
+    const clicked = await p.getByRole("switch", { name: german ? "Zwischenablage benutzen" : "Use clipboard" }).click({ timeout: 3000 }).then(() => true, (e) => String(e.message).split("\n")[0]);
     check(tag(`connection ${id}: switch can be clicked`), clicked === true, clicked === true ? "" : clicked);
     const got = (await calls(p)).filter((c) => c.cmd === "cm_permission");
     check(tag(`connection ${id}: cm_permission for connection ${id}`), got.length === 1 && got[0].args.id === id && got[0].args.name === "clipboard" && got[0].args.enabled === false, JSON.stringify(got));
   }
-  await questions(p, tag, "cm_record_consent", (payload) => p.evaluate(async (payload) => (await import("/src/lib/mock.ts")).emit("cm", "record_consent_request", payload), payload));
+  await questions(p, tag, "cm_record_consent", (payload) => p.evaluate(async (payload) => (await import("/src/lib/mock.ts")).emit("cm", "record_consent_request", payload), payload), german ? "Erlauben" : "Allow");
   await browser.close();
 }
 
@@ -162,7 +162,7 @@ try {
   await Promise.all(servers.map((s) => s.ready));
   for (const e of engines) {
     await quick(e, servers[0].port);
-    await cm(e, servers[1].port);
+    for (const german of [false, true]) await cm(e, servers[1].port, german);
   }
 } finally {
   servers.forEach((s) => s.p.kill());
