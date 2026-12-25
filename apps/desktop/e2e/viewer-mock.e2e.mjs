@@ -372,7 +372,7 @@ async function fileTransfers(browser, name) {
 
   // ---- Big folder: only the rows in view are in the page; the keyboard reaches all.
   await listing("C:\\big", entries(10000));
-  await until(() => row("file-0.txt").isVisible());
+  await until(async () => (await row("file-0.txt").getAttribute("aria-setsize")) === "10000"); // the folder before has this name too
   const shown = await right.getByRole("option").count();
   check(tag("10,000 files: rows are drawn on demand"), shown > 5 && shown < 60, `${shown}`);
   await right.focus();
