@@ -281,7 +281,8 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     devices_all: () => ({ devices, failed: [] }),
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
     text_save: () => null,
-    features: () => FEATURES,
+    // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
+    features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
     policy_draft: () => draft,
     policy_save_draft: () => (draft = a.bundle),
     policy_check: () => null,

@@ -29,6 +29,9 @@ installs beside another organisation's on the same PC. It needs a `--config` fro
 [several-organisations.md](several-organisations.md#two-organisations-on-one-pc). Leave it unset
 for a single organisation.
 
+Tether can also install a health monitoring agent of your own when it is built with
+`TETHER_HEALTH_AGENT=1`; leave it unset otherwise ([health.md](health.md#the-build-switch)).
+
 ## 1. Get the sources and the build tools
 
 Windows: Rust (MSVC), Node 22+, LLVM (`LIBCLANG_PATH`), VS Build Tools, vcpkg (`VCPKG_ROOT`).

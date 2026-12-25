@@ -255,7 +255,10 @@ function Editor() {
     () => byArea(features, profile, only === "all" ? undefined : only === "set" ? (f) => !!layer[f.id] : (f) => !sameRule(layer[f.id], liveLayer[f.id])),
     [features, profile, only, layer, liveLayer],
   );
-  const setCount = Object.keys(layer).length;
+  const known = features.filter((f) => layer[f.id]);
+  const setCount = known.length;
+  // A feature this app does not offer (the health agent's, in a build without it): kept as it is.
+  const unknown = features.length ? Object.keys(layer).filter((id) => !known.some((f) => f.id === id)) : [];
   const unpublishedCount = features.filter((f) => f.profiles.includes(profile) && !sameRule(layer[f.id], liveLayer[f.id])).length;
 
   const setRule = (id: string, rule?: Rule) => {
@@ -413,6 +416,7 @@ function Editor() {
                   )}
                 </div>
               ))}
+              {unknown.length > 0 && <p className="mt-4 text-footnote text-muted">Also set in this layer, not managed by this build of Tether Manage and kept as it is: {unknown.join(", ")}.</p>}
               {!areas.length && <p className="py-8 text-center text-caption text-muted">{only === "set" ? "Nothing set in this layer: every feature uses the default." : "This layer matches the live policy."}</p>}
             </Card>
 

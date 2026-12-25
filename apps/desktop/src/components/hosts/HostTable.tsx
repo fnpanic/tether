@@ -47,7 +47,7 @@ export function sortHosts(rows: Host[], s: Sort): Host[] {
             ? pad(h.version)
             : // Health ascending = worst first (the first click answers "what needs me").
               k === "health"
-              ? -(healthRank(h.health) * 1e8 + (h.status?.counts.crit ?? 0) * 1e4 + (h.status?.counts.warn ?? 0))
+              ? -(healthRank(h) * 1e8 + (h.status?.counts.crit ?? 0) * 1e4 + (h.status?.counts.warn ?? 0))
               : k === "products"
                 ? productText(h).toLowerCase() || NONE
                 : k === "agent"

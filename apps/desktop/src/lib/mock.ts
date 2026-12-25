@@ -268,6 +268,9 @@ export const mock = {
         ];
         return { rows, missing: [] } as T;
       }
+      // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
+      case "health_agent_build":
+        return (q("agentbuild") === "1") as T;
       case "session_agent":
       case "health_agent_status": {
         // `?agent=<state>`: what the (remote, or for Settings this) computer answers to `status`;

@@ -87,7 +87,7 @@ export function agentView(a: AgentAnswer, did: AgentAction = "status"): AgentVie
     case "needs-service":
       return view("Needs Tether's service on the remote computer (Tether installed as a service).", [], false, true);
     case "not-supported":
-      return view("The remote computer does not support this: the health monitoring agent is for Windows computers with Tether installed.", [], false, true);
+      return view("The remote computer does not support this: the health monitoring agent needs Windows and a build of Tether that manages it.", [], false, true);
     case "too-old":
       return view("Tether on the remote computer is too old (needs 0.7.0).", [], false, true);
     default:

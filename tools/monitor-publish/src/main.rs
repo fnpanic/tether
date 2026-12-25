@@ -12,12 +12,16 @@
 //! monitor-publish index --channel <c> --app monitor|monitor-packs --version <v> --file <artifact>
 //!     [--rollout standard|fast|now] [--min-version <v>] --relay <https://host>[,<https://host>…]
 //! monitor-publish refresh --channel <c> --relay <https://host>[,<https://host>…]
+//! monitor-publish halt|resume --channel <c> --app monitor|monitor-packs --relay <https://host>[,<https://host>…]
 //! ```
 //!
 //! `monitor.json` expires 30 days after it is signed: `index` signs a fresh one, `refresh` signs the
 //! published one again unchanged but for `serial + 1` and a new expiry. Both keep the highest serial
 //! they ever published per channel in `monitor-serials.json` next to the key file, and refuse to go
 //! below it (a relay that lost or rolled back its `monitor.json` must not take the serial back).
+//! `halt` is a refresh that marks one entry halted (Tether installs nothing from it), `resume` takes
+//! the mark away; publishing a newer version of that app does too. Alone among them, `halt` goes
+//! ahead without the relays that do not answer.
 //!
 //! Key file: `MANAGE_KEYS`, else `$TETHER_MANAGE_DIR/keys.json`, else Tether Manage's data folder
 //! (`%APPDATA%\Tether-Manage\keys.json` on Windows). Issued tokens are journaled (id, label,
@@ -52,6 +56,7 @@ const USAGE: &str = "usage:
   monitor-publish index --channel <c> --app monitor|monitor-packs --version <v> --file <artifact>
       [--rollout standard|fast|now] [--min-version <v>] --relay <https://host>[,<https://host>...]
   monitor-publish refresh --channel <c> --relay <https://host>[,<https://host>...]
+  monitor-publish halt|resume --channel <c> --app monitor|monitor-packs --relay <https://host>[,<https://host>...]
 env: MANAGE_PASSPHRASE (required), MANAGE_KEYS (key file; default Tether Manage's keys.json)";
 
 fn main() {
@@ -166,7 +171,7 @@ fn run(args: &[String]) -> R<()> {
             }
             let relays = relays(&f)?;
             let keys = open_keys(&key_file(), passphrase())?;
-            let c = client()?;
+            let c = client(UPLOAD)?;
             let mut failed = 0;
             for r in &relays {
                 match list_devices(&c, &keys.admin, r, filter.as_deref()) {
@@ -215,15 +220,16 @@ fn run(args: &[String]) -> R<()> {
             let a = artifact(Path::new(&need(&f, "file")?), &app, &version, &keys.updater_pub())?;
             publish(&keys.admin, &relays, &channel, &a, rollout, min_version, &serials_file())
         }
-        "refresh" => {
-            let f = flags(rest, &["channel", "relay"])?;
+        "refresh" | "halt" | "resume" => {
+            let f = flags(rest, if cmd == "refresh" { &["channel", "relay"] } else { &["channel", "app", "relay"] })?;
             let channel = need(&f, "channel")?;
             if !release::valid_channel(&channel) {
                 return Err(format!("bad channel {channel:?}"));
             }
+            let mark = if cmd == "refresh" { None } else { Some((entry_key(&need(&f, "app")?)?, cmd == "halt")) };
             let relays = relays(&f)?;
             let keys = open_keys(&key_file(), passphrase())?;
-            refresh(&keys.admin, &relays, &channel, &serials_file())
+            refresh(&keys.admin, &relays, &channel, mark, &serials_file())
         }
         _ => Err(USAGE.into()),
     }
@@ -466,7 +472,7 @@ fn admin_request(c: &reqwest::blocking::Client, admin: &SigningKey, relay: &str,
 
 /// The same request to every relay, one line each; `ok(code)` names a success. Answers the relays that failed.
 fn each_relay(admin: &SigningKey, relays: &[String], method: &str, path: &str, body: &[u8], ok: impl Fn(u16) -> Option<String>) -> R<Vec<String>> {
-    let c = client()?;
+    let c = client(UPLOAD)?;
     let mut failed = Vec::new();
     for r in relays {
         match admin_request(&c, admin, r, method, path, body) {
@@ -558,6 +564,11 @@ fn devices_table(list: &[Device]) -> String {
     out
 }
 
+/// The index key of `app` (`monitor/windows-x86_64`, `monitor-packs/any`).
+fn entry_key(app: &str) -> R<String> {
+    MONITOR_NAMES.iter().find(|n| n.0 == app).map(|n| format!("{}/{}", n.0, n.1)).ok_or_else(|| "--app must be monitor or monitor-packs".into())
+}
+
 /// `(index key, artifact file name)` of `app` at `version`.
 fn target(app: &str, version: &str) -> R<(String, String)> {
     let &(a, platform, pre, suf) = MONITOR_NAMES.iter().find(|n| n.0 == app).ok_or("--app must be monitor or monitor-packs")?;
@@ -644,10 +655,16 @@ fn sign_index(ix: &Index, admin: &SigningKey) -> Vec<u8> {
     serde_json::to_vec(&envelope::sign(&serde_json::to_vec(ix).expect("serializable"), admin)).expect("serializable")
 }
 
-fn client() -> R<reqwest::blocking::Client> {
+/// Long enough for the upload of an artifact.
+const UPLOAD: Duration = Duration::from_secs(30 * 60);
+/// `refresh`, `halt` and `resume` move only small documents: a relay that hangs must not hold up a halt.
+const QUICK: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+
+/// `limit`: the time for one whole request.
+fn client(limit: Duration) -> R<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(30 * 60))
+        .timeout(limit)
         // A signed request is never sent on to wherever a relay points.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("monitor-publish/", env!("CARGO_PKG_VERSION")))
@@ -718,7 +735,7 @@ fn http_error(what: &str, code: u16, body: &str) -> String {
 /// files go to every relay, the index only to those that took them. A repair (see [`next_index`])
 /// sends the current index unchanged, with the files it names, to the relays that lack it.
 fn publish(admin: &SigningKey, relays: &[String], channel: &str, a: &Artifact, rollout: &str, min_version: &str, floor: &Path) -> R<()> {
-    let c = client()?;
+    let c = client(UPLOAD)?;
     let live = fetch_all(&c, admin, relays, channel)?;
     let base = live.iter().flatten().max_by_key(|(ix, _)| ix.serial).cloned();
     floor_check(floor, channel, base.as_ref().map_or(0, |b| b.0.serial))?;
@@ -771,8 +788,12 @@ fn fetch_all(c: &reqwest::blocking::Client, admin: &SigningKey, relays: &[String
     relays.iter().map(|r| fetch_index(c, r, channel, &trusted)).collect()
 }
 
-/// The published index signed again, unchanged but for `serial + 1` and a new expiry.
-fn refreshed(mut ix: Index, now: u64) -> R<Index> {
+/// The published index signed again, unchanged but for `serial + 1`, a new expiry and, with
+/// `mark`, that entry's halted flag.
+fn refreshed(mut ix: Index, mark: Option<&(String, bool)>, now: u64) -> R<Index> {
+    if let Some((key, halted)) = mark {
+        ix.releases.get_mut(key).ok_or_else(|| format!("{key} is not published in {}/{MONITOR_INDEX_FILE}; nothing was sent", ix.channel))?.halted = *halted;
+    }
     ix.serial += 1;
     ix.expires = now + release::EXPIRY_SECS;
     ix.validate_for(MONITOR_APPS)?;
@@ -780,22 +801,55 @@ fn refreshed(mut ix: Index, now: u64) -> R<Index> {
 }
 
 /// `refresh`: the highest `monitor.json` of the relays, signed again with a new expiry, to every
-/// relay that holds the files it names.
-fn refresh(admin: &SigningKey, relays: &[String], channel: &str, floor: &Path) -> R<()> {
-    let c = client()?;
-    let live = fetch_all(&c, admin, relays, channel)?;
-    let Some((base, _)) = live.into_iter().flatten().max_by_key(|(ix, _)| ix.serial) else {
+/// relay that holds the files it names. `mark` (halt, resume): one entry's halted flag set too.
+/// A halt cannot wait: it goes to the relays that answer and names the others.
+fn refresh(admin: &SigningKey, relays: &[String], channel: &str, mark: Option<(String, bool)>, floor: &Path) -> R<()> {
+    let c = client(QUICK)?;
+    let halt = matches!(mark, Some((_, true)));
+    let (mut live, mut reached, mut failed) = (Vec::new(), Vec::new(), 0);
+    if halt {
+        let trusted = trusted_keys(admin.verifying_key(), TRUSTED_ADMIN_KEYS.unwrap_or(""));
+        for r in relays {
+            match fetch_index(&c, r, channel, &trusted) {
+                Ok(l) => {
+                    live.push(l);
+                    reached.push(r);
+                }
+                Err(e) => {
+                    failed += 1;
+                    println!("{r}: FAILED: not halted there: {e}");
+                }
+            }
+        }
+        if reached.is_empty() {
+            return Err("no relay answered; nothing was halted".into());
+        }
+    } else {
+        live = fetch_all(&c, admin, relays, channel)?;
+        reached.extend(relays);
+    }
+    let Some((mut base, _)) = live.into_iter().flatten().max_by_key(|(ix, _)| ix.serial) else {
         floor_check(floor, channel, 0)?;
         return Err(format!("nothing is published in {channel}/{MONITOR_INDEX_FILE} on these relays: publish with `index` first"));
     };
-    floor_check(floor, channel, base.serial)?;
-    let ix = refreshed(base, now())?;
+    match floor_check(floor, channel, base.serial) {
+        // The newer index is on a relay that did not answer, or lost: the halt still has to win over it.
+        Err(e) if halt => {
+            let top = floor_read(floor).map_err(|_| e)?.get(channel).copied().unwrap_or(0);
+            println!("warning: the newest index read has serial {}, but serial {top} was published from here: what that one added is left out. Publish it again before you resume", base.serial);
+            base.serial = top;
+        }
+        r => r?,
+    }
+    let ix = refreshed(base, mark.as_ref(), now())?;
     let doc = sign_index(&ix, admin);
     let named: Vec<String> = ix.releases.iter().map(|(k, e)| format!("{k}/{}", e.file)).collect();
-    let mut failed = 0;
-    for r in relays {
-        match missing(&c, admin, r, channel, &named).and_then(|_| put(&c, admin, r, &format!("{channel}/{MONITOR_INDEX_FILE}"), doc.clone())) {
-            Ok(()) => println!("{r}: refreshed {channel}/{MONITOR_INDEX_FILE}, serial {}", ix.serial),
+    let did = mark.map_or("refreshed".to_owned(), |(key, _)| format!("{} {key} {} in", if halt { "halted" } else { "resumed" }, ix.releases[&key].version));
+    for r in reached {
+        // A halt also belongs on a relay that lost a file: nobody is to fetch it.
+        let whole = if halt { Ok(()) } else { missing(&c, admin, r, channel, &named) };
+        match whole.and_then(|_| put(&c, admin, r, &format!("{channel}/{MONITOR_INDEX_FILE}"), doc.clone())) {
+            Ok(()) => println!("{r}: {did} {channel}/{MONITOR_INDEX_FILE}, serial {}", ix.serial),
             Err(e) => {
                 failed += 1;
                 println!("{r}: FAILED: {e}");
@@ -1079,7 +1133,7 @@ mod tests {
         let k = keys::Keys::generate().unwrap();
         let a = signed(&d, &k, "monitor", "0.1.0", b"agent");
         let base = next_index(None, "stable", &a, "fast", "", 1000).unwrap().unwrap();
-        let r = refreshed(base.clone(), 5000).unwrap();
+        let r = refreshed(base.clone(), None, 5000).unwrap();
         assert_eq!((r.serial, r.expires), (base.serial + 1, 5000 + release::EXPIRY_SECS));
         assert_eq!((r.issued, &r.releases, &r.channel), (base.issued, &base.releases, &base.channel), "the releases and their rollout stay");
     }
@@ -1104,9 +1158,90 @@ mod tests {
     }
 
     #[test]
+    fn a_halt_marks_one_entry_survives_a_refresh_and_a_repair_and_ends_with_a_newer_version() {
+        let d = tmp("halt");
+        let k = keys::Keys::generate().unwrap();
+        let (v1, packs) = (signed(&d, &k, "monitor", "0.1.0", b"agent"), signed(&d, &k, "monitor-packs", "2026.11.23", b"{}"));
+        let base = next_index(None, "stable", &v1, "standard", "", 1000).unwrap();
+        let base = next_index(base, "stable", &packs, "now", "", 1000).unwrap().unwrap();
+        let key = entry_key("monitor").unwrap();
+        let halted = refreshed(base.clone(), Some(&(key.clone(), true)), 2000).unwrap();
+        assert_eq!((halted.serial, halted.releases[&key].halted, halted.releases["monitor-packs/any"].halted), (base.serial + 1, true, false));
+        assert_eq!(halted.releases[&key], Entry { halted: true, ..base.releases[&key].clone() }, "nothing else changed");
+        assert!(refreshed(halted.clone(), None, 3000).unwrap().releases[&key].halted, "a refresh keeps it");
+        assert!(next_index(Some(halted.clone()), "stable", &v1, "now", "", 3000).unwrap().is_none(), "the same version again repairs, it does not resume");
+        assert!(next_index(Some(halted.clone()), "stable", &signed(&d, &k, "monitor-packs", "2026.12.1", b"{}"), "now", "", 3000).unwrap().unwrap().releases[&key].halted, "the other app's release keeps it");
+        assert!(!next_index(Some(halted.clone()), "stable", &signed(&d, &k, "monitor", "0.2.0", b"fixed"), "now", "", 3000).unwrap().unwrap().releases[&key].halted);
+        assert_eq!(refreshed(halted, Some(&(key.clone(), false)), 4000).unwrap().releases, base.releases);
+        let mut none = base;
+        none.releases.remove(&key);
+        assert!(refreshed(none, Some(&(key, true)), 1).unwrap_err().contains("is not published"));
+    }
+
+    /// A relay on localhost that serves `doc` as every `monitor.json`, keeps what is put, and has
+    /// no artifact files.
+    fn relay(doc: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(doc));
+        let doc = kept.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = std::io::BufReader::new(s.unwrap());
+                let (mut first, mut line, mut len) = (String::new(), String::new(), 0);
+                s.read_line(&mut first).unwrap();
+                while s.read_line(&mut line).unwrap() > 2 {
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; len];
+                s.read_exact(&mut body).unwrap();
+                let answer = if first.starts_with("PUT") {
+                    *doc.lock().unwrap() = body;
+                    b"{}".to_vec()
+                } else if first.contains("/download/") {
+                    doc.lock().unwrap().clone()
+                } else {
+                    b"[]".to_vec()
+                };
+                s.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len()).as_bytes()).unwrap();
+                s.get_mut().write_all(&answer).unwrap();
+            }
+        });
+        (url, kept)
+    }
+
+    #[test]
+    fn a_halt_reaches_the_relays_that_answer_and_goes_above_the_floor_a_resume_waits() {
+        let d = tmp("haltrelays");
+        let k = keys::Keys::generate().unwrap();
+        let floor = d.join("monitor-serials.json");
+        let ix = next_index(None, "stable", &signed(&d, &k, "monitor", "0.1.0", b"agent"), "now", "", now()).unwrap().unwrap();
+        let (up, kept) = relay(sign_index(&ix, &k.admin));
+        let down = "http://127.0.0.1:9".to_owned();
+        let read = || Index::open_for(&kept.lock().unwrap(), &[k.admin.verifying_key()], "stable", MONITOR_APPS).unwrap();
+        let run = |relays: &[String], halted: bool| refresh(&k.admin, relays, "stable", Some((entry_key("monitor").unwrap(), halted)), &floor);
+        floor_raise(&floor, "stable", 7).unwrap(); // published with the relay that is down
+        // One relay refuses the connection, one takes it and never answers.
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hangs = format!("http://{}", mute.local_addr().unwrap());
+        let t = std::time::Instant::now();
+        assert_eq!(run(&[hangs, up.clone(), down.clone()], true).unwrap_err(), "2 of 3 relays failed");
+        assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+        assert_eq!((read().serial, read().releases["monitor/windows-x86_64"].halted, floor_read(&floor).unwrap()["stable"]), (8, true, 8));
+        assert!(run(&[down.clone()], true).unwrap_err().contains("no relay answered"));
+        assert!(run(&[up.clone(), down], false).is_err());
+        assert!(run(&[up], false).is_err(), "it lacks the file: a resume is as strict as a refresh");
+        assert!(read().releases["monitor/windows-x86_64"].halted);
+    }
+
+    #[test]
     fn refresh_arguments_are_checked_before_the_key_file_is_read() {
         let a = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        for (args, want) in [("refresh --channel Bad --relay https://r", "bad channel"), ("refresh --channel stable", "--relay is required"), ("refresh --relay https://r", "--channel is required"), ("refresh --channel stable --relay http://relay.example.org", "not a relay address")] {
+        for (args, want) in [("refresh --channel Bad --relay https://r", "bad channel"), ("refresh --channel stable", "--relay is required"), ("refresh --relay https://r", "--channel is required"), ("refresh --channel stable --relay http://relay.example.org", "not a relay address"), ("refresh --channel stable --app monitor --relay https://r", "unknown argument"), ("halt --channel stable --relay https://r", "--app is required"), ("resume --channel stable --app tether --relay https://r", "--app must be")] {
             let e = run(&a(args)).unwrap_err();
             assert!(e.contains(want), "{args}: {e}");
         }

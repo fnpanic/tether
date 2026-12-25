@@ -24,7 +24,7 @@ fn inputs(e: &tether_trust::policy::Effective, machine: Option<&str>) -> el::Inp
     let title = e.get("customer.title");
     let default = tether_trust::policy::feature("customer.title").map_or("", |f| f.default);
     el::Inputs {
-        mode: e.get("health.agent").to_owned(),
+        mode: el::mode(e).to_owned(),
         grant: e.get("health.enrol-grant").to_owned(),
         channel: if tether_trust::release::valid_channel(ch) { ch.to_owned() } else { "stable".into() },
         admin: crate::policy::trusted_keys(),
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn the_customer_profile_decides_and_customer_elevate_off_refuses() {
         let i = inputs(&eff(r#""health.agent":{"state":"locked","value":"on-request"},"customer.elevate":{"state":"locked","value":"N"},"customer.title":{"state":"locked","value":"Example Practice IT"}"#), None);
-        assert_eq!((i.mode.as_str(), i.elevate, i.org.as_str(), i.support_org.as_str(), i.channel.as_str(), i.machine_off), ("on-request", false, "TetherQS", "Example Practice IT", "stable", false));
+        assert_eq!((i.mode.as_str(), i.elevate, i.org.as_str(), i.support_org.as_str(), i.channel.as_str(), i.machine_off), (if el::BUILD { "on-request" } else { "manual" }, false, "TetherQS", "Example Practice IT", "stable", false));
         // the shared host refuses before any dialog (agent_elevated's tests cover the rest)
         let a = host_agent(CoreAction::Install, "Sam");
         assert!(matches!(a.state.as_str(), "not-allowed" | "not-supported"), "{}", a.state);

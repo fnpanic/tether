@@ -297,7 +297,8 @@ key of the Tether ID (`GET /peer-pk/<id>` on hbbs's health port) and checks the 
   `scripts/deploy-relay-update.sh` replaces both). A relay has it when `GET /api/team/config` answers
   `200` or `404 no sign-in configured`, not `404 not found` (the version number tether-api reports,
   for example in Manage's Home, is not the release number). 2. The agent 0.2.0 or later to
-  `monitor.json`. 3. Tether Manage and the apps 0.7.0. 4. Last the policy with `health.agent`. A relay
+  `monitor.json`. 3. Tether Manage and the apps 0.7.0, built with
+  [`TETHER_HEALTH_AGENT=1`](health.md#the-build-switch). 4. Last the policy with `health.agent`. A relay
   without the update refuses to store that policy (`400 unknown feature "health.agent"`), the grant and
   the proof field; an hbbs without it answers `404` to every lookup (`409 tether id unknown to this
   relay`). Details: [updates.md](updates.md#relay-deploy-notes).

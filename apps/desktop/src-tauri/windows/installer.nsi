@@ -731,6 +731,10 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
 
+  ; Tether: Windows shows the app's notifications under this name (health_notify in commands.rs uses
+  ; the ID only when this key exists). Not left to the shortcut: it can be missing or lack the ID.
+  WriteRegStr SHCTX "Software\Classes\AppUserModelId\${BUNDLEID}" "DisplayName" "${PRODUCTNAME}"
+
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -880,6 +884,8 @@ Section Uninstall
   ; Remove shortcuts if not updating
   ${If} $UpdateMode <> 1
     !insertmacro DeleteAppUserModelId
+    ; Tether: the name of its notifications
+    DeleteRegKey SHCTX "Software\Classes\AppUserModelId\${BUNDLEID}"
 
     ; Remove start menu shortcut
     !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder

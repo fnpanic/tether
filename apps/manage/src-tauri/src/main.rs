@@ -705,9 +705,14 @@ fn serverkeys_delete_files(app: State<App>, folder: String) -> R<()> {
 
 // ---- policy ----
 
+/// What the policy editor offers.
 #[tauri::command]
 fn features() -> Value {
-    json!(tether_trust::policy::FEATURES)
+    json!(features_in(grants::BUILD))
+}
+
+fn features_in(agent: bool) -> Vec<&'static tether_trust::policy::Feature> {
+    tether_trust::policy::FEATURES.iter().filter(|f| agent || !matches!(f.id, grants::AGENT | grants::GRANT)).collect()
 }
 
 /// `live`: start over from what the relays serve, whatever draft this PC has.
@@ -777,14 +782,22 @@ fn policy_check(app: State<App>, bundle: Bundle) -> R<()> {
 }
 
 /// What publishing needs: a bundle the relays accept, and for every layer whose `health.agent`
-/// needs one, an enrolment grant of this vault's admin key that is unexpired and not revoked.
+/// needs one, an enrolment grant of this vault's admin key that is unexpired and not revoked (only
+/// in a build that can make one: any other could not repair it and would publish nothing any more).
 fn publish_check(app: &App, b: &Bundle) -> R<()> {
+    publish_check_in(app, b, grants::BUILD)
+}
+
+fn publish_check_in(app: &App, b: &Bundle, agent: bool) -> R<()> {
     b.validate()?;
     // Signed in without the keys (a proposal): the relay's checks; grants are the key holder's.
     if app.admin_key().is_err() && oidc::signed_in() {
         return Ok(());
     }
     let keys = [app.admin_key()?.verifying_key()];
+    if !agent {
+        return Ok(());
+    }
     grants::check(b, &keys, &grant_journal(app)?, api::now())
 }
 
@@ -1060,6 +1073,11 @@ fn served_now<'a>(app: &App, results: &[RelayResult], ids: &std::collections::BT
 
 // ---- health monitoring agent: enrolment grants (grants.rs) ----
 
+/// The grant commands of the editor work only in a build that has the feature.
+fn grants_on() -> R<()> {
+    if grants::BUILD { Ok(()) } else { Err("This build of Tether Manage does not manage the health monitoring agent.".into()) }
+}
+
 fn grant_journal(app: &App) -> R<grants::Journal> {
     grants::parse_journal(fs::read(app.path(grants::JOURNAL)).ok().as_deref())
 }
@@ -1082,6 +1100,7 @@ fn grant_new(app: &App, layer: &str, customer: &str, old: Option<&str>) -> R<Str
 /// Create (`old` absent) or renew a layer's grant.
 #[tauri::command]
 fn grant_create(app: State<App>, layer: String, customer: String, old: Option<String>) -> R<String> {
+    grants_on()?;
     grant_new(&app, &layer, &customer, old.as_deref())
 }
 
@@ -1089,6 +1108,7 @@ fn grant_create(app: State<App>, layer: String, customer: String, old: Option<St
 /// replaced that is not revoked everywhere yet; the editor then sets the layer's `health.agent` to manual.
 #[tauri::command]
 async fn grant_revoke(app: State<'_, App>, layer: String, token: String) -> R<Vec<RelayResult>> {
+    grants_on()?;
     revoke_layer_now(&app, &layer, &token).await
 }
 
@@ -1109,6 +1129,9 @@ async fn revoke_layer_now(app: &App, layer: &str, token: &str) -> R<Vec<RelayRes
 /// every relay, and the layers of `live` (the published policy) whose grant is revoked here.
 #[tauri::command]
 fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value> {
+    if !grants::BUILD {
+        return Ok(json!({ "layers": {}, "pending": [] }));
+    }
     let keys = [app.admin_key()?.verifying_key()];
     let j = grant_journal(&app)?;
     let now = api::now();
@@ -1120,6 +1143,7 @@ fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value
 /// Revoke again what is pending: each relay's live policy decides where a renewed grant may go.
 #[tauri::command]
 async fn grants_revoke_pending(app: State<'_, App>) -> R<Vec<RelayResult>> {
+    grants_on()?;
     revoke_pending(&app).await
 }
 
@@ -1169,7 +1193,8 @@ async fn revoke_grants(app: &App, served: Vec<(String, Option<std::collections::
 /// After a publish: revoke renewed grants on the relays that serve the new policy, and note the
 /// outcome on each relay's result (a failure is a warning: the policy itself is live there).
 async fn revoke_and_note(app: &App, served: Vec<(String, Option<std::collections::BTreeSet<String>>)>, results: &mut [RelayResult]) {
-    const AGAIN: &str = "Use Revoke again under Policy, Health monitoring.";
+    // Without the switch there is no such area; every publish sends what is still pending.
+    const AGAIN: &str = if grants::BUILD { "Use Revoke again under Policy, Health monitoring." } else { "It is tried again with the next policy you publish." };
     match revoke_grants(app, served).await {
         Ok((done, held)) => {
             for (id, waiting) in held {
@@ -3843,7 +3868,25 @@ mod tests {
     }
 
     #[test]
+    fn a_build_without_the_agent_offers_no_health_feature_and_publishes_a_policy_that_has_them() {
+        let ids = |agent| features_in(agent).iter().filter(|f| f.area == "health").map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!((ids(true), ids(false)), (vec![grants::AGENT, grants::GRANT], vec![]));
+        assert_eq!(features_in(false).len() + 2, tether_trust::policy::FEATURES.len());
+        assert_eq!(features(), json!(features_in(grants::BUILD)));
+        // No grant, which only the other build could make: not a reason to refuse the rest.
+        let app = temp_app("noagent");
+        let mut b: Bundle = serde_json::from_str(r#"{"serial":1,"issued_at":0,"profiles":{"technician":{"health.agent":{"state":"on","value":"install"}}}}"#).unwrap();
+        assert_eq!(publish_check_in(&app, &b, false).unwrap_err(), "Unlock the keys first.");
+        *app.keys.lock().unwrap() = Some(Keys::generate().unwrap());
+        publish_check_in(&app, &b, false).unwrap();
+        assert!(publish_check_in(&app, &b, true).is_err());
+        b.assignments.insert("u".into(), "nope".into());
+        assert!(publish_check_in(&app, &b, false).unwrap_err().contains("unknown group"));
+    }
+
+    #[test]
     fn publish_check_needs_an_unrevoked_grant_of_the_vault_key() {
+        let publish_check = |app: &App, b: &Bundle| publish_check_in(app, b, true);
         let app = temp_app("grants");
         let mut b: Bundle = serde_json::from_str(r#"{"serial":1,"issued_at":0,"groups":{"monitored":{"profile":"technician","overrides":{"health.agent":{"state":"on","value":"install"}}}}}"#).unwrap();
         // Locked: no grant check without the vault.
@@ -4264,7 +4307,8 @@ mod tests {
         codes_a.lock().unwrap().1 = 500;
         let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
         let warn = out["relays"][0]["detail"]["warning"].as_str().unwrap();
-        assert!(warn.starts_with(&format!("Old enrolment grant {old_id} not revoked: ")) && warn.ends_with("Use Revoke again under Policy, Health monitoring."), "{warn}");
+        assert!(warn.starts_with(&format!("Old enrolment grant {old_id} not revoked: ")), "{warn}");
+        assert_eq!((warn.ends_with("Use Revoke again under Policy, Health monitoring."), warn.ends_with("It is tried again with the next policy you publish.")), (grants::BUILD, !grants::BUILD), "{warn}");
         assert_eq!(out["relays"][1]["detail"]["note"], json!(format!("Old enrolment grant {old_id} revoked")));
         let p = grants::pending(&grant_journal(&app).unwrap(), &app.servers(), api::now());
         assert_eq!(p[0]["relays"], json!([a]));
@@ -4297,7 +4341,7 @@ mod tests {
         }
         assert_eq!(out.len(), 4);
         // The published policy still carries the old grant: now revoked here, so it blocks publish.
-        assert!(publish_check(&app, &with_grant(&old)).unwrap_err().contains("was revoked"));
+        assert!(publish_check_in(&app, &with_grant(&old), true).unwrap_err().contains("was revoked"));
     }
 
     /// A policy that does not use the health features goes out byte for byte as before: the

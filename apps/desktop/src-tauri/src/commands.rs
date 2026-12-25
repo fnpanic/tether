@@ -553,6 +553,9 @@ async fn ask_agent(peer: &impl AgentPeer, action: &str, status_wait: std::time::
 /// `needs-service`, `not-supported`, `too-old`; anything else is shown as a generic line with `detail`.
 #[tauri::command]
 async fn session_agent(key: String, action: String) -> R<crate::agent::AgentAnswer> {
+    if !crate::agent_elevated::BUILD {
+        return Err("This build of Tether does not manage the health monitoring agent.".to_owned());
+    }
     let s = core::session(&key).ok_or_else(|| "Not connected to the remote device.".to_owned())?;
     let change = matches!(action.as_str(), "install" | "remove");
     let peer = s.lc.read().unwrap().get_id().to_owned();
@@ -570,6 +573,12 @@ async fn session_agent(key: String, action: String) -> R<crate::agent::AgentAnsw
         team::audit_agent_request(&peer, &action, &a.state);
     }
     Ok(a)
+}
+
+/// Whether this build manages the agent: the session menu's item is shown (`agent_elevated::BUILD`).
+#[tauri::command]
+fn health_agent_build() -> bool {
+    crate::agent_elevated::BUILD
 }
 
 const AGENT_NOT_PERMITTED: &str = "Your team role does not allow installing or removing the health monitoring agent.";
@@ -902,6 +911,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_chat,
         session_restart_remote,
         session_agent,
+        health_agent_build,
         health_agent_status,
         health_agent_offer,
         health_agent_install,
@@ -1173,14 +1183,14 @@ fn team_status_find(id: String) -> Vec<Value> {
 /// A health notification (host list, spec 10.5): a Windows toast. Other systems: nothing yet
 /// (no notification facility in this app; see the health docs).
 #[tauri::command]
-async fn health_notify(title: String, body: String) -> R<()> {
+async fn health_notify(app: AppHandle, title: String, body: String) -> R<()> {
     // Device-chosen host names end up here: plain text, bounded.
     let cut = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
     let (title, body) = (cut(&title, 120), cut(&body, 240));
     #[cfg(windows)]
     {
         blocking(move || {
-            tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
+            tauri_winrt_notification::Toast::new(toast_app_id(&app.config().identifier))
                 .title(&title)
                 .text1(&body)
                 .show()
@@ -1189,8 +1199,22 @@ async fn health_notify(title: String, body: String) -> R<()> {
         .await??;
     }
     #[cfg(not(windows))]
-    let _ = (title, body);
+    let _ = (app, title, body);
     Ok(())
+}
+
+/// Who a notification comes from: this app when the installer registered it (`installer.nsi`);
+/// else PowerShell, since Windows drops a notification of an unknown app without an error.
+#[cfg(windows)]
+fn toast_app_id(identifier: &str) -> &str {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (key, name) = (wide(&format!("AppUserModelId\\{identifier}")), wide("DisplayName"));
+    use std::ptr::null_mut;
+    match unsafe { RegGetValueW(HKEY_CLASSES_ROOT, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) } {
+        0 => identifier,
+        _ => tauri_winrt_notification::Toast::POWERSHELL_APP_ID,
+    }
 }
 // --- end advanced mode ---
 
@@ -1340,6 +1364,18 @@ mod tests {
         assert!(super::session_webcodecs_failed("k".into(), 8, 0).is_err());
         assert!(super::session_webcodecs_failed("k".into(), 255, 0).is_err());
         assert!(super::session_key("k".into(), "KeyA".into(), true, 0, Some("x".repeat(33))).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_notification_comes_from_powershell_only_when_the_app_is_not_registered() {
+        assert_eq!(super::toast_app_id("app.tether.not-installed"), tauri_winrt_notification::Toast::POWERSHELL_APP_ID);
+        // Windows' own entries, read only: any with a plain DisplayName stands for an installed app.
+        let out = std::process::Command::new("reg").args(["query", r"HKCR\AppUserModelId", "/s", "/v", "DisplayName", "/t", "REG_SZ"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if let Some(id) = text.lines().find_map(|l| l.trim().strip_prefix(r"HKEY_CLASSES_ROOT\AppUserModelId\")).filter(|id| id.is_ascii()) {
+            assert_eq!(super::toast_app_id(id), id);
+        }
     }
 
     // --- health agent through a session (viewer command, host wiring, core message handling)

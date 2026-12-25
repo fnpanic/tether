@@ -142,6 +142,22 @@ fn publish_to_a_local_relay() {
     }
     let floor: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("monitor-serials.json")).unwrap()).unwrap();
     assert_eq!(floor["stable"], before.serial + 1);
+    // halt: a relay that does not answer is named, the others stop at once; resume needs them all.
+    let entry = |b: &str| Index::open_for(&c.get(format!("{b}/download/stable/monitor.json")).send().unwrap().bytes().unwrap(), &[k.admin.verifying_key()], "stable", MONITOR_APPS).unwrap();
+    let halt = |cmd: &str, relays: &str| tool(&dir, &[cmd, "--channel", "stable", "--app", "monitor", "--relay", relays]);
+    let (ok, out, err) = halt("halt", &format!("{both},http://127.0.0.1:9"));
+    print!("{out}{err}");
+    assert!(!ok && out.contains(&format!("{base}: halted monitor/windows-x86_64 0.1.0")) && out.contains("http://127.0.0.1:9: FAILED: not halted there") && err.contains("1 of 3 relays failed"), "{out}{err}");
+    for b in [&base, &base_b] {
+        let ix = entry(b);
+        assert_eq!((ix.serial, ix.releases["monitor/windows-x86_64"].halted, ix.releases["monitor-packs/any"].halted), (before.serial + 2, true, false));
+    }
+    let (ok, _, err) = halt("resume", &format!("{both},http://127.0.0.1:9"));
+    assert!(!ok && entry(&base).releases["monitor/windows-x86_64"].halted, "{err}");
+    let (ok, out, err) = halt("resume", &both);
+    print!("{out}{err}");
+    assert!(ok && out.contains(&format!("{base}: resumed monitor/windows-x86_64 0.1.0")), "{out}{err}");
+    assert_eq!((entry(&base_b).serial, entry(&base_b).releases), (before.serial + 3, before.releases.clone()));
     // A relay without the index (lost, or rebuilt): nothing to refresh, and no publish below the floor.
     let (mut relay_c, base_c) = spawn(&dir.join("data-c"));
     let (ok, _, err) = tool(&dir, &["refresh", "--channel", "stable", "--relay", &base_c]);
@@ -177,7 +193,7 @@ fn publish_to_a_local_relay() {
     let r = c.post(format!("{base}/api/status/enroll")).header(reqauth::HEADER, sig).body(body).send().unwrap();
     assert_eq!(r.status(), 200);
     let a: serde_json::Value = serde_json::from_slice(&r.bytes().unwrap()).unwrap();
-    assert_eq!(a["releases"], 3, "monitor.json serial 3 after the refresh");
+    assert_eq!(a["releases"], 5, "monitor.json serial 5 after the refresh, the halt and the resume");
     println!("token: enrolment accepted, answer {a}");
 
     // A token issued for one Tether ID: journaled without the token, enrols one device with that ID.

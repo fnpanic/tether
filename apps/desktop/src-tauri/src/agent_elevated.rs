@@ -42,6 +42,20 @@ use tether_trust::{
     status, VerifyingKey,
 };
 
+/// Only a build made with `TETHER_HEALTH_AGENT=1` installs, enrols, upgrades or removes the agent
+/// (docs/health.md, "The build switch"). In any other build no request reaches this code and the
+/// policy's `health.agent` counts as `manual`.
+pub const BUILD: bool = matches!(option_env!("TETHER_HEALTH_AGENT"), Some(v) if matches!(v.as_bytes(), b"1"));
+
+/// `health.agent` of the policy as this build follows it.
+pub fn mode(eff: &tether_trust::policy::Effective) -> &str {
+    mode_in(BUILD, eff)
+}
+
+fn mode_in(build: bool, eff: &tether_trust::policy::Effective) -> &str {
+    if build { eff.get("health.agent") } else { "manual" }
+}
+
 /// The agent's Windows service.
 pub const SERVICE: &str = "TetherMonitor";
 /// The agent's folder name under `%ProgramFiles%` and `%ProgramData%`.
@@ -1742,6 +1756,18 @@ mod tests {
         status::verify_agent_link(&pk, line["proof"].as_str().unwrap(), "987654321", UUID, &agent_pubkey()).unwrap();
         let wrong = tether_trust::key_to_b64(&SigningKey::from_bytes(&SEED).verifying_key());
         assert!(status::verify_agent_link(&wrong, line["proof"].as_str().unwrap(), "987654321", UUID, &agent_pubkey()).is_err());
+    }
+
+    #[test]
+    fn a_build_without_the_switch_follows_every_policy_as_manual() {
+        use tether_trust::policy::{resolve, Bundle, PROFILE_TECHNICIAN};
+        for v in ["on-request", "install", "remove"] {
+            let b = Bundle::from_json(format!(r#"{{"serial":1,"issued_at":0,"profiles":{{"technician":{{"health.agent":{{"state":"locked","value":"{v}"}},"health.enrol-grant":{{"state":"on","value":"abc"}},"permission.clipboard":{{"state":"off"}}}}}}}}"#).as_bytes()).unwrap();
+            let eff = resolve(Some(&b), PROFILE_TECHNICIAN, "u", None);
+            assert_eq!((mode_in(false, &eff), mode_in(true, &eff)), ("manual", v));
+            assert_eq!(mode(&eff), if BUILD { v } else { "manual" });
+            assert!(!eff.on("permission.clipboard"), "the rest of that policy applies");
+        }
     }
 
     #[test]

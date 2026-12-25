@@ -1,7 +1,7 @@
 // Host query language (docs/advanced.md#query-syntax): fuzzy words, #tags, field filters,
 // AND (space) / OR (|) / NOT (- or !), parentheses. Never throws: a broken query still filters by
 // what could be read, and `error` says what was ignored.
-import { notSince } from "./health";
+import { needsAttention, notSince } from "./health";
 import { osFamily, type Host, type StatusProduct } from "./model";
 
 export type Node =
@@ -277,7 +277,7 @@ function field(h: Host, f: string, op: string, v: string, now: number): boolean 
       return op === ">" || op === ">=" ? ago >= s : ago <= s;
     }
     case "health":
-      return h.health === v;
+      return v === "attention" ? needsAttention(h) : h.health === v;
     case "product":
       return !!h.status?.products.some((p) => p.name.toLowerCase().includes(v));
     // Alone: any product. Next to product: in one AND group, matches() pairs them on the same product.

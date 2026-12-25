@@ -150,6 +150,8 @@ describe("health terms", () => {
   it("health terms", () => {
     expect(hids("health:crit")).toEqual(["111111111"]);
     expect(hids("health:crit | health:stale")).toEqual(["111111111", "m:u9"]);
+    expect(hids("health:attention")).toEqual(["111111111", "m:u9"]);
+    expect(ids("health:attention", STATUS.map((s) => ({ ...s, products: [{ name: "App", role: "client" as const }] })))).toEqual(["111111111"]);
     expect(hids("health:none")).toEqual(["333333333", "444444444", "555555555"]);
     expect(hids("product:records version:26.3 role:server")).toEqual(["111111111"]);
     expect(hids("version:26.4")).toEqual([]);

@@ -191,13 +191,21 @@ groups:
           summary: "The release index of channel {{ $labels.channel }} differs between relays"
           description: "Not every relay has the newest signed release index for 10 minutes: a publish did not reach every relay. Tether Manage › Releases › Publish to missing relays."
       - alert: ReleaseIndexExpiringSoon
-        # Tether's releases.json only: monitor.json (index="monitor") is refreshed with monitor-publish (docs/health.md).
+        # Tether's releases.json only: monitor.json has a rule of its own, because Tether Manage does not re-sign it.
         expr: min by (channel) (tether_api_release_index_expires_timestamp{index=""}) - time() < 7 * 86400
         for: 1h
         labels: { severity: warning }
         annotations:
           summary: "The release index of channel {{ $labels.channel }} expires in {{ $value | humanizeDuration }}"
           description: "After expiry devices show \"update information is out of date\" (they keep working). Unlock the keys in Tether Manage: it re-signs indexes that expire within 15 days."
+      - alert: MonitorIndexExpiringSoon
+        # No series without a published monitor.json: the rule is silent where no agent is distributed.
+        expr: min by (channel) (tether_api_release_index_expires_timestamp{index="monitor"}) - time() < 7 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "monitor.json of channel {{ $labels.channel }} expires in {{ $value | humanizeDuration }}"
+          description: "After expiry the monitoring agent can be neither installed nor updated (installed agents keep working). Run bash scripts/monitor-refresh.sh {{ $labels.channel }} <relays> on the admin machine (docs/health.md)."
       - alert: UpdateFailuresHigh
         expr: sum(tether_api_devices_update_state{state="failed"}) / clamp_min(sum(tether_api_devices_update_state), 1) > 0.02
         for: 30m

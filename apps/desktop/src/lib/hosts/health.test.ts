@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checksOf, clip, groupChecks, healthOf, healthText, healthRank, linkHolder, linkState, linkedText, mergeStatus, notSince, pick, statusNote } from "./health";
+import { checksOf, clip, groupChecks, healthOf, healthText, healthRank, linkHolder, linkState, linkedText, mergeStatus, needsAttention, notSince, pick, statusNote } from "./health";
 import { buildHosts, emptyStore, indexHost, type ReportCheck, type StatusHostReply, type StatusSummary } from "./model";
 
 const NOW = 1_800_000_000;
@@ -53,12 +53,19 @@ describe("health", () => {
     // A relay's malformed field is not a document.
     expect(m({ relay: "a", hosts: [sum({ uuid: "u1", sbom: { at: "x", sha: 1 } as never })] })).not.toHaveProperty("sbom");
   });
+  it("a silent computer with only client products needs no attention and ranks below a warning", () => {
+    const at = (health: string, ...roles: (string | undefined)[]) => ({ health, status: sum({ products: roles.map((role) => ({ name: "App", role })) as never }) }) as never;
+    for (const roles of [["client"], ["client", "client"]]) expect([needsAttention(at("stale", ...roles)), healthRank(at("stale", ...roles)) < healthRank(at("warn"))]).toEqual([false, true]);
+    // An unknown role, a server, or either next to a client: it should run.
+    for (const roles of [[], [undefined], ["server"], ["single"], ["client", "server"], ["client", undefined]]) expect([needsAttention(at("stale", ...roles)), healthRank(at("stale", ...roles)) > healthRank(at("warn"))]).toEqual([true, true]);
+    expect([needsAttention(at("crit", "client")), needsAttention(at("conflict")), needsAttention(at("warn", "server"))]).toEqual([true, true, false]);
+  });
   it("health states", () => {
     expect(healthOf(undefined)).toBe("none");
     expect(healthOf(sum({ overall: "crit", stale: true }))).toBe("stale");
     expect(healthOf(sum({ overall: "ok", counts: { ok: 3, warn: 0, crit: 0, unknown: 1, setup: 1 } }))).toBe("setup");
     expect(healthOf(sum({ overall: "unknown" }))).toBe("ok");
-    expect(["crit", "stale", "warn", "setup", "ok", "none"].map((x) => healthRank(x as never))).toEqual([5, 4, 3, 2, 1, 0]);
+    expect(["crit", "stale", "warn", "setup", "ok", "none"].map((x) => healthRank({ health: x as never }))).toEqual([5, 4, 3, 2, 1, 0]);
     expect(pick({ de: "Dienst" }, "en")).toBe("Dienst");
     expect(pick({ de: "Dienst", en: "Service" }, "de")).toBe("Dienst");
     expect(pick({ de: "Dienst", en: "Service" }, "en")).toBe("Service");
@@ -116,7 +123,7 @@ describe("P5 review fixes", () => {
       expect([m.agentOnly, m.conflict, m.status?.uuid]).toEqual([true, true, u]);
     }
     expect(h.find((x) => x.id === "m:b")!.health).toBe("crit");
-    expect([healthRank("conflict") > healthRank("crit"), healthText(host, NOW)]).toEqual([true, "Link conflict"]);
+    expect([healthRank({ health: "conflict" }) > healthRank({ health: "crit" }), healthText(host, NOW)]).toEqual([true, "Link conflict"]);
     // The conflicting agents can be unlinked and removed.
     const st = linkState(h.find((x) => x.id === "m:a")!, null, true);
     expect([st.unlink, st.remove, st.conflict]).toEqual([true, true, true]);

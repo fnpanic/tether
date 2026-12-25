@@ -55,7 +55,7 @@ is left.
 | Malicious update server (compromised relay serving `/download/`) | Withhold updates; serve an old copy of the signed release index (a device that already accepted a newer serial refuses it) | Make a client run code not signed by the updater key (minisign key `1AD0C3FBDCA3B4EA`, verified before install); change version, minimum version or rollout (the release index is signed by the admin key; the unsigned `latest.json` is not read by builds with `REQUIRE_SIGNED_INDEX`); offer an older signed build under a higher version (the signed trusted comment names file and version) | Denial of service: no updates while the device reaches no other source (after 30 days the app warns that the update information is out of date). Builds before the signed index: W9 |
 | Holder of an enrolment grant (public: it is in the policy) | Enrol agents for Tether IDs whose identity key it holds, up to 30 new pins a minute per IP and `STATUS_MAX_DEVICES` | Enrol or link anything without a Tether proof by the key hbbs holds for the ID named; read anything | Many fake agents for IDs it registered itself (hbbs accepts new IDs freely): revoke the grant, remove their devices, renew |
 | Person with a Tether Manage role (signed in, no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
-| Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
+| Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; in apps built with the agent switch, set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
 | Mac build runner sender | Run signed jobs on the build Mac | Run unsigned jobs, act as another sender, replay jobs ([docs/mac-build-runner.md](docs/mac-build-runner.md#security-model)) | A job is arbitrary code as the Mac user |
 
 The relay operator is **not trusted with content**: hbbr and Caddy forward ciphertext. hbbs is
@@ -387,6 +387,11 @@ that runs only the organisation's signed agent and opens no port either.
   so does Tether when it installs the agent (below).
 
 ### Installing the agent through Tether
+
+**Off in the normal builds.** This chapter applies only to apps compiled with `TETHER_HEALTH_AGENT=1`
+([docs/health.md](docs/health.md#the-build-switch)). In every other build the service's manager
+does nothing, the core has no handler for the session message (it answers `not-supported`), and no
+policy, setting, command line or remote message changes that.
 
 From 0.7.0, on Windows, the policy features `health.agent` and `health.enrol-grant`
 ([docs/health.md](docs/health.md#installing-the-agent-through-tether)) let Tether install, upgrade
