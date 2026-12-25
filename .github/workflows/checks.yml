@@ -30,7 +30,7 @@ jobs:
       # A pull request is checked out as its merge commit: the first parent is the target branch.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 2 }
-      - run: node --test scripts/ci-checks.test.mjs
+      - run: node --test scripts/ci-checks.test.mjs scripts/release-files.test.mjs scripts/version-skew.test.mjs
       - name: Shell scripts parse
         run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
       - id: areas
@@ -50,7 +50,7 @@ jobs:
     if: needs.changes.outputs.server == 'true'
     uses: ./.github/workflows/server.yml
 
-  # Tether Manage: its Rust tests only (no bundle; it is built on the maintainer's PC).
+  # Tether Manage: its Rust tests only (desktop.yml bundles it when started by hand).
   manage:
     needs: changes
     if: needs.changes.outputs.manage == 'true'

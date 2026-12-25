@@ -11,7 +11,8 @@ self-signed certificates named `Tether Code Signing` (fingerprints and trust fil
 [docs/code-signing.md](docs/code-signing.md)). A self-signed certificate is trusted only on
 machines where its public part was installed; everywhere else Windows shows "Unknown publisher".
 The workflow `.github/workflows/desktop.yml` builds and tests on pushes to `main`, on pull requests
-(both through `checks.yml`) and on manual runs; it has no tag trigger and its artifacts are not the released files.
+(both through `checks.yml`) and on manual runs. A manual run builds all files of a release from one commit; it
+signs and publishes nothing.
 
 **Once SignPath has accepted the project.** Only Windows files built by this repository's GitHub
 Actions workflow (`.github/workflows/desktop.yml`) from the source in this repository will be

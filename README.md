@@ -75,8 +75,10 @@ session:
 
 1. Build Tether Manage and create your keys.
 2. Install the relay on a Linux server.
-3. Build the apps for it, on your PC or in a fork with GitHub Actions.
+3. Build the apps for it.
 4. Publish them to your users with Tether Manage.
+
+No build PC? GitHub Actions in a fork [builds all of it](docs/getting-started.md#without-a-build-pc).
 
 **Antivirus warnings:** the maintainer's release files are checked with Microsoft Defender and
 VirusTotal. The results, detections included, are in [docs/release-checks.md](docs/release-checks.md).

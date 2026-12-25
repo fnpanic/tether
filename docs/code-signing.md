@@ -32,8 +32,9 @@ Check a file: `openssl x509 -inform DER -in certs/tether-codesign-macos.cer -noo
 The Mac build refuses a TetherQS signature from any other certificate (`build.sh`: `certificate
 root = H"bcf53642…"`) and a Tether signature whose requirement differs from the installed app's.
 
-**CI does not sign.** Releases are built and signed on the PC and on the Mac build runner. The GitHub
-workflows have no signing key: their Windows files are unsigned and their Mac apps ad-hoc signed.
+**CI does not sign.** The GitHub workflows have no signing key: their Windows files are unsigned and their Mac
+apps ad-hoc signed. Windows files are signed on the PC, also when GitHub built them
+([updates.md](updates.md#building-a-release-on-github)); signed Mac apps come from the Mac build runner.
 `secret/tether-codesign-macos.p12` is the unused certificate; an app signed with it has another
 designated requirement than the releases (it loses Screen Recording/Accessibility when installed over one).
 
@@ -41,7 +42,7 @@ Then publish `certs/*` to each relay under `/data/download/` so customers can fe
 
 ## Signing a release built on the PC
 
-Windows release builds are made on the PC (docs/updates.md, "Publishing a release"). Sign them
+Windows release builds are made on the PC or by GitHub (docs/updates.md, "Release procedure"). Sign them
 **before** Tether Manage publishes, because Manage hashes and minisigns the files as they are:
 
 ```powershell
@@ -214,7 +215,8 @@ and uploads `tether-<target>-signed`. The step stays inert until the secret `SIG
 4. Release the CI-signed setup (`tether-x86_64-pc-windows-msvc-signed`) instead of the local build,
    change the download page footer (`apps/manage/src-tauri/src/release.rs` `page_render`,
    `docs/examples/download-template.html`) to the attribution, and drop "(application pending)".
-   TetherQS needs the same: a CI job building it, signed by the same step.
+   TetherQS needs the same: the workflow builds it (`tetherqs-x86_64-pc-windows-msvc`), but does not submit it yet,
+   and `release-files` must then collect the signed files.
 
 Precedents using the
 same policy wording: [Pandoc](https://pandoc.org/code-signing-policy.html),
