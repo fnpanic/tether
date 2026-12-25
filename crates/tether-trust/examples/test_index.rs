@@ -8,7 +8,8 @@
 //! `cargo run --example test_index -- publish <dir> <platform> <file> <version> [option…]`
 //!   signs `<file>` for the technician app and writes `<dir>/www/download/stable/…` with the next
 //!   serial. Platform: windows-x86_64 or darwin-universal. Options: `halted`, `expired`,
-//!   `ramp` (nobody reached yet), `corrupt` (the served file differs from the signed one).
+//!   `ramp` (nobody reached yet), `corrupt` (the served file differs from the signed one),
+//!   `quick` (for TetherQS instead of the technician app), `forced` (installs by itself).
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -29,7 +30,7 @@ fn main() {
         }
         ["publish", dir, platform, file, version, options @ ..] => publish(Path::new(dir), platform, Path::new(file), version, options),
         _ => {
-            eprintln!("usage: test_index keys <dir> | publish <dir> <platform> <file> <version> [halted|expired|ramp|corrupt]");
+            eprintln!("usage: test_index keys <dir> | publish <dir> <platform> <file> <version> [halted|expired|ramp|corrupt|quick|forced]");
             std::process::exit(2);
         }
     }
@@ -67,9 +68,11 @@ fn keys(dir: &Path) -> (SigningKey, minisign::KeyPair) {
 
 fn publish(dir: &Path, platform: &str, file: &Path, version: &str, options: &[&str]) {
     let has = |o: &str| options.contains(&o);
-    assert!(options.iter().all(|o| ["halted", "expired", "ramp", "corrupt"].contains(o)), "unknown option");
+    assert!(options.iter().all(|o| ["halted", "expired", "ramp", "corrupt", "quick", "forced"].contains(o)), "unknown option");
     let (admin, updater) = keys(dir);
     let name = match platform {
+        release::WINDOWS if has("quick") => format!("TetherQS-{version}.exe"),
+        release::MAC if has("quick") => format!("TetherQS-{version}-universal.zip"),
         release::WINDOWS => format!("Tether_{version}_x64-setup.exe"),
         release::MAC => format!("Tether_{version}_universal.app.tar.gz"),
         _ => panic!("unknown platform {platform}"),
@@ -78,7 +81,7 @@ fn publish(dir: &Path, platform: &str, file: &Path, version: &str, options: &[&s
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let comment = format!("timestamp:{now}\tfile:{name}\tversion:{version}");
     let sig = minisign::sign(None, &updater.sk, &bytes[..], Some(&comment), None).unwrap().to_string();
-    let app = format!("technician/{platform}");
+    let app = format!("{}/{platform}", if has("quick") { "customer" } else { "technician" });
     let www = dir.join("www/download/stable");
     let index = www.join(release::INDEX_FILE);
     let serial = std::fs::read(&index).ok().and_then(|raw| Index::open(&raw, &[admin.verifying_key()], "stable").ok()).map_or(1, |i| i.serial + 1);
@@ -91,6 +94,7 @@ fn publish(dir: &Path, platform: &str, file: &Path, version: &str, options: &[&s
         signature: encode(&sig),
         urls: vec![format!("https://{{relay}}/download/stable/{app}/{name}")],
         halted: has("halted"),
+        forced: has("forced"),
         rollout: if has("ramp") { Rollout { start: now + 86_400, steps: vec![(0, 100)] } } else { Rollout { start: 0, steps: release::RAMP_NOW.to_vec() } },
         ..Default::default()
     };

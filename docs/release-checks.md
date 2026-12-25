@@ -21,6 +21,8 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
 | `vm-host-e2e` (on its own, see its header) | Installed host with service: silent update from the last version keeps ID and password, old and new version connect both ways, silent uninstall |
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
+| `vm-two-users-e2e` (on its own, see its header) | Two Windows users of one PC run TetherQS at the same time, each with its own ID; a session to one does not reach the other |
+| `qs-update-e2e` (on its own, on this PC, no VM) | A TetherQS update that does not start: the previous version comes back and says so, also when the window is closed or Windows signs out |
 | `mac-pointer-e2e` (on its own, see its header) | A Mac host: its mouse pointer is not in the picture |
 
 `--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
