@@ -119,6 +119,10 @@ Fix: that condition is dropped; the import still only happens when the user's co
 service's. The password (`Tether.toml`) and the options in `Tether2.toml` (accepted passwords, and the 2FA
 secret, which was not exercised in the VM) reach the service (steps 2 and 7).
 
+From 0.7.2 the import does not replace the key pair the relays know: with the same ID in both files the
+service keeps its own key if it was running, or if no relay accepted the user's key. After unattended
+access was off for a while the relays know the user's key, and the service takes that one.
+
 ### Also fixed: no reconnect after *Restart remote computer*
 
 The viewer stayed at "Restarting remote device / Connection in progress" although the device was back after

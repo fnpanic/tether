@@ -1,7 +1,7 @@
 //! Tether relay API. Wire contract: `docs/api.md`. Flat files under the data dir, no database.
 //!
 //! Layout: `policy.json`, `policy-history/<serial>.json`, `server-keys.json` (signed server key
-//! list, docs/key-rotation.md), `devices.json`, `nonces.json`,
+//! list, docs/key-rotation.md), `key-resets.json` (signed host key resets, read by hbbs), `devices.json`, `nonces.json`,
 //! `diag/tickets.json` + `diag/<ticket>.zip`, `custom/<id>.json` (custom TetherQS apps),
 //! `invites.json` (invitation links, `invites.rs`),
 //! `audit/<YYYY-MM-DD>.jsonl` (session audit log, `audit.rs`), `team/roster.json` + `team/tags.json`
@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tether_trust::{custom, envelope, policy::Bundle, release, reqauth, serverkeys::KeyList, VerifyingKey};
+use tether_trust::{custom, envelope, hostkey::HostKeyReset, policy::Bundle, release, reqauth, serverkeys::KeyList, VerifyingKey};
 use tiny_http::{Header, Request, Response, Server};
 
 const DAY: u64 = 86_400;
@@ -51,6 +51,11 @@ pub(crate) const TEST_HOOKS: bool = cfg!(any(debug_assertions, feature = "test-h
 const MAX_DEVICES: usize = 50_000;
 const DEVICE_TTL: u64 = 180 * DAY;
 const HB_UUID_INTERVAL: u64 = 60;
+/// A device not heard of for this long may come back with another heartbeat key, or without one
+/// (a restored disk with a new machine uuid, an older app).
+const HB_KEY_KEEP: u64 = 7 * DAY;
+/// Log lines about heartbeats that were ignored for that reason.
+const HB_IGNORED_LOG_PER_MIN: u32 = 10;
 const HB_IP_PER_MIN: u32 = 30;
 const HISTORY_KEEP: usize = 50;
 const TICKET_OPEN: u64 = DAY;
@@ -79,13 +84,13 @@ const MAX_WORKERS: usize = 32;
 /// one included (the patched tiny_http starts every connection with the same read timeout).
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Large uploads read at once, per kind (release, diagnostics); more get 503 with Retry-After, so
-/// slow uploads never hold more than 2 * MAX_UPLOADS of the MAX_WORKERS (heartbeats keep the
-/// rest). Two pools: a release upload gets its slot on an unverified signature header (the
-/// signature covers the body), which must not keep ticketed diagnostics uploads out.
-// shortcut: a made-up Tether-Sig header with a slow body still holds a release slot (up to about
-// 55 min each), blocking release uploads only; sign the body hash in a header and verify it
-// before the body if that is ever abused.
+/// slow uploads never hold more than 2 * MAX_UPLOADS + 1 of the MAX_WORKERS (heartbeats keep the
+/// rest). A release upload gets its slot once its signature is verified over the body's hash,
+/// which it names in `reqauth::BODY_HEADER`.
 const MAX_UPLOADS: usize = 4;
+/// Uploads whose signature can only be checked after the body (Tether Manage up to 0.7.1 does not
+/// name the hash): made-up ones block each other, not the uploads above.
+const MAX_UNPROVEN_UPLOADS: usize = 1;
 /// A body read that averages under MIN_RATE bytes/s once MIN_RATE_AFTER has passed is aborted.
 const MIN_RATE: u64 = 16 << 10;
 const MIN_RATE_AFTER: Duration = Duration::from_secs(30);
@@ -93,6 +98,7 @@ const MIN_RATE_AFTER: Duration = Duration::from_secs(30);
 static STOP: AtomicBool = AtomicBool::new(false);
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static RELEASE_UPLOADS: AtomicUsize = AtomicUsize::new(0);
+static UNPROVEN_UPLOADS: AtomicUsize = AtomicUsize::new(0);
 static DIAG_UPLOADS: AtomicUsize = AtomicUsize::new(0);
 
 type Resp = Response<Box<dyn Read + Send>>;
@@ -143,6 +149,12 @@ struct Device {
     update_version: String,
     ip: String,
     last_seen: u64,
+    /// The key of its signed heartbeats (`reqauth::heartbeat_key`), empty while none was signed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    key: String,
+    /// The newest time in a heartbeat signed with `key`, by the device's clock.
+    #[serde(default)]
+    signed_at: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -374,6 +386,8 @@ struct App {
     tickets: Vec<Ticket>,
     policy_serial: Option<u64>,
     server_keys_serial: Option<u64>,
+    /// `key-resets.json`: one per device ID, read by hbbs too (group tether-api).
+    key_resets: Vec<(HostKeyReset, envelope::Signed)>,
     team: team::Team,
     invites: invites::Invites,
     /// The team audit log, and this request's record (submitted by `serve` with the answer's status).
@@ -569,14 +583,12 @@ pub(crate) fn sig_relay() -> reqauth::Relay<'static> {
 /// The admin signature of a request under any of `keys`. Needs no state, so a large body is
 /// checked before the state lock; the returned nonce still goes through `App::use_nonce`.
 /// The nonce and the index of the key that signed.
-fn verify_sig(keys: &[VerifyingKey], rq: &Request, method: &str, url: &str, body: &[u8], t: u64) -> Result<(String, usize), Resp> {
+fn verify_sig(keys: &[VerifyingKey], rq: &Request, method: &str, url: &str, digest: &str, t: u64) -> Result<(String, usize), Resp> {
     let sig = header(rq, reqauth::HEADER).ok_or_else(|| text(401, "missing signature"))?;
     let mut err = String::new();
-    // Once, not per key: the body may be a 200 MiB upload.
-    let digest = reqauth::body_digest(body);
     for (i, key) in keys.iter().enumerate() {
         let mut nonce = String::new();
-        match reqauth::verify_request_for(&sig, key, sig_relay(), method, url, &digest, t, |n| {
+        match reqauth::verify_request_for(&sig, key, sig_relay(), method, url, digest, t, |n| {
             nonce = n.to_owned();
             true
         }) {
@@ -592,7 +604,8 @@ fn verify_sig(keys: &[VerifyingKey], rq: &Request, method: &str, url: &str, body
 /// Reads the body a route takes, before any state is locked: the large uploads to a temp file,
 /// everything else into memory up to the largest in-memory limit (LIMIT_PAGE); each handler
 /// still applies its own limit. An upload is first checked as far as it can be without its body
-/// and needs one of its kind's MAX_UPLOADS slots; a release upload's signature is verified here.
+/// and needs one of its kind's slots; a release upload's signature is verified here, before the
+/// body when it names the hash.
 fn read_request_body(app: &Mutex<App>, rq: &mut Request, data: &Path) -> Result<Body, Resp> {
     let url = rq.url().to_owned();
     let path = url.split('?').next().unwrap_or("");
@@ -627,12 +640,29 @@ fn read_request_body(app: &Mutex<App>, rq: &mut Request, data: &Path) -> Result<
         ("POST", "/api/status/enroll") => return read_body(rq, tether_trust::status::ENROLL_MAX as u64).map(Body::Mem),
         _ => return read_body(rq, LIMIT_PAGE).map(Body::Mem),
     };
-    let _slot = UploadSlot::take(pool, MAX_UPLOADS).ok_or_else(|| text(503, "too many uploads at once, retry later").with_header(hdr("Retry-After", "30")))?;
     // The timestamp was current when the upload began (precheck); a slow upload may outlast the skew.
     let t = now();
+    let named = header(rq, reqauth::BODY_HEADER).filter(|_| keys.is_some());
+    let proven = match (&keys, &named) {
+        (Some((keys, _)), Some(digest)) => {
+            let v = verify_sig(keys, rq, "PUT", &url, digest, t)?;
+            if lock(app).nonces.contains_key(&v.0) {
+                return Err(text(401, "replayed request"));
+            }
+            Some(v)
+        }
+        _ => None,
+    };
+    let (pool, max) = if keys.is_some() && proven.is_none() { (&UNPROVEN_UPLOADS, MAX_UNPROVEN_UPLOADS) } else { (pool, MAX_UPLOADS) };
+    let _slot = UploadSlot::take(pool, max).ok_or_else(|| text(503, "too many uploads at once, retry later").with_header(hdr("Retry-After", "30")))?;
     let mut body = body_to_file(rq, data, limit, mode)?;
     if let (Some((keys, by)), Body::File { path, nonce, session, .. }) = (keys, &mut body) {
-        *nonce = Some(with_mapped(path, |b| verify_sig(&keys, rq, "PUT", &url, b, t)).map_err(internal)??);
+        let digest = with_mapped(path, reqauth::body_digest).map_err(internal)?;
+        *nonce = Some(match proven {
+            Some(v) if named.as_deref() == Some(&digest) => v,
+            Some(_) => return Err(text(401, "signature does not match")),
+            None => verify_sig(&keys, rq, "PUT", &url, &digest, t)?,
+        });
         *session = by;
     }
     Ok(body)
@@ -1006,6 +1036,18 @@ fn valid_heartbeat(hb: &Heartbeat) -> Result<(), String> {
     Ok(())
 }
 
+/// The key a heartbeat is signed with (`reqauth::KEY_HEADER`) and the time in the signature, which
+/// the caller judges. `None` if it is not signed for this relay by the key it names.
+fn heartbeat_signer(rq: &Request, uuid: &str, body: &[u8]) -> Option<(String, u64)> {
+    let (sig, key) = (header(rq, reqauth::HEADER)?, header(rq, reqauth::KEY_HEADER)?);
+    let k = tether_trust::key_from_b64(&key).ok()?;
+    // The last `ts=`, as the verification reads it.
+    let ts = sig.split_whitespace().rev().find_map(|p| p.strip_prefix("ts="))?.parse().ok()?;
+    // A repeated one changes nothing (HB_UUID_INTERVAL), so its nonce is not kept.
+    let ok = reqauth::device_uuid(&sig) == Some(uuid) && reqauth::verify_device_request(&sig, &k, sig_relay().hosts, "POST", "/api/heartbeat", &reqauth::body_digest(body), ts, |_| true).is_ok();
+    ok.then(|| (tether_trust::key_to_b64(&k), ts))
+}
+
 /// Serial and issue time of a stored signed policy, verified against the key it names (so history
 /// stays readable after an admin key rotation; it was checked against trusted keys on upload).
 fn stored_meta(raw: &[u8]) -> Option<BundleMeta> {
@@ -1018,7 +1060,7 @@ fn stored_meta(raw: &[u8]) -> Option<BundleMeta> {
 const SESSION_REFUSED: &str = "your Tether Manage role does not allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked";
 
 /// Whether a session with Tether Manage `roles` may use admin route `method rest` (design 12.4):
-/// every role reads status, devices, session and team audit, policy history and releases; Operator
+/// every role reads status, devices, host keys, session and team audit, policy history and releases; Operator
 /// also diagnostics tickets, device removal and revocations; PolicyEditor policy and team
 /// proposals (and reads the team document), Publisher release proposals, KeyHolder reads and
 /// deletes every proposal. Nothing else: publishing anything needs the admin signature.
@@ -1026,7 +1068,7 @@ fn session_may(method: &str, rest: &str, roles: &[tether_trust::team::ManageRole
     use tether_trust::team::ManageRole::{KeyHolder, Operator, PolicyEditor, Publisher};
     let any = |set: &[tether_trust::team::ManageRole]| roles.iter().any(|r| set.contains(r));
     match (method, rest) {
-        ("GET", "status" | "devices" | "status/devices" | "status/revoked" | "audit" | "team-audit" | "policy-history" | "releases") | ("POST", "audit-event") => !roles.is_empty(),
+        ("GET", "status" | "devices" | "status/devices" | "status/revoked" | "audit" | "team-audit" | "policy-history" | "releases" | "host-keys") | ("POST", "audit-event") => !roles.is_empty(),
         ("GET", r) if r.starts_with("policy-history/") => !roles.is_empty(),
         ("GET", "diag") | ("POST", "diag-ticket" | "status/revoke") => any(&[Operator]),
         ("GET" | "POST" | "DELETE", r) if r.starts_with("diag/") => any(&[Operator]),
@@ -1052,6 +1094,12 @@ fn envelope_serial(v: &serde_json::Value) -> Option<u64> {
     serde_json::from_slice::<serde_json::Value>(&envelope::open(&doc, &[key]).ok()?).ok()?["serial"].as_u64()
 }
 
+/// [`envelope_serial`] for a host key reset.
+fn key_reset_named(v: &serde_json::Value) -> Option<HostKeyReset> {
+    let key = tether_trust::key_from_b64(v["key"].as_str()?).ok()?;
+    HostKeyReset::open(v.to_string().as_bytes(), &[key]).ok()
+}
+
 /// The team audit event and detail of an admin route that changes something (or reads a
 /// diagnostics upload): serials, versions, ids and paths, never the documents themselves. `None`:
 /// a read the log does not record.
@@ -1064,6 +1112,8 @@ fn admin_change(method: &str, rest: &str, body: &[u8]) -> Option<(&'static str, 
     Some(match (method, rest) {
         ("PUT", "policy") => ("policy-publish", serial(&v)),
         ("PUT", "server-keys") => ("server-keys-publish", serial(&v)),
+        // The document as it names itself, as above.
+        ("POST", "host-keys") => ("host-key-reset", key_reset_named(&v).map_or(Value::Null, |r| json!({"id": r.id, "device": r.device[..16]}))),
         // A signed document names its serial; a plain roster (before the first one) only its size.
         ("PUT", "team") if v.get("team").is_some() => ("team-publish", serial(&v["team"])),
         ("PUT", "team") => ("team-publish", json!({"plain_roster": true, "members": v["members"].as_array().map_or(0, |m| m.len())})),
@@ -1094,6 +1144,41 @@ fn load_json<T: for<'de> Deserialize<'de> + Default>(p: &Path) -> T {
         }),
         Err(_) => T::default(),
     }
+}
+
+const KEY_RESETS_FILE: &str = "key-resets.json";
+/// Host key resets kept; hbbs needs one until the host has registered, and after a relay restore.
+const KEY_RESETS_MAX: usize = 2000;
+
+/// The stored resets that one of `keys` signed (hbbs takes no other either).
+fn load_key_resets(data: &Path, keys: &[VerifyingKey]) -> Vec<(HostKeyReset, envelope::Signed)> {
+    let docs: Vec<envelope::Signed> = load_json(&data.join(KEY_RESETS_FILE));
+    let n = docs.len();
+    let out: Vec<_> = docs
+        .into_iter()
+        .filter_map(|d| {
+            let raw = serde_json::to_vec(&d).ok()?;
+            Some((HostKeyReset::open(&raw, keys).ok()?, d))
+        })
+        .collect();
+    if out.len() < n {
+        eprintln!("warning: {KEY_RESETS_FILE}: {} of {n} not signed by a trusted admin key", n - out.len());
+    }
+    out
+}
+
+/// A JSON response serialized into an (already unlinked) temp file instead of a buffer: a
+/// device list at MAX_DEVICES is ~7 MB, and MAX_WORKERS of them must fit in MemoryMax.
+pub(crate) fn json_file(data: &Path, write: impl FnOnce(&mut BufWriter<&File>) -> serde_json::Result<()>) -> Result<Resp, Resp> {
+    let tmp = tmp_path(data);
+    let mut f = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&tmp).map_err(internal)?;
+    let _ = fs::remove_file(&tmp);
+    let mut w = BufWriter::new(&f);
+    write(&mut w).map_err(internal)?;
+    w.flush().map_err(internal)?;
+    drop(w);
+    f.rewind().map_err(internal)?;
+    Ok(Response::from_file(f).with_header(hdr("Content-Type", "application/json")).with_chunked_threshold(usize::MAX).boxed())
 }
 
 impl App {
@@ -1159,6 +1244,7 @@ impl App {
             monitor_indexes,
             downloads: Default::default(),
             started: now(),
+            key_resets: load_key_resets(&data, &keys),
             keys,
             data,
         };
@@ -1192,27 +1278,13 @@ impl App {
         self.write_atomic_with(&self.data.join(name), 0o600, |w| serde_json::to_writer(w, v).map_err(io::Error::other))
     }
 
-    /// A JSON response serialized into an (already unlinked) temp file instead of a buffer: a
-    /// device list at MAX_DEVICES is ~7 MB, and MAX_WORKERS of them must fit in MemoryMax.
-    fn json_file(&self, write: impl FnOnce(&mut BufWriter<&File>) -> serde_json::Result<()>) -> Result<Resp, Resp> {
-        let tmp = tmp_path(&self.data);
-        let mut f = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&tmp).map_err(internal)?;
-        let _ = fs::remove_file(&tmp);
-        let mut w = BufWriter::new(&f);
-        write(&mut w).map_err(internal)?;
-        w.flush().map_err(internal)?;
-        drop(w);
-        f.rewind().map_err(internal)?;
-        Ok(Response::from_file(f).with_header(hdr("Content-Type", "application/json")).with_chunked_threshold(usize::MAX).boxed())
-    }
-
     fn check_space(&self, incoming: u64) -> Result<(), Resp> {
         check_space(&self.data, incoming)
     }
 
     /// The admin signature; the index of the admin key that made it.
     fn auth(&mut self, rq: &Request, method: &str, url: &str, body: &[u8]) -> Result<usize, Resp> {
-        let (nonce, i) = verify_sig(&self.keys, rq, method, url, body, now())?;
+        let (nonce, i) = verify_sig(&self.keys, rq, method, url, &reqauth::body_digest(body), now())?;
         self.use_nonce(nonce, 0, None)?;
         Ok(i)
     }
@@ -1373,6 +1445,18 @@ impl App {
                 self.devices.remove(&oldest);
             }
         }
+        let known = self.devices.get(&hb.uuid).filter(|d| !d.key.is_empty());
+        // A known device's clock may be wrong: its signature then counts if it is newer than its last one.
+        let signer = heartbeat_signer(rq, &hb.uuid, body).filter(|(key, ts)| t.abs_diff(*ts) <= reqauth::MAX_SKEW_SECS || known.is_some_and(|d| d.key == *key && d.signed_at < *ts));
+        let (key, ts) = signer.unwrap_or_default();
+        // A device that signs its heartbeats: one that is not signed by it changes nothing. It is
+        // answered as any other, so a device whose key changed goes on until HB_KEY_KEEP is over.
+        if known.is_some_and(|d| d.key != key && t < d.last_seen + HB_KEY_KEEP) {
+            if rate_ok(&mut self.ip_hits, "ignored heartbeats".into(), t, HB_IGNORED_LOG_PER_MIN) {
+                eprintln!("heartbeat of {} ignored: not signed with the key of this device, or its clock went back", hb.uuid);
+            }
+            return Ok(json(&serde_json::json!({ "releases": self.release_gen })));
+        }
         let ip = client_ip(rq);
         let d = Device {
             uuid: hb.uuid,
@@ -1387,6 +1471,8 @@ impl App {
             update_version: hb.update_version,
             ip,
             last_seen: t,
+            signed_at: known.filter(|d| d.key == key).map_or(ts, |d| ts.max(d.signed_at)),
+            key,
         };
         // "Downloads by version": a device reporting a staged update it did not report before.
         let staged = |s: &str| matches!(s, "staged" | "waiting-idle");
@@ -1449,8 +1535,51 @@ impl App {
                 _ => return Err(text(400, &format!("unknown parameter {k}"))),
             }
         }
-        let dir = self.audit.dir.clone();
-        self.defer(move |_| Ok(audit::response(&dir, since, limit, &device)))
+        self.audit_answer(since, limit, device)
+    }
+
+    /// The session audit records asked for, read after the state lock is released.
+    pub(crate) fn audit_answer(&mut self, since: u64, limit: usize, device: String) -> Result<Resp, Resp> {
+        let (dir, data) = (self.audit.dir.clone(), self.data.clone());
+        self.defer(move |_| audit::response(&dir, &data, since, limit, &device))
+    }
+
+    /// `GET /api/admin/host-keys`: what hbbs saw (devices that asked for a known ID with another
+    /// key) and the resets this relay holds. `mode` null: hbbs did not answer or is older.
+    fn host_keys(&mut self) -> Result<Resp, Resp> {
+        let resets: Vec<envelope::Signed> = self.key_resets.iter().map(|r| r.1.clone()).collect();
+        let data = self.data.clone();
+        self.defer(move |_| {
+            let mut v = serde_json::json!({"mode": null, "admin_key": null, "changes": []});
+            let hbbs = hbbs_host_keys(&status::conf().hbbs).and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
+            if let Some(got) = hbbs.filter(|g| g["mode"].is_string() && g["changes"].is_array()) {
+                v = got;
+            }
+            v["resets"] = serde_json::to_value(resets).map_err(internal)?;
+            json_file(&data, |w| serde_json::to_writer(w, &v))
+        })
+    }
+
+    /// `POST /api/admin/host-keys`: an admin-signed reset. The newest per ID stays, on every relay
+    /// alike, whatever order they arrive in.
+    fn put_host_key_reset(&mut self, body: &[u8]) -> Result<Resp, Resp> {
+        let reset = HostKeyReset::open(body, &self.keys).map_err(|e| text(400, &e))?;
+        let doc: envelope::Signed = serde_json::from_slice(body).map_err(|e| text(400, &e.to_string()))?;
+        match self.key_resets.iter().find(|r| r.0.id == reset.id) {
+            Some(r) if r.0 == reset => return Ok(empty(204)),
+            Some(r) if r.0.at >= reset.at => return Err(text(409, "this device id has a newer reset")),
+            _ => {}
+        }
+        let mut next: Vec<_> = self.key_resets.iter().filter(|r| r.0.id != reset.id).cloned().collect();
+        next.push((reset, doc));
+        next.sort_by_key(|r| std::cmp::Reverse(r.0.at));
+        next.truncate(KEY_RESETS_MAX);
+        let docs: Vec<&envelope::Signed> = next.iter().map(|r| &r.1).collect();
+        let bytes = serde_json::to_vec(&docs).map_err(internal)?;
+        self.check_space(bytes.len() as u64)?;
+        self.write_atomic(&self.data.join(KEY_RESETS_FILE), &bytes, 0o640).map_err(internal)?;
+        self.key_resets = next;
+        Ok(empty(204))
     }
 
     /// A session's request for an admin route its roles do not allow: recorded (the route's own
@@ -1572,6 +1701,7 @@ impl App {
             ("PUT", r) if r.starts_with("custom/") => LIMIT_CUSTOM,
             ("DELETE", r) if r.starts_with("custom/") => LIMIT_SMALL,
             ("GET", "policy-history" | "devices" | "diag" | "releases" | "status" | "custom" | "audit" | "team" | "team-audit") => LIMIT_SMALL,
+            ("GET" | "POST", "host-keys") => LIMIT_SMALL,
             ("GET", r) if r.starts_with("diag/") || r.starts_with("policy-history/") => LIMIT_SMALL,
             ("POST", r) if r.starts_with("diag/") && r.ends_with("/close") => LIMIT_SMALL,
             ("DELETE", r) if r.starts_with("diag/") => LIMIT_SMALL,
@@ -1613,6 +1743,8 @@ impl App {
             }
             ("PUT", "policy") => self.put_policy(body),
             ("PUT", "server-keys") => self.put_server_keys(body),
+            ("GET", "host-keys") => self.host_keys(),
+            ("POST", "host-keys") => self.put_host_key_reset(body),
             ("PUT", "team") => self.put_team(body),
             ("GET", "team") => self.get_team(),
             ("PUT", "download-page") => {
@@ -1630,7 +1762,7 @@ impl App {
             ("GET", "devices") => {
                 let mut v: Vec<&Device> = self.devices.values().collect();
                 v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                self.json_file(|w| serde_json::to_writer(w, &v))
+                json_file(&self.data, |w| serde_json::to_writer(w, &v))
             }
             ("GET", "diag") => self.list_tickets(url),
             ("POST", r) if r.starts_with("diag/") => self.close_ticket(r["diag/".len()..].strip_suffix("/close").unwrap_or_default()),
@@ -2259,8 +2391,10 @@ extern "C" fn on_signal(_: libc::c_int) {
 const HBBS_PEER_DEFAULT: &str = "127.0.0.1:21122";
 /// The whole lookup of an ID's key at hbbs, all URLs together.
 const HBBS_TIMEOUT: Duration = Duration::from_secs(2);
-/// hbbs's answer is about 130 bytes; anything longer is not one.
+/// hbbs's answer to `/peer-pk` is about 130 bytes; anything longer is not one.
 const HBBS_ANSWER_MAX: usize = 256;
+/// `/host-keys`: at most 1000 entries of about 400 bytes.
+const HBBS_HOST_KEYS_MAX: usize = 1 << 20;
 /// hbbs lookups running at once (their threads, until each really ends); more are refused at
 /// once, so a hung hbbs or a dropped address cannot hold the relay's workers.
 const HBBS_LOOKUPS_MAX: usize = 4;
@@ -2304,14 +2438,24 @@ fn hbbs_peer_urls(v: &str) -> Result<Vec<String>, String> {
 /// when one answered 404 and none had it, `Err` when none gave a usable answer, or at once when
 /// [`HBBS_LOOKUPS_MAX`] lookups are running.
 pub(crate) fn hbbs_peer_pk(hosts: &[String], id: &str) -> Result<Option<String>, ()> {
+    let id = id.to_owned();
+    ask_hbbs(hosts, move |h, until| peer_pk_answer(&hbbs_get(h, &format!("/peer-pk/{id}"), HBBS_ANSWER_MAX, until)?))
+}
+
+/// hbbs's `/host-keys` document, from the first of `hosts` that has it.
+fn hbbs_host_keys(hosts: &[String]) -> Option<String> {
+    ask_hbbs(hosts, |h, until| Ok(http_answer(&hbbs_get(h, "/host-keys", HBBS_HOST_KEYS_MAX, until)?)?.map(str::to_owned))).ok()?
+}
+
+fn ask_hbbs(hosts: &[String], ask: impl FnMut(&str, Instant) -> Result<Option<String>, ()> + Send + 'static) -> Result<Option<String>, ()> {
     let slot = UploadSlot::take(&HBBS_LOOKUPS, HBBS_LOOKUPS_MAX).ok_or(())?;
     let deadline = Instant::now() + HBBS_TIMEOUT;
-    let (hosts, id) = (hosts.to_vec(), id.to_owned());
+    let hosts = hosts.to_vec();
     let (tx, rx) = std::sync::mpsc::channel();
     // On its own thread: a host name lookup has no timeout of its own. The thread holds the slot
     // until it ends, so threads stuck there are bounded too.
     std::thread::spawn(move || {
-        let r = ask_in_turn(&hosts, deadline, |h, until| peer_pk_from(h, &id, until));
+        let r = ask_in_turn(&hosts, deadline, ask);
         drop(slot);
         let _ = tx.send(r);
     });
@@ -2338,31 +2482,36 @@ fn ask_in_turn(hosts: &[String], deadline: Instant, mut ask: impl FnMut(&str, In
     r
 }
 
-/// One `GET /peer-pk/<id>`: every step within `deadline`, at most [`HBBS_ANSWER_MAX`] bytes read,
-/// a redirect is no answer.
-fn peer_pk_from(host: &str, id: &str, deadline: Instant) -> Result<Option<String>, ()> {
+/// One `GET <path>`: every step within `deadline`; the raw answer, of at most `max` bytes.
+fn hbbs_get(host: &str, path: &str, max: usize, deadline: Instant) -> Result<Vec<u8>, ()> {
     use std::net::ToSocketAddrs;
     let left = || deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or(());
     let addrs: Vec<_> = host.to_socket_addrs().map_err(drop)?.collect();
     // Every address of the host in turn, each with an equal share of the time left.
     let mut s = (0..addrs.len()).find_map(|i| TcpStream::connect_timeout(&addrs[i], left().ok()? / (addrs.len() - i) as u32).ok()).ok_or(())?;
     s.set_write_timeout(Some(left()?)).map_err(drop)?;
-    s.write_all(format!("GET /peer-pk/{id} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(drop)?;
-    let mut buf = [0u8; HBBS_ANSWER_MAX + 1];
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(drop)?;
+    let mut buf = vec![0u8; max.min(16 << 10) + 1];
     let mut n = 0;
-    while n < buf.len() {
+    while n <= max {
+        if n == buf.len() {
+            buf.resize((2 * n).min(max + 1), 0);
+        }
         s.set_read_timeout(Some(left()?)).map_err(drop)?;
         match s.read(&mut buf[n..]).map_err(drop)? {
-            0 => return peer_pk_answer(&buf[..n]),
+            0 => {
+                buf.truncate(n);
+                return Ok(buf);
+            }
             k => n += k,
         }
     }
     Err(())
 }
 
-/// hbbs's answer, strictly: `404`, or `200` with a `Content-Length` and the body
-/// `<standard base64 of a 32-byte key>\n`. Anything else is no answer.
-fn peer_pk_answer(raw: &[u8]) -> Result<Option<String>, ()> {
+/// The body of hbbs's answer, strictly: `None` for `404`, or that of a `200` with a
+/// `Content-Length`. Anything else (a redirect too) is no answer.
+fn http_answer(raw: &[u8]) -> Result<Option<&str>, ()> {
     let raw = std::str::from_utf8(raw).map_err(drop)?;
     let (head, body) = raw.split_once("\r\n\r\n").ok_or(())?;
     let mut lines = head.split("\r\n");
@@ -2379,6 +2528,12 @@ fn peer_pk_answer(raw: &[u8]) -> Result<Option<String>, ()> {
     if len != Some(body.len().to_string().as_str()) {
         return Err(());
     }
+    Ok(Some(body))
+}
+
+/// The key in hbbs's answer to `/peer-pk/<id>`: `<standard base64 of a 32-byte key>\n`.
+fn peer_pk_answer(raw: &[u8]) -> Result<Option<String>, ()> {
+    let Some(body) = http_answer(raw)? else { return Ok(None) };
     let key = body.strip_suffix('\n').ok_or(())?;
     if key.bytes().any(|b| b.is_ascii_whitespace()) {
         return Err(());

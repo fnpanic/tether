@@ -190,13 +190,14 @@ pub fn unconfigured_hosts(servers: &[String], bundles: &[&Bundle]) -> Vec<String
 }
 
 /// Device lists of several relays merged by `uuid`, newest `last_seen` wins (a client heartbeats to
-/// whichever relay it uses; docs/relay-ha.md).
+/// whichever relay it uses; docs/relay-ha.md). A row whose device signs its heartbeats (`key`) stays
+/// ahead of an unsigned one from a relay that does not know that key, as long as the relays keep it.
 pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> {
     let mut by: BTreeMap<String, Value> = BTreeMap::new();
     for d in lists.into_iter().flatten() {
         let Some(uuid) = d["uuid"].as_str().map(str::to_owned) else { continue };
-        let seen = d["last_seen"].as_u64().unwrap_or(0);
-        if by.get(&uuid).map_or(true, |o| o["last_seen"].as_u64().unwrap_or(0) < seen) {
+        let rank = |d: &Value| d["last_seen"].as_u64().unwrap_or(0) + if d["key"].as_str().is_some_and(|k| !k.is_empty()) { 7 * 86_400 } else { 0 };
+        if by.get(&uuid).map_or(true, |o| rank(o) < rank(&d)) {
             by.insert(uuid, d);
         }
     }
@@ -324,5 +325,9 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[0]["serial"], 4);
         assert_eq!(m[1]["uuid"], "u2");
+        let signed = || vec![json!({"uuid":"u1","last_seen":10,"key":"k","id":"real"})];
+        let made_up = |at: u64| vec![json!({"uuid":"u1","last_seen":at,"id":"other"})];
+        assert_eq!(merge_devices([signed(), made_up(99)])[0]["id"], "real");
+        assert_eq!(merge_devices([signed(), made_up(10 + 8 * 86_400)])[0]["id"], "other");
     }
 }

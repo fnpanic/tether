@@ -198,6 +198,34 @@ After both relays: update Tether Manage and the apps, and when every Manage and 
 updated set `TETHER_SIG_V1=off` in `/etc/tether/api.env` and restart tether-api
 ([management.md](management.md), [api.md](api.md)).
 
+## Changed device keys (HOST_KEYS)
+
+Relays of 0.7.2 notice when a device asks for a known ID with another key
+([encryption.md](encryption.md), section 8). `HOST_KEYS` in `/etc/tether/server.env` says what happens
+when machine and IP are the same:
+
+| Value | |
+| --- | --- |
+| `count` (default) | Accepted as before, and shown in Tether Manage (Devices, Device keys), in hbbs's log (`host key change …`) and in the metric `hbbs_host_key_changes_total` |
+| `enforce` | Refused until an administrator allows the device in Tether Manage |
+
+Any other value stops hbbs at start. hbbs needs `ADMIN_PUB_KEY` to check approvals: its unit reads
+`/etc/tether/api.env` for that, and Tether Manage says when it is missing. It reads the approvals
+from `/var/lib/tether-api/key-resets.json` (`KEY_RESETS_FILE`), within 5 seconds after a change.
+
+Switching to `enforce`:
+
+1. Update the relays, then Tether Manage, then the apps.
+2. Leave it on `count` for at least four weeks after most devices run 0.7.2. Look at the devices with
+   `result=unproven`, first those with `client=old`: an app before 0.7.2 that is refused takes a new ID
+   without a message. Clear up the causes: two Windows users who run Tether without unattended access
+   on one PC, unattended access that was removed, PCs that are reset to an image at every start.
+   `client=quick` can be ignored.
+3. Set `HOST_KEYS=enforce` on every relay on the same day and restart hbbs.
+
+Back: remove the line and restart hbbs. Before going back to an hbbs older than 0.7.2, allow the
+devices that wait: against it they take a new ID after about 30 seconds.
+
 ## Backup and restore
 
 For relays installed with `server/install.sh` (Docker and Kubernetes: back up the volumes with their
@@ -217,7 +245,7 @@ An archive (`/var/backups/tether-relay/<relay>-<UTC time>.tar.gz`) holds:
 | --- | --- |
 | `/var/lib/tether`: server key, peer database | A new key: a forced [key rotation](key-rotation.md). No peers: any computer can take the ID of a host that is offline |
 | `/etc/tether`: settings, admin public key, proxy configuration, DuckDNS token | Everything to be set up again |
-| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, diagnostics, session and team audit logs, release indexes (not the open invitation links: withdrawn ones must not come back) | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
+| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, allowed device keys, diagnostics, session and team audit logs, release indexes (not the open invitation links: withdrawn ones must not come back) | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
 
 Not in it: the release files (programs) under `download/`, certificates (Caddy gets new ones),
 monitoring data, and units or firewall rules added by hand. The peer database is copied with SQLite's

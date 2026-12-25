@@ -1,7 +1,7 @@
 // Browser-only stand-in for the Tauri backend so the UI can be previewed with `npm run dev`.
 // Sample data, no crypto, nothing leaves the page. Two relays; the second is one policy serial and
 // one release behind, and the policy names a third relay that is not configured.
-import type { Bundle, Feature, Layer, Rule } from "./ipc";
+import type { Bundle, Feature, HostKeyChange, HostKeyRelay, Layer, Rule } from "./ipc";
 
 const f = (id: string, area: string, en: string, kind: Feature["kind"], def: string, profiles = ["technician", "customer"], choices: string[] = []): Feature => ({
   id, area, en, de: en, kind, default: def, choices, off_value: kind === "bool" ? "N" : choices[0] ?? "", option: null, profiles,
@@ -58,6 +58,18 @@ const devices = [
   { uuid: "c9f0e1aa-7732", id: "305 662 950", profile: "customer", version: "0.3.0", os: "windows 10.0.19045", serial: 2, ip: "91.4.77.9", last_seen: today - 86400 * 3 },
   { uuid: "d0d0e1aa-0101", id: "611 093 448", profile: "customer", version: "0.4.0", os: "macos 14.6", serial: 3, ip: "77.20.1.5", last_seen: today - 3600 },
 ];
+
+// Device keys (host_keys_all): `?hostkeys` a reinstalled PC, a copy that asks while the device is
+// online, and a second relay that lacks an approval; `&enforce` one relay without an admin key; `&old` the PC runs an older app.
+const code = (c: string) => c.repeat(16);
+const asks = (o: Partial<HostKeyChange>): HostKeyChange => ({ id: "305662901", device: code("3fa9"), held: code("77c0"), result: "refused", client: "tether", same_uuid: false, online: false, ip: "91.4.77.3", first: now - 4000, last: now - 20, count: 130, ...o });
+const mockQuery = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
+  ? [
+      { server: R1, error: null, old: false, mode: mockQuery.has("enforce") ? "enforce" : "count", admin_key: !mockQuery.has("enforce"), changes: [asks({ client: mockQuery.has("old") ? "old" : "tether" }), asks({ id: "482019337", device: code("01c2"), result: "other_machine", online: true, last: now - 7200 })], resets: [{ id: "771204118", device: code("aa11"), at: now - 86400 }] },
+      { server: R2, error: null, old: false, mode: "count", admin_key: true, changes: [asks({ result: "unproven", last: now - 600 })], resets: [] },
+    ]
+  : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
 // Session audit log (audit_all): one remote session with an upload, one file-transfer session
 // still open, both relays logged the first connect (deduplicated by nonce), an IP whitelist alarm.
@@ -279,6 +291,16 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
     relays_check: () => servers.map((s) => (silent && s === R1 ? { server: s, ok: false, error: NO_ANSWER, detail: null } : ok(s, status(s)))),
     devices_all: () => ({ devices, failed: [] }),
+    host_keys_all: () => JSON.parse(JSON.stringify(hostKeys)),
+    host_key_reset: () => {
+      if (!unlocked) throw new Error("Unlock the keys first.");
+      for (const r of hostKeys) r.resets = [...r.resets.filter((x) => x.id !== a.id), { id: a.id, device: a.device, at: Math.floor(Date.now() / 1000) }];
+      return hostKeys.map((r) => ok(r.server, null));
+    },
+    host_keys_send: () => {
+      for (const r of hostKeys) r.resets = hostKeys[0].resets;
+      return hostKeys.map((r) => ok(r.server, null));
+    },
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
     text_save: () => null,
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).

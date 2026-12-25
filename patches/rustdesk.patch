@@ -6447,7 +6447,7 @@ index 4bc5bc2..6cae69f 100644
 +    }
  }
 diff --git a/src/core_main.rs b/src/core_main.rs
-index 0f62d1e..101450b 100644
+index 0f62d1e..25b2e3e 100644
 --- a/src/core_main.rs
 +++ b/src/core_main.rs
 @@ -94,7 +94,8 @@ pub fn core_main() -> Option<CoreMainAction> {
@@ -6489,16 +6489,49 @@ index 0f62d1e..101450b 100644
              crate::platform::install_service();
              return None;
          } else if args[0] == "--uninstall-service" {
-@@ -725,7 +742,7 @@ pub fn core_main() -> Option<CoreMainAction> {
+@@ -409,7 +426,7 @@ pub fn core_main() -> Option<CoreMainAction> {
+             }
+             return None;
+         } else if args[0] == "--import-config" {
+-            if args.len() == 2 {
++            if args.len() >= 2 {
+                 let filepath;
+                 let path = std::path::Path::new(&args[1]);
+                 if !path.is_absolute() {
+@@ -419,7 +436,7 @@ pub fn core_main() -> Option<CoreMainAction> {
+                 } else {
+                     filepath = path.to_str().unwrap().to_string();
+                 }
+-                import_config(&filepath);
++                import_config(&filepath, args.get(2).map_or(false, |a| a == "--keep-key"));
+             }
+             return None;
+         } else if args[0] == "--password" {
+@@ -479,6 +496,9 @@ pub fn core_main() -> Option<CoreMainAction> {
+                     let mut res = crate::ui_interface::change_id_shared(args[1].to_owned(), old_id);
+                     if res.is_empty() {
+                         res = "Done!".to_owned();
++                        if cfg!(feature = "tauri") {
++                            res += " If the server knows this ID as another device, allow this device in Tether Manage (Devices, Device keys).";
++                        }
+                     }
+                     println!("{}", res);
+                 } else {
+@@ -724,20 +744,21 @@ pub fn core_main() -> Option<CoreMainAction> {
+     return Some(CoreMainAction::StartUi(args));
  }
  
- fn import_config(path: &str) {
+-fn import_config(path: &str) {
 -    use hbb_common::{config::*, get_exe_time, get_modified_time};
++fn import_config(path: &str, service_runs: bool) {
 +    use hbb_common::{config::*, get_modified_time};
      let path2 = path.replace(".toml", "2.toml");
      let path2 = std::path::Path::new(&path2);
      let path = std::path::Path::new(path);
-@@ -735,9 +752,9 @@ fn import_config(path: &str) {
+     log::info!("import config from {:?} and {:?}", path, path2);
+-    let config: Config = load_path(path.into());
++    let mut config: Config = load_path(path.into());
+     if config.is_empty() {
          log::info!("Empty source config, skipped");
          return;
      }
@@ -6508,6 +6541,7 @@ index 0f62d1e..101450b 100644
 +    // Tether: no `< get_exe_time()` condition. On an NSIS install the exe is older than every
 +    // setting made since (e.g. the permanent password), which was then never imported.
 +    if get_modified_time(&path) > get_modified_time(&Config::file()) {
++        config.keep_service_key(&load_path(Config::file()), service_runs);
          if store_path(Config::file(), config).is_err() {
              log::info!("config written");
          }
@@ -6527,7 +6561,7 @@ index c934a79..0817458 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index cf60c1d..d38f9e9 100644
+index cf60c1d..b353a07 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -234,6 +234,8 @@ pub enum FS {
@@ -6565,7 +6599,31 @@ index cf60c1d..d38f9e9 100644
      /// Digest info from CM for overwrite detection
      FileDigestFromCM {
          id: i32,
-@@ -1048,8 +1062,18 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1008,6 +1022,8 @@ async fn handle(data: Data, stream: &mut Connection) {
+                     value = crate::audio_service::get_voice_call_input_device();
+                 } else if name == "unlock-pin" {
+                     value = Some(Config::get_unlock_pin());
++                } else if name == "id-notice" {
++                    value = Some(crate::rendezvous_mediator::id_notice());
+                 } else {
+                     value = None;
+                 }
+@@ -1023,6 +1039,14 @@ async fn handle(data: Data, stream: &mut Connection) {
+                     } else {
+                         Config::set_key_confirmed(false);
+                         Config::set_id(&value);
++                        crate::rendezvous_mediator::id_chosen();
++                    }
++                } else if name == "new-id" {
++                    if Config::is_disable_change_id() {
++                        log::warn!("Changing the id is disabled");
++                        updated = false;
++                    } else {
++                        crate::rendezvous_mediator::take_new_id();
+                     }
+                 } else if name == "temporary-password" {
+                     password::update_temporary_password();
+@@ -1048,8 +1072,18 @@ async fn handle(data: Data, stream: &mut Connection) {
                      // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
                      // distinguish "accepted by daemon" vs "IPC send succeeded" without
                      // reading back any secret.
@@ -6586,7 +6644,7 @@ index cf60c1d..d38f9e9 100644
                  } else if name == "salt" {
                      let affected =
                          Config::get_local_permanent_password_storage_and_salt().1 != value;
-@@ -1840,9 +1864,12 @@ pub fn get_fingerprint() -> String {
+@@ -1840,9 +1874,12 @@ pub fn get_fingerprint() -> String {
          .unwrap_or_default()
  }
  
@@ -6600,7 +6658,7 @@ index cf60c1d..d38f9e9 100644
      }
      if set_permanent_password_with_ack(v)? {
          Ok(())
-@@ -1851,6 +1878,17 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
+@@ -1851,6 +1888,17 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
      }
  }
  
@@ -6618,7 +6676,7 @@ index cf60c1d..d38f9e9 100644
  #[tokio::main(flavor = "current_thread")]
  pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
      set_permanent_password_with_ack_async(v).await
-@@ -1864,6 +1902,9 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
+@@ -1864,6 +1912,9 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
      if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
          if name2 == "permanent-password" {
              let v = v.trim();
@@ -6628,7 +6686,7 @@ index cf60c1d..d38f9e9 100644
              let ok = v == "Y";
              if ok {
                  #[cfg(target_os = "windows")]
-@@ -1945,6 +1986,11 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
+@@ -1945,6 +1996,11 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
      Ok(response)
  }
  
@@ -6640,7 +6698,7 @@ index cf60c1d..d38f9e9 100644
  #[cfg(target_os = "windows")]
  async fn sync_security_config_from_server(
      connection: &mut ConnectionTmpl<ConnClient>,
-@@ -1968,7 +2014,7 @@ async fn sync_security_config_from_server(
+@@ -1968,7 +2024,7 @@ async fn sync_security_config_from_server(
          }
      }
      .await
@@ -6649,7 +6707,7 @@ index cf60c1d..d38f9e9 100644
  }
  
  pub fn get_id() -> String {
-@@ -2417,9 +2463,30 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
+@@ -2417,9 +2473,30 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
  
  #[cfg(test)]
  mod test {
@@ -7157,7 +7215,7 @@ index acf86ab..52d5fce 100644
    set sh4 to "cp -rf " & prefs2_toml & " /var/root/Library/Preferences/com.carriez.RustDesk/;"
  
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index a09783d..ff4e33f 100644
+index a09783d..cd65b47 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
 @@ -2172,6 +2172,11 @@ pub fn prepare_custom_client_update() -> ResultType<bool> {
@@ -7172,7 +7230,21 @@ index a09783d..ff4e33f 100644
      let mut exe = std::env::current_exe()?.to_str().unwrap_or("").to_owned();
      // if defined portable appname entry, replace original executable name with it.
      if let Ok(portable_exe) = std::env::var(PORTABLE_APPNAME_RUNTIME_ENV_KEY) {
-@@ -4106,6 +4111,11 @@ sc start {app_name}
+@@ -4074,10 +4079,12 @@ fn get_import_config(exe: &str) -> String {
+     let exe = escape_nested_cmd_ampersands(exe);
+     let config_path = Config::file();
+     let config_path = escape_nested_cmd_ampersands(config_path.to_str().unwrap_or(""));
++    // Tether: the commands stop it first, so the import cannot see it (Config::keep_service_key).
++    let keep_key = if is_self_service_running() { " --keep-key" } else { "" };
+     format!("
+ sc stop {app_name}
+ sc delete {app_name}
+-sc create {app_name} binpath= \"\\\"{exe}\\\" --import-config \\\"{config_path}\\\"\" start= auto DisplayName= \"{app_name} Service\"
++sc create {app_name} binpath= \"\\\"{exe}\\\" --import-config \\\"{config_path}\\\"{keep_key}\" start= auto DisplayName= \"{app_name} Service\"
+ sc start {app_name}
+ sc stop {app_name}
+ sc delete {app_name}
+@@ -4106,6 +4113,11 @@ sc start {app_name}
  }
  
  fn run_after_run_cmds(silent: bool) {
@@ -7184,7 +7256,7 @@ index a09783d..ff4e33f 100644
      let (_, _, _, exe) = get_install_info();
      if !silent {
          log::debug!("Spawn new window");
-@@ -4201,7 +4211,7 @@ pub fn message_box(text: &str) {
+@@ -4201,7 +4213,7 @@ pub fn message_box(text: &str) {
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
@@ -7193,7 +7265,7 @@ index a09783d..ff4e33f 100644
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
-@@ -4432,7 +4442,7 @@ pub fn try_set_window_foreground(window: HWND) {
+@@ -4432,7 +4444,7 @@ pub fn try_set_window_foreground(window: HWND) {
  }
  
  pub mod reg_display_settings {
@@ -7202,7 +7274,7 @@ index a09783d..ff4e33f 100644
      use serde_derive::{Deserialize, Serialize};
      use std::collections::HashMap;
      use winreg::{enums::*, RegValue};
-@@ -4496,6 +4506,7 @@ pub mod reg_display_settings {
+@@ -4496,6 +4508,7 @@ pub mod reg_display_settings {
      }
  
      pub fn restore_reg_connectivity(reg_recovery: RegRecovery, force: bool) -> ResultType<()> {
@@ -7210,7 +7282,7 @@ index a09783d..ff4e33f 100644
          let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
          let reg_item = hklm.open_subkey_with_flags(&reg_recovery.path, KEY_READ | KEY_WRITE)?;
          if !force {
-@@ -4537,6 +4548,60 @@ pub mod reg_display_settings {
+@@ -4537,6 +4550,60 @@ pub mod reg_display_settings {
              _ => RegType::REG_NONE,
          }
      }
@@ -7271,7 +7343,7 @@ index a09783d..ff4e33f 100644
  }
  
  pub fn get_printer_names() -> ResultType<Vec<String>> {
-@@ -4893,6 +4958,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
+@@ -4893,6 +4960,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
  mod tests {
      use super::*;
  
@@ -7361,10 +7433,119 @@ index 356ea4a..8f00048 100644
      fn a_probing_login_asks_for_the_tunnel() {
          let rt = tokio::runtime::Builder::new_current_thread()
 diff --git a/src/rendezvous_mediator.rs b/src/rendezvous_mediator.rs
-index 7e7ea5f..ceabd13 100644
+index 7e7ea5f..1c82cf9 100644
 --- a/src/rendezvous_mediator.rs
 +++ b/src/rendezvous_mediator.rs
-@@ -293,6 +293,18 @@ async fn wait_for_retry(delay: f32, restarted: tokio::sync::futures::Notified<'_
+@@ -1,5 +1,5 @@
+ use std::{
+-    collections::{hash_map::RandomState, HashMap, VecDeque},
++    collections::{hash_map::RandomState, BTreeSet, HashMap, VecDeque},
+     hash::BuildHasher,
+     net::SocketAddr,
+     sync::{
+@@ -248,6 +248,101 @@ lazy_static::lazy_static! {
+     static ref LAST_NOT_DEPLOYED_REGISTER: Mutex<Option<Instant>> = Mutex::new(None);
+ }
+ 
++/// Tether: what the servers say about this device's id (docs/encryption.md, section 8).
++struct IdState {
++    /// Servers (`host_prefix`) that refuse this device under its id now.
++    held: BTreeSet<String>,
++    /// Servers that accept it now.
++    confirmed: BTreeSet<String>,
++    /// A server accepted the present id since the process started, or a person chose it.
++    keep: bool,
++    /// The id was replaced because a server knows the old one as another device.
++    moved: bool,
++}
++
++static ID_STATE: std::sync::Mutex<IdState> = std::sync::Mutex::new(IdState::new());
++/// How long a refused id is still tried: another server may know this device under it.
++const ID_MOVE_AFTER: Duration = Duration::from_secs(25);
++
++#[derive(Debug, PartialEq)]
++enum Refused {
++    Hold,
++    Wait,
++    Move,
++}
++
++impl IdState {
++    const fn new() -> Self {
++        Self { held: BTreeSet::new(), confirmed: BTreeSet::new(), keep: false, moved: false }
++    }
++
++    fn accepted(&mut self, host: &str) {
++        self.held.remove(host);
++        self.confirmed.insert(host.to_owned());
++        self.keep = true;
++    }
++
++    fn hold(&mut self, host: &str) -> Refused {
++        self.confirmed.remove(host);
++        self.held.insert(host.to_owned());
++        Refused::Hold
++    }
++
++    /// The server knows the id as another device and asks this one to take a new id. `hold` is
++    /// `config::HOLD_ID`, `since` the first such answer on this connection.
++    fn mismatch(&mut self, host: &str, hold: bool, since: &mut Option<Instant>, now: Instant) -> Refused {
++        self.held.remove(host);
++        if hold {
++            if self.keep {
++                return self.hold(host);
++            }
++            // Another server's refusal keeps the id. This one is not `held`: two servers with this
++            // answer would keep each other there.
++            if !self.held.is_empty() {
++                return Refused::Hold;
++            }
++            if now.saturating_duration_since(*since.get_or_insert(now)) < ID_MOVE_AFTER {
++                return Refused::Wait;
++            }
++        }
++        *self = Self { moved: true, ..Self::new() };
++        Refused::Move
++    }
++
++    fn notice(&self, code: impl FnOnce() -> String) -> String {
++        if !self.held.is_empty() {
++            let state = if self.confirmed.is_empty() { "held" } else { "held-partly" };
++            format!("{state} {}", code())
++        } else if self.moved {
++            "moved".to_owned()
++        } else {
++            String::new()
++        }
++    }
++}
++
++/// For the main window: "" | "held <code>" (no server accepts this device under its id) |
++/// "held-partly <code>" (another one does) | "moved" (it took a new id). The code is what Tether
++/// Manage shows for this device.
++pub fn id_notice() -> String {
++    ID_STATE.lock().unwrap().notice(|| {
++        let code = hbb_common::device_code(&hbb_common::get_uuid(), &Config::get_key_pair().1);
++        let groups: Vec<&str> = (0..4).map(|i| &code[i * 4..i * 4 + 4]).collect();
++        groups.join(" ").to_uppercase()
++    })
++}
++
++/// A person or a script set the id: it is not replaced silently.
++pub fn id_chosen() {
++    *ID_STATE.lock().unwrap() = IdState { keep: true, ..IdState::new() };
++}
++
++pub fn take_new_id() {
++    Config::set_key_confirmed(false);
++    Config::update_id();
++    *ID_STATE.lock().unwrap() = IdState::new();
++}
++
+ // Single source of truth for the "awaiting deployment" backoff. The server has
+ // already told us this device is not in its db; until the operator runs
+ // `rustdesk --deploy --token <api_token>` there is no point re-running the
+@@ -293,12 +388,26 @@ async fn wait_for_retry(delay: f32, restarted: tokio::sync::futures::Notified<'_
      }
  }
  
@@ -7383,7 +7564,15 @@ index 7e7ea5f..ceabd13 100644
  #[derive(Clone)]
  pub struct RendezvousMediator {
      addr: TargetAddr<'static>,
-@@ -333,7 +345,8 @@ impl RendezvousMediator {
+     host: String,
+     host_prefix: String,
+     keep_alive: i32,
++    /// Since when the server on this connection knows the id as another device.
++    mismatch_since: Option<Instant>,
+ }
+ 
+ impl RendezvousMediator {
+@@ -333,7 +442,8 @@ impl RendezvousMediator {
          #[cfg(target_os = "android")]
          let start_lan_listening = true;
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -7393,7 +7582,19 @@ index 7e7ea5f..ceabd13 100644
          if start_lan_listening {
              std::thread::spawn(move || {
                  allow_err!(super::lan::start_listening());
-@@ -355,6 +368,15 @@ impl RendezvousMediator {
+@@ -350,11 +460,27 @@ impl RendezvousMediator {
+             {
+                 let mut futs = Vec::new();
+                 let servers = Config::get_rendezvous_servers();
++                {
++                    let used: Vec<String> = servers
++                        .iter()
++                        .map(|h| Self::get_host_prefix(&check_port(h, RENDEZVOUS_PORT)))
++                        .collect();
++                    ID_STATE.lock().unwrap().held.retain(|h| used.contains(h));
++                }
+                 SHOULD_EXIT.store(false, Ordering::SeqCst);
+                 MANUAL_RESTARTED.store(false, Ordering::SeqCst);
                  for host in servers.clone() {
                      let server = server.clone();
                      let timeout = timeout.clone();
@@ -7409,7 +7610,7 @@ index 7e7ea5f..ceabd13 100644
                      futs.push(tokio::spawn(async move {
                          if let Err(err) = Self::start(server, host).await {
                              let err = format!("rendezvous mediator error: {err}");
-@@ -391,7 +413,41 @@ impl RendezvousMediator {
+@@ -391,7 +517,43 @@ impl RendezvousMediator {
          }
      }
  
@@ -7426,7 +7627,9 @@ index 7e7ea5f..ceabd13 100644
 +            }
 +            // Not registered there until an answer comes again: without this the apps went on
 +            // showing "Ready" (they show the best of all servers).
-+            Config::update_latency(&check_port(&host, RENDEZVOUS_PORT), -1);
++            let checked = check_port(&host, RENDEZVOUS_PORT);
++            Config::update_latency(&checked, -1);
++            ID_STATE.lock().unwrap().confirmed.remove(&Self::get_host_prefix(&checked));
 +            let restarted = MANUAL_RESTART_NOTIFY.notified();
 +            if SHOULD_EXIT.load(Ordering::SeqCst) {
 +                return;
@@ -7451,7 +7654,38 @@ index 7e7ea5f..ceabd13 100644
          host.split(".")
              .next()
              .map(|x| {
-@@ -621,6 +677,10 @@ impl RendezvousMediator {
+@@ -413,6 +575,7 @@ impl RendezvousMediator {
+             host: host.clone(),
+             host_prefix: Self::get_host_prefix(&host),
+             keep_alive: crate::DEFAULT_KEEP_ALIVE,
++            mismatch_since: None,
+         };
+ 
+         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
+@@ -546,6 +709,8 @@ impl RendezvousMediator {
+                     Ok(register_pk_response::Result::OK) => {
+                         Config::set_key_confirmed(true);
+                         Config::set_host_key_confirmed(&self.host_prefix, true);
++                        ID_STATE.lock().unwrap().accepted(&self.host_prefix);
++                        self.mismatch_since = None;
+                         *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
+                         NEEDS_DEPLOY.store(false, Ordering::SeqCst);
+                         #[cfg(target_os = "android")]
+@@ -554,6 +719,13 @@ impl RendezvousMediator {
+                     Ok(register_pk_response::Result::UUID_MISMATCH) => {
+                         self.handle_uuid_mismatch(sink).await?;
+                     }
++                    Ok(register_pk_response::Result::KEY_REFUSED) => {
++                        log::warn!("{} knows this id as another device", self.host);
++                        ID_STATE.lock().unwrap().hold(&self.host_prefix);
++                        self.mismatch_since = None;
++                        // Not set_key_confirmed: that would drop the other servers' confirmation.
++                        Config::set_host_key_confirmed(&self.host_prefix, false);
++                    }
+                     Ok(register_pk_response::Result::NOT_DEPLOYED) => {
+                         if !NEEDS_DEPLOY.load(Ordering::SeqCst) {
+                             log::warn!("Server requires deployment. Run `rustdesk --deploy --token <api_token>` on this device.");
+@@ -621,6 +793,10 @@ impl RendezvousMediator {
                      _ => {}
                  }
              }
@@ -7462,7 +7696,15 @@ index 7e7ea5f..ceabd13 100644
              _ => {}
          }
          Ok(())
-@@ -672,6 +732,14 @@ impl RendezvousMediator {
+@@ -637,6 +813,7 @@ impl RendezvousMediator {
+             host: host.clone(),
+             host_prefix: Self::get_host_prefix(&host),
+             keep_alive: crate::DEFAULT_KEEP_ALIVE,
++            mismatch_since: None,
+         };
+         let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
+         let mut last_register_sent: Option<Instant> = None;
+@@ -672,9 +849,24 @@ impl RendezvousMediator {
                      if last_recv_msg.elapsed().as_millis() as u64 > rz.keep_alive as u64 * 3 / 2 {
                          bail!("Rendezvous connection is timeout");
                      }
@@ -7474,10 +7716,21 @@ index 7e7ea5f..ceabd13 100644
 +                            bail!("Rendezvous connection is silent");
 +                        }
 +                    }
++                    // Tether: a refused device asks again until it is allowed.
++                    // shortcut: only here, start_udp asks every REG_INTERVAL; Tether always uses WebSocket.
++                    let every = if ID_STATE.lock().unwrap().held.contains(&rz.host_prefix) {
++                        DEPLOY_RETRY_INTERVAL
++                    } else {
++                        REG_INTERVAL
++                    };
                      if (!Config::get_key_confirmed() ||
                          !Config::get_host_key_confirmed(&rz.host_prefix)) &&
-                         last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(REG_INTERVAL) >= REG_INTERVAL {
-@@ -750,48 +818,63 @@ impl RendezvousMediator {
+-                        last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(REG_INTERVAL) >= REG_INTERVAL {
++                        last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(every) >= every {
+                         rz.register_pk(Sink::Stream(&mut conn)).await?;
+                         last_register_sent = Some(Instant::now());
+                     }
+@@ -750,48 +942,63 @@ impl RendezvousMediator {
              secure,
          );
  
@@ -7576,7 +7829,7 @@ index 7e7ea5f..ceabd13 100644
      }
  
      async fn handle_intranet(&self, fla: FetchLocalAddr, server: ServerPtr) -> ResultType<()> {
-@@ -918,7 +1001,8 @@ impl RendezvousMediator {
+@@ -918,7 +1125,8 @@ impl RendezvousMediator {
              return Ok(String::new());
          };
          let mut stream =
@@ -7586,7 +7839,7 @@ index 7e7ea5f..ceabd13 100644
          let answer = stream.local_endpoint().to_owned();
          let session_key = stream.session_key().to_owned();
          let return_route = ph.socket_addr.clone();
-@@ -1078,7 +1162,9 @@ impl RendezvousMediator {
+@@ -1078,7 +1286,9 @@ impl RendezvousMediator {
              {
                  log::warn!("failed to create WebRTC server connection: {}", err);
              }
@@ -7597,7 +7850,7 @@ index 7e7ea5f..ceabd13 100644
          });
  
          Ok(answer)
-@@ -1108,10 +1194,16 @@ impl RendezvousMediator {
+@@ -1108,10 +1318,16 @@ impl RendezvousMediator {
          // No enable-webrtc check here: it is LocalConfig, which the UI process writes and never
          // syncs over IPC, so this (server) process would read the private-server default of "N"
          // and refuse to answer in exactly the self-hosted deployments the transport is for.
@@ -7617,7 +7870,39 @@ index 7e7ea5f..ceabd13 100644
          let webrtc_sdp_answer = if webrtc_viable {
              self.spawn_webrtc_answerer(
                  &ph,
-@@ -1390,7 +1482,7 @@ impl RendezvousMediator {
+@@ -1312,6 +1528,12 @@ impl RendezvousMediator {
+             uuid: uuid.into(),
+             pk: pk.into(),
+             no_register_device: Config::no_register_device(),
++            // Tether: 2 waits for the administrator (KEY_REFUSED), 1 takes a new id.
++            on_refusal: match (cfg!(feature = "tauri"), config::HOLD_ID.load(Ordering::Relaxed)) {
++                (false, _) => 0,
++                (true, false) => 1,
++                (true, true) => 2,
++            },
+             ..Default::default()
+         });
+         socket.send(&msg_out).await?;
+@@ -1324,6 +1546,18 @@ impl RendezvousMediator {
+             let mut solving = SOLVING_PK_MISMATCH.lock().await;
+             if solving.is_empty() || *solving == self.host {
+                 log::info!("UUID_MISMATCH received from {}", self.host);
++                let hold = config::HOLD_ID.load(Ordering::Relaxed);
++                let next = ID_STATE.lock().unwrap().mismatch(
++                    &self.host_prefix,
++                    hold,
++                    &mut self.mismatch_since,
++                    Instant::now(),
++                );
++                if next != Refused::Move {
++                    Config::set_host_key_confirmed(&self.host_prefix, false);
++                    return Ok(());
++                }
++                self.mismatch_since = None;
+                 Config::set_key_confirmed(false);
+                 Config::update_id();
+                 *solving = self.host.clone();
+@@ -1390,7 +1624,7 @@ impl RendezvousMediator {
      }
  }
  
@@ -7626,7 +7911,7 @@ index 7e7ea5f..ceabd13 100644
      let mut port = Config::get_option("direct-access-port")
          .parse::<i32>()
          .unwrap_or(0);
-@@ -1453,7 +1545,8 @@ async fn direct_server(server: ServerPtr) {
+@@ -1453,7 +1687,8 @@ async fn direct_server(server: ServerPtr) {
                              server,
                              hbb_common::Stream::from(stream, local_addr),
                              addr,
@@ -7636,10 +7921,63 @@ index 7e7ea5f..ceabd13 100644
                              ConnectionMeta::default(), // Direct connections don't have server-side user context.
                          )
                          .await
-@@ -1786,6 +1879,36 @@ mod tests {
+@@ -1786,6 +2021,89 @@ mod tests {
      };
      use hbb_common::protobuf::Message as _;
  
++    #[test]
++    fn a_refused_id_is_kept_or_replaced() {
++        use super::{IdState, Refused, ID_MOVE_AFTER};
++        let t = Instant::now();
++        let late = t + ID_MOVE_AFTER;
++        let code = || "CODE".to_owned();
++
++        // Refused until it is allowed.
++        let mut s = IdState::new();
++        s.hold("a");
++        assert_eq!(s.notice(code), "held CODE");
++        s.accepted("b");
++        assert_eq!(s.notice(code), "held-partly CODE");
++        s.accepted("a");
++        assert_eq!(s.notice(code), "");
++
++        // An id that another server accepted or holds stays.
++        assert_eq!(s.mismatch("a", true, &mut Some(t), late), Refused::Hold);
++        let mut s = IdState::new();
++        s.hold("b");
++        assert_eq!(s.mismatch("a", true, &mut Some(t), late), Refused::Hold);
++        // So does one that a person chose.
++        let mut s = IdState { keep: true, ..IdState::new() };
++        assert_eq!(s.mismatch("a", true, &mut Some(t), late), Refused::Hold);
++
++        // A copy of another device: all servers refuse it, and it moves, but not at the first word.
++        let mut s = IdState::new();
++        let (mut a, mut b) = (None, None);
++        assert_eq!(s.mismatch("a", true, &mut a, t), Refused::Wait);
++        assert_eq!(s.mismatch("b", true, &mut b, t), Refused::Wait);
++        assert_eq!(s.notice(code), "");
++        assert_eq!(s.mismatch("a", true, &mut a, late), Refused::Move);
++        assert_eq!(s.notice(code), "moved");
++        // One that was held there moves as well once the holder of the id is back.
++        s.hold("a");
++        assert_eq!(s.mismatch("a", true, &mut Some(t), late), Refused::Move);
++        // Also when two servers held it.
++        s.hold("a");
++        s.hold("b");
++        let (mut a, mut b) = (None, None);
++        assert_eq!(s.mismatch("a", true, &mut a, t), Refused::Hold);
++        assert_eq!(s.notice(code), "held CODE");
++        assert_eq!(s.mismatch("b", true, &mut b, t), Refused::Wait);
++        assert_eq!(s.mismatch("a", true, &mut a, t), Refused::Wait);
++        assert_eq!(s.mismatch("b", true, &mut b, late), Refused::Move);
++
++        // TetherQS moves at once.
++        let mut s = IdState::new();
++        s.accepted("a");
++        assert_eq!(s.mismatch("a", false, &mut None, t), Refused::Move);
++        assert_eq!(s.notice(code), "moved");
++    }
++
 +    #[cfg(feature = "tauri")]
 +    #[test]
 +    fn lost_registration_is_retried_at_once_then_backs_off() {
@@ -7673,7 +8011,23 @@ index 7e7ea5f..ceabd13 100644
      #[tokio::test]
      async fn manual_restart_interrupts_retry_wait() {
          const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
-@@ -1960,3 +2083,26 @@ mod tests {
+@@ -1833,6 +2151,7 @@ mod tests {
+             host: host.to_string(),
+             host_prefix: String::new(),
+             keep_alive: 0,
++            mismatch_since: None,
+         };
+         let msg_punch = PunchHoleSent {
+             webrtc_sdp_answer: "answer".to_owned(),
+@@ -1899,6 +2218,7 @@ mod tests {
+             host: host.to_string(),
+             host_prefix: String::new(),
+             keep_alive: 0,
++            mismatch_since: None,
+         };
+         let now = Instant::now();
+         super::remember_reported_relay("reported-relay.example", now);
+@@ -1960,3 +2280,26 @@ mod tests {
          ));
      }
  }
@@ -13990,7 +14344,7 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..74a47c0
+index 0000000..2e60b7b
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
 @@ -0,0 +1,554 @@
@@ -14320,7 +14674,7 @@ index 0000000..74a47c0
 +pub mod api {
 +    pub use crate::ui_interface::{
 +        generate2fa, get_async_job_status, get_connect_status, get_fingerprint, get_option, get_options,
-+        has_valid_2fa, verify2fa,
++        has_valid_2fa, id_notice, new_id, verify2fa,
 +        get_local_option, set_local_option, is_installed, set_option, temporary_password,
 +        update_temporary_password, UiStatus,
 +        // macOS Screen Recording / Accessibility (always true elsewhere); `true` = let macOS prompt.
@@ -15372,10 +15726,46 @@ index 64e1370..8d40171 100644
      #[cfg(not(any(target_os = "ios")))]
      fn read_dir_reports_success_and_error() {
 diff --git a/src/ui_interface.rs b/src/ui_interface.rs
-index 995d6d0..1284dd5 100644
+index 995d6d0..c0d40f1 100644
 --- a/src/ui_interface.rs
 +++ b/src/ui_interface.rs
-@@ -1446,6 +1446,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+@@ -70,6 +70,7 @@ lazy_static::lazy_static! {
+     static ref ASYNC_JOB_STATUS : Arc<Mutex<String>> = Default::default();
+     static ref ASYNC_HTTP_STATUS : Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+     static ref TEMPORARY_PASSWD : Arc<Mutex<String>> = Arc::new(Mutex::new("".to_owned()));
++    static ref ID_NOTICE: Mutex<String> = Default::default();
+     static ref IS_REMOTE_MODIFY_ENABLED_BY_CONTROL_PERMISSIONS : Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
+ }
+ 
+@@ -637,6 +638,18 @@ pub fn get_connect_status() -> UiStatus {
+     UI_STATUS.lock().unwrap().clone()
+ }
+ 
++/// Tether: what the servers say about this device's id, see `rendezvous_mediator::id_notice`.
++#[cfg(feature = "tauri")]
++pub fn id_notice() -> String {
++    ID_NOTICE.lock().unwrap().clone()
++}
++
++/// Tether: replaces an id that a server refuses.
++#[cfg(feature = "tauri")]
++pub fn new_id() -> Result<(), String> {
++    ipc::set_config("new-id", "Y".to_owned()).map_err(|e| e.to_string())
++}
++
+ #[inline]
+ pub fn temporary_password() -> String {
+     #[cfg(any(target_os = "android", target_os = "ios"))]
+@@ -1436,6 +1449,8 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+                                     }
+                                 } else if name == "temporary-password" {
+                                     *TEMPORARY_PASSWD.lock().unwrap() = value;
++                                } else if name == "id-notice" {
++                                    *ID_NOTICE.lock().unwrap() = value;
+                                 }
+                             }
+                             #[cfg(feature = "flutter")]
+@@ -1446,6 +1461,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                  if x > 0 {
                                      x = 1
                                  }
@@ -15387,6 +15777,63 @@ index 995d6d0..1284dd5 100644
                                  #[cfg(not(feature = "flutter"))]
                                  {
                                      key_confirmed = _c;
+@@ -1486,6 +1506,8 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+                         c.send(&ipc::Data::Options(None)).await.ok();
+                         c.send(&ipc::Data::Config(("id".to_owned(), None))).await.ok();
+                         c.send(&ipc::Data::Config(("temporary-password".to_owned(), None))).await.ok();
++                        #[cfg(feature = "tauri")]
++                        c.send(&ipc::Data::Config(("id-notice".to_owned(), None))).await.ok();
+                         #[cfg(feature = "flutter")]
+                         c.send(&ipc::Data::VideoConnCount(None)).await.ok();
+                         c.send(&ipc::Data::ControlPermissionsRemoteModify(None)).await.ok();
+@@ -1549,8 +1571,16 @@ pub async fn change_id_shared(id: String, old_id: String) -> String {
+     res
+ }
+ 
++/// Tether: also a number, as every derived id is: a reinstalled PC gets its old id back.
++fn is_settable_id(id: &str) -> bool {
++    hbb_common::is_valid_custom_id(id)
++        || cfg!(feature = "tauri")
++            && (6..=16).contains(&id.len())
++            && id.bytes().all(|b| b.is_ascii_digit())
++}
++
+ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
+-    if !hbb_common::is_valid_custom_id(&id) {
++    if !is_settable_id(&id) {
+         log::debug!(
+             "debugging invalid id: \"{id}\", len: {}, base64: \"{}\"",
+             id.len(),
+@@ -1577,7 +1607,13 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
+     }
+ 
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+-    let rendezvous_servers = crate::ipc::get_rendezvous_servers(1_000).await;
++    // Tether: hbbs does not answer this question (it carries no key). The id is only written; the
++    // registration then shows whether a server knows it as another device.
++    let rendezvous_servers = if cfg!(feature = "tauri") {
++        Vec::new()
++    } else {
++        crate::ipc::get_rendezvous_servers(1_000).await
++    };
+     #[cfg(any(target_os = "android", target_os = "ios"))]
+     let rendezvous_servers = Config::get_rendezvous_servers();
+ 
+@@ -1769,6 +1805,14 @@ pub fn is_remote_modify_enabled_by_control_permissions() -> Option<bool> {
+ mod tests {
+     use super::validate_windows_service_video_save_directory;
+ 
++    #[cfg(feature = "tauri")]
++    #[test]
++    fn a_derived_id_can_be_set_again() {
++        for (id, ok) in [("731204986", true), ("praxis-01", true), ("12345", false), ("731 204 986", false), ("", false)] {
++            assert_eq!(super::is_settable_id(id), ok, "{id:?}");
++        }
++    }
++
+     #[test]
+     fn validate_service_video_save_directory() {
+         let absolute = if cfg!(windows) {
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
 index d9146f2..c7211ed 100644
 --- a/src/ui_session_interface.rs

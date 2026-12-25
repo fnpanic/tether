@@ -159,6 +159,10 @@ TetherQS's key after the move; hbbs asks the technician app's live connection to
 [corporate-networks.md](corporate-networks.md)), so it is reachable with its own key within about a
 minute.
 
+When a relay knows the ID as another device, TetherQS takes a new ID at once and says so under it: "This
+device has a new ID, because the server knows the old one as another device." (0.7.2; before, without a
+message.)
+
 ## Several users on one PC
 
 From 0.7.1 every Windows user signed in to one PC (fast user switching, terminal server) can run

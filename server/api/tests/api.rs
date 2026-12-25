@@ -1154,11 +1154,12 @@ fn slow_uploads_leave_workers_for_heartbeats() {
     let (s, k) = admin_server();
     let p = "/api/admin/release/stable/technician/windows-x86_64/big.exe";
     let sig = reqauth::sign_request(&k, "PUT", p, b"", now());
+    let digest = reqauth::body_digest(b"");
     // Paced: 40 at the same instant can exceed MAX_WORKERS (32) on a slow machine, which answers a plain 503 "busy".
     let mut conns: Vec<TcpStream> = (0..40)
         .map(|_| {
             std::thread::sleep(Duration::from_millis(10));
-            partial_upload(&s, "PUT", p, &[(reqauth::HEADER, &sig)], 100_000_000)
+            partial_upload(&s, "PUT", p, &[(reqauth::HEADER, &sig), (reqauth::BODY_HEADER, &digest)], 100_000_000)
         })
         .collect();
     std::thread::sleep(Duration::from_millis(500));
@@ -1541,8 +1542,166 @@ fn slow_upload_is_checked_against_its_start() {
     assert!(got.starts_with("HTTP/1.1 204"), "{got}");
 }
 
-/// A release upload gets its slot on a signature header nobody has verified yet: such uploads
-/// must not take the slots of diagnostics uploads, which need an open ticket.
+/// Made-up uploads get no slot of the real ones: a wrong signature over a named body hash is
+/// refused before the body, and those that name none (older Tether Manage) share a slot of their own.
+#[test]
+fn made_up_uploads_do_not_block_a_release() {
+    let (s, k) = admin_server();
+    let p = "/api/admin/release/stable/technician/windows-x86_64/big.exe";
+    let put = |s: &Srv, body: &[u8], digest: Option<&str>| {
+        let sig = reqauth::sign_request(&k, "PUT", p, body, now());
+        let mut h = vec![(reqauth::HEADER, sig.as_str())];
+        h.extend(digest.map(|d| (reqauth::BODY_HEADER, d)));
+        s.req("PUT", p, &h, body).status
+    };
+    let digest = reqauth::body_digest(b"new");
+    let forged = reqauth::sign_request(&generate_key(), "PUT", p, b"new", now());
+    let mut c = partial_upload(&s, "PUT", p, &[(reqauth::HEADER, &forged), (reqauth::BODY_HEADER, &digest)], 100_000_000);
+    let got = head_of(&mut c, Duration::from_secs(3)).unwrap_or_default();
+    assert!(got.starts_with("HTTP/1.1 401"), "{got}");
+    let mut held: Vec<TcpStream> = (0..6).map(|_| partial_upload(&s, "PUT", p, &[(reqauth::HEADER, &forged)], 100_000_000)).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(held.iter_mut().filter_map(|c| head_of(c, Duration::from_millis(300))).filter(|h| h.starts_with("HTTP/1.1 503")).count(), 5);
+    assert_eq!(put(&s, b"new", Some(&digest)), 204);
+    assert_eq!(put(&s, b"older", None), 503);
+    drop(held);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(put(&s, b"older", None), 204, "an older Tether Manage still uploads");
+    // The body must be the one the hash names, and an upload is not taken twice.
+    let sig = reqauth::sign_request(&k, "PUT", p, b"new", now());
+    let h = [(reqauth::HEADER, sig.as_str()), (reqauth::BODY_HEADER, digest.as_str())];
+    assert_eq!(s.req("PUT", p, &h, b"xyz").status, 401);
+    assert_eq!(s.req("PUT", p, &h, b"new").status, 204);
+    assert_eq!(s.req("PUT", p, &h, b"new").status, 401);
+}
+
+/// Session audit reads wait for each other instead of being held in memory together, and a slow
+/// client keeps none of it there.
+#[test]
+fn audit_reads_together_stay_within_the_memory_limit() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[], |d| {
+        std::fs::create_dir_all(d.join("audit")).unwrap();
+        let line = serde_json::json!({"ts": now(), "kind": "file", "id": "1", "uuid": "u", "path": "x".repeat(7000)}).to_string() + "\n";
+        std::fs::write(d.join("audit").join(format!("{}.jsonl", utc_day(0))), line.repeat(1500)).unwrap();
+    });
+    let peak = || vm_hwm_kib(s.child.id()).split('/').next().unwrap().parse::<u64>().unwrap();
+    let before = peak();
+    std::thread::scope(|sc| {
+        for _ in 0..4 {
+            sc.spawn(|| assert_eq!(s.admin(&k, "GET", "/api/admin/audit?limit=5000", b"").status, 200));
+        }
+    });
+    let used = peak() - before;
+    assert!(used < 24 << 10, "{used} KiB for four reads of 8 MiB");
+}
+
+/// A device that signs its heartbeats is not changed by one that somebody else posted for its
+/// uuid; one that never signed is, as before.
+#[test]
+fn unsigned_heartbeats_do_not_change_a_signed_device() {
+    let k = generate_key();
+    let old = now() - 8 * 86_400;
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("RELAY_HOST", "relay.test")], |d| {
+        let away = |key: &SigningKey| key_to_b64(&key.verifying_key());
+        let row = |uuid: &str, key: String, seen: u64| serde_json::json!({"uuid": uuid, "id": "111111111", "profile": "customer", "version": "0.7.2", "os": "x", "serial": 1, "ip": "", "last_seen": seen, "key": key});
+        let clock = |uuid: &str| {
+            let mut r = row(uuid, away(&reqauth::heartbeat_key(b"m1", uuid)), now() - 100);
+            r["signed_at"] = (now() - 1000).into();
+            r
+        };
+        let rows = [clock("clock-001"), clock("clock-002"), row("signed-01", away(&reqauth::heartbeat_key(b"m1", "signed-01")), now() - 100), row("moved-001", away(&reqauth::heartbeat_key(b"m1", "moved-001")), old), row("plain-001", String::new(), now() - 100)];
+        std::fs::write(d.join("devices.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    });
+    let send = |uuid: &str, machine: Option<&[u8]>, at: u64| {
+        let body = hb(uuid);
+        let mut h = Vec::new();
+        if let Some(m) = machine {
+            let key = reqauth::heartbeat_key(m, uuid);
+            h.push((reqauth::HEADER, reqauth::sign_device_request(&key, uuid, "https://relay.test", "POST", "/api/heartbeat", body.as_bytes(), at)));
+            h.push((reqauth::KEY_HEADER, key_to_b64(&key.verifying_key())));
+        }
+        let h: Vec<(&str, &str)> = h.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        assert_eq!(s.req("POST", "/api/heartbeat", &h, body.as_bytes()).status, 200);
+        let all = s.admin(&k, "GET", "/api/admin/devices", b"").json();
+        let d = all.as_array().unwrap().iter().find(|d| d["uuid"] == uuid).unwrap().clone();
+        // `hb` reports another version than the stored rows have.
+        (d["version"] != "0.7.2", d["key"].is_string())
+    };
+    let post = |uuid: &str, machine: Option<&[u8]>| send(uuid, machine, now());
+    assert_eq!(post("signed-01", None), (false, true));
+    assert_eq!(post("signed-01", Some(b"m2")), (false, true), "signed by another machine");
+    assert_eq!(post("signed-01", Some(b"m1")), (true, true));
+    assert_eq!(post("moved-001", Some(b"m2")), (true, true), "back after a week with another key");
+    assert_eq!(post("plain-001", None), (true, false), "an app that does not sign");
+    assert_eq!(post("fresh-001", Some(b"m1")), (true, true));
+    // A wrong clock: the key of the device counts as long as its time goes on.
+    assert_eq!(send("clock-001", Some(b"m1"), now() - 1100), (false, true), "older than its last one");
+    assert_eq!(send("clock-001", Some(b"m2"), now() - 900), (false, true), "signed by another machine");
+    assert_eq!(send("clock-001", Some(b"m1"), now() - 900), (true, true), "its clock is 15 minutes slow");
+    assert_eq!(send("clock-002", Some(b"m1"), now() + 86_400), (true, true), "its clock is a day fast");
+    assert_eq!(send("clock-003", Some(b"m1"), now() - 900), (true, false), "unknown, so it counts as not signed");
+}
+
+/// An hbbs health port that answers `/host-keys` with `answer` (as a whole HTTP response).
+fn fake_hbbs(answer: &'static str) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let (mut c, mut buf) = (c, [0u8; 1024]);
+            let n = c.read(&mut buf).unwrap_or(0);
+            assert!(buf[..n].starts_with(b"GET /host-keys HTTP/1.1\r\n"));
+            if answer.is_empty() {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            let _ = c.write_all(answer.as_bytes());
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn key_reset(k: &SigningKey, id: &str, device: char, at: u64) -> Vec<u8> {
+    let r = tether_trust::hostkey::HostKeyReset::new(id, &device.to_string().repeat(64), at).unwrap();
+    serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&r).unwrap(), k)).unwrap()
+}
+
+/// Host key resets: only signed ones, the newest per ID, kept in a file hbbs may read.
+#[test]
+fn host_key_resets_are_kept_for_hbbs() {
+    use std::os::unix::fs::PermissionsExt;
+    const P: &str = "/api/admin/host-keys";
+    let doc = r#"{"mode":"count","admin_key":true,"changes":[{"id":"123456789"}]}"#;
+    let ok = Box::leak(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{doc}", doc.len()).into_boxed_str());
+    let older = fake_hbbs("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    let k = generate_key();
+    let key = key_to_b64(&k.verifying_key());
+    let two = format!("{older},{}", fake_hbbs(ok));
+    let s = start_env(&key, &[("HBBS_PEER_URL", &two)], |_| {});
+    let first = key_reset(&k, "123456789", 'a', 100);
+    assert_eq!(s.req("POST", P, &[], &first).status, 401);
+    for (body, code) in [(first.clone(), 204), (first.clone(), 204), (key_reset(&k, "123456789", 'b', 100), 409), (key_reset(&k, "123456789", 'b', 99), 409), (key_reset(&k, "123456789", 'b', 101), 204), (first, 409), (key_reset(&generate_key(), "123456789", 'c', 200), 400), (policy_doc(&k, r#"{"serial":5}"#), 400), (key_reset(&k, "abcdef", 'c', 1), 204)] {
+        assert_eq!(s.admin(&k, "POST", P, &body).status, code, "{}", String::from_utf8_lossy(&body));
+    }
+    let f = s.dir.join("key-resets.json");
+    assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o640);
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    let got = s.admin(&k, "GET", P, b"").json();
+    assert_eq!((got["mode"].as_str(), &got["changes"][0]["id"], &got["resets"]), (Some("count"), &serde_json::json!("123456789"), &stored));
+    assert_eq!(stored.as_array().unwrap().len(), 2);
+    let log = team_audit_records(&s, &k);
+    let recs: Vec<_> = log.iter().filter(|r| r["event"] == "host-key-reset").collect();
+    assert_eq!((recs.len(), &recs[0]["detail"]), (9, &serde_json::json!({"id": "123456789", "device": "a".repeat(16)})));
+
+    // hbbs older, silent, not asked: the resets are listed all the same, also after a restart.
+    for hbbs in [older, fake_hbbs(""), "off".into()] {
+        let s = start_env(&key, &[("HBBS_PEER_URL", &hbbs)], |d| drop(std::fs::copy(&f, d.join("key-resets.json")).unwrap()));
+        let got = s.admin(&k, "GET", P, b"").json();
+        assert!(got["mode"].is_null() && got["changes"] == serde_json::json!([]) && got["resets"] == stored, "{hbbs}: {got}");
+    }
+}
+
+/// A diagnostics upload needs an open ticket and has slots of its own, whatever release uploads do.
 #[test]
 fn unverified_release_uploads_do_not_block_diagnostics() {
     let (s, k) = admin_server();

@@ -360,6 +360,19 @@ async function inputAndErrors(browser, name) {
   await p.goto("about:blank");
   await p.goto(`http://localhost:${PORT}/?status=-1#/`);
   check(tag("hosting process gone: said, the network is not blamed"), await until(async () => (await p.getByText(/^Tether's background process does not answer/).isVisible()) && !(await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  // An ID that a server knows as another device: the code for the administrator, or a new ID.
+  const idNotice = p.getByTestId("id-notice");
+  for (const [q, first] of [["held", /^Your server knows ID 731 204 986/], ["held-partly", /^One of your servers knows ID 731 204 986/]]) {
+    await p.goto("about:blank");
+    await p.goto(`http://localhost:${PORT}/?idnotice=${q}%203FA9%2001C2%2077DE%2040B1#/`);
+    check(tag(`${q}: the pill and the message with the code`), await until(async () => (await p.getByTestId("status").innerText()) === "ID refused" && (await idNotice.getByText(first).isVisible()) && (await idNotice.getByText("3FA9 01C2 77DE 40B1").isVisible()), 10000));
+  }
+  await idNotice.getByRole("button", { name: "Use a new ID" }).click();
+  check(tag("a new ID is asked once more"), !(await calls("take_new_id")).length && (await idNotice.getByText(/^Replace ID 731 204 986\?/).isVisible()));
+  await idNotice.getByRole("button", { name: "Replace ID" }).click();
+  check(tag("then taken, and said"), await until(async () => (await idNotice.getByText(/^This device has a new ID/).isVisible()) && (await p.getByTestId("status").innerText()) === "Ready"));
+  await idNotice.getByRole("button", { name: "Close" }).click();
+  check(tag("that line can be closed"), await until(async () => !(await idNotice.isVisible())));
   await ctx.close();
 }
 

@@ -621,11 +621,38 @@ today, and devices not yet on the live policy.
 
 The server keeps at most 50 000 devices and drops entries older than 180 days.
 
+### Device keys
+
+Every relay remembers which key belongs to an ID. After Tether or the system was reinstalled a device
+asks for its old ID with a new key, and the relay refuses it. Tether then shows **ID refused** and a
+code of 16 characters, keeps its ID and asks again every 30 seconds. The card **Device keys** on this
+page lists such devices (it is hidden while there are none):
+
+| Result | Meaning |
+| --- | --- |
+| refused | The relay does not let the device use the ID |
+| accepted now, would be refused | Same machine and IP, another key: accepted while the relay only counts ([deployment.md](deployment.md#changed-device-keys-host_keys)) |
+| same key on another machine | A copy of the device (a cloned disk), or somebody else |
+| allowed, waiting for the device / allowed | You allowed it; the device comes back within about a minute |
+| allowed, but the app took a new ID | You allowed it, but TetherQS, a Tether before 0.7.2, a copy, or a device refused while another one with the ID was online does not ask for this ID again by itself. On Tether run `Tether.exe --set-id <id>` as administrator (0.7.2 or later) |
+
+**Allow this device…** (keys unlocked): compare the code with the one the device shows, by phone or on
+its screen, then allow it. From then on only that device can use the ID. If a device with this ID is
+online at that moment, it is probably a different one: let the new one take a new ID (its button **Use
+a new ID**). The approval is signed with the admin key and sent to every relay; a relay that was away
+is named, and **Send to all relays** brings it up to date. "needs the relay update": the relay runs a
+version before 0.7.2. "has no admin key": hbbs on that relay has no `ADMIN_PUB_KEY`, so it ignores
+approvals ([deployment.md](deployment.md#changed-device-keys-host_keys)).
+
+To replace a PC and keep its ID: switch the old one off, install Tether with unattended access on the
+new one, run `Tether.exe --set-id <id>` there as administrator, then allow it here.
+
 ## Sessions
 
 The session audit log ([api.md](api.md), "session audit log"): what the hosts reported about
 incoming connections, read from **every** relay (`GET /api/admin/audit`, newest 5000 per relay
-and range) and merged. A relay answers at most about 8 MiB of records and marks a cut answer with
+and range) and merged; a relay reads its log for one reader at a time, and Tether Manage asks a busy one
+again. A relay answers at most about 8 MiB of records and marks a cut answer with
 the header `X-Audit-Truncated: 1`; the Sessions page then says "<relay> sent only the newest
 records (answer cut by size); pick a shorter range". A host posts to the first relay of its build, and
 from 0.7.0 to its other relays while that one does not answer, so every relay of the apps (also those

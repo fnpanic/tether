@@ -48,8 +48,11 @@ Abuse limits (TURN is a classic open-relay/SSRF vector, see the coturn CVEs abov
   (12 h at most); at most 100 000 such first uses are kept, pruned by expiry;
 - Allocate, Refresh, CreatePermission and ChannelBind requests that are not authenticated (no
   valid MESSAGE-INTEGRITY, or an expired credential from an address other than its own session's)
-  share a budget of 50/s for all clients (`Turn::admit`); each such request makes the TURN library
-  store a nonce;
+  pass at 25/s per source address (an IPv6 client counts as its /64), then within a budget of 500/s
+  for all clients (`Turn::admit`); each such request makes the TURN library store a nonce. A flood
+  from one address leaves room for everybody else. Forged sender addresses can still use up the
+  common budget: new sessions then get no UDP relay and take hbbr, with more delay; sessions that
+  already have a relay are not affected;
 - the nonce table holds at most 200 000 nonces (`MAX_NONCES` in the patched `turn` 0.10.0 crate,
   `server/patched/turn/src/server/request.rs`; upstream never removed a nonce that was not used
   again, so the table grew for good). At the bound one stored nonce makes room for the new one; a
@@ -58,7 +61,7 @@ Abuse limits (TURN is a classic open-relay/SSRF vector, see the coturn CVEs abov
   that sent an authenticated request (the 10 000 most recent ones; at the limit the address
   heard of longest ago goes, so a new authenticated client always gets in, `Turn::client`);
 - `TURN_MAX_ALLOCATIONS` (64) in total and `TURN_MAX_ALLOCATIONS_PER_IP` (16) allocations per
-  client IP (an office NAT is one IP), 16 peers per allocation (more get `508`; private addresses are answered but take no place), `TURN_BANDWIDTH_MBPS` (32) per allocation and direction, extra
+  client IP (an office NAT is one IP, an IPv6 /64 too), 16 peers per allocation (more get `508`; private addresses are answered but take no place), `TURN_BANDWIDTH_MBPS` (32) per allocation and direction, extra
   datagrams dropped;
 - IPv4 relays only, UDP only.
 

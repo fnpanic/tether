@@ -71,6 +71,17 @@ IP; an IPv6 client counts as its /64, see "Limits"). The server stores `{…, "i
 at most 50 000 devices (oldest `last_seen` evicted; ~30 MB of memory, [scaling.md](scaling.md)), entries older than 180 days dropped.
 Clients send it after each policy check.
 
+**Signed heartbeats (0.7.2).** The apps sign the heartbeat like a device request
+(`Tether-Sig: device-v1 …`, below) with a key made from the machine uuid, and send its public half in
+`Tether-Key` (base64). The relay keeps the first key it sees for a uuid (`key` in the device list).
+From then on a heartbeat for that uuid that is not signed with it is answered like any other and
+changes nothing, until the relay has not heard of the device for 7 days. An unsigned heartbeat for a
+uuid without a key works as before, and so does everything on a relay without `RELAY_HOST`. Each relay
+learns the key by itself. A device whose clock is more than 5 minutes off is not signed when the relay
+first sees it; a known one stays signed as long as its clock does not go back (`signed_at` in the
+device list: the time of its last signature). tether-api logs heartbeats it ignores (`heartbeat of
+<uuid> ignored`, at most 10 lines a minute), also those of a device that went back to an older app.
+
 ### `POST /api/diag/<ticket>`
 Upload a diagnostics zip for a ticket an admin opened. `<ticket>` is 8 characters `[A-HJ-NP-Z2-9]`
 (no ambiguous letters). Body `application/zip`, ≤ 2 MiB. `204` if the ticket is open (state
@@ -236,18 +247,20 @@ leaves its nonce only when it succeeds.
 | `PUT /api/admin/server-keys` | signed server key list (≤ 16 KiB) | `204`. Verified against the admin keys, validated (`KeyList::validate`), `serial` > current (`409` otherwise). Stored as `server-keys.json`. |
 | `GET /api/admin/policy-history` | – | `[{"serial":…, "issued_at":…}]` newest first |
 | `GET /api/admin/policy-history/<serial>` | – | the signed document exactly as published (`404` if not kept) |
-| `GET /api/admin/devices` | – | `[{uuid,id,profile,version,os,serial,server_keys_serial,ip,last_seen}]` |
+| `GET /api/admin/devices` | – | `[{uuid,id,profile,version,os,serial,server_keys_serial,ip,last_seen,key}]`; `key`: the device signs its heartbeats |
+| `GET /api/admin/host-keys` | – | `{"mode":"count"\|"enforce"\|null,"admin_key":true\|false\|null,"changes":[…],"resets":[…signed envelopes]}`: what hbbs saw of devices that ask for a known ID with another key or from another machine (newest first, at most 1000, since hbbs started), and the approvals stored here. A change: `{id,device,held,result,client,same_uuid,online,ip,first,last,count}`; `device` and `held` are the device codes (SHA-256 hex over key and machine uuid) of the one that asks and the one registered. `mode` is `null` when no hbbs answers at `HBBS_PEER_URL` or it is older than 0.7.2. |
+| `POST /api/admin/host-keys` | signed envelope of `{"kind":"host-key-reset","id":"<Tether ID>","device":"<64 hex>","at":<unix>}` (≤ 4 KiB) | `204`: that device may use the ID. The newest `at` per ID counts: the same document again `204`, an older or equal one `409`; `400` when it is not signed with an admin key or malformed. Stored as `key-resets.json` (the newest 2000), which hbbs reads (`KEY_RESETS_FILE`) and verifies itself. |
 | `POST /api/admin/diag-ticket` | `{"note":"…"}` (≤ 256 chars) | `{"ticket":"K7Q2M9XD","expires":unix}` (open 24 h) |
 | `GET /api/admin/diag[?archived=1]` | – | `[{ticket,note,created,uploaded,size,state}]`: tickets not closed (`open`, `uploaded`, `expired`); with `?archived=1` the closed ones, each with `closed` (unix). Other parameters: `400`. Relays before 0.5.27 ignore the query and send all, without `state`. |
 | `GET /api/admin/diag/<ticket>` | – | the zip (`application/zip`, also of a closed ticket) or `404` |
 | `POST /api/admin/diag/<ticket>/close` | – | `204`: the ticket is closed (archived), uploads get `404`, kept 90 days with its zip. Closing again: `204`, no change. Unknown: `404`. Journal line `diag ticket <code> closed`. |
 | `DELETE /api/admin/diag/<ticket>` | – | `204`: ticket and zip removed for good, in any state. Unknown (or deleted already): `404`. Journal line `diag ticket <code> deleted`. |
-| `PUT /api/admin/release/<channel>/<path>` | file bytes (≤ 200 MiB) | `204`. Writes `download/<channel>/<path>` atomically. `<channel>` `[a-z0-9-]{1,32}`; `<path>` segments `[A-Za-z0-9._-]`, no `..`. Upload artifacts first, `latest.json` last. Refused before the body is read: admin API off (`503`), bad path (`400`), no `Tether-Sig` or its `ts` outside ±300 s (`401`); the signature itself is checked after the body arrived, its `ts` against the time the upload began (a slow upload may outlast the skew). At most 4 release uploads at once (`503`, `Retry-After: 30`); diagnostics uploads have their own 4 slots. The slot is granted on the unverified header, see "Limits". |
+| `PUT /api/admin/release/<channel>/<path>` | file bytes (≤ 200 MiB) | `204`. Writes `download/<channel>/<path>` atomically. `<channel>` `[a-z0-9-]{1,32}`; `<path>` segments `[A-Za-z0-9._-]`, no `..`. Upload artifacts first, `latest.json` last. Refused before the body is read: admin API off (`503`), bad path (`400`), no `Tether-Sig` or its `ts` outside ±300 s (`401`); with `Tether-Body-Sha256: <hex>` (0.7.2; the hash the signature covers) also the signature, and the body must then match the hash (`401`). Without that header the signature is checked after the body arrived, its `ts` against the time the upload began (a slow upload may outlast the skew). At most 4 release uploads at once (`503`, `Retry-After: 30`), and one at a time of those without the header, see "Limits"; diagnostics uploads have their own 4 slots. |
 | `DELETE /api/admin/release/<channel>/<path>[?force=1]` | – | `204`; `404` if missing. `409 "published release: …"` for `releases.json`, any `latest.json`, and every file of the version the channel's release index or the folder's `latest.json` publishes, unless `?force=1` (part of the signed URL). Forced deletes are logged (`release-prune.jsonl`, journal). |
 | `POST /api/admin/releases/prune` | JSON (≤ 64 KiB, below) | Release clean-up: the plan (`dry_run: true`) or the deletion of the listed versions (below). |
 | `GET /api/admin/releases` | – | `[{channel,path,size,modified}]` |
 | `PUT /api/admin/download-page` | HTML (≤ 512 KiB) | `204`, stored as `download/index.html` |
-| `GET /api/admin/audit?since=<unix>&limit=<n>&device=<id or uuid>` | – | Session audit records (above), newest first. All optional: `since` (default 0), `limit` 1–5000 (default 1000), `device` matches `id` or `uuid` exactly (URL-encoded). Unknown parameter or bad value: `400`. One answer holds at most about 8 MiB of records; when older ones were left out for that, it carries the header `X-Audit-Truncated: 1` (the Sessions page of Tether Manage then names the relay). |
+| `GET /api/admin/audit?since=<unix>&limit=<n>&device=<id or uuid>` | – | Session audit records (above), newest first. All optional: `since` (default 0), `limit` 1–5000 (default 1000), `device` matches `id` or `uuid` exactly (URL-encoded). Unknown parameter or bad value: `400`. One answer holds at most about 8 MiB of records; when older ones were left out for that, it carries the header `X-Audit-Truncated: 1` (the Sessions page of Tether Manage then names the relay). One read at a time for the whole relay (also of `GET /api/team/audit`): another waits up to 5 s, then gets `429 busy` with `Retry-After: 2`. |
 | `GET /api/admin/team-audit?since&until&actor&device&customer&event&limit&cursor` | – | The team audit log, oldest first, with the current chain head and the chain problems found: see [Team audit log](#team-audit-log). One read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 2`. |
 | `GET /api/admin/status` | – | `{version, disk_free, devices, policy_serial, server_keys_serial, release_generation, release_indexes: {<channel>: {serial, expires}}, uptime, last_prune: {time, files, bytes} \| null}` |
 | `DELETE /api/admin/status/<uuid>` | – | `204`: the device's pin (with its link or claim), last report and history are removed (journal line `status: pin of <uuid> removed by an admin`). `404` for an invalid or unknown uuid. `503` while `STATUS=off` or the status store is locked. See [Device status](#device-status-health-reports). |
@@ -276,14 +289,14 @@ checked against the admin keys as before.
 
 | Admin route | Auditor | Operator | PolicyEditor | Publisher | KeyHolder |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `status`, `devices`, `status/devices`, `status/revoked`, `audit`, `team-audit`, `policy-history[/<serial>]`, `releases`; `POST audit-event` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `GET` `status`, `devices`, `status/devices`, `status/revoked`, `audit`, `team-audit`, `policy-history[/<serial>]`, `releases`, `host-keys`; `POST audit-event` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET diag`, `GET diag/<ticket>`, `POST diag-ticket`, `POST diag/<ticket>/close`, `DELETE diag/<ticket>`, `DELETE status/<uuid>`, `POST status/revoke` | – | ✓ | – | – | – |
 | `GET team` | – | – | ✓ | – | ✓ |
 | `PUT proposals/policy`, `PUT proposals/team` | – | – | ✓ | – | – |
 | `GET`, `DELETE proposals/policy`, `proposals/team` | – | – | ✓ | – | ✓ |
 | `PUT proposals/release` | – | – | – | ✓ | – |
 | `GET`, `DELETE proposals/release` | – | – | – | ✓ | ✓ |
-| everything else (`PUT policy`, `team`, `server-keys`, `download-page`, `custom/…`, `release/…`; `DELETE custom/…`, `release/…`; `POST releases/prune`; `GET custom`) | – | – | – | – | – |
+| everything else (`PUT policy`, `team`, `server-keys`, `download-page`, `custom/…`, `release/…`; `DELETE custom/…`, `release/…`; `POST releases/prune`, `host-keys`; `GET custom`) | – | – | – | – | – |
 
 A session's request for a route its roles do not allow gets `403 your Tether Manage role does not
 allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked` and is
@@ -616,6 +629,7 @@ ids, paths), never the documents, with the admin key (`"name":"admin"`) or the s
 | Event | Route | `detail` |
 |---|---|---|
 | `policy-publish`, `server-keys-publish` | `PUT /api/admin/policy`, `server-keys` | `{"serial"}` |
+| `host-key-reset` | `POST /api/admin/host-keys` | `{"id","device"}` (the first 16 characters of the device code) |
 | `team-publish` | `PUT /api/admin/team` | `{"serial"}`; a plain roster `{"plain_roster":true,"members":n}` |
 | `download-page-publish` | `PUT /api/admin/download-page` | `{"bytes"}` |
 | `diag-ticket`, `diag-close`, `diag-delete`, `diag-download` | `POST diag-ticket`, `POST diag/<t>/close`, `DELETE diag/<t>`, `GET diag/<t>` | `{"ticket"}` |
@@ -1373,13 +1387,11 @@ must arrive within 60 s plus 64 KiB/s and, after its first 30 s, average at leas
 
 Request bodies are streamed to disk for uploads and held in memory otherwise (512 KiB at most).
 Uploads have two separate pools of 4 slots, one for release uploads and one for diagnostics
-uploads (more get `503` with `Retry-After: 30`), so uploads never hold more than 8 workers and
-heartbeats keep 24 of the 32. A diagnostics upload gets its slot only for an open ticket. A
-release upload gets its slot on a `Tether-Sig` header with a current `ts`: the signature covers
-the body, so it is verified only after the body arrived. Somebody without a key can therefore
-occupy the 4 release slots with made-up uploads (each for as long as the minimum rate allows) and
-keep real release uploads out meanwhile. The diagnostics slots and all other requests are not
-affected (`shortcut:` note at `MAX_UPLOADS` in `server/api/src/main.rs`).
+uploads (more get `503` with `Retry-After: 30`), so uploads (with the one slot below) never hold more than 9 workers and
+heartbeats keep 23 of the 32. A diagnostics upload gets its slot only for an open ticket. A
+release upload that names the hash of its body (`Tether-Body-Sha256`, Tether Manage 0.7.2) gets its
+slot once its signature is verified. One that does not is verified only after its body arrived; all of
+those share one slot of their own, so they cannot keep a real upload out.
 
 Only `POST` and `PUT` routes take a body. Any other request that announces one (`Content-Length`
 above 0, or `Transfer-Encoding`) and any request with `Connection: upgrade` gets

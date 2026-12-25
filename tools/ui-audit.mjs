@@ -89,6 +89,8 @@ const APPS = {
       ["home", "main", "/#/"],
       ["home-many", "main", "/?hosts=200#/"],
       ["home-empty", "main", "/?recent=0#/"],
+      ["home-id-refused", "main", "/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/", { act: (p) => btn(p, "Use a new ID") }],
+      ["hosts-id-refused", "adv", "/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts"],
       ["home-more-menu", "main", "/#/", { act: (p) => btn(p, "More") }],
       ["home-longid", "main", "/#/", { act: (p) => p.getByRole("textbox", { name: "Remote device ID" }).fill("1234567890123456789012345678901234567890") }],
       ["home-search-none", "main", "/?hosts=200#/", { act: (p) => p.getByRole("textbox", { name: "Search recent devices" }).fill("zzzzzz") }],
@@ -181,6 +183,7 @@ const APPS = {
       const qstate = (o, b = {}, u = {}) => qstateEn({ lang, ...o }, { welcome: tr("Give this ID and password to your support technician.", "Nennen Sie Ihrem Techniker diese ID und das Passwort."), ...b }, { last_check: tr("TetherQS 0.5.26 is up to date.", "TetherQS 0.5.26 ist aktuell."), ...u });
       return [
         ["idle", "quick", "/", { state: qstate() }],
+        ["idle-id-moved", "quick", "/", { state: qstate({ moved: true }), act: (p) => p.getByTestId("qs-id-moved").getByText(/^(This device has a new ID|Dieses Gerät hat eine neue ID)/).waitFor() }],
         ["idle-click-only", "quick", "/", { state: qstate({}, { approve_mode: "click" }) }],
         ["idle-long-branding", "quick", "/", { state: qstate({ status: 0 }, { title: LONG, welcome: LONG + ". " + LONG, custom_app: LONG, logo: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='40'%3E%3Crect width='200' height='40' fill='%23e30'/%3E%3C/svg%3E" }) }],
         ["idle-update-mac", "quick", "/", { state: qstate({ mac: { screen: false, accessibility: false } }, {}, { available: "0.5.27", forced_at: Math.floor(Date.now() / 1000) + 600, error: tr("download failed: error decoding response body: operation timed out", "Der Download ist fehlgeschlagen: error decoding response body: operation timed out") }) }],
@@ -228,6 +231,10 @@ const APPS = {
       ...["Status and relays", "Policy", "Devices", "Sessions", "Team", "Releases", "Download page", "Custom apps", "Diagnostics", "Keys"].map((n) => [`page-${n.split(" ")[0].toLowerCase()}`, "manage", "/", { page: n }]),
       ["page-team-activity", "manage", "/", { page: "Team activity" }],
       ["team-activity-rewritten", "manage", "/?rewritten", { page: "Team activity" }],
+      ["devices-keys", "manage", "/?hostkeys&enforce", { page: "Devices", act: (p) => p.getByText(/has no admin key: it cannot take approvals/).waitFor({ timeout: 4000 }) }],
+      ["devices-keys-allow", "manage", "/?hostkeys", { page: "Devices", act: async (p) => { await p.getByRole("button", { name: "Allow this device…" }).last().click({ timeout: 4000 }); const d = p.getByRole("dialog"); for (const t of ["01C2 01C2 01C2 01C2", /is online now/, /or a stranger/]) await d.getByText(t).waitFor({ timeout: 4000 }); } }],
+      ["devices-keys-allowed", "manage", "/?hostkeys", { page: "Devices", act: async (p) => { await btn(p, "Send to all relays"); await p.getByText("has every approval").first().waitFor({ timeout: 4000 }); await btn(p, "Allow this device…"); await p.getByRole("dialog").getByRole("button", { name: "Allow this device" }).click({ timeout: 4000 }); await btn(p, "Done"); await p.getByText("allowed, waiting for the device").waitFor({ timeout: 4000 }); } }],
+      ["devices-keys-allow-old", "manage", "/?hostkeys&enforce&old", { page: "Devices", act: async (p) => { await btn(p, "Allow this device…"); const d = p.getByRole("dialog"); for (const t of [/--set-id 305662901/, /no admin key there/]) await d.getByText(t).first().waitFor({ timeout: 4000 }); await d.getByRole("button", { name: "Allow this device" }).click({ timeout: 4000 }); for (const t of [/hbbs ignores it/, /still has to take this ID again/]) await d.getByText(t).waitFor({ timeout: 4000 }); } }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
       ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: 4000 }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],

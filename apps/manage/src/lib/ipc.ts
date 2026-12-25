@@ -62,6 +62,33 @@ export interface Device {
   ip: string;
   last_seen: number;
 }
+/** What one relay says about devices that ask for a known ID with another key (host_keys_all). */
+export interface HostKeyRelay {
+  server: string;
+  error: string | null;
+  /** The relay does not have the route yet. */
+  old: boolean;
+  /** "count" or "enforce"; null: its hbbs did not answer, or is older. */
+  mode: string | null;
+  admin_key: boolean | null;
+  changes: HostKeyChange[];
+  /** The newest valid approval per ID. */
+  resets: { id: string; device: string; at: number }[];
+}
+export interface HostKeyChange {
+  id: string;
+  /** Device codes (hex): the one that asks, and the one the relay knows. */
+  device: string;
+  held: string;
+  result: "unproven" | "refused" | "other_machine" | "reset";
+  client: string;
+  same_uuid: boolean;
+  online: boolean;
+  ip: string;
+  first: number;
+  last: number;
+  count: number;
+}
 export interface AppState {
   exists: boolean;
   unlocked: boolean;
@@ -133,6 +160,9 @@ export const api = {
   admin: <T = any>(method: string, path: string, body?: unknown) => invoke<T>("admin", { method, path, body }),
   /** Devices of every relay, merged by uuid. */
   devices: () => invoke<{ devices: Device[]; failed: string[] }>("devices_all"),
+  hostKeys: () => invoke<HostKeyRelay[]>("host_keys_all"),
+  allowDevice: (id: string, device: string) => invoke<RelayResult[]>("host_key_reset", { id, device }),
+  sendHostKeys: () => invoke<RelayResult[]>("host_keys_send"),
   saveSettings: (settings: Record<string, unknown>) => invoke("settings_set", { settings }),
   /** `reviewed`: the live policies the changes were compared with; refused when the relays serve another one. */
   publish: (bundle: Bundle, skip: string[], reviewed: Bundle[]) => invoke<{ serial: number; relays: RelayResult[] }>("policy_publish", { bundle, skip, reviewed }),

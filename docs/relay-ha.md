@@ -244,6 +244,10 @@ Tether Manage (implemented in 0.4.0; the server setting is a comma-separated rel
    artifacts first and `latest.json` last on each node.
 4. Devices: `GET /api/admin/devices` from every node. Merge by `uuid` and keep the newest
    `last_seen`, because a client heartbeats to whichever node it uses.
+   Allowed device keys ([management.md](management.md#device-keys)) go to every node. Each hbbs keeps
+   its own records, so one node can hold a device while another accepts it: the device keeps its ID and
+   stays reachable through that one. A node that was away or was set up again is named in the card, and
+   *Send to all relays* repairs it.
    Invitation links ([invitations.md](invitations.md)) are per relay too and are not written to every
    node: Tether creates one on the first relay that takes it, TetherQS asks all of them. While that
    relay is down its invitations cannot be used; ID and password work through the other.

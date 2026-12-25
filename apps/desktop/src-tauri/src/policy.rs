@@ -652,10 +652,10 @@ pub fn heartbeat() {
             body["update_version"] = json!(version);
         }
     }
-    let mut r = api(|c, base| c.post(format!("{base}/api/heartbeat")).json(&body));
+    let mut r = api(|c, base| heartbeat_post(c, base, &body));
     if new_relay && r.as_ref().is_ok_and(|r| r.status().as_u16() == 400) {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);
-        r = api(|c, base| c.post(format!("{base}/api/heartbeat")).json(&plain));
+        r = api(|c, base| heartbeat_post(c, base, &plain));
     }
     match r {
         // `{"releases": G}`: the relay's release generation; a change means "check for updates".
@@ -671,6 +671,14 @@ pub fn heartbeat() {
         Ok(r) => log::debug!("heartbeat: {}", r.status()),
         Err(e) => log::debug!("heartbeat: {e}"),
     }
+}
+
+/// Signed, so that the relay lets nobody else change this device's row in the device list.
+fn heartbeat_post(c: &reqwest::blocking::Client, base: &str, body: &Value) -> reqwest::blocking::RequestBuilder {
+    let raw = body.to_string();
+    let signed = tether_trust::reqauth::heartbeat_headers(&hbb_common::get_uuid(), &install_uuid(), base, raw.as_bytes(), api_now());
+    let rq = c.post(format!("{base}/api/heartbeat")).header("Content-Type", "application/json");
+    signed.into_iter().fold(rq, |rq, (k, v)| rq.header(k, v)).body(raw)
 }
 
 /// The heartbeat relay answered with a release generation (it knows the update fields).

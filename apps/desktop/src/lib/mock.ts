@@ -10,6 +10,7 @@ const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978
 
 const state = {
   password: "k7x9q2",
+  moved: false,
   options: {} as Record<string, string>,
   peers: [
     { id: "184392571", hostname: "Design-Studio", username: "maria", platform: "Mac OS" },
@@ -89,7 +90,7 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
       case "device_fingerprint":
         return FINGERPRINT as T;
       // Kept over a reload, as the core keeps it per computer.
@@ -98,6 +99,9 @@ export const mock = {
         return undefined as T;
       case "session_quality_get":
         return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
+      case "take_new_id":
+        state.moved = true;
+        return undefined as T;
       case "refresh_password":
         state.password = Math.random().toString(36).slice(2, 8);
         return undefined as T;

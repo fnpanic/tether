@@ -78,6 +78,7 @@ fn main() -> ExitCode {
     if !env!("TETHER_INSTANCE").is_empty() {
         hbb_common::config::AUTO_ID_SALT.store(instance_id_salt(APP_NAME), std::sync::atomic::Ordering::Relaxed);
     }
+    hbb_common::config::HOLD_ID.store(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     {
         *hbb_common::config::ORG.write().unwrap() = ORG.to_owned();

@@ -417,24 +417,38 @@ keys are ephemeral), and recorded past sessions stay safe (forward secrecy).
 
 ### Related: replacing a host's key at hbbs without the server key
 
-hbbs accepts a `RegisterPk` over TCP/WebSocket that changes the key of an ID when it carries the
-ID's registered `uuid` and comes from the same IP as the current registration
-(`rendezvous_server.rs::register_pk`, upstream rule). Over UDP a registered key is never changed
-(next release): there the source address is the sender's choice, so "same IP" proved nothing. The `uuid` is the machine uid: hbbs, a TLS-inspecting proxy (it travels in
-`RegisterPk`) and readers of the audit log (`docs/api.md`, audit records carry it) can learn it,
-including a team member with the `audit` flag (the team device list itself carries the heartbeat's
-install uuid, not the machine uuid; [api.md](api.md)) and anyone who reads hbbs's log
-(`peer.rs::update_pk`). All clients behind one NAT or one proxy share an IP as hbbs sees it. From the
-code, such a party can make hbbs sign its own key for that ID: the real host's sessions then fail
-(its signature no longer matches), and a viewer that reaches the attacker's machine talks to the
-attacker, sees the attacker's screen and hands over a challenge response that can be attacked
-offline. It is not short-lived. While the attacker stays on the shared IP, the real host's next
-`RegisterPk` from that IP puts its own key back. But the attacker can register the new key again
-from its own IP (same uuid, same key: accepted, and the stored IP moves). From then on the real
-host's `RegisterPk` has another key **and** another IP, gets `UUID_MISMATCH`, and the host takes
-a new ID (`rendezvous_mediator.rs::handle_uuid_mismatch`); the attacker keeps the old one. Before
-the UDP fix the first step needed no shared IP: a UDP datagram with a forged source address was
-enough. The takeover over TCP/WebSocket is untested end to end. See
+hbbs decides which key belongs to an ID (`host_keys.rs::key_change`, called from
+`rendezvous_server.rs::register_pk`). What a `RegisterPk` for a known ID gets:
+
+| It carries | Answer |
+| --- | --- |
+| the registered key and machine uuid | accepted, from any IP and over any transport |
+| the key and machine of an approval by the administrator (below), over TCP/WebSocket | accepted |
+| the registered machine uuid with another key, from the IP of the current registration, over TCP/WebSocket | `HOST_KEYS=count` (default): accepted and counted. `HOST_KEYS=enforce`: refused |
+| anything else (another machine, another IP, any other key over UDP) | refused |
+
+The machine uuid is not a secret (the relays, a TLS-inspecting proxy and readers of the session audit
+log can learn it), and all clients behind one NAT or proxy share an IP as hbbs sees it. So the third
+row does not prove that it is the same device. Relays start with `count`, because a changed key also
+has honest causes; the count shows which devices need attention before the switch to `enforce`
+([deployment.md](deployment.md#changed-device-keys-host_keys)).
+
+**The approval** (`crates/tether-trust/src/hostkey.rs`) names the ID and the **device code**: SHA-256
+over the key and the machine uuid. It fits one key on one machine, so it cannot be used for another
+device and needs no expiry; the newest one per ID counts. Tether Manage signs it with the admin key,
+tether-api stores it (`key-resets.json`), and hbbs verifies the signature itself: a broken-into
+tether-api cannot give an ID away. The device shows the first 16 characters of its code, and so does
+Tether Manage ([management.md](management.md#device-keys)).
+
+**What the refused device does.** Tether keeps its ID, shows "ID refused" with the code, asks again
+every 30 seconds and is reachable as soon as it is allowed; or its user takes a new ID. It takes one by
+itself only when no relay accepts or holds the ID for 25 seconds: a copy of a device that is online
+(the same key on another machine), or an ID derived a second time. TetherQS takes a new ID at once and
+says so. Apps up to 0.7.1 take a new ID without a message.
+
+What remains: hbbs does not ask for a proof that the sender has the private key. Who knows an ID's
+public key and machine uuid can move the ID's path, not its key, so sessions then fail in the
+end-to-end handshake. Each relay keeps its own records; an approval goes to all of them. See
 [W8](#w8-key-replacement-at-hbbs-via-registerpk).
 
 ## 9. Who sees what
@@ -534,12 +548,12 @@ Status: fixed in the next release: the viewer refuses address peers (IP or host:
 
 ### W8. Key replacement at hbbs via RegisterPk
 
-Same uuid from the same IP may replace an ID's key (`rendezvous_server.rs::register_pk`). The
-uuid is not secret, and over UDP the source IP could be forged. The real host gets its key back
-only while the attacker stays on the same IP: once the attacker registers the new key again from
-its own IP, the real host gets `UUID_MISMATCH` and takes a new ID. Section 8.
+With `HOST_KEYS=count` another key with the ID's machine uuid from the same IP replaces the ID's key;
+the uuid is not secret. Section 8.
 
-Status: UDP path fixed in the next release (a `RegisterPk` over UDP never changes a registered key; a stock RustDesk client that re-registers over UDP with a new key gets `UUID_MISMATCH` and a new ID); TCP/WebSocket from the same IP: open (upstream rule).
+Status: over UDP a registered key is never changed. Over TCP/WebSocket `HOST_KEYS=enforce` (0.7.2)
+closes it: a known ID then gets another key only by an approval signed with the admin key. The default
+`count` reports every such change and still accepts it. Open until a relay is switched.
 
 ### W9. Unsigned update manifest
 
@@ -621,13 +635,13 @@ Status: open — by design today.
 
 ### W16. Release upload slots are granted before the signature is checked
 
-The signature of a release upload covers the body, so tether-api can verify it only after the body
-arrived. The slot is granted on the header (present, timestamp within ±300 s of the upload's
-start). Made-up uploads with a slow body can hold the 4 release slots, about 55 min each, and
-block release uploads. Diagnostics uploads and all other requests are not affected (`shortcut:`
-note at `MAX_UPLOADS` in `server/api/src/main.rs`).
+The signature of a release upload covers the hash of the body. From 0.7.2 Tether Manage and
+monitor-publish send that hash along (`Tether-Body-Sha256`), so tether-api checks the signature before
+it takes the body, and only a real upload gets one of the 4 slots; the body must then match the hash.
+Uploads that do not name it (Tether Manage up to 0.7.1) share one slot of their own and cannot keep the
+others out.
 
-Status: open.
+Status: fixed in 0.7.2.
 
 ### W17. A forged UDP RegisterPk or RegisterPeer can move a host's address
 

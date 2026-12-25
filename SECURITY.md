@@ -328,7 +328,7 @@ that runs only the organisation's signed agent and opens no port either.
   member's Unlink (`no_claim`, a dismissed key) holds against it. When no hbbs answers, `503 tether
   proof unavailable`: never linked without the proof. Wrong proofs and unknown IDs count against the
   IP's enrolment limit. **What the proof rests on:** hbbs's record of the ID's key. Whoever can
-  replace that key at hbbs (W8: a registration with the ID's machine uuid from the same IP, the uuid
+  replace that key at hbbs (W8, while its relay runs `HOST_KEYS=count`: a registration with the ID's machine uuid from the same IP, the uuid
   is not secret) can produce a valid proof for that ID on a relay where no agent is linked to it yet,
   and so show a rogue agent's reports on that host's row, until the real host registers its key again;
   no code runs anywhere through it. A compromised hbbs or tether-api, or whoever controls the path
@@ -784,8 +784,11 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   with its key known, or `RegisterPk` passing upstream's UUID/key checks. Naming an ID is not
   enough, and only the current path's heartbeats keep it alive.
 - `RegisterPk` (`rendezvous_server.rs::register_pk`): over UDP, where the sender chooses the
-  source address, a registered key is never replaced; over TCP/WebSocket the upstream rule stands
-  (same uuid from the same IP may change the key, W8). A UDP `RegisterPk` or `RegisterPeer`
+  source address, a registered key is never replaced; over TCP/WebSocket another key is accepted for
+  the device an administrator allowed (a signed approval that hbbs verifies itself), and, unless
+  `HOST_KEYS=enforce` is set, for the same uuid from the same IP, which is counted (W8;
+  [docs/encryption.md](docs/encryption.md), section 8). hbbs confirms a registration only when its
+  record is stored: after a failed database write it answers `SERVER_ERROR` and keeps the old record. A UDP `RegisterPk` or `RegisterPeer`
   never moves the signalling path or stored address of a host whose TCP/WebSocket connection is
   open (all Tether hosts); for a host registered over UDP it still can (W17). The per-IP limiter table is
   pruned every 3 s and holds at most 50 000 source IPs; when it is full a new IP is refused, and
@@ -793,7 +796,9 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
 - TURN on hbbs's UDP port takes only datagrams from the exact address an allocation sent to in
   the last 5 minutes, never a rendezvous message. Requests that are not authenticated (no valid
   MESSAGE-INTEGRITY, or an expired credential from an address other than its own session's) share
-  a budget of 50/s. Send indications and ChannelData are accepted only from client addresses that
+  a budget of 500/s, of which one source address (IPv6: its /64) gets at most 25/s, so one sender
+  cannot use it up; many (or forged) addresses together still can, and new sessions then go through
+  hbbr. Send indications and ChannelData are accepted only from client addresses that
   authenticated (the 10 000 most recent ones: at the limit the address heard of longest ago goes,
   so a new authenticated client always gets in). At most `TURN_MAX_ALLOCATIONS_PER_IP` (default
   16) allocations per client IP, besides the global `TURN_MAX_ALLOCATIONS`. The nonce table is bounded at 200 000 (patched `turn` 0.10.0 crate in
@@ -803,12 +808,14 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   deadline, reading bodies outside its state lock, so a slow or stalled client holds only its own
   request. A body that averages under 16 KiB/s after 30 s is cut off (`408`). The large uploads it
   streams to disk have separate slots, 4 for releases and 4 for diagnostics (more: `503` +
-  `Retry-After`), so heartbeats always keep 24 of the 32 workers, and are refused before their
+  `Retry-After`), so heartbeats always keep 23 of the 32 workers, and are refused before their
   body is read when they cannot succeed: no admin keys, no `Tether-Sig` header or its timestamp
-  outside ±300 s, an invalid path, no open diagnostics ticket. A release slot is granted on the
-  header alone; the signature covers the body and is verified only after it arrived, against the
-  time the upload started, so made-up uploads can occupy the 4 release slots, not the diagnostics
-  ones (W16). A request that is not POST/PUT and announces a body, and any upgrade request, gets
+  outside ±300 s, an invalid path, no open diagnostics ticket. A release upload names the hash of its
+  body, so its signature is verified before it gets a slot; uploads that do not name it (Tether Manage
+  up to 0.7.1) share one slot of their own (W16). The session audit log is read once at a time for
+  the whole relay, so its answers never add up in memory. A device that signs its heartbeats (0.7.2)
+  keeps its row in the device list: heartbeats for its uuid without that signature change nothing
+  until the relay has not heard of the device for 7 days. A request that is not POST/PUT and announces a body, and any upgrade request, gets
   `400 unexpected request body` before anything is read; the `503 busy` answer and `/metrics`
   read no body. A refused body is not read on: the socket's read side is shut and
   the connection closed with `Connection: close` (tiny_http, patched in
@@ -877,7 +884,7 @@ Update the status here and there together.
 | W5 | hbbs/hbbr WebSocket ports 21118/21119 bound all interfaces; reached directly (no host firewall) they took client-sent IP headers and had no TLS | fixed, deployed 2026-11-07 |
 | W6 | Host authenticity rests on hbbs and the server key (no pinning, no viewer key); fingerprints can be compared by hand | open — by design today |
 | W7 | Connecting by IP address skips the handshake and the refusal (plaintext against a stock host) | fixed in the next release |
-| W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule). Over UDP the source IP could be forged. Once the attacker re-registers the new key from its own IP, the real host gets `UUID_MISMATCH` and takes a new ID; the attacker keeps the old one. Side effect of the UDP fix: a stock RustDesk client that registers over UDP again with a new key but the same machine uuid (config wiped, reinstall) gets `UUID_MISMATCH` and takes a new ID; Tether clients register over WebSocket and are not affected. With the replaced key a Tether proof for that ID passes, so a rogue agent's reports can show on that host's row where no agent is linked yet ([Device status](#device-status-health-reports)) | UDP path fixed in the next release (a registered key is never changed over UDP); TCP/WebSocket from the same IP (same NAT or proxy): open |
+| W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule); with the replaced key a Tether proof for that ID passes too ([Device status](#device-status-health-reports)) | over UDP a registered key is never changed; over TCP/WebSocket closed by `HOST_KEYS=enforce` (0.7.2: a changed key needs an approval signed with the admin key); open while a relay runs the default `count`, which accepts and reports it |
 | W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in the next release (trusted-comment check, signed release index with serial floor) |
 | W10 | macOS direct listener is not limited to the local subnet | open |
 | W11 | Traffic analysis: frame sizes and keystroke timing visible to relay and proxy | open |
@@ -885,7 +892,7 @@ Update the status here and there together.
 | W13 | Audit records are unauthenticated and can be forged | open — by design today |
 | W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from the next release; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
 | W15 | The recording upload token travels in the public policy bundle (`GET /api/policy` needs no authentication): anyone who reaches the relay can read it | open — by design today: the token must be write-only (PUT/create; no list, read or overwrite) |
-| W16 | A release upload slot is granted on an unverified `Tether-Sig` header (the signature covers the body): made-up uploads can hold the 4 release slots, about 55 min each, and block release uploads; nothing else | open |
+| W16 | A release upload slot was granted on an unverified `Tether-Sig` header (the signature covers the body), so made-up uploads could hold the 4 release slots | fixed in 0.7.2: the signature is checked before the body, over the hash the upload names; uploads of older Tether Manage versions share one separate slot |
 | W17 | A forged UDP `RegisterPk` (an ID's uuid and its unchanged key) or `RegisterPeer` (from the host's IP) moves the address hbbs stores for a host registered over UDP until it registers again. Hosts registered over TCP/WebSocket (all Tether hosts) are not affected while their connection is open | fixed for TCP/WebSocket hosts, deployed 2026-11-10; open for UDP hosts (stock clients) |
 | W18 | Own-window guard: Windows Mouse Keys (a key press becomes a click at the pointer while another window is in front) and the On-Screen Keyboard (clicks on its window type into a focused Tether window) get past it | open |
 
