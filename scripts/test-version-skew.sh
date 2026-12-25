@@ -8,7 +8,7 @@
 #    (relay-harness) on the new relay, and new peers on the released relay.
 # The released version is built from its tag on the first run; <old-build-dir> can be kept (CI caches it).
 set -euo pipefail
-OLD_TAG=v0.6.4 # raise it with each release (docs/updates.md)
+OLD_TAG=v0.7.0 # raise it with each release (docs/updates.md)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# = 2 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
