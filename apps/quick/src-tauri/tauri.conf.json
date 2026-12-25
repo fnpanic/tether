@@ -24,7 +24,11 @@
       "minimumSystemVersion": "11.0",
       "signingIdentity": null,
       "entitlements": "macos/entitlements.plist",
-      "infoPlist": "macos/Info.plist"
+      "infoPlist": "macos/Info.plist",
+      "files": {
+        "Resources/de.lproj/InfoPlist.strings": "macos/de.lproj/InfoPlist.strings",
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings"
+      }
     },
     "windows": {
       "webviewInstallMode": { "type": "skip" }

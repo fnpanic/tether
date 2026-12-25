@@ -1,0 +1,5 @@
+/* Needed beside de.lproj: without it every Mac would get the German texts. Same as Info.plist. */
+"NSMicrophoneUsageDescription" = "TetherQS can transmit audio while your support technician is connected.";
+"NSScreenCaptureUsageDescription" = "TetherQS shows your screen to the support technician you allow to connect.";
+"NSAppleEventsUsageDescription" = "TetherQS lets the support technician you allow control this Mac.";
+"NSLocalNetworkUsageDescription" = "TetherQS lets your support technician connect directly when they are on the same network.";

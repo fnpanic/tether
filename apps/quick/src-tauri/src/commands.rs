@@ -9,24 +9,26 @@ use librustdesk::ui::{api, cm};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{policy, sink, update};
+use crate::{
+    lang::{both, Both},
+    policy, sink, update,
+};
 
-type R<T> = Result<T, String>;
+type R<T> = Result<T, Both>;
 
-/// Core permission name → policy feature.
-const PERMS: &[(&str, &str, &str)] = &[
-    ("keyboard", "permission.control", "Control mouse and keyboard"),
-    ("clipboard", "permission.clipboard", "Use the clipboard"),
-    ("file", "permission.file-transfer", "Transfer files"),
-    ("audio", "permission.audio", "Hear this computer's sound"),
-    ("restart", "permission.restart", "Restart this computer"),
-    ("block_input", "permission.block-input", "Block my mouse and keyboard"),
+/// Core permission name → policy feature. The labels are in the window's `lang.ts`.
+pub(crate) const PERMS: &[(&str, &str)] = &[
+    ("keyboard", "permission.control"),
+    ("clipboard", "permission.clipboard"),
+    ("file", "permission.file-transfer"),
+    ("audio", "permission.audio"),
+    ("restart", "permission.restart"),
+    ("block_input", "permission.block-input"),
 ];
 
 #[derive(Serialize)]
 struct Perm {
     name: &'static str,
-    label: &'static str,
     /// Allowed by policy at all (the client payload says whether it is currently granted).
     allowed: bool,
     locked: bool,
@@ -54,6 +56,8 @@ struct Branding {
 
 #[derive(Serialize)]
 pub struct State {
+    /// `de` or `en`: the window's language.
+    lang: &'static str,
     id: String,
     password: String,
     /// -1 offline, 0 connecting, 1 ready
@@ -83,7 +87,7 @@ fn mac_perms() -> Option<MacPerms> {
 /// Clear a stale grant, let macOS ask, open the matching System Settings page.
 #[tauri::command]
 fn mac_fix(app: tauri::AppHandle, which: String) -> R<()> {
-    api::mac_fix(&app.config().identifier, &which)
+    Ok(api::mac_fix(&app.config().identifier, &which)?)
 }
 
 fn branding() -> Branding {
@@ -93,18 +97,18 @@ fn branding() -> Branding {
     Branding {
         title: e.get("customer.title").to_owned(),
         accent: if valid { accent.to_owned() } else { "#0071e3".into() },
-        welcome: e.get("customer.welcome").to_owned(),
+        welcome: policy::text(&e, "customer.welcome"),
         // UAC elevation (portable service) exists on Windows only.
         elevate: cfg!(windows) && e.on("customer.elevate"),
         approve_mode: e.get("security.approve-mode").to_owned(),
-        consent_text: e.get("recording.consent-text").to_owned(),
+        consent_text: policy::text(&e, "recording.consent-text"),
         diagnostics: e.on("diagnostics.page"),
         diagnostics_upload: e.on("diagnostics.upload"),
         chat: e.on("connect.chat"),
         perms: PERMS
             .iter()
-            .filter(|(_, f, _)| !e.hidden.contains(*f))
-            .map(|(name, f, label)| Perm { name, label, allowed: e.on(f), locked: e.is_locked(f) })
+            .filter(|(_, f)| !e.hidden.contains(*f))
+            .map(|(name, f)| Perm { name, allowed: e.on(f), locked: e.is_locked(f) })
             .collect(),
         custom_app: crate::custom::profile().map(|p| p.name.clone()),
         logo: crate::custom::logo_url(),
@@ -152,6 +156,7 @@ fn compute_elevated() -> bool {
 fn state() -> State {
     let s = api::get_connect_status();
     State {
+        lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         password: api::temporary_password(),
         status: s.status_num,
@@ -173,7 +178,7 @@ fn refresh_password() {
 #[tauri::command]
 fn cm_authorize(id: i32) -> R<()> {
     if update::blocked() {
-        return Err("Update TetherQS before accepting sessions.".into());
+        return Err(both!("Update TetherQS before accepting sessions.", "Bitte aktualisieren Sie zuerst TetherQS. Danach können Sie den Zugriff erlauben."));
     }
     cm::authorize(id);
     sink::authorized(id);
@@ -189,10 +194,10 @@ fn cm_close(id: i32) {
 #[tauri::command]
 fn cm_chat(id: i32, text: String) -> R<()> {
     if !policy::current().on("connect.chat") {
-        return Err("Chat is turned off by your administrator.".into());
+        return Err(both!("Chat is turned off by your administrator.", "Ihr Administrator hat den Chat ausgeschaltet."));
     }
     if text.len() > 4096 {
-        return Err("Message too long.".into());
+        return Err(both!("Message too long.", "Die Nachricht ist zu lang."));
     }
     cm::send_chat(id, text);
     Ok(())
@@ -204,13 +209,17 @@ fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
     if name == "recording" && !enabled {
         return cm_record_consent(id, false);
     }
-    let (_, feature, _) = PERMS.iter().find(|(n, _, _)| *n == name).ok_or("unknown permission")?;
+    let (_, feature) = PERMS.iter().find(|(n, _)| *n == name).ok_or("unknown permission".to_owned())?;
     if enabled && denied(&policy::current(), feature) {
-        return Err("Your administrator does not allow this.".into());
+        return Err(not_allowed());
     }
     cm::switch_permission(id, name.clone(), enabled);
     sink::set_field(id, &name, enabled);
     Ok(())
+}
+
+fn not_allowed() -> Both {
+    both!("Your administrator does not allow this.", "Ihr Administrator erlaubt das nicht.")
 }
 
 /// Policy keeps this permission off: locked (or hidden) and off.
@@ -220,7 +229,7 @@ fn denied(e: &tether_trust::policy::Effective, feature: &str) -> bool {
 
 /// `(connection, permission)`: what the connections hold although policy `e` denies it.
 pub(crate) fn to_revoke(e: &tether_trust::policy::Effective, clients: &[Value]) -> Vec<(i32, &'static str)> {
-    let off: Vec<&'static str> = PERMS.iter().filter(|(_, f, _)| denied(e, f)).map(|(n, _, _)| *n).collect();
+    let off: Vec<&'static str> = PERMS.iter().filter(|(_, f)| denied(e, f)).map(|(n, _)| *n).collect();
     let mut v = Vec::new();
     for c in clients {
         let Some(id) = c["id"].as_i64() else { continue };
@@ -264,7 +273,7 @@ fn cm_record_consent(connId: i32, allow: bool) -> R<()> {
 #[tauri::command]
 fn elevate() -> R<()> {
     if !policy::current().on("customer.elevate") {
-        return Err("Your administrator does not allow this.".into());
+        return Err(not_allowed());
     }
     if elevated() {
         return Ok(());
@@ -294,7 +303,7 @@ fn health_agent_consent_answer(id: u64, yes: bool) -> bool {
 
 /// "Check for updates": the result text, or why the check failed.
 #[tauri::command]
-async fn update_check() -> R<String> {
+async fn update_check() -> R<Both> {
     tauri::async_runtime::spawn_blocking(update::check).await.map_err(|e| e.to_string())?
 }
 
@@ -302,7 +311,7 @@ async fn update_check() -> R<String> {
 fn update_install() -> R<()> {
     // The update restarts TetherQS, which would end the session.
     if sink::has_session() {
-        return Err("The update restarts TetherQS: end the session first.".into());
+        return Err(both!("The update restarts TetherQS: end the session first.", "Das Update startet TetherQS neu. Bitte beenden Sie zuerst die Sitzung."));
     }
     std::thread::spawn(|| {
         if let Err(e) = update::install() {
@@ -329,7 +338,7 @@ pub(crate) struct Diagnostics {
     id: String,
     /// Every server this app registers with (compiled-in, then policy `servers.list`).
     servers: Vec<String>,
-    proxy: String,
+    pub(crate) proxy: Both,
     elevated: bool,
     policy_serial: u64,
     policy_group: Option<String>,
@@ -343,7 +352,7 @@ pub(crate) fn diagnostics() -> Diagnostics {
         source: SOURCE,
         id: api::get_id(),
         servers: policy::base_urls(),
-        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| "none (direct)".into()),
+        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
         elevated: elevated(),
         policy_serial: e.serial,
         policy_group: e.group,
@@ -351,10 +360,10 @@ pub(crate) fn diagnostics() -> Diagnostics {
 }
 
 /// A proxy URL as shown (Help view, diagnostics bundle): no user name or password.
-pub(crate) fn without_credentials(url: &str) -> String {
+pub(crate) fn without_credentials(url: &str) -> Both {
     // Not strippable (`user:pass@host` parses as scheme `user`): never shown as it is.
     let strip = |mut u: reqwest::Url| (u.set_password(None).is_ok() && u.set_username("").is_ok()).then(|| u.to_string());
-    reqwest::Url::parse(url).ok().and_then(strip).unwrap_or_else(|| "(not a URL)".into())
+    reqwest::Url::parse(url).ok().and_then(strip).map(Both::from).unwrap_or_else(|| both!("(not a URL)", "(keine gültige Adresse)"))
 }
 
 /// Help view › Send to support: the diagnostics bundle for a ticket code.
@@ -367,7 +376,7 @@ async fn diag_upload(ticket: String) -> R<()> {
 struct Probe {
     reachable: bool,
     ms: Option<u128>,
-    error: Option<String>,
+    error: Option<Both>,
 }
 
 /// reqwest's message alone is "error sending request for url (…)": add the causes (refused, DNS, TLS, timeout).
@@ -387,17 +396,17 @@ pub(crate) fn with_causes(e: &dyn std::error::Error) -> String {
 async fn diagnostics_probe(server: String) -> Probe {
     const LIMIT: Duration = Duration::from_secs(5);
     let t = Instant::now();
-    let job = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    let job = tauri::async_runtime::spawn_blocking(move || -> R<()> {
         if !policy::base_urls().contains(&server) {
-            return Err("not a server of this app".into());
+            return Err("not a server of this app".to_owned().into());
         }
-        policy::http()?.get(format!("{server}/api/policy")).timeout(LIMIT).send().map(|_| ()).map_err(|e| with_causes(&e))
+        policy::http()?.get(format!("{server}/api/policy")).timeout(LIMIT).send().map(|_| ()).map_err(|e| with_causes(&e).into())
     });
     // Proxy detection (WPAD/PAC) can hang before the request starts: bound the whole check.
     let r = match hbb_common::tokio::time::timeout(LIMIT + Duration::from_secs(1), job).await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(format!("no answer within {} s", LIMIT.as_secs())),
+        Ok(Err(e)) => Err(e.to_string().into()),
+        Err(_) => Err(both!("no answer within {n} s", "keine Antwort innerhalb von {n} s", n = LIMIT.as_secs())),
     };
     Probe { reachable: r.is_ok(), ms: r.is_ok().then(|| t.elapsed().as_millis()), error: r.err() }
 }
@@ -432,8 +441,8 @@ mod tests {
 
     #[test]
     fn proxy_url_without_credentials() {
-        assert_eq!(without_credentials("http://alice:s3cret@proxy.corp:8080"), "http://proxy.corp:8080/");
-        assert_eq!(without_credentials("alice:s3cret@proxy"), "(not a URL)");
+        assert_eq!(without_credentials("http://alice:s3cret@proxy.corp:8080").to_string(), "http://proxy.corp:8080/");
+        assert_eq!(without_credentials("alice:s3cret@proxy").to_string(), "(not a URL)");
     }
 
     #[test]

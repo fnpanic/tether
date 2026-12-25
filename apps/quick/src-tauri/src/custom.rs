@@ -75,11 +75,11 @@ pub fn doc() -> &'static [u8] {
 }
 
 /// Name, accent and welcome of the custom app override `customer.*` (they are its branding).
-pub fn brand(eff: &mut Effective) {
-    let Some(p) = profile() else { return };
+pub fn brand(eff: &mut Effective, p: &CustomProfile) {
     for (k, v) in [("customer.title", &p.name), ("customer.accent-color", &p.accent), ("customer.welcome", &p.welcome)] {
         if !v.is_empty() {
             eff.values.insert(k.to_owned(), v.clone());
+            eff.given.insert(k.to_owned());
         }
     }
 }

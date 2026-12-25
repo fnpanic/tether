@@ -35,6 +35,7 @@ fn inputs(e: &tether_trust::policy::Effective, machine: Option<&str>) -> el::Inp
         support_org: if title.trim() == default { String::new() } else { title.to_owned() },
         relays: crate::policy::base_urls().iter().map(|b| b.trim_start_matches("https://").trim_start_matches("http://").to_owned()).collect(),
         machine_off: el::machine_manual(machine),
+        german: crate::lang::german(),
     }
 }
 
@@ -112,7 +113,7 @@ mod win {
         }
         fn download(&self, c: &Candidate, key: &str) -> Result<Vec<u8>, String> {
             // the dialog was answered already: the desktop's total deadline, not 30 minutes per source
-            crate::update::download_within(c, key, Some(el::download_time(c.size)))
+            crate::update::download_within(c, key, Some(el::download_time(c.size))).map_err(|e| e.to_string())
         }
         fn prepare_stage(&self, dir: &Path) -> Result<(), String> {
             win::prepare_stage(dir)

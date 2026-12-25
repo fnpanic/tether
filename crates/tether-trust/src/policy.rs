@@ -388,6 +388,10 @@ pub struct Effective {
     /// Rules that were not applied (unknown feature, bad value), as `<source>: <reason>`, for the
     /// log; the other rules of their layer are applied.
     pub rejected: Vec<String>,
+    /// Features whose value a rule gave, also one equal to the default (TetherQS translates only
+    /// its built-in texts).
+    #[serde(skip)]
+    pub given: BTreeSet<String>,
 }
 
 impl Effective {
@@ -438,6 +442,11 @@ fn apply(eff: &mut Effective, layer: &Layer, source: String) {
             State::Off | State::Hidden => f.off_value.to_owned(),
         };
         eff.values.insert(f.id.to_owned(), value);
+        if rule.state == State::On && rule.value.is_none() {
+            eff.given.remove(f.id); // back to the default
+        } else {
+            eff.given.insert(f.id.to_owned());
+        }
         match rule.state {
             State::On => {
                 eff.locked.remove(f.id);

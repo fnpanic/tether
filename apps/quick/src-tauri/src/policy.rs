@@ -38,7 +38,9 @@ pub fn current() -> Effective {
 /// Policy for this module: bundle layers plus the custom app's settings and branding, if any.
 fn resolved(bundle: Option<&Bundle>, device: &str) -> Effective {
     let mut eff = resolve_with(bundle, PROFILE_CUSTOMER, device, crate::custom::layer(), None);
-    crate::custom::brand(&mut eff);
+    if let Some(p) = crate::custom::profile() {
+        crate::custom::brand(&mut eff, p);
+    }
     eff
 }
 
@@ -160,7 +162,7 @@ fn set(bundle: Option<&Bundle>) {
     }
     apply_core(&eff);
     // Also after start: the admin's wording arrives with the first fetch.
-    librustdesk::ui::cm::set_record_consent_text(eff.get("recording.consent-text").to_owned());
+    librustdesk::ui::cm::set_record_consent_text(text(&eff, "recording.consent-text"));
     // Servers first: apply_direct points STUN at every server.
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
@@ -168,6 +170,24 @@ fn set(bundle: Option<&Bundle>) {
     crate::commands::revoke_denied(&current());
     if servers_changed {
         librustdesk::ui::api::restart_rendezvous();
+    }
+}
+
+/// A text shown to the customer: the organisation's own as it is, the built-in one in the system's
+/// language.
+pub fn text(eff: &Effective, id: &str) -> String {
+    text_in(eff, id, crate::lang::german())
+}
+
+fn text_in(eff: &Effective, id: &str, german: bool) -> String {
+    german_default(id).filter(|_| german && !eff.given.contains(id)).unwrap_or(eff.get(id)).to_owned()
+}
+
+fn german_default(id: &str) -> Option<&'static str> {
+    match id {
+        "customer.welcome" => Some("Nennen Sie Ihrem Techniker diese ID und das Passwort."),
+        "recording.consent-text" => Some("Der Techniker möchte diese Sitzung aufzeichnen. Erlauben Sie das?"),
+        _ => None,
     }
 }
 
@@ -356,6 +376,34 @@ mod tests {
     fn doc(serial: u64, key: &tether_trust::SigningKey, extra: &str) -> Vec<u8> {
         let payload = format!(r#"{{"serial":{serial},"issued_at":0,"profiles":{{"customer":{{{extra}}}}}}}"#);
         serde_json::to_vec(&envelope::sign(payload.as_bytes(), key)).unwrap()
+    }
+
+    /// Only the built-in wording is translated, never the organisation's own, also when it chose
+    /// the same words.
+    #[test]
+    fn the_organisations_texts_are_not_translated() {
+        let rule = |id: &str, rule: &str| {
+            let b = Bundle::from_json(format!(r#"{{"serial":1,"issued_at":0,"profiles":{{"customer":{{"{id}":{rule}}}}}}}"#).as_bytes()).unwrap();
+            resolve(Some(&b), PROFILE_CUSTOMER, "u", None)
+        };
+        for id in ["customer.welcome", "recording.consent-text"] {
+            let default = resolve(None, PROFILE_CUSTOMER, "u", None);
+            assert_eq!(text_in(&default, id, true), german_default(id).unwrap());
+            assert_eq!(text_in(&default, id, false), default.get(id));
+            assert_eq!(text_in(&rule(id, r#"{"state":"on","value":"Hello from ACME"}"#), id, true), "Hello from ACME");
+            for state in ["on", "locked"] {
+                let same = rule(id, &format!(r#"{{"state":"{state}","value":"{}"}}"#, default.get(id)));
+                assert_eq!(text_in(&same, id, true), default.get(id), "{id} {state}");
+            }
+            // No wording given: the built-in one; switched off: none.
+            assert_eq!(text_in(&rule(id, r#"{"state":"on"}"#), id, true), german_default(id).unwrap());
+            assert_eq!(text_in(&rule(id, r#"{"state":"off"}"#), id, true), "");
+        }
+        let mut eff = resolve(None, PROFILE_CUSTOMER, "u", None);
+        let welcome = eff.get("customer.welcome").to_owned();
+        crate::custom::brand(&mut eff, &tether_trust::custom::CustomProfile { welcome: welcome.clone(), ..Default::default() });
+        assert_eq!(text_in(&eff, "customer.welcome", true), welcome);
+        assert_eq!(text_in(&resolve(None, PROFILE_CUSTOMER, "u", None), "customer.title", true), "Tether Support");
     }
 
     #[test]

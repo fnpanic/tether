@@ -260,6 +260,8 @@ pub struct Ask {
     pub relays: Vec<String>,
     /// Windows will show its prompt (false only for the local person's own click: [`Uac::silent`]).
     pub prompt: bool,
+    /// The dialog in German (TetherQS on a German system), else in English.
+    pub german: bool,
 }
 
 /// The pre-dialog as the window shows it: plain text only.
@@ -286,35 +288,57 @@ fn shown_name(s: &str) -> String {
 
 /// The texts of spec 11.2 (install) and 11.6 (remove).
 pub fn dialog(id: u64, a: &Ask) -> Dialog {
+    let tr = |en: String, de: String| if a.german { de } else { en };
+    let t = |en: &str, de: &str| if a.german { de } else { en }.to_owned();
     let org = shown_name(&a.org);
-    let support = if org.is_empty() { "your organisation's support".to_owned() } else { format!("support of {org}") };
+    let support = if org.is_empty() { t("your organisation's support", "Support Ihrer Organisation") } else { tr(format!("support of {org}"), format!("Support von {org}")) };
     let session = a.viewer.is_some();
     let who = if session {
-        format!("A technician ({support})")
+        tr(format!("A technician ({support})"), format!("Ein Techniker ({support})"))
     } else if org.is_empty() {
-        "Your organisation".to_owned()
+        t("Your organisation", "Ihre Organisation")
     } else {
-        format!("Your organisation ({org})")
+        tr(format!("Your organisation ({org})"), format!("Ihre Organisation ({org})"))
     };
     // On its own line, never inside a sentence it could rewrite.
-    let named = a.viewer.as_deref().map(shown_name).filter(|n| !n.is_empty()).map(|n| format!("Name given by the technician (not verified): {n}"));
+    let named = a.viewer.as_deref().map(shown_name).filter(|n| !n.is_empty()).map(|n| tr(format!("Name given by the technician (not verified): {n}"), format!("Vom Techniker angegebener Name (nicht geprüft): {n}")));
     let relays: Vec<String> = a.relays.iter().map(|r| shown_name(r)).filter(|r| !r.is_empty()).collect();
-    let to = if relays.is_empty() { "your organisation's servers".to_owned() } else { relays.join(", ") };
-    let next = if a.prompt { "Windows will ask for administrator approval next." } else { "No Windows prompt will follow: this computer gives administrator rights without asking." };
-    let stays = if session { "stays on this computer after this session" } else { "stays on this computer" };
-    let (title, ask, yes, no) = match a.kind {
-        Kind::Install => ("Install the health monitoring program?", format!("{who} asks to install Tether Monitor."), "Install", "Don't install"),
-        Kind::Remove => ("Remove the health monitoring program?", format!("{who} asks to remove Tether Monitor from this computer. It stops sending information."), "Remove", "Don't remove"),
+    let to = if relays.is_empty() { t("your organisation's servers", "die Server Ihrer Organisation") } else { relays.join(", ") };
+    let next = if a.prompt {
+        t("Windows will ask for administrator approval next.", "Als Nächstes fragt Windows nach der Zustimmung eines Administrators.")
+    } else {
+        t("No Windows prompt will follow: this computer gives administrator rights without asking.", "Windows fragt danach nicht noch einmal: Dieser Computer vergibt Administratorrechte ohne Rückfrage.")
     };
-    let org_line = Some(shown_name(&a.support_org)).filter(|n| !n.is_empty()).map(|n| format!("Your support organisation: {n}"));
+    let stays = if session { t("stays on this computer after this session", "bleibt nach dieser Sitzung auf diesem Computer") } else { t("stays on this computer", "bleibt auf diesem Computer") };
+    let (title, ask, yes, no) = match a.kind {
+        Kind::Install => (
+            t("Install the health monitoring program?", "Programm zur Überwachung dieses Computers installieren?"),
+            tr(format!("{who} asks to install Tether Monitor."), format!("{who} möchte Tether Monitor installieren.")),
+            t("Install", "Installieren"),
+            t("Don't install", "Nicht installieren"),
+        ),
+        Kind::Remove => (
+            t("Remove the health monitoring program?", "Programm zur Überwachung dieses Computers entfernen?"),
+            tr(format!("{who} asks to remove Tether Monitor from this computer. It stops sending information."), format!("{who} möchte Tether Monitor von diesem Computer entfernen. Danach sendet es keine Informationen mehr.")),
+            t("Remove", "Entfernen"),
+            t("Don't remove", "Nicht entfernen"),
+        ),
+    };
+    let org_line = Some(shown_name(&a.support_org)).filter(|n| !n.is_empty()).map(|n| tr(format!("Your support organisation: {n}"), format!("Ihre Support-Organisation: {n}")));
     let mut paragraphs: Vec<String> = std::iter::once(ask).chain(org_line).chain(named).collect();
     if a.kind == Kind::Install {
-        paragraphs.push(format!("It runs in the background as a Windows service, {stays}, and sends information about the computer's state and installed software to {to}."));
-        paragraphs.push("What it sends is listed in Tether's privacy policy (PRIVACY.md in Tether's documentation, rows “Health report” and “Software list”).".into());
-        paragraphs.push("You can remove it at any time in Settings › Apps › Tether Monitor.".into());
+        paragraphs.push(tr(
+            format!("It runs in the background as a Windows service, {stays}, and sends information about the computer's state and installed software to {to}."),
+            format!("Es läuft als Windows-Dienst im Hintergrund, {stays} und sendet Informationen über den Zustand des Computers und die installierte Software an {to}."),
+        ));
+        paragraphs.push(t(
+            "What it sends is listed in Tether's privacy policy (PRIVACY.md in Tether's documentation, rows “Health report” and “Software list”).",
+            "Was gesendet wird, steht in der Datenschutzerklärung von Tether (auf Englisch: PRIVACY.md, Zeilen „Health report“ und „Software list“).",
+        ));
+        paragraphs.push(t("You can remove it at any time in Settings › Apps › Tether Monitor.", "Sie können es jederzeit unter Einstellungen › Apps › Tether Monitor entfernen."));
     }
-    paragraphs.push(next.into());
-    Dialog { id, title: title.into(), paragraphs, yes: yes.into(), no: no.into() }
+    paragraphs.push(next);
+    Dialog { id, title, paragraphs, yes, no }
 }
 
 /// How the pre-dialog ended.
@@ -522,6 +546,8 @@ pub struct Inputs {
     pub relays: Vec<String>,
     /// The machine policy (GPO) sets `health.agent` to `manual` ([`machine_manual`]).
     pub machine_off: bool,
+    /// See [`Ask`]. The answers to the technician stay in English.
+    pub german: bool,
 }
 
 /// Whether a machine policy `PolicyJson` (a policy layer) sets `health.agent` to `manual`. Only that
@@ -773,7 +799,7 @@ impl Host<'_> {
     }
 
     fn ask(&self, kind: Kind, viewer: Option<&str>, prompt: bool, now: u64) -> Result<(), String> {
-        let d = dialog(next_id(), &Ask { kind, viewer: viewer.map(str::to_owned), org: self.p.org.clone(), support_org: self.p.support_org.clone(), relays: self.p.relays.clone(), prompt });
+        let d = dialog(next_id(), &Ask { kind, viewer: viewer.map(str::to_owned), org: self.p.org.clone(), support_org: self.p.support_org.clone(), relays: self.p.relays.clone(), prompt, german: self.p.german });
         let why = match self.m.consent(&d) {
             Consent::Yes => return Ok(()),
             Consent::No => "The person at the computer declined.",
@@ -1898,7 +1924,7 @@ mod tests {
 
     #[test]
     fn the_window_answers_only_the_dialog_it_was_shown() {
-        let d = dialog(next_id(), &Ask { kind: Kind::Install, viewer: None, org: "".into(), support_org: "".into(), relays: vec![], prompt: true });
+        let d = dialog(next_id(), &Ask { kind: Kind::Install, viewer: None, org: "".into(), support_org: "".into(), relays: vec![], prompt: true, german: false });
         assert_eq!(d.paragraphs[0], "Your organisation asks to install Tether Monitor.");
         let id = d.id;
         let t = std::thread::spawn(move || ask_window(d, || true, Duration::from_secs(5)));
@@ -1912,7 +1938,7 @@ mod tests {
         assert_eq!(t.join().unwrap(), Consent::No);
         assert!(pending().is_none());
         // no answer in time
-        let d = dialog(next_id(), &Ask { kind: Kind::Remove, viewer: Some("\u{202e}evil\u{0007}".into()), org: "Org".into(), support_org: "".into(), relays: vec![], prompt: true });
+        let d = dialog(next_id(), &Ask { kind: Kind::Remove, viewer: Some("\u{202e}evil\u{0007}".into()), org: "Org".into(), support_org: "".into(), relays: vec![], prompt: true, german: false });
         assert_eq!(d.paragraphs[1], "Name given by the technician (not verified): evil", "{d:?}");
         assert_eq!(ask_window(d, || true, Duration::from_millis(50)), Consent::NoAnswer);
         assert!(pending().is_none());
@@ -1990,7 +2016,7 @@ mod tests {
 
     #[test]
     fn the_support_organisation_stands_on_its_own_line_when_known() {
-        let ask = |org: &str, viewer: Option<&str>| dialog(1, &Ask { kind: Kind::Install, viewer: viewer.map(Into::into), org: "TetherQS".into(), support_org: org.into(), relays: vec![], prompt: true });
+        let ask = |org: &str, viewer: Option<&str>| dialog(1, &Ask { kind: Kind::Install, viewer: viewer.map(Into::into), org: "TetherQS".into(), support_org: org.into(), relays: vec![], prompt: true, german: false });
         let d = ask("Example Practice IT\u{202e}\u{0007}", Some("Sam"));
         assert_eq!(d.paragraphs[0], "A technician (support of TetherQS) asks to install Tether Monitor.");
         assert_eq!(d.paragraphs[1], "Your support organisation: Example Practice IT");
@@ -2030,7 +2056,7 @@ mod tests {
 
     #[test]
     fn the_name_stands_on_its_own_line_cleaned_and_bounded() {
-        let ask = |viewer: &str| dialog(1, &Ask { kind: Kind::Install, viewer: Some(viewer.into()), org: "Org\u{2066}".into(), support_org: "".into(), relays: vec!["relay\u{2028}.test".into()], prompt: true });
+        let ask = |viewer: &str| dialog(1, &Ask { kind: Kind::Install, viewer: Some(viewer.into()), org: "Org\u{2066}".into(), support_org: "".into(), relays: vec!["relay\u{2028}.test".into()], prompt: true, german: false });
         let d = ask("Sam\u{061c}\u{2028}\u{2029}\u{2060}\u{2061}\u{2064}\u{200b} says: approve");
         assert_eq!(d.paragraphs[1], "Name given by the technician (not verified): Sam says: approve");
         assert!(d.paragraphs[0].starts_with("A technician (support of Org)") && !d.paragraphs[0].contains("Sam"), "{d:?}");
@@ -2040,10 +2066,27 @@ mod tests {
         // a name of only hidden characters: no name line
         assert!(!ask("\u{2060}\u{202e}").paragraphs.iter().any(|p| p.starts_with("Name given")));
         // the person here: no technician, no "after this session"
-        let d = dialog(2, &Ask { kind: Kind::Install, viewer: None, org: "Org".into(), support_org: "".into(), relays: vec![], prompt: true });
+        let d = dialog(2, &Ask { kind: Kind::Install, viewer: None, org: "Org".into(), support_org: "".into(), relays: vec![], prompt: true, german: false });
         assert_eq!(d.paragraphs[0], "Your organisation (Org) asks to install Tether Monitor.");
         assert!(d.paragraphs[1].contains("stays on this computer,") && !d.paragraphs.iter().any(|p| p.contains("after this session")), "{d:?}");
         assert_eq!(tidy("a\u{2028}b\u{061c}c\u{2063}d"), "abcd");
+    }
+
+    /// Paragraph for paragraph the same facts as the English dialog, and no sentence left in English.
+    #[test]
+    fn the_dialog_in_german_says_the_same() {
+        for (kind, viewer, prompt, relays) in [(Kind::Install, Some("Sam"), true, vec!["relay.test".to_owned()]), (Kind::Install, None, false, vec![]), (Kind::Remove, Some("Sam"), true, vec![])] {
+            let ask = |german| dialog(1, &Ask { kind, viewer: viewer.map(Into::into), org: "TetherQS".into(), support_org: "Praxis IT".into(), relays: relays.clone(), prompt, german });
+            let (en, de) = (ask(false), ask(true));
+            assert_eq!(en.paragraphs.len(), de.paragraphs.len());
+            for (e, d) in en.paragraphs.iter().zip(&de.paragraphs) {
+                assert_ne!(e, d);
+                for fact in ["Sam", "Praxis IT", "TetherQS", "relay.test", "Tether Monitor", "PRIVACY.md"] {
+                    assert_eq!(e.contains(fact), d.contains(fact), "{fact}: {d}");
+                }
+            }
+            assert!(en.title != de.title && en.yes != de.yes && de.no == format!("Nicht {}", de.yes.to_lowercase()), "{de:?}");
+        }
     }
 
     #[test]

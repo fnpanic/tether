@@ -29,16 +29,10 @@ function vite(app) {
 }
 
 // TetherQS state with two accepted technicians (the screenshot of the report).
-const PERMS = [
-  ["keyboard", "Control mouse and keyboard"],
-  ["clipboard", "Use the clipboard"],
-  ["file", "Transfer files"],
-  ["audio", "Hear this computer's sound"],
-  ["restart", "Restart this computer"],
-  ["block_input", "Block my mouse and keyboard"],
-].map(([name, label]) => ({ name, label, allowed: true, locked: false }));
+const PERMS = ["keyboard", "clipboard", "file", "audio", "restart", "block_input"].map((name) => ({ name, allowed: true, locked: false }));
 const client = (id) => ({ id, peer_id: String(100000000 + id), name: "Thomas", authorized: true, is_file_transfer: false, keyboard: true, clipboard: true, file: true, audio: true, restart: true, block_input: false });
 const STATE = {
+  lang: "en",
   id: "731204986",
   password: "k7x9q2",
   status: 1,
@@ -48,7 +42,7 @@ const STATE = {
   mac: null,
   // "Allow admin access" and an update banner take height too (the worst case of the report).
   branding: { title: "Tether Support", accent: "#0071e3", welcome: "", elevate: true, approve_mode: "", consent_text: "", diagnostics: false, perms: PERMS, custom_app: null, logo: "" },
-  update: { available: "0.5.20", notes: "", required: false, forced_at: null, installing: false, error: null, last_check: null, progress: null },
+  update: { available: "0.5.20", notes: "", required: false, forced_at: null, installing: false, error: null, last_check: null, check_failed: false, progress: null },
   clients: [client(1), client(2)],
 };
 

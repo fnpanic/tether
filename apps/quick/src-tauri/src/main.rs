@@ -12,6 +12,7 @@ mod custom;
 mod diag;
 #[path = "../../../desktop/src-tauri/src/diag_bundle.rs"]
 mod diag_bundle;
+mod lang;
 mod netpolicy;
 mod policy;
 mod security;
@@ -22,6 +23,8 @@ use std::{path::Path, process::ExitCode};
 
 use hbb_common::config::{Config, LocalConfig};
 use librustdesk::core_main::{core_main, CoreMainAction};
+
+use lang::{both, Both};
 
 /// Config, logs and IPC names live under this name: `%APPDATA%\Tether-QS`, separate from an
 /// installed technician app.
@@ -150,7 +153,7 @@ fn main() -> ExitCode {
 /// Start a new instance of `exe` that takes over from this one (same one-time password, so the
 /// technician reconnects with what they have), optionally elevating via the core's portable
 /// service. Exits this process on success.
-pub fn relaunch(exe: &Path, elevate: bool) -> Result<(), String> {
+pub fn relaunch(exe: &Path, elevate: bool) -> Result<(), Both> {
     let h = serde_json::json!({
         "pid": std::process::id(),
         "password": hbb_common::password_security::temporary_password(),
@@ -163,7 +166,7 @@ pub fn relaunch(exe: &Path, elevate: bool) -> Result<(), String> {
     if let Err(e) = std::process::Command::new(exe).spawn() {
         let _ = std::fs::remove_file(Config::path(HANDOFF));
         LocalConfig::set_option(PRE_ELEVATE.into(), String::new());
-        return Err(format!("could not restart: {e}"));
+        return Err(both!("could not restart: {e}", "TetherQS konnte nicht neu starten: {e}", e = e));
     }
     std::process::exit(0);
 }
@@ -217,9 +220,15 @@ fn webview2_missing() {
         WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL},
     };
     let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let text = w("TetherQS needs the Microsoft Edge WebView2 Runtime, which is not installed on this computer.\n\n\
+    let text = both!(
+        "TetherQS needs the Microsoft Edge WebView2 Runtime, which is not installed on this computer.\n\n\
         Open the download page now? Install the \"Evergreen Bootstrapper\", then start TetherQS again.\n\n\
-        https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+        https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+        "TetherQS braucht die Microsoft Edge WebView2 Runtime. Sie ist auf diesem Computer nicht installiert.\n\n\
+        Möchten Sie jetzt die Download-Seite öffnen? Installieren Sie dort den „Evergreen Bootstrapper“ und starten Sie TetherQS dann erneut.\n\n\
+        https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+    );
+    let text = w(text.shown());
     let title = w("TetherQS");
     unsafe {
         if MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONWARNING) == IDYES {

@@ -1,0 +1,161 @@
+export type Lang = "en" | "de";
+
+/** Every text of the window, `{name}` is filled in by `t`. Texts the backend makes (errors, results)
+ *  arrive in the same language (src-tauri/src/lang.rs). */
+export const TEXTS = {
+  "help": { en: "Help", de: "Hilfe" },
+  "minimize": { en: "Minimize", de: "Minimieren" },
+  "close": { en: "Close", de: "Schließen" },
+  "back": { en: "Back", de: "Zurück" },
+  "loading": { en: "Loading…", de: "Wird geladen …" },
+  "checking": { en: "Checking…", de: "Wird geprüft …" },
+
+  "chat.new": { en: "New message from your technician", de: "Neue Nachricht von Ihrem Techniker" },
+  "refused.update": { en: "A connection was refused: update TetherQS first.", de: "Eine Verbindung wurde abgelehnt: Bitte aktualisieren Sie zuerst TetherQS." },
+  "refused.off": { en: "Incoming sessions are turned off by your administrator.", de: "Ihr Administrator hat eingehende Verbindungen ausgeschaltet." },
+  "question.closed": { en: "That question is no longer open.", de: "Diese Frage ist nicht mehr offen." },
+
+  "id": { en: "ID", de: "ID" },
+  "id.yours": { en: "Your ID", de: "Ihre ID" },
+  "password": { en: "Password", de: "Passwort" },
+  "password.once": { en: "One-time password", de: "Einmalpasswort" },
+  "password.show": { en: "Show password", de: "Passwort anzeigen" },
+  "password.hide": { en: "Hide password", de: "Passwort verbergen" },
+  "password.new": { en: "New password", de: "Neues Passwort" },
+  "copy": { en: "Copy {what}", de: "{what} kopieren" },
+  "copied": { en: "{what} copied", de: "{what} kopiert" },
+  "click.only": { en: "When your technician connects, you will be asked to accept here.", de: "Wenn Ihr Techniker sich verbindet, werden Sie hier um Erlaubnis gefragt." },
+
+  // One per permission of commands.rs PERMS (its test checks that).
+  "perm.keyboard": { en: "Control mouse and keyboard", de: "Maus und Tastatur steuern" },
+  "perm.clipboard": { en: "Use the clipboard", de: "Zwischenablage benutzen" },
+  "perm.file": { en: "Transfer files", de: "Dateien übertragen" },
+  "perm.audio": { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
+  "perm.restart": { en: "Restart this computer", de: "Diesen Computer neu starten" },
+  "perm.block_input": { en: "Block my mouse and keyboard", de: "Meine Maus und Tastatur sperren" },
+  "perm.recording": { en: "Record the session", de: "Sitzung aufzeichnen" },
+
+  "name.unknown": { en: "Unknown", de: "Unbekannt" },
+  "name.someone": { en: "Someone", de: "Jemand" },
+  "name.technician": { en: "Your technician", de: "Ihr Techniker" },
+  // After the name, in bold.
+  "ask": {
+    en: "(ID {id}) wants to {what}. The name is chosen by the other side and is not verified. Only accept if you expect this.",
+    de: "(ID {id}) möchte {what}. Den Namen hat die andere Seite selbst gewählt, er ist nicht geprüft. Erlauben Sie den Zugriff nur, wenn Sie ihn erwarten.",
+  },
+  "ask.screen": { en: "see and control this screen", de: "diesen Bildschirm sehen und steuern" },
+  "ask.files": { en: "transfer files with this computer", de: "Dateien mit diesem Computer austauschen" },
+  "ask.camera": { en: "see this computer's camera", de: "das Bild der Kamera dieses Computers sehen" },
+  "ask.terminal": { en: "open a command line on this computer", de: "eine Befehlszeile auf diesem Computer öffnen" },
+  "ask.network": { en: "reach the network through this computer ({target})", de: "über diesen Computer auf das Netzwerk zugreifen ({target})" },
+  "ask.click": { en: "Accept lets them in right away.", de: "„Zugriff erlauben“ verbindet sofort." },
+  "ask.both": {
+    en: "Accept lets them in right away, no password needed. Typing your one-time password lets them in too.",
+    de: "„Zugriff erlauben“ verbindet sofort, ohne Passwort. Auch wer Ihr Einmalpasswort eingibt, wird verbunden.",
+  },
+  "ask.perms": { en: "Below: what they may do.", de: "Unten steht, was dann erlaubt ist." },
+  "accept": { en: "Accept", de: "Zugriff erlauben" },
+  "decline": { en: "Decline", de: "Ablehnen" },
+  "accepted": { en: "Accepted: {name} is now connected", de: "Zugriff erlaubt: {name} ist jetzt verbunden" },
+
+  "session.connected": { en: "connected", de: "verbunden" },
+  "session.control": { en: "Control", de: "Steuerung" },
+  "session.files": { en: "Transferring files", de: "Dateiübertragung" },
+  "session.recording": { en: "Recording allowed", de: "Aufzeichnung erlaubt" },
+  "disconnect": { en: "Disconnect", de: "Verbindung trennen" },
+  "tab.perm": { en: "Permissions", de: "Berechtigungen" },
+  "tab.chat": { en: "Chat", de: "Chat" },
+  "chat.unread": { en: "{n} unread", de: "{n} ungelesen" },
+  "chat.empty": { en: "Messages from your technician appear here.", de: "Hier erscheinen Nachrichten von Ihrem Techniker." },
+  "chat.label": { en: "Message to your technician", de: "Nachricht an Ihren Techniker" },
+  "chat.reply": { en: "Reply", de: "Antworten" },
+  "send": { en: "Send", de: "Senden" },
+  "sending": { en: "Sending…", de: "Wird gesendet …" },
+
+  // macOS: the names of the settings and of the button are the ones a German Mac shows.
+  "mac.control": { en: "Your technician cannot control this Mac yet", de: "Ihr Techniker kann diesen Mac noch nicht steuern" },
+  "mac.screen": { en: "Your technician cannot see this screen yet", de: "Ihr Techniker kann diesen Bildschirm noch nicht sehen" },
+  "mac.how": {
+    en: "Click Fix, switch TetherQS on in System Settings, then choose Quit & Reopen. A switch that is already on can belong to an older version; Fix clears it.",
+    de: "Klicken Sie auf die Schaltfläche unten, schalten Sie TetherQS in den Systemeinstellungen ein und wählen Sie dann „Beenden & erneut öffnen“. Ist der Schalter schon an, gehört er vielleicht zu einer älteren Version; die Schaltfläche setzt ihn dann zurück.",
+  },
+  "mac.fix.screen": { en: "Fix Screen Recording", de: "Bildschirmaufnahme freigeben" },
+  "mac.fix.accessibility": { en: "Fix Accessibility", de: "Bedienungshilfen freigeben" },
+
+  "update.required": { en: "An update is required before your technician can connect.", de: "Ihr Techniker kann sich erst nach einem Update verbinden." },
+  "update.available": { en: "Version {version} is available.", de: "Version {version} ist verfügbar." },
+  "update.restart": { en: "Restarting in {n} s.", de: "Neustart in {n} s." },
+  "update.waiting": { en: "Will update after this session.", de: "Das Update folgt nach dieser Sitzung." },
+  "update.running": { en: "Updating…", de: "Update läuft …" },
+  "update.percent": { en: "Updating… {n} %", de: "Update läuft … {n} %" },
+  "update.do": { en: "Update", de: "Aktualisieren" },
+  "check": { en: "Check for updates", de: "Nach Updates suchen" },
+  "check.failed": { en: "Check failed: {error}", de: "Prüfung fehlgeschlagen: {error}" },
+  "check.never": { en: "Not checked yet", de: "Noch nicht geprüft" },
+  "check.stale": { en: "Update information is out of date.", de: "Die Update-Informationen sind veraltet." },
+
+  "status.active": { en: "Session active", de: "Sitzung aktiv" },
+  "status.ready": { en: "Ready", de: "Bereit" },
+  "status.connecting": { en: "Connecting", de: "Verbinden …" },
+  "status.offline": { en: "Offline", de: "Offline" },
+
+  "admin": { en: "Admin access", de: "Adminzugriff" },
+  "admin.on": { en: "Admin access on", de: "Adminzugriff an" },
+  "admin.allow": { en: "Allow admin access", de: "Adminzugriff erlauben" },
+  "admin.hint": {
+    en: "Lets your technician handle admin prompts (UAC). Windows asks you once.",
+    de: "Ihr Techniker kann dann Administrator-Abfragen (UAC) bestätigen. Windows fragt Sie einmal.",
+  },
+  "admin.help": {
+    en: "Admin prompts (UAC) are only visible to your technician after you allow admin access.",
+    de: "Administrator-Abfragen (UAC) sieht Ihr Techniker erst, wenn Sie den Adminzugriff erlaubt haben.",
+  },
+
+  "diag": { en: "Diagnostics", de: "Diagnose" },
+  "diag.app": { en: "Custom app", de: "Angepasste App" },
+  "diag.version": { en: "Version", de: "Version" },
+  "diag.updates": { en: "Updates", de: "Updates" },
+  "diag.connection": { en: "Connection", de: "Verbindung" },
+  "diag.connecting": { en: "Connecting to the server…", de: "Verbindung zum Server wird aufgebaut …" },
+  "diag.server": { en: "Server", de: "Server" },
+  "diag.server.n": { en: "Server {n}", de: "Server {n}" },
+  "diag.reachable": { en: "Reachable ({ms} ms)", de: "Erreichbar ({ms} ms)" },
+  "diag.unreachable": { en: "Not reachable: {error}", de: "Nicht erreichbar: {error}" },
+  "diag.retry": { en: "Retry", de: "Erneut prüfen" },
+  "diag.proxy": { en: "Proxy", de: "Proxy" },
+  "diag.on": { en: "On", de: "An" },
+  "diag.off": { en: "Off", de: "Aus" },
+  "diag.policy": { en: "Policy", de: "Richtlinie" },
+  "diag.defaults": { en: "Defaults", de: "Standard" },
+  "license": { en: "Free software under the GNU Affero General Public License v3.", de: "Freie Software unter der GNU Affero General Public License v3." },
+  "source": { en: "Source code:", de: "Quellcode:" },
+
+  "support": { en: "Send to support", de: "An den Support senden" },
+  "support.how": {
+    en: "Enter the code your support contact gave you. Sends logs and settings, never passwords.",
+    de: "Geben Sie den Code ein, den Sie vom Support erhalten haben. Gesendet werden Protokolle und Einstellungen, niemals Passwörter.",
+  },
+  "support.sent": { en: "Sent. Tell your support contact.", de: "Gesendet. Bitte sagen Sie dem Support Bescheid." },
+  "support.code": { en: "Support ticket code", de: "Ticket-Code vom Support" },
+  "support.placeholder": { en: "Ticket code", de: "Ticket-Code" },
+
+  "record": { en: "Recording", de: "Aufzeichnung" },
+  "record.allow": { en: "Allow", de: "Erlauben" },
+  "record.deny": { en: "Don't allow", de: "Nicht erlauben" },
+} as const satisfies Record<string, Record<Lang, string>>;
+
+type Names<S extends string> = S extends `${string}{${infer N}}${infer Rest}` ? N | Names<Rest> : never;
+type Vars<K extends keyof typeof TEXTS> = Names<(typeof TEXTS)[K]["en"]>;
+
+let lang: Lang = "en";
+
+/** The language the backend found (the system's). */
+export function setLang(l: Lang) {
+  lang = l;
+  document.documentElement.lang = l;
+}
+
+/** The text for `key`; its placeholders are required by type. */
+export function t<K extends keyof typeof TEXTS>(key: K, ...[vars]: [Vars<K>] extends [never] ? [] : [Record<Vars<K>, string | number>]): string {
+  return TEXTS[key][lang].replace(/\{(\w+)\}/g, (_, n) => String((vars as Record<string, string | number>)[n]));
+}

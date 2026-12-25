@@ -7,7 +7,12 @@ use std::path::Path;
 use hbb_common::config::Config;
 use serde_json::{json, Value};
 
-use crate::{commands, diag_bundle, policy};
+use crate::{
+    commands,
+    diag_bundle::{self, Refused},
+    lang::{both, Both},
+    policy,
+};
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
@@ -15,7 +20,10 @@ fn now() -> u64 {
 
 /// The Help view's facts plus OS, recent errors and the log folder.
 fn info() -> Value {
-    let mut v = serde_json::to_value(commands::diagnostics()).unwrap_or_else(|_| json!({}));
+    let d = commands::diagnostics();
+    let mut v = serde_json::to_value(&d).unwrap_or_else(|_| json!({}));
+    // The bundle is for support: English, like the logs.
+    v["proxy"] = json!(d.proxy.to_string());
     v["app"] = json!("TetherQS");
     v["os"] = json!(hbb_common::whoami::distro());
     v["custom_app"] = json!(crate::custom::profile().map(|p| p.name.clone()));
@@ -41,11 +49,11 @@ fn targets() -> Result<(Vec<String>, reqwest::blocking::Client), String> {
 }
 
 /// `POST /api/diag/<ticket>` (blocking), to each server until one takes it.
-pub fn upload(ticket: &str) -> Result<(), String> {
+pub fn upload(ticket: &str) -> Result<(), Both> {
     if !policy::current().on("diagnostics.upload") {
-        return Err("Your organisation does not allow sending diagnostics.".into());
+        return Err(both!("Your organisation does not allow sending diagnostics.", "Ihre Organisation erlaubt das Senden von Diagnosedaten nicht."));
     }
-    let ticket = diag_bundle::ticket(ticket)?;
+    let ticket = diag_bundle::ticket(ticket).map_err(|en| Both { en, de: "Bitte geben Sie den 8-stelligen Code ein, den Sie vom Support erhalten haben.".into() })?;
     let data = diag_bundle::for_upload(&info(), &Config::log_path(), &Config::path(""))?;
     let (relays, client) = targets()?;
     let r = diag_bundle::upload_each(&relays, |base| {
@@ -61,5 +69,17 @@ pub fn upload(ticket: &str) -> Result<(), String> {
         Ok(()) => hbb_common::log::info!("diagnostics sent with ticket {ticket} ({} bytes)", data.len()),
         Err(e) => hbb_common::log::warn!("diagnostics upload with ticket {ticket} failed: {e}"),
     }
-    r
+    r.map_err(|e| Both { en: e.to_string(), de: german(&e) })
+}
+
+fn german(e: &Refused) -> String {
+    match e {
+        Refused::NotValid => "Dieser Code ist ungültig, abgelaufen oder wurde schon benutzt. Bitte fragen Sie den Support nach einem neuen Code.".into(),
+        Refused::Unreachable => "Der Support-Server ist nicht erreichbar. Bitte versuchen Sie es später noch einmal. Klappt es weiterhin nicht, fragen Sie den Support nach einem neuen Code.".into(),
+        Refused::Busy => "Der Server ist gerade ausgelastet. Bitte versuchen Sie es in einer Minute noch einmal.".into(),
+        Refused::TooLarge => "Die Diagnosedaten sind größer, als der Server annimmt.".into(),
+        Refused::Status(s) => format!("Der Server hat die Daten abgelehnt ({s})."),
+        Refused::Offline(e) => format!("Der Server ist nicht erreichbar: {e}"),
+        Refused::NoServer => "Der Server ist nicht erreichbar: In dieser Version ist kein Server hinterlegt.".into(),
+    }
 }

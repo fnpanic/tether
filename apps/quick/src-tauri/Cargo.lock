@@ -9630,6 +9630,7 @@ dependencies = [
  "rustdesk",
  "serde 1.0.228",
  "serde_json 1.0.157",
+ "sys-locale",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
