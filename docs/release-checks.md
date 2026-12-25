@@ -97,7 +97,8 @@ Real sessions with the 0.7.0 files, 2026-12-25 (build `5140c8b`): `release-check
 with the same ID and password, sessions between both versions in both directions. Automatic updates of
 unattended computers: `tools/vm/vm-update.ps1`, all cases. A Mac (macOS 27.2.1) as the host: no pointer in
 the picture, clicks and double clicks, dragging (seen in the picture; the runner itself may not capture
-the screen, so the script reports no selection). Not checked: automatic updates of unattended Macs (off
+the screen, so the script reports no selection), and files
+copied between a Mac and Windows in all four directions (`mac-fileclip-e2e`). Not checked: automatic updates of unattended Macs (off
 in this version), a power cut during an update, **Stop Sharing**, a locked Mac, several monitors, the new
 texts of Tether Manage on screen, the German texts by a native speaker. VirusTotal: only Trapmine on
 `TetherQS-0.7.0.exe` (`21b63da323bd385f`, 1/66, a minor engine, not reported); Defender clean on all files.

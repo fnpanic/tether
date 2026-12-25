@@ -44,7 +44,6 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - When the policy does not allow a permanent password, the computer itself refuses a new one, whichever
   program asks.
 - A forced update opens the main window for its countdown when Tether is closed to the tray.
-
 - Installing the service from a deployment script no longer leaves an invisible Tether window behind.
 
 #### TetherQS in German
