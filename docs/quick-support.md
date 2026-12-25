@@ -79,6 +79,12 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    technician is asked for the current one instead of being told it was wrong.
 5. Closing the window ends support: the in-process host server stops with it.
 
+Optional, off by default: the technician sends an **invitation link** instead of explaining the
+download, and sees when the customer is ready ([invitations.md](invitations.md)). ID and password
+work as above in every case. For it TetherQS reads a code from its own file name
+(`TetherQS-<code>.exe`) or takes it under **I have an invitation code**, the small link below the card
+(not there when the policy switches `connect.invitations` off).
+
 **Help** (title bar `?`, policy `diagnostics.page`) shows version, ID, connection state, every
 server it registers with (compiled-in and policy `servers.list`), the proxy in use, admin-access
 state and the policy serial at once, also without a network. Whether each server is reachable (and

@@ -592,6 +592,8 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
 | `session-audit-read` | `GET /api/team/audit`, `GET /api/admin/audit` | – (`target`: the `device` asked for; digits only: a Tether ID) |
 | `team-audit-read` | `GET /api/admin/team-audit` | the filters given |
 | `export`, `session-start`, `agent-request`, `token-used` | `POST /api/team/audit-event` (`self_reported`) | `{"what":"hosts"\|"failing"\|"sbom","rows":n}`; –; `{"action":"install"\|"remove","outcome"?}`; `{"relay":"<host>"}` (a relay answered `409 token-used` to this person's sign-in) |
+| `invite-create`, `invite-withdraw` | `POST /api/team/invites`, `DELETE /api/team/invites/<id>` | `{"invite":"<id>"}`, on creation also `minutes`. The caller's list is not recorded |
+| `invite-used`, `invite-refused` | `POST /api/invite/claim`: taken; the first other computer refused | `{"invite":"<id>","by":"<technician>"}`, no `actor`; `target.tether_id` as that computer said it (proven for `invite-used`) |
 | `dropped` | the writer | `{"since":<unix>,"queue_full":n,"log_full":n,"write_failed":n}`: records lost since `since` (the previous `dropped` record, or the writer's start) |
 | `chain-gap` | the writer at start | `{"expected","found"}`: the files no longer reach the head written before |
 
@@ -1325,6 +1327,40 @@ Later starts and self-updates (which keep the folder name) use the cache. The ma
 token, is in the folder name: paths end up in logs, crash reports and diagnostics, and the id
 cannot be turned back into a download link; it only reveals the (signed, non-secret) profile.
 Evidence and limits: [macos.md](macos.md#custom-apps).
+
+## Invitations
+
+Optional, off by default ([invitations.md](invitations.md)); policy `connect.invitations`. Tether makes a
+code of 12 characters (60 random bits; alphabet and format: `crates/tether-trust/src/invite.rs`),
+tells the relay only its hash and builds the link `https://<relay>/q/i#<code>`. The part after `#`
+is not sent by browsers; the page and TetherQS send the code in `POST` bodies only. An invitation
+lives on the one relay that took it: Tether makes a new code for every relay it tries, TetherQS asks its relays in turn.
+
+Member-signed ([Team endpoints](#staff-sign-in-sessions-postdelete-apiteamsession) authentication; no service entries):
+
+| Method & path | Body | Result |
+| --- | --- | --- |
+| `POST /api/team/invites` | `{"hash":"<64 hex>","minutes":5-1440,"device":"<install uuid, may be empty>"}` | `200 {"id","expires":<unix>}`; the same again for the same hash and owner. `403 invitations are switched off by policy` (locked off for the technician profile or the group of `device`); `409 TetherQS on this server is too old for invitations` (none of 0.7.1 or later in `stable` for Windows), `409 too many open invitations` (20 per technician), `503 too many invitations on this server` (500 in all; finished ones make room), `503 invitations need HBBS_PEER_URL` |
+| `GET /api/team/invites` | – | The caller's own: `{"now","invites":[{"id","created","expires","claim":null or {"at","tether_id","name","os","version","fingerprint"},"opened_again","refused"}]}`. `fingerprint`: the whole key hbbs held for the ID (64 hex). Unused ones are listed for an hour after their end, used ones for 12 hours after their use |
+| `DELETE /api/team/invites/<id>` | – | `204`; `404 invitation not valid` for an unknown one or somebody else's. A running session stays |
+
+"The caller": the signed-in person (`oid`, with whatever key), else the roster key. Invitations of
+somebody who leaves the roster or the team document, or whom a new policy forbids them, end at once.
+
+Public, 30 requests per minute and address together (an IPv6 client: its /64), else `429`:
+
+| Method & path | Body | Result |
+| --- | --- | --- |
+| `GET /q/i` | – | The page, the same for every invitation. It links the published TetherQS of the `stable` channel |
+| `POST /api/invite/state` | `{"code"}` | `200 {"state":"open"}` or `"used"` (counted in `opened_again`); `404 invitation not valid` for an unknown, expired or withdrawn one alike |
+| `POST /api/invite/claim` | `{"code","tether_id","name","os","version","proof"}` | `200 {"by":"<technician>","left":<seconds>}`; the same computer again gets the same answer. `409 invitation already used` for another one (counted in `refused`), `409 tether id unknown to this relay`, `401 tether proof does not match`, `503 tether proof unavailable` |
+
+`proof` is the Ed25519 signature of the ID's own key over the hash, ID, name, system and version
+(`invite::Claim`); the relay asks hbbs for the key of the ID (`HBBS_PEER_URL`), as for enrolments.
+
+Stored in `invites.json` (0600), never with a code. The team audit log gets `invite-create`,
+`invite-withdraw`, `invite-used` and the first `invite-refused` of an invitation, with its id. Backups leave
+the file out, so a restore brings no withdrawn invitation back.
 
 ## Limits (1 GB relay VM)
 

@@ -400,6 +400,10 @@ locks.
 
 A later layer set to **On** unlocks a feature an earlier layer locked.
 
+For a feature that is off by default and left to the technician, such as **Invitation links**
+([policy.md](policy.md#invitation-links-connectinvitations)), *on for everybody* is **Locked**; **On** only
+changes the default.
+
 Values are checked when editing: bool `Y`/`N`, choices from the list, numbers as whole numbers,
 text up to 1024 characters; `update.minimum-version` must be empty or a version and
 `update.channel` empty or a channel name. Unknown features or values make the whole draft "Not

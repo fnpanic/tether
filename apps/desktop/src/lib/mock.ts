@@ -73,6 +73,12 @@ function wtsShow() {
 /** What `session_parent` says about the session a file transfer was opened from. */
 export const ft = { parent: "none" };
 
+/** Invitation links; the UI test fills in `claim` to play the customer. */
+export const invites = {
+  rows: [] as import("./invite").Invite[],
+  on: () => (q("invites") ? q("invites") === "locked" : state.options.invitations === "Y"),
+};
+
 let removed: [number, (typeof state.peers)[number]?] = [-1];
 
 export const mock = {
@@ -177,8 +183,32 @@ export const mock = {
       case "policy_state": {
         // `?ui=forced|off` in the page URL: policy ui.advanced for the mode tests.
         const ui = new URLSearchParams(location.search).get("ui");
+        // `?invites=locked|off`: policy connect.invitations.
+        if (q("invites")) return { profile: "technician", serial: 1, group: null, values: { "connect.invitations": invites.on() ? "Y" : "N" }, locked: ["connect.invitations"], hidden: [], sources: ["profile"] } as T;
         return (ui ? { profile: "technician", serial: 1, group: null, values: { "ui.advanced": ui }, locked: ["ui.advanced"], hidden: [], sources: ["profile"] } : undefined) as T;
       }
+      case "invites_enabled":
+        return invites.on() as T;
+      case "invites_switch":
+        state.options.invitations = a.on ? "Y" : "N";
+        if (!a.on) invites.rows = [];
+        return { open: 0, relays: [] } as T;
+      case "invites_create": {
+        if (q("invite") === "old") throw "This server is too old for invitations. Ask your administrator to update it.";
+        const t = Math.floor(Date.now() / 1000), id = String(invites.rows.length + 1), code = "K7Q2-M9XD-4HPB";
+        const row = { relay: "relay.example.com", id, created: t, expires: t + Number(a.minutes) * 60, claim: null, opened_again: 0, refused: 0, link: `https://relay.example.com/q/i#${code}`, code, error: null };
+        invites.rows.push(row);
+        return { ...row } as T;
+      }
+      case "invites_list":
+        // `?invite=silent`: a server that does not answer.
+        return { rows: invites.rows.map((r) => ({ ...r })), missing: q("invite") === "silent" ? [{ relay: "relay2.example.com", error: "offline: no route", again: true }] : [] } as T;
+      case "invites_withdraw":
+        if (q("invite") === "down") throw "Not withdrawn yet: the server cannot be reached.";
+        invites.rows = invites.rows.filter((r) => r.id !== a.id);
+        return undefined as T;
+      case "invites_connect":
+        return "k9" as T;
       case "main_window_fit":
         return undefined as T;
       case "hosts_peers":

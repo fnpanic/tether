@@ -26,7 +26,7 @@ export type FailureKind = "retryable" | "transient" | "fatal";
 /** Transport failures the core does not flag as retryable ("Failed to connect via relay…"). */
 const TRANSPORT = /failed|timeout|timed out|reset|refused|handshake|connect|relay|network|unreachable|closed|io error|os error/i;
 
-const FATAL = /password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa/i;
+const FATAL = /password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa|used the invitation/i;
 
 export function classify(m: { type: string; title: string; text: string; retry?: boolean }): FailureKind {
   const t = m.text.toLowerCase();

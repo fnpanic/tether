@@ -120,6 +120,13 @@ pub fn state() -> State {
     STATE.lock().unwrap().clone()
 }
 
+/// The first update check of this run is over, whatever came of it.
+static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn checked() -> bool {
+    CHECKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Accepting incoming sessions is blocked (enforced by the core and in `sink`, not only in the UI).
 pub fn blocked() -> bool {
     STATE.lock().unwrap().required || version::below_minimum(VERSION, policy::current().get("update.minimum-version"))
@@ -651,7 +658,7 @@ fn forced_when_idle(secs: u64) {
     std::thread::spawn(move || {
         let r = forced_loop(secs, busy, failed_here, || STATE.lock().unwrap().waiting_idle = busy(), |at| STATE.lock().unwrap().forced_at = at, || std::thread::sleep(Duration::from_secs(1)), install);
         if let Err(e) = r {
-            hbb_common::log::error!("forced update failed: {e}");
+            hbb_common::log::error!("forced update failed: {}", tether_trust::invite::mask(&e.to_string()));
         }
         FORCED.store(false, std::sync::atomic::Ordering::SeqCst);
     });
@@ -734,7 +741,7 @@ pub fn install() -> Result<(), Both> {
         };
         let staged = staged.map_err(replace)?;
         // The new version removes the staged download at its first check: kept for another try.
-        hbb_common::log::info!("updated to {}, starting {}", c.version, staged.display());
+        hbb_common::log::info!("updated to {}, starting {}", c.version, tether_trust::invite::mask(&staged.to_string_lossy()));
         start_or_undo(&staged, &c.version, |u| crate::relaunch(&exe_in(u, &exe), false, &one))
     })();
     let mut s = STATE.lock().unwrap();
@@ -750,7 +757,7 @@ pub fn install() -> Result<(), Both> {
 fn start_or_undo(unit: &Path, version: &str, start: impl Fn(&Path) -> Result<(), Both>) -> Result<(), Both> {
     let Err(why) = start(unit) else { return Ok(()) };
     *FAILED.lock().unwrap() = Some(version.to_owned());
-    hbb_common::log::error!("{version} did not start: {why}");
+    hbb_common::log::error!("{version} did not start: {}", tether_trust::invite::mask(&why.to_string()));
     Err(match unstage(unit) {
         Ok(()) => Both {
             en: format!("Version {version} did not start, so version {VERSION} stays in use: {}", why.en),
@@ -847,6 +854,7 @@ pub fn spawn() {
     std::thread::spawn(|| {
         cleanup_old();
         if PUBKEY.is_none() {
+            CHECKED.store(true, std::sync::atomic::Ordering::Relaxed);
             hbb_common::log::warn!("no TETHER_UPDATER_PUB_KEY: self-update disabled");
             return;
         }
@@ -866,6 +874,7 @@ pub fn spawn() {
                     release::jitter(Duration::from_secs(std::mem::replace(&mut retry, 15 * 60)), 20)
                 }
             };
+            CHECKED.store(true, std::sync::atomic::Ordering::Relaxed);
             let woken = WAKE.0.lock().unwrap();
             let (mut woken, _) = WAKE.1.wait_timeout_while(woken, wait, |w| !*w).unwrap();
             *woken = false;

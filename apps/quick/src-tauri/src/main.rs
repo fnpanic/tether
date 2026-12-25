@@ -14,6 +14,7 @@ mod diag;
 mod diag_bundle;
 #[cfg(windows)]
 mod instance;
+mod invite;
 mod lang;
 mod netpolicy;
 mod policy;
@@ -134,6 +135,7 @@ fn main() -> ExitCode {
     }
 
     let mut moved_from = None;
+    let mut invitation = None;
     if std::env::args().len() == 1 {
         #[cfg(windows)]
         if tauri::webview_version().is_err() {
@@ -143,7 +145,7 @@ fn main() -> ExitCode {
         // Not on a relaunch (update, admin access): that one promises the ID the customer already
         // gave out, unless another user has it too. The next plain start moves it.
         let relaunched = Config::path(HANDOFF).exists();
-        take_handoff();
+        invitation = take_handoff();
         #[cfg(windows)]
         {
             let (go, old) = instance::start(relaunched);
@@ -166,6 +168,10 @@ fn main() -> ExitCode {
             // The core has read it; a later normal start must not prompt for UAC again.
             if LocalConfig::get_option(PRE_ELEVATE) == "Y" {
                 LocalConfig::set_option(PRE_ELEVATE.into(), String::new());
+            }
+            match invitation {
+                Some(code) => invite::taken_over(&code),
+                None => invite::from_file(&std::env::current_exe().unwrap_or_default().to_string_lossy()),
             }
             app::run(args);
             ExitCode::SUCCESS
@@ -208,6 +214,7 @@ pub fn relaunch(exe: &Path, elevate: bool, _one: &MutexGuard<()>) -> Result<(), 
         "pid": std::process::id(),
         "password": hbb_common::password_security::temporary_password(),
         "at": unix_now(),
+        "invitation": invite::hand_over(),
     });
     std::fs::write(&handoff, h.to_string()).map_err(|e| e.to_string())?;
     if elevate {
@@ -251,13 +258,14 @@ fn took_over(mut child: std::process::Child, handoff: &Path, limit: Duration, le
 }
 
 /// Second half of [`relaunch`]: wait for the old process to release the IPC names, keep its password.
-fn take_handoff() {
+/// The code of the invitation it worked with, if any.
+fn take_handoff() -> Option<String> {
     let path = Config::path(HANDOFF);
-    let Ok(raw) = std::fs::read_to_string(&path) else { return };
+    let raw = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::remove_file(&path);
-    let Ok(h) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+    let h = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
     if unix_now().saturating_sub(h["at"].as_u64().unwrap_or(0)) > 60 {
-        return;
+        return None;
     }
     if let Some(pid) = h["pid"].as_u64() {
         wait_for_exit(pid as u32);
@@ -265,6 +273,7 @@ fn take_handoff() {
     if let Some(pw) = h["password"].as_str().filter(|p| !p.is_empty() && p.len() <= 64) {
         *hbb_common::password_security::TEMPORARY_PASSWORD.write().unwrap() = pw.to_owned();
     }
+    h["invitation"].as_str().map(str::to_owned)
 }
 
 fn unix_now() -> u64 {

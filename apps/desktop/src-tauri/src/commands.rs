@@ -1007,12 +1007,18 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         team_sign_in,
         team_sign_out,
         team_signin_cancel,
+        invites_enabled,
+        invites_switch,
+        invites_create,
+        invites_list,
+        invites_withdraw,
+        invites_connect,
         health_notify,
     ]
 }
 
 // --- advanced mode (docs/advanced.md) ---
-use crate::{hosts, team};
+use crate::{hosts, invites, team};
 
 #[tauri::command]
 async fn hosts_peers() -> R<Vec<Value>> {
@@ -1194,6 +1200,54 @@ async fn team_status_allow_claim(window: tauri::WebviewWindow, uuid: String) -> 
 #[tauri::command]
 fn team_status_find(id: String) -> Vec<Value> {
     team::status_find(&id)
+}
+
+// Invitation links (invites.rs): only the main window asks, and only while they are switched on.
+#[tauri::command]
+fn invites_enabled() -> bool {
+    invites::enabled()
+}
+
+/// The switch in Settings; answers what could not be withdrawn.
+#[tauri::command]
+async fn invites_switch(window: tauri::WebviewWindow, on: bool) -> R<invites::Left> {
+    main_only(&window)?;
+    blocking(move || invites::switch(on)).await?
+}
+
+#[tauri::command]
+async fn invites_create(window: tauri::WebviewWindow, minutes: u64) -> R<invites::Row> {
+    main_only(&window)?;
+    blocking(move || invites::create(minutes)).await?
+}
+
+/// `all`: ask every relay, not only those that have some or may answer soon.
+#[tauri::command]
+async fn invites_list(window: tauri::WebviewWindow, all: bool) -> R<invites::List> {
+    main_only(&window)?;
+    blocking(move || invites::list(all)).await?
+}
+
+#[tauri::command]
+async fn invites_withdraw(window: tauri::WebviewWindow, relay: String, id: String) -> R<()> {
+    main_only(&window)?;
+    blocking(move || invites::withdraw(&relay, &id)).await?
+}
+
+/// As `open_session` with the ID that used the invitation, without a password; the session is
+/// closed when that computer's key is not the one that used it (sink.rs).
+#[tauri::command]
+async fn invites_connect(app: AppHandle, window: tauri::WebviewWindow, relay: String, id: String) -> R<String> {
+    main_only(&window)?;
+    let (peer, fingerprint) = invites::claimed_by(&relay, &id)?;
+    security::check_peer_id(&peer)?;
+    security::check_not_self(&peer)?;
+    crate::policy::check_outgoing()?;
+    if app::open_sessions().iter().any(|(key, p, conn)| *p == peer && conn == "default" && invites::expected(key).as_ref() != Some(&fingerprint)) {
+        return Err("A window to this ID is open already. Close it, then connect from here again.".to_owned());
+    }
+    let c = crate::cli::Connect { peer, conn: "default".to_owned(), fingerprint: Some(fingerprint), ..Default::default() };
+    app::open_session_with(&app, &c).map_err(|e| e.to_string())
 }
 
 /// A health notification (host list, spec 10.5): a Windows toast. Other systems: nothing yet

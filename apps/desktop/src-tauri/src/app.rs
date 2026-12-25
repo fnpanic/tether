@@ -723,9 +723,15 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
         // Listed before the window exists, so two requests at once cannot both miss it. Not held
         // while building: that waits for the main thread, whose Destroyed handler takes this lock.
         open.push((key.clone(), peer.clone(), conn.clone()));
+        if let Some(f) = &c.fingerprint {
+            crate::invites::expect(&key, f);
+        }
         key
     };
-    let forget = |k: &str| WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(x, _, _)| x != k);
+    let forget = |k: &str| {
+        WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(x, _, _)| x != k);
+        crate::invites::forget(k);
+    };
     let label = sink::session_label(&key);
     let mut route = format!("/session/{key}?peer={peer}&conn={conn}");
     if c.view_only {

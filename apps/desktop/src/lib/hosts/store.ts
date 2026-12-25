@@ -7,6 +7,7 @@ import { errorText } from "../policy";
 import { mergeStatus, statusNote } from "./health";
 import { cleanTags, emptyStore, MAX_NAME, MAX_NOTES, storeId, shared, applyShared, STORE_VERSION, type HostEntry, type OrgDevice, type Peer, type SharedDoc, type StatusSummary, type Store } from "./model";
 import { merge3, readShared } from "./sync";
+import { refresh as refreshInvites, useInvites } from "../invite";
 import { loadPerms, type SignIn } from "../signin";
 
 export type OnlineState = "idle" | "loading" | "ok" | "unsupported" | "error";
@@ -151,6 +152,8 @@ async function signInCall(cmd: "team_sign_in" | "team_sign_out" | "team_signin_c
     signin = await invoke<SignIn>("team_signin_status", { check: false }).catch(() => undefined);
   }
   set({ team: { ...get().team, signin: signin ?? get().team.signin } });
+  // A relay that refused this app is not asked for its invitations by itself.
+  if (cmd === "team_sign_in" && useInvites.getState().on) void refreshInvites(true);
   if (get().store.team?.enabled) await actions.teamRefresh();
   else void loadPerms();
 }

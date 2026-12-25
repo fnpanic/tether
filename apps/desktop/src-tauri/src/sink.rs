@@ -107,6 +107,19 @@ impl UiSink for TauriSink {
         if name == "chat" && !crate::policy::on("connect.chat") {
             return;
         }
+        if name == "fingerprint" && !crate::invites::is_expected(session, payload["fingerprint"].as_str().unwrap_or_default()) {
+            hbb_common::log::warn!("session closed: not the computer that used the invitation");
+            let key = session.to_owned();
+            // Not from inside the core's callback.
+            std::thread::spawn(move || librustdesk::ui::session_close(&key));
+            let payload = serde_json::json!({ "type": "error", "title": "Connection closed", "text": crate::invites::OTHER_COMPUTER, "retry": false });
+            // Twice: the first ends a running reconnect series, after which the window offers "Try
+            // again"; the second does not, as this session is gone.
+            for _ in 0..2 {
+                let _ = self.app.emit_to(EventTarget::webview_window(session_label(session)), "session", Evt { name: "msgbox", payload: payload.clone() });
+            }
+            return;
+        }
         // Own thread: it can wait for the recordings folder.
         if name == "record_status" && payload["start"] == true {
             std::thread::spawn(crate::recording::started);

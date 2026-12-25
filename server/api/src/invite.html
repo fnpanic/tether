@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{title}}</title>
+<style nonce="{{nonce}}">
+:root { color-scheme: light dark; --ink: #1d1d1f; --muted: #6e6e73; --bg: #fff; --tile: #f5f5f7; --line: #d2d2d7; --accent: #0066cc; }
+@media (prefers-color-scheme: dark) { :root { --ink: #f5f5f7; --muted: #a1a1a6; --bg: #000; --tile: #1d1d1f; --line: #424245; --accent: #2997ff; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 2.5rem 1.25rem; background: var(--bg); color: var(--ink); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 36rem; margin: 0 auto; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 1rem; }
+ol { padding-left: 1.4rem; }
+li { margin: .4rem 0; }
+.box { background: var(--tile); border-radius: 1rem; padding: 1rem 1.25rem; margin: 1.5rem 0; }
+.go { display: inline-block; margin: .75rem 0; padding: .7rem 1.6rem; border-radius: 2rem; background: #0066cc; color: #fff; text-decoration: none; }
+#code { display: inline-block; margin: .5rem .75rem .5rem 0; font: 600 1.5rem ui-monospace, Consolas, monospace; user-select: all; }
+button { font: inherit; padding: .3rem 1rem; border-radius: 1rem; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.small { color: var(--muted); font-size: .9rem; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main id="page" data-win="{{win}}" data-mac="{{mac}}">
+<h1>{{title}}</h1>
+<noscript>
+<p lang="en">Ask your technician for the invitation code and type it into TetherQS, or allow JavaScript for this page.</p>
+<p lang="de">Bitten Sie Ihren Techniker um den Einladungscode und geben Sie ihn in TetherQS ein, oder erlauben Sie JavaScript für diese Seite.</p>
+</noscript>
+<p id="message" role="status"></p>
+<button id="retry" hidden></button>
+<div id="open" hidden>
+<p id="intro"></p>
+<ol><li id="s1"></li><li id="s2"></li><li id="s3"></li></ol>
+<a id="get" class="go"></a>
+<p id="none" hidden></p>
+<p id="warn" class="small"></p>
+<div class="box">
+<div id="codehow"></div>
+<span id="code"></span><button id="copy"></button>
+</div>
+<p id="expect" class="small"></p>
+<p id="sends" class="small"></p>
+<p id="other" class="small"><a id="otherget"></a></p>
+</div>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const TEXT = {
+  en: {
+    checking: "Checking your invitation…",
+    used: "This invitation has already been used. Ask your technician for a new link.",
+    invalid: "This invitation is not valid or has expired. Ask your technician for a new link.",
+    incomplete: "This link is incomplete. Ask your technician for the code and type it into TetherQS.",
+    busy: "Too many requests from your network. Please wait a minute and try again.",
+    offline: "The invitation could not be checked. Please check your internet connection and try again.",
+    retry: "Try again",
+    phone: "Open this link on the computer that needs help.",
+    othersystem: "TetherQS runs on Windows and Mac. Open this link on the computer that needs help.",
+    intro: "Your technician wants to help you on this computer.",
+    s1: "If TetherQS is already open, close it. Then download TetherQS here.",
+    s1mac: "Download TetherQS here, open the file and start TetherQS. If TetherQS is already open on this Mac, use that one.",
+    s2: "Start the downloaded file. It is called {file}.",
+    s2mac: "In TetherQS, choose “I have an invitation code” and enter the code below.",
+    s3: "When your technician connects, press “Accept” in TetherQS.",
+    getwin: "Download TetherQS for Windows",
+    getmac: "Download TetherQS for Mac",
+    nofile: "TetherQS for this system is not available here. Please call your technician.",
+    warn: "If your browser or Windows warns you about the file, ask your technician before you go on.",
+    warnmac: "macOS may say that TetherQS cannot be opened. Ask your technician first. To allow it: System Settings › Privacy & Security, scroll down to TetherQS and click “Open Anyway”. The Mac asks for an administrator's password. If you do not have it, call your technician.",
+    codehow: "If TetherQS does not show the invitation, choose “I have an invitation code” there and enter this code:",
+    codemac: "Your invitation code:",
+    copy: "Copy",
+    copied: "Copied",
+    expect: "Only go on if you are expecting this from your technician.",
+    sends: "TetherQS sends your technician this computer's name, its system and its ID.",
+  },
+  de: {
+    checking: "Ihre Einladung wird geprüft …",
+    used: "Diese Einladung wurde bereits verwendet. Bitten Sie Ihren Techniker um einen neuen Link.",
+    invalid: "Diese Einladung ist ungültig oder abgelaufen. Bitten Sie Ihren Techniker um einen neuen Link.",
+    incomplete: "Dieser Link ist unvollständig. Bitten Sie Ihren Techniker um den Code und geben Sie ihn in TetherQS ein.",
+    busy: "Zu viele Anfragen aus Ihrem Netzwerk. Bitte warten Sie eine Minute und versuchen Sie es noch einmal.",
+    offline: "Die Einladung konnte nicht geprüft werden. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es noch einmal.",
+    retry: "Erneut versuchen",
+    phone: "Öffnen Sie diesen Link auf dem Computer, der Hilfe braucht.",
+    othersystem: "TetherQS läuft auf Windows und Mac. Öffnen Sie diesen Link auf dem Computer, der Hilfe braucht.",
+    intro: "Ihr Techniker möchte Ihnen an diesem Computer helfen.",
+    s1: "Falls TetherQS schon geöffnet ist, schließen Sie es. Laden Sie TetherQS dann hier herunter.",
+    s1mac: "Laden Sie TetherQS hier herunter, öffnen Sie die Datei und starten Sie TetherQS. Ist TetherQS auf diesem Mac schon geöffnet, benutzen Sie das geöffnete.",
+    s2: "Starten Sie die heruntergeladene Datei. Sie heißt {file}.",
+    s2mac: "Wählen Sie in TetherQS „Ich habe einen Einladungscode“ und geben Sie den Code unten ein.",
+    s3: "Wenn sich Ihr Techniker verbindet, klicken Sie in TetherQS auf „Zugriff erlauben“.",
+    getwin: "TetherQS für Windows herunterladen",
+    getmac: "TetherQS für Mac herunterladen",
+    nofile: "TetherQS für dieses System gibt es hier nicht. Bitte rufen Sie Ihren Techniker an.",
+    warn: "Wenn Ihr Browser oder Windows vor der Datei warnt, fragen Sie Ihren Techniker, bevor Sie weitermachen.",
+    warnmac: "macOS meldet vielleicht, dass TetherQS nicht geöffnet werden kann. Fragen Sie zuerst Ihren Techniker. So erlauben Sie es: Systemeinstellungen › Datenschutz & Sicherheit, nach unten zu TetherQS blättern und auf „Dennoch öffnen“ klicken. Der Mac fragt nach dem Passwort eines Administrators. Wenn Sie es nicht haben, rufen Sie Ihren Techniker an.",
+    codehow: "Wenn TetherQS die Einladung nicht anzeigt, wählen Sie dort „Ich habe einen Einladungscode“ und geben Sie diesen Code ein:",
+    codemac: "Ihr Einladungscode:",
+    copy: "Kopieren",
+    copied: "Kopiert",
+    expect: "Machen Sie nur weiter, wenn Sie das von Ihrem Techniker erwarten.",
+    sends: "TetherQS sendet Ihrem Techniker den Namen dieses Computers, das System und die ID.",
+  },
+};
+const lang = /^de\b/i.test(navigator.language) ? "de" : "en";
+const T = TEXT[lang];
+document.documentElement.lang = lang;
+const $ = (id) => document.getElementById(id);
+const say = (id, text) => { $(id).textContent = text; };
+const files = $("page").dataset;
+
+const ua = navigator.userAgent;
+// An iPad says "Macintosh" too, but no Mac has a touch screen.
+const phone = /Android|iPhone|iPad|iPod|Mobile/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const system = phone ? "phone" : /Windows/.test(ua) ? "win" : /Macintosh/.test(ua) ? "mac" : "other";
+
+// The code stays in the fragment: it is sent in the body of the check below only.
+let raw = location.hash.slice(1);
+try { raw = decodeURIComponent(raw); } catch { /* checked below */ }
+const code = raw.toUpperCase().replace(/[\s-]/g, "");
+const shown = code.replace(/(.{4})(?=.)/g, "$1-");
+
+function link(a, sys) {
+  a.href = files[sys];
+  // The published file as it is, only its name says the code.
+  a.download = sys === "win" ? `TetherQS-${shown}.exe` : "";
+  a.textContent = sys === "win" ? T.getwin : T.getmac;
+}
+
+function open() {
+  const mac = system === "mac";
+  say("intro", T.intro);
+  say("s1", mac ? T.s1mac : T.s1);
+  say("s2", mac ? T.s2mac : T.s2.replace("{file}", `TetherQS-${shown}.exe`));
+  say("s3", T.s3);
+  say("warn", mac ? T.warnmac : T.warn);
+  say("codehow", mac ? T.codemac : T.codehow);
+  say("code", shown);
+  say("copy", T.copy);
+  say("expect", T.expect);
+  say("sends", T.sends);
+  if (files[system]) link($("get"), system);
+  else {
+    $("get").hidden = true;
+    $("none").hidden = false;
+    say("none", T.nofile);
+  }
+  const other = mac ? "win" : "mac";
+  if (files[other]) link($("otherget"), other);
+  else $("other").hidden = true;
+  $("copy").onclick = () => navigator.clipboard.writeText(shown).then(() => say("copy", T.copied), () => {});
+  $("open").hidden = false;
+}
+
+async function check() {
+  $("retry").hidden = true;
+  if (system === "phone") return say("message", T.phone);
+  if (system === "other") return say("message", T.othersystem);
+  if (!/^[A-HJ-NP-Z2-9]{12}$/.test(code)) return say("message", T.incomplete);
+  say("message", T.checking);
+  let message = T.offline;
+  try {
+    // Only asks: opening this page does not use the invitation up.
+    const r = await fetch("/api/invite/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    if (r.ok) {
+      if ((await r.json()).state === "open") {
+        say("message", "");
+        return open();
+      }
+      return say("message", T.used);
+    }
+    if (r.status === 404) return say("message", T.invalid);
+    if (r.status === 429) message = T.busy;
+  } catch { /* offline */ }
+  say("message", message);
+  say("retry", T.retry);
+  $("retry").hidden = false;
+}
+$("retry").onclick = check;
+// Another link opened in the same tab changes only the fragment.
+window.addEventListener("hashchange", () => location.reload());
+check();
+</script>
+</body>
+</html>

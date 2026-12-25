@@ -106,6 +106,25 @@ compromise that reaches content.
 | Recording consent | Tether's recorder requires an explicit Allow from the other party for every session, regardless of policy. A reconnect of the same session (resume ticket, up to 2 minutes) keeps the answer until the person switches it off. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
 | Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). | `diag.rs`, `server/api` |
 
+### Invitation links
+
+Optional, off by default (policy `connect.invitations`, [docs/invitations.md](docs/invitations.md)). An
+invitation only tells a technician which computer is ready. It gives no access: the person there
+accepts as always, and policy, minimum version and blocking apply unchanged.
+
+- **The code** has 60 random bits, is valid for at most 24 hours and for one computer. The relay stores only its
+  hash; codes are in no relay log and no audit record, and are masked in the apps' own logs and
+  diagnostics. Guessing is limited to 30 requests a minute and address.
+- **Who creates one**: technicians in the roster or signed in, up to 20 open ones each. A technician who
+  is removed, and a policy that switches the feature off, end them at once.
+- **Bound to a key**: the computer signs its report with its ID's key, the relay checks it against hbbs.
+  Tether closes a session opened from the invitation when the other side has another key.
+- **What is left.** The link is a bearer link: whoever opens it first can use it and choose the computer
+  name shown. The technician must compare the name with the customer by phone; Tether asks for that
+  before every first connection. The relay serves the page and the list of claims, so whoever
+  controls the relay controls both, as with the download page. On Windows the code is in the name of the downloaded file, so programs and people
+  on that computer can read it (also browsers' download lists and antivirus logs); a used or expired one is worthless.
+
 ### Session audit log
 
 Every host reports its incoming connections to the first relay of its build, or to another of its

@@ -443,11 +443,19 @@ fn heartbeat() -> Result<(), String> {
 /// The heartbeat relay answered with a release generation (it knows the update fields).
 static RELAY_HAS_RELEASES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The first policy check of this run is over, whatever came of it.
+static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn checked() -> bool {
+    CHECKED.load(Ordering::Relaxed)
+}
+
 /// Background refresh every `policy.refresh-minutes` (1 with `policy.fast-apply`).
 /// Builds without an admin key (debug only, see build.rs) keep the defaults and stay offline.
 pub fn spawn(on_change: impl Fn() + Send + 'static) {
     let keys = trusted_keys();
     if keys.is_empty() {
+        CHECKED.store(true, Ordering::Relaxed);
         hbb_common::log::warn!("no TETHER_ADMIN_PUB_KEY: policy disabled, using defaults");
         return;
     }
@@ -461,6 +469,7 @@ pub fn spawn(on_change: impl Fn() + Send + 'static) {
             Ok(false) => {}
             Err(e) => hbb_common::log::warn!("policy: {e}"),
         }
+        CHECKED.store(true, Ordering::Relaxed);
         if let Err(e) = heartbeat() {
             hbb_common::log::debug!("heartbeat: {e}");
         }

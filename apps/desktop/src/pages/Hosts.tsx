@@ -29,6 +29,7 @@ import {
 import { Button, copyText, IconButton, Logo, Modal, SELECTED, TitleBar, useToast } from "../components/ui";
 import { api, formatId, invoke, type Status } from "../lib/ipc";
 import { useMode } from "../lib/mode";
+import { InviteButton } from "../components/InviteDialog";
 import { Settings } from "./Settings";
 import { Recordings, recordingsHidden, useRecordings } from "./Recordings";
 import { RecordingSaved } from "../components/RecordingSaved";
@@ -477,6 +478,7 @@ export function Hosts() {
           <Kbd>K</Kbd>
         </button>
         <div className="flex-1" data-tauri-drag-region />
+        <InviteButton />
         <IconButton label="Open sessions" className="no-drag" onClick={() => setDlg("sessions")}>
           <Monitor size={17} />
         </IconButton>

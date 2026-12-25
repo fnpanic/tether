@@ -33,6 +33,8 @@ in the middle. You run the relay; the apps talk only to it.
   [docs/corporate-networks.md](docs/corporate-networks.md).
 - **Quick support without installing.** TetherQS is one portable file for the customer: no
   installer, no admin rights. You can brand it: [docs/quick-support.md](docs/quick-support.md).
+  Optional, off by default: a link that brings a customer to it
+  ([docs/invitations.md](docs/invitations.md)).
 - **Hundreds of hosts.** Tags, saved searches, bulk actions and a command palette:
   [docs/advanced.md](docs/advanced.md).
 - **Health of supported machines.** The host list shows which machines need attention, from signed

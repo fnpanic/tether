@@ -5,6 +5,7 @@ import { Button, copyText, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, 
 import { Settings } from "./Settings";
 import { UpdateCard } from "../components/UpdateCard";
 import { AgentCard } from "../components/AgentHere";
+import { InviteButton } from "../components/InviteDialog";
 import { errorText, usePolicy } from "../lib/policy";
 import { useMode } from "../lib/mode";
 import { Recordings, recordingsHidden, useRecordings } from "./Recordings";
@@ -266,6 +267,7 @@ export function Home() {
         <Logo size={20} />
         <span className="text-caption font-semibold">Tether</span>
         <div className="flex-1" data-tauri-drag-region />
+        <InviteButton />
         <StatusPill s={s} />
         {mode.policy !== "off" && (
           <Button size="sm" variant="ghost" className="no-drag" onClick={() => mode.set("advanced")} title="Advanced mode: all hosts with search, tags and sessions">
