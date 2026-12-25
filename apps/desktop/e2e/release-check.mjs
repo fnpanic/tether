@@ -28,6 +28,7 @@ const SCRIPTS = [
   ["elevpol", "vm-elevpol-e2e.mjs"], // admin access switched off by policy
   ["uac", "vm-uac-e2e.mjs"], // UAC prompts: no, unanswered, yes
   ["console", "vm-console-e2e.mjs"], // Type clipboard text: consoles, German and English keyboard
+  ["secure", "vm-secure-e2e.mjs"], // the same and the mouse in a browser, a UAC prompt and the lock screen; restarts the VM
   ...(flag("--windows") ? [["rec", "vm-e2e.mjs", "--skip-reconnect"], ["fileclip", "vm-fileclip-e2e.mjs"]] : []),
 ];
 const only = value("--only")?.split(",");
