@@ -1,7 +1,7 @@
 // Right-hand panel for the host under the cursor: actions, name, tags, notes, facts, history.
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, Trash2 } from "lucide-react";
-import { Button, IconButton, PlatformIcon } from "../ui";
+import { Button, copyText, IconButton, PlatformIcon } from "../ui";
 import { formatId, invoke } from "../../lib/ipc";
 import { label, osFamily, type Host, type StatusSummary, type Store } from "../../lib/hosts/model";
 import { actions, useHosts, useReadOnly } from "../../lib/hosts/store";
@@ -93,7 +93,7 @@ export function Detail({
             <IconButton
               label="Copy ID"
               className="!h-6 !w-6"
-              onClick={() => navigator.clipboard.writeText(h.id).then(() => onToast("ID copied"), () => {})}
+              onClick={() => copyText(h.id, "ID copied", onToast)}
             >
               <Copy size={12} />
             </IconButton>

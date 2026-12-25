@@ -4,7 +4,7 @@ import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
-import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
+import { classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { clickSelect, emptySelection, moveSelect, selectAll } from "../lib/selection";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
@@ -169,7 +169,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     // Nobody answered: no reconnecting only to ask again.
     const step = onFailure(series.current, asking.current ? "fatal" : classify(p), Date.now(), limit);
     asking.current = false;
-    if (step.kind === "give-up") return down(everConnected.current ? `${LOST} ${p.text}` : p.text);
+    if (step.kind === "give-up") return down(everConnected.current ? `${LOST} ${failureText(p.text)}` : failureText(p.text));
     if (!series.current) {
       joinTried.current = false;
       if (!gate.held) back.current = remoteShown.current;
@@ -431,7 +431,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           <XCircle size={15} className="shrink-0" /> {link === "lost" ? `${LOST} Reconnecting…` : linkText}
           {link === "down" && (
             <Button size="sm" className="ml-auto shrink-0" onClick={reconnect}>
-              Reconnect
+              {everConnected.current ? "Reconnect" : "Try again"}
             </Button>
           )}
         </div>

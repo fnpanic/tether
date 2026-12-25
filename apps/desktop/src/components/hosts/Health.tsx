@@ -208,7 +208,7 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
 export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; reply: StatusHostReply | string | null; lang: Lang; nameOf?: (id: string) => string | undefined; holderOf?: (id: string) => StatusSummary | "conflict" | undefined }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
   const [ask, setAsk] = useState<Ask | null>(null);
   const write = useHosts((st) => !!st.team.me?.write);
   const sbom = usePerms((p) => p.sbom);
@@ -364,17 +364,22 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
                     {raw}
                   </pre>
                   <IconButton
-                    label={copied ? "Raw report copied" : "Copy raw report"}
+                    label={copied === "ok" ? "Raw report copied" : "Copy raw report"}
                     className="!absolute right-1.5 top-1.5 !h-7 !w-7 bg-parchment"
                     onClick={() =>
                       navigator.clipboard.writeText(raw).then(
-                        () => (setCopied(true), setTimeout(() => setCopied(false), 1500)),
-                        () => {},
+                        () => (setCopied("ok"), setTimeout(() => setCopied(""), 1500)),
+                        () => setCopied("failed"),
                       )
                     }
                   >
                     <Copy size={13} />
                   </IconButton>
+                  {copied === "failed" && (
+                    <div role="alert" className="mt-1 text-footnote text-danger">
+                      Could not copy. Please try again.
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="text-footnote text-muted">No full report yet.</div>

@@ -31,7 +31,8 @@ export function App() {
     setToast(m);
     // An earlier message's timer must not hide this one.
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+    // Long messages stay long enough to read: about 90 ms per character, at least 3 s (as in Tether).
+    toastTimer.current = window.setTimeout(() => setToast(null), Math.max(3000, m.length * 90));
   };
 
   useEffect(() => {
@@ -132,7 +133,7 @@ export function App() {
               ))}
               </div>
             )}
-            {!pending && !active.length && <Idle s={s} onCopied={say} />}
+            {!pending && !active.length && <Idle s={s} onCopied={say} onHelp={s.branding.diagnostics ? () => setHelp(true) : undefined} />}
             <Footer s={s} onError={say} />
           </>
         )}
@@ -242,7 +243,11 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
       title={t("copy", { what: label })}
       className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink"
       onClick={async () => {
-        await navigator.clipboard.writeText(text).catch(() => {});
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          return onCopied(t("copy.failed"));
+        }
         setDone(true);
         onCopied(t("copied", { what: label }));
         setTimeout(() => setDone(false), 1500);
@@ -253,14 +258,33 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
   );
 }
 
-function Idle({ s, onCopied }: { s: State; onCopied: (m: string) => void }) {
+function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void; onHelp?: () => void }) {
   const clickOnly = s.branding.approve_mode === "click";
+  // Not for a relay restart, which is over in a second or two.
+  const [offline, setOffline] = useState(false);
+  const ready = s.status === 1;
+  useEffect(() => {
+    if (ready) return setOffline(false);
+    const timer = setTimeout(() => setOffline(true), 5000);
+    return () => clearTimeout(timer);
+  }, [ready]);
   // Hidden by default like the technician app (shoulder-surfing, screen sharing).
   const [reveal, setReveal] = useState(false);
   const icon = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink";
   return (
     <>
-      <p className="mb-5 mt-2 text-callout text-muted">{s.branding.welcome}</p>
+      {offline ? (
+        <p role="alert" data-testid="qs-offline" className="mb-5 mt-2 text-callout text-danger">
+          {t(s.status === -1 ? "offline.host" : "offline")}{" "}
+          {onHelp && (
+            <button className="text-accent underline underline-offset-2" onClick={onHelp}>
+              {t("help")}
+            </button>
+          )}
+        </p>
+      ) : (
+        <p className="mb-5 mt-2 text-callout text-muted">{s.branding.welcome}</p>
+      )}
       <Card>
         <div className="text-footnote text-muted">{t("id.yours")}</div>
         <div className="mt-1 flex items-center gap-2">
@@ -634,6 +658,17 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
         [t("diag.version"), d.version],
         [t("diag.updates"), <UpdateCheck last={lastCheck} failed={checkFailed} stale={stale} />],
         [t("id"), formatId(d.id)],
+        ...(d.fingerprint
+          ? ([[
+              t("diag.fingerprint"),
+              <>
+                <span data-testid="fingerprint" className="block w-[19ch] font-mono text-footnote">
+                  {d.fingerprint}
+                </span>
+                <span className="text-footnote text-muted">{t("diag.fingerprint.how")}</span>
+              </>,
+            ]] as [string, ReactNode][])
+          : []),
         [t("diag.connection"), status === 1 ? t("status.ready") : status === 0 ? t("diag.connecting") : t("status.offline")],
         ...(d.servers.length ? d.servers : [""]).map((sv, i): [string, ReactNode] => [
           d.servers.length > 1 ? t("diag.server.n", { n: i + 1 }) : t("diag.server"),

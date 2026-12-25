@@ -25,7 +25,7 @@ function Main() {
   useEffect(() => {
     invoke("main_window_fit", { advanced: mode === "advanced" }).catch(() => {});
   }, [mode]);
-  // Messages from outside the page (a refused `--connect` to this device's own ID): app.rs notify.
+  // Messages from outside the page (a refused link or shortcut): app.rs notify.
   const toast = useToast();
   useEffect(() => {
     const take = () => invoke<string | null>("take_notice").then((m) => m && toast.show(errorText(m)), () => {});

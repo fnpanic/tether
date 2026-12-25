@@ -4,6 +4,9 @@ import type { Evt } from "./ipc";
 type Cb = (e: Evt) => void;
 const listeners: Record<string, Cb[]> = { session: [], cm: [] };
 
+/** A device key's fingerprint as the core formats it (pk_to_fingerprint). */
+const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0";
+
 const state = {
   password: "k7x9q2",
   options: {} as Record<string, string>,
@@ -23,7 +26,7 @@ const team = { rev: 0, doc: null as unknown, by: "", at: 0 };
 // Staff sign-in (`?signin=offered|alarm|noroles`; none: no relay offers it). `?perm=sbom,agent,write,audit`:
 // what the signed-in person (or, without sign-in, the roster key) may do; default: everything.
 const signin = { signed: false, note: null as string | null };
-const q = (k: string) => new URLSearchParams(location.search).get(k);
+const q = (k: string) => new URLSearchParams(globalThis.location?.search).get(k);
 function perms() {
   const p = q("perm");
   const has = (x: string) => p === null || p.split(",").includes(x);
@@ -79,7 +82,15 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: 1, key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+      case "device_fingerprint":
+        return FINGERPRINT as T;
+      // Kept over a reload, as the core keeps it per computer.
+      case "session_quality":
+        sessionStorage.setItem("tether.mock.quality", String(a.quality));
+        return undefined as T;
+      case "session_quality_get":
+        return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
       case "refresh_password":
         state.password = Math.random().toString(36).slice(2, 8);
         return undefined as T;
@@ -133,6 +144,8 @@ export const mock = {
         }
         return undefined as T;
       case "session_start":
+        // `?nohost=1`: nothing comes by itself; the test sends the failure.
+        if (q("nohost")) return undefined as T;
         if (new URLSearchParams(globalThis.location?.search).has("wts")) {
           wts.args = { ...a };
           setTimeout(wtsLogin, 100);
@@ -142,6 +155,7 @@ export const mock = {
         // `?main=1`: the host's main monitor is its second one.
         setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
+        setTimeout(() => emit("session", "fingerprint", { fingerprint: FINGERPRINT }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.
         setTimeout(() => (a.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180)), 700);
         setTimeout(() => emit("session", "quality", { fps: { 0: 60 }, delay: 14, target_bitrate: 3800, codec: "H264", speed: "4.2MB/s" }), 900);

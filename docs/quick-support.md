@@ -17,7 +17,10 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    message box with the download link instead of a window.
 2. Read the ID and password to the technician (or copy them). The password is masked until the
    customer clicks the eye (as in the technician app); copy works either way. The status pill shows
-   *Connecting*, *Ready*, *Session active* or *Offline*.
+   *Connecting*, *Ready*, *Session active* or *Offline*. *Ready* means registered at a relay right
+   now; after five seconds without that the window says so instead of the welcome text and, where
+   the policy allows the page, links to Help. Help also shows the fingerprint of this computer's
+   key, in the form the technician sees it under Statistics in the session toolbar.
 3. When the technician connects, an incoming-request card appears: who is connecting and which
    permissions they get (toggles; locked ones are greyed out by policy; audio is off by default).
    The card names the ID, says that the name is chosen by the other side and is not verified, and

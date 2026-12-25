@@ -28,6 +28,8 @@ const SIZES = {
 };
 
 // ---- helpers for actions
+/** In the page: on how many lines the text of `el` stands. */
+const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
 const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: 4000 });
 const txt = (p, re) => p.getByText(re).first().click({ timeout: 4000 });
 
@@ -44,7 +46,7 @@ function fakeTauri(state) {
       if (cmd === "plugin:event|listen") { (window.__listeners ??= {})[args.event] = args.handler; return ++n; }
       if (cmd === "health_agent_consent_pending") return state.agentAsk ?? null;
       if (cmd === "diag_upload") throw state.uploadError;
-      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
+      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, fingerprint: "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0", servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
       if (cmd === "diagnostics_probe") return args.server.includes("us") ? { reachable: false, ms: null, error: "connection timed out after 5 s (tcp connect to 203.0.113.9:21116)" } : { reachable: true, ms: 23, error: null };
       if (cmd === "update_check") return "TetherQS 0.5.26 is up to date";
       return cmd.startsWith("plugin:") ? (cmd.endsWith("listen") ? ++n : false) : null;
@@ -120,12 +122,17 @@ const APPS = {
         ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
         ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
         ["session-two-chat", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2)] }), act: (p) => p.getByTestId("qs-tab-chat").nth(1).click() }],
-        ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); } }],
+        ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); if (!/^([0-9a-f]{4} ){15}[0-9a-f]{4}$/.test(await p.getByTestId("fingerprint").textContent())) throw new Error("fingerprint not as in the technician's window"); if ((await p.getByTestId("fingerprint").evaluate(lines)) !== 4) throw new Error("fingerprint not on four lines as in the technician's window"); } }],
+        ["idle-no-host", "quick", "/", { state: qstate({ status: -1 }), act: (p) => p.getByTestId("qs-offline").getByText(/(open it again|öffnen Sie es noch einmal)\./).waitFor({ timeout: 8000 }) }],
+        // A lost connection is said after 5 s, a failed copy at once, and both can be read.
+        ["idle-offline", "quick", "/", { state: qstate({ status: -2 }), act: async (p) => { await p.getByTestId("qs-offline").waitFor({ timeout: 8000 }); await p.getByTestId("qs-offline").getByRole("button").click(); await p.getByTestId("fingerprint").waitFor(); await btn(p, /^(Back|Zurück)$/); } }],
+        ["idle-copy-refused", "quick", "/", { state: qstate(), act: async (p) => { await p.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("refused")) } })); await btn(p, /^(Copy ID|ID kopieren)$/); await p.getByText(/^(Could not copy|Kopieren hat nicht geklappt)/).waitFor(); } }],
         ["consent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: LONG, text: LONG + ". " + LONG + ". " + LONG } }] }],
         ["idle-elevated", "quick", "/", { state: qstate({ elevated: true }, {}, { available: "0.5.27", waiting_idle: true }) }],
         ["idle-copied", "quick", "/", { state: qstate(), act: async (p) => { await btn(p, /^(Show password|Passwort anzeigen)$/); await btn(p, /^(Copy ID|ID kopieren)$/); } }],
         ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`request-${n}`, "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "", ...c })] }, { approve_mode: "click" }) }]),
-        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }] }],
+        // Still there after 4 s.
+        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }], act: async (p) => { await sleep(3600); if (!(await p.getByRole("status").isVisible())) throw new Error("the message is gone"); } }],
         ["session-files", "quick", "/", { state: qstate({ clients: [qclient(1, { recording: true }), qclient(2, { is_file_transfer: true, peer_id: "100000001" })] }) }],
         ["session-chat-empty", "quick", "/", { state: qstate({ clients: [qclient(1)] }), act: (p) => p.getByTestId("qs-tab-chat").click() }],
         ["help-send", "quick", "/", { state: qstate({ uploadError: tr("Could not reach the support server. Try again later; if it keeps failing, ask your support contact for a new code.", "Der Support-Server ist nicht erreichbar. Bitte versuchen Sie es später noch einmal. Klappt es weiterhin nicht, fragen Sie den Support nach einem neuen Code.") }, { diagnostics_upload: true }, { last_check: tr("relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out", "relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out"), check_failed: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await p.getByTestId("qs-diag-code").fill("K7Q2M9XD"); await p.getByTestId("qs-diag-code").press("Enter"); await p.getByTestId("qs-diag-result").scrollIntoViewIfNeeded(); } }],
@@ -148,6 +155,7 @@ const APPS = {
       ["team-activity-rewritten", "manage", "/?rewritten", { page: "Team activity" }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
+      ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: 4000 }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
       ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],

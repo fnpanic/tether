@@ -26,12 +26,12 @@ import {
 import { api, closeWindow, formatId, inTauri, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { CODEC, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
 import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
-import { Button, IconButton, Logo, TitleBar, useToast } from "../components/ui";
+import { Button, Fingerprint, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
-import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
+import { canRetry, classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
@@ -109,17 +109,6 @@ const store = (k: string) => {
 
 /** Text fields (chat) get the keys: the system-key hook pauses and held keys are released. */
 const isText = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
-
-/** Human wording for the core's msgbox texts. */
-function friendly(text: string): string {
-  const t = text.toLowerCase();
-  if (t.includes("offline")) return "The remote device is offline. Make sure Tether is running on it.";
-  if (t.includes("not exist") || t.includes("id does not exist")) return "No device with this ID. Check the number and try again.";
-  if (t.includes("timeout") || t.includes("timed out")) return "The connection timed out. Check both devices' internet connection.";
-  if (t.includes("reset by the peer") || t.includes("closed")) return "The remote side ended the session.";
-  if (t.includes("rejected") || t.includes("denied")) return "The remote user declined the request.";
-  return text;
-}
 
 export function Session({ sessionKey, peer, conn, viewOnly = false }: { sessionKey: string; peer: string; conn: string; viewOnly?: boolean }) {
   if (conn === "file-transfer") return <FileTransfer sessionKey={sessionKey} peer={peer} />;
@@ -267,7 +256,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const enterLocal = () => {
     setLocal(true);
     invoke("session_keyboard", { key, pause: true }).catch(() => {});
-    toast.show("The keyboard now works this toolbar. Esc gives it back to the remote computer.", 4000);
+    toast.show("The keyboard now works this toolbar. Esc gives it back to the remote computer.");
   };
   /** `by`: the key that ended it and is still down (its release is not the remote's). */
   const leaveLocal = (by?: string) => {
@@ -280,9 +269,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   useEffect(() => {
     if (local && toolbar && !ask && !agentOpen && !barRef.current?.contains(document.activeElement)) barRef.current?.querySelector("button")?.focus();
   }, [local, toolbar, ask, agentOpen]);
-  // A reconnect must not bring the dialog back: it asked about the connection that ended.
+  // A reconnect must not bring a dialog back: it asked about the connection that ended.
   useEffect(() => {
-    if (phase.kind !== "connected") setAgentOpen(false);
+    if (phase.kind !== "connected") (setAgentOpen(false), setAsk(null));
   }, [phase.kind]);
   /** What the host said is missing (a Mac without Screen Recording / Accessibility). */
   const [hostMissing, setHostMissing] = useState<string[]>([]);
@@ -442,7 +431,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         await invoke("session_toggle", { key, name: "view-only" });
         restoreView.current = viewOnly;
       }
-      setImageQuality((await invoke<string>("get_option", { key: "image-quality" }).catch(() => "")) || "balanced");
+      setImageQuality((await invoke<string>("session_quality_get", { key }).catch(() => "")) || "balanced");
     })().catch((e) => alive && setPhase({ kind: "error", title: "Could not start the session", text: errorText(e), retry: false }));
     const t = setInterval(() => {
       setVstats({ ...pipe.sample() });
@@ -519,10 +508,10 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       return;
     }
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
-    if (type === "info" && title === "tether-own-window") return toast.show(text, 4000);
+    if (type === "info" && title === "tether-own-window") return toast.show(text);
     // Files copied here or there did not all arrive on the Mac they were pasted on.
     if (type === "info" && title === "tether-paste-failed") return toast.show(text, 8000);
-    if (type === "connecting") return setPhase({ kind: "connecting", text: friendly(text) || "Connecting…" });
+    if (type === "connecting") return setPhase({ kind: "connecting", text: failureText(text) || "Connecting…" });
     if (type === "success" || type === "info" || type === "nocancel-info") return;
     if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: "Waiting for the person at the remote computer to click Accept…" });
     // Only a session that was working reconnects on its own; a first connect shows the error.
@@ -537,12 +526,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         series.current = step.series;
         clearTimeout(retryTimer.current);
         retryTimer.current = window.setTimeout(() => invoke("session_reconnect", { key, forceRelay: step.forceRelay }), step.delayMs);
-        return setPhase({ kind: "reconnecting", attempt: step.series.attempt, text: friendly(text) });
+        return setPhase({ kind: "reconnecting", attempt: step.series.attempt, text: failureText(text) });
       }
     }
     const gaveUp = series.current != null;
     series.current = null;
-    setPhase({ kind: "error", title: title || "Connection failed", text: friendly(text), retry: retry || gaveUp });
+    setPhase({ kind: "error", title: title || "Connection failed", text: failureText(text), retry: retry || gaveUp || canRetry({ type, title, text }) });
   };
 
   const startRecording = () => {
@@ -575,9 +564,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     return { x: Math.round(x), y: Math.round(y) };
   }, []);
 
+  /** A question of this window is open: the keys answer it and none goes to the remote computer. */
+  const dialog = !!ask || agentOpen;
+  /** Buttons held on the remote computer, by pointer, and where that pointer was last. */
+  const pressed = useRef(new Map<number, { button: number; clientX: number; clientY: number }>());
   useEffect(() => {
     const c = canvasRef.current;
     if (!c || phase.kind !== "connected") return;
+    const here = local || dialog;
     let pending: PointerEvent | null = null;
     let raf = 0;
     let wheelAcc = { x: 0, y: 0 };
@@ -591,6 +585,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       pending = null;
     };
     const move = (e: PointerEvent) => {
+      const held = pressed.current.get(e.pointerId);
+      if (held) Object.assign(held, { clientX: e.clientX, clientY: e.clientY });
       pending = e;
       if (!raf) raf = requestAnimationFrame(flush);
     };
@@ -606,12 +602,22 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       // A click into the picture always gives the session the keyboard (ends a local escape).
       localKeys.current.clear();
       setLocal(false);
-      invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (!dialog) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      pressed.current.set(e.pointerId, { button: e.button, clientX: e.clientX, clientY: e.clientY });
       send(mouseMask(MOUSE.DOWN, e.button), e);
     };
     const up = (e: PointerEvent) => {
       flushNow();
+      pressed.current.delete(e.pointerId);
       send(mouseMask(MOUSE.UP, e.button), e);
+    };
+    // The system took a touch or pen over: no pointerup follows, and the event names neither the
+    // button nor a position.
+    const cancel = (e: PointerEvent) => {
+      flushNow();
+      const held = pressed.current.get(e.pointerId);
+      pressed.current.delete(e.pointerId);
+      if (held) send(mouseMask(MOUSE.UP, held.button), e, toRemote(held));
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -621,9 +627,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     };
     const ctx = (e: MouseEvent) => e.preventDefault();
     const key_ = (down: boolean) => (e: KeyboardEvent) => {
-      const chord = !local && down && e.code === "Home" && e.ctrlKey && e.altKey;
-      const remote = remoteKey(localKeys.current, local || chord, e.code, down);
-      if (local && down && e.key === "Escape") {
+      const chord = !here && down && e.code === "Home" && e.ctrlKey && e.altKey;
+      const remote = remoteKey(localKeys.current, here || chord, e.code, down);
+      if (here && down && e.key === "Escape") {
         // Escape closes what is open (confirmation, menu) first, then returns the keyboard.
         e.preventDefault();
         const menu = barRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
@@ -634,8 +640,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         return;
       }
       // Local: the browser handles the key; only the release of a key held from before goes out.
-      if (local && !remote) return;
-      if (!local && chat.open && (e.target as HTMLElement)?.tagName === "INPUT") return;
+      if (here && !remote) return;
+      if (!here && isText(e.target)) return;
       e.preventDefault();
       if (chord) return enterLocal();
       if (remote && !viewOnly) invoke("session_key", { key, code: e.code, down, lockModes: lockModes(e), character: e.key.length === 1 ? e.key : "" });
@@ -646,13 +652,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       if (isText(e.target)) invoke("session_keyboard", { key, pause: true }).catch(() => {});
     };
     const fout = (e: FocusEvent) => {
-      if (!local && isText(e.target) && !isText(e.relatedTarget)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (!here && isText(e.target) && !isText(e.relatedTarget)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
     };
     document.addEventListener("focusin", fin);
     document.addEventListener("focusout", fout);
     c.addEventListener("pointermove", move);
     c.addEventListener("pointerdown", down);
     c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", cancel);
     c.addEventListener("wheel", wheel, { passive: false });
     c.addEventListener("contextmenu", ctx);
     window.addEventListener("keydown", kd);
@@ -662,6 +669,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       c.removeEventListener("pointermove", move);
       c.removeEventListener("pointerdown", down);
       c.removeEventListener("pointerup", up);
+      c.removeEventListener("pointercancel", cancel);
       c.removeEventListener("wheel", wheel);
       c.removeEventListener("contextmenu", ctx);
       window.removeEventListener("keydown", kd);
@@ -671,16 +679,19 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     };
   }, [phase.kind, key, toRemote, chat.open, useGl, viewOnly, local, ask, agentOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Without a picture to work on (reconnecting, the Windows session dialog) the system-key hook
-  // leaves the keys alone. It resumes with the picture, unless something in this window has them.
-  const live = phase.kind === "connected";
+  // Without a picture to work on (reconnecting, the Windows session dialog) or with a question open
+  // the system-key hook leaves the keys alone. It resumes with the picture, which gets the focus
+  // back, unless something in this window has them.
+  const live = phase.kind === "connected" && !dialog;
   const localRef = useRef(local);
   localRef.current = local;
   useEffect(() => {
     if (live) return;
     invoke("session_keyboard", { key, pause: true }).catch(() => {});
     return () => {
-      if (!localRef.current && !isText(document.activeElement)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (localRef.current || isText(document.activeElement)) return;
+      canvasRef.current?.focus();
+      invoke("session_keyboard", { key, pause: false }).catch(() => {});
     };
   }, [live, key]);
 
@@ -812,6 +823,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           tabIndex={0}
           style={{
             cursor,
+            touchAction: "none", // a finger or pen drags on the remote computer; the browser would pan and cancel it
             ...(fit === "fit"
               ? fitSize(frameSize, stage)
               : { width: frameSize.w / devicePixelRatio, height: frameSize.h / devicePixelRatio }),
@@ -1024,7 +1036,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           <Stat k="frame" v={vstats?.width ? `${vstats.width}×${vstats.height} (coded ${vstats.coded})` : "–"} />
           <Stat k="route" v={route ?? "–"} />
           <Stat k="encryption" v={secured == null ? "–" : secured ? "end-to-end" : "NONE"} />
-          {fingerprint && <Stat k="fingerprint" v={fingerprint.slice(0, 23)} />}
+          {fingerprint && <Stat k="fingerprint" v={<Fingerprint v={fingerprint} />} />}
         </div>
       )}
 
@@ -1033,7 +1045,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       {chat.open && (
         <ChatPanel
           msgs={chat.msgs}
-          onClose={() => setChat((c) => ({ ...c, open: false }))}
+          onClose={() => {
+            // Before its field is gone: leaving the field gives the system keys back to the session.
+            if (!local) canvasRef.current?.focus();
+            setChat((c) => ({ ...c, open: false }));
+          }}
           onSend={(text) =>
             // Listed only once it was sent (too long, or chat turned off by the organisation).
             invoke("session_chat", { key, text }).then(
@@ -1419,7 +1435,8 @@ function RecPill({ since }: { since: number }) {
   );
 }
 
-/** The host list's Health section in a floating panel (same frame as the chat; left of it when both are open). */
+/** The host list's Health section in a floating panel (same frame as the chat; left of it when both are open).
+ *  It only shows: link, unlink and remove (and their questions) need the team membership, which only the host list loads. */
 function HealthPanel({ h, shifted, onClose }: { h: Host; shifted: boolean; onClose: () => void }) {
   const reply = useStatusHost(h);
   return (
@@ -1446,6 +1463,7 @@ function HealthPanel({ h, shifted, onClose }: { h: Host; shifted: boolean; onClo
 /** `onSend` resolves to whether the message went out (a refused one stays in the field). */
 function ChatPanel({ msgs, onSend, onClose }: { msgs: { me: boolean; text: string }[]; onSend: (t: string) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   // Braces: scrollIntoView returns a Promise in current WebView2, which React would call as cleanup.
   useEffect(() => {
@@ -1474,9 +1492,11 @@ function ChatPanel({ msgs, onSend, onClose }: { msgs: { me: boolean; text: strin
           e.preventDefault();
           const t = v.trim();
           if (t) void onSend(t).then((ok) => ok && setV(""));
+          field.current?.focus();
         }}
       >
-        <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Message" aria-label="Message" className="h-9 flex-1 rounded-xl bg-white/5 px-3 text-caption text-white outline-none placeholder:text-white/35" />
+        {/* Only the technician opens this panel: what they type next belongs here, not to the remote computer. */}
+        <input ref={field} autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="Message" aria-label="Message" className="h-9 flex-1 rounded-xl bg-white/5 px-3 text-caption text-white outline-none placeholder:text-white/35" />
         <button aria-label="Send" className="grid h-9 w-9 place-items-center rounded-full bg-accent text-on-accent">
           <Send size={15} />
         </button>

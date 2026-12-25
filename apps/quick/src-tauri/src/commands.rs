@@ -159,7 +159,8 @@ fn state() -> State {
         lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         password: api::temporary_password(),
-        status: s.status_num,
+        // Not ready while the relay has not confirmed this device's key.
+        status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },
         version: update::VERSION,
         elevated: elevated(),
         branding: branding(),
@@ -337,6 +338,7 @@ pub(crate) struct Diagnostics {
     source: &'static str,
     id: String,
     /// Every server this app registers with (compiled-in, then policy `servers.list`).
+    fingerprint: String,
     servers: Vec<String>,
     pub(crate) proxy: Both,
     elevated: bool,
@@ -351,6 +353,7 @@ pub(crate) fn diagnostics() -> Diagnostics {
         version: update::VERSION,
         source: SOURCE,
         id: api::get_id(),
+        fingerprint: api::get_fingerprint(),
         servers: policy::base_urls(),
         proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
         elevated: elevated(),

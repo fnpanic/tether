@@ -9,7 +9,7 @@ import { ProposeSheet, removeProposal } from "./proposals";
 import { Badge, Button, IconButton, Modal, StatusDot } from "./ui";
 
 export function PolicyBar() {
-  const { live, liveError, changes, split, dirty, invalid, publish, go, reloadLive, can, draft, draftReady, draftError } = useApp();
+  const { live, liveError, changes, split, dirty, invalid, publish, go, reloadLive, can, draft, draftReady, draftError, saveError } = useApp();
   const [synced, setSynced] = useState<RelayResult[] | null>(null);
   const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,6 +31,11 @@ export function PolicyBar() {
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline bg-parchment/60 px-8 py-2.5 text-caption" role="status" aria-label="Policy state">
+      {saveError && (
+        <p role="alert" className="w-full text-danger">
+          Could not save the draft: {saveError}. Your changes are lost when Tether Manage closes. The next change tries again.
+        </p>
+      )}
       <span className="flex items-center gap-2">
         <StatusDot tone={!draftReady ? (draftError ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
         <span className="font-semibold">{!draftReady ? (draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>

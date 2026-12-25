@@ -56,8 +56,8 @@ is active: Win, Win+R / E / D / …, Alt+Space, Alt+Esc, Ctrl+Esc, Print, Ctrl+S
 the context-menu key, and Alt+Tab if **Send Alt+Tab** is on.
 
 - The hook is installed when the session window gets the focus and removed when it loses it
-  (another window, minimized, closed), when a text field in the window (chat) gets the focus, and
-  when the setting is turned off.
+  (another window, minimized, closed), when a text field in the window (chat) gets the focus, while
+  a question of the window is open, and when the setting is turned off.
 - **Local escape: Ctrl+Alt+Home** gives the keys back to this PC (the hook is removed) until you
   click into the remote picture again or the window gets the focus again. It also moves the
   keyboard to the session toolbar, see [Local keyboard](#local-keyboard-ctrlalthome).
@@ -94,6 +94,9 @@ or without the hook):
   toolbar shows "Keyboard: this window, Esc to return".
 - **Tab** and the **arrow keys** move along the toolbar and through an open menu, **Enter** /
   **Space** press the focused button.
+- An open question (lock, restart, health monitoring agent) has the keys too, without the chord:
+  **Tab** and **Enter** work its buttons, **Escape** cancels it, and nothing goes to the remote
+  computer until it is answered. Opening the chat puts the keys into its field.
 - **Escape** closes an open confirmation (lock, restart) first, then an open menu, then gives the
   keyboard back to the remote computer. A click into the picture gives it back too.
 - With **Send system keys** on (Windows) the hook swallows the chord, so the page never sees it:

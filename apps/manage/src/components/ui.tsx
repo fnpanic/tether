@@ -178,23 +178,41 @@ export function StatusDot({ tone, className = "" }: { tone: "ok" | "warn" | "dan
   return <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${c} ${className}`} />;
 }
 
+/** Shows a tick only when the text is in the clipboard (another program can hold it). */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<"" | "done" | "failed">("");
+  return (
+    <>
+      {state === "failed" && (
+        <span role="alert" className="self-center text-footnote text-danger">
+          Could not copy. Please try again.
+        </span>
+      )}
+      <IconButton
+        label={`Copy ${label}`}
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(
+            () => {
+              setState("done");
+              setTimeout(() => setState(""), 1200);
+            },
+            () => setState("failed"),
+          )
+        }
+      >
+        {state === "done" ? <Check size={16} /> : <Copy size={16} />}
+      </IconButton>
+    </>
+  );
+}
+
 export function CopyField({ value, label }: { value: string; label: string }) {
-  const [done, setDone] = useState(false);
   return (
     <div className="flex items-center gap-2 rounded-xl border border-hairline bg-parchment py-1 pl-3 pr-1">
       <code className="min-w-0 flex-1 select-text truncate font-mono text-footnote" title={value}>
         {value}
       </code>
-      <IconButton
-        label={`Copy ${label}`}
-        onClick={async () => {
-          await navigator.clipboard.writeText(value);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        }}
-      >
-        {done ? <Check size={16} /> : <Copy size={16} />}
-      </IconButton>
+      <CopyButton text={value} label={label} />
     </div>
   );
 }
@@ -223,7 +241,8 @@ export function useToast() {
   const show = (m: string) => {
     setMsg(m);
     clearTimeout(t.current);
-    t.current = window.setTimeout(() => setMsg(null), 2400);
+    // Long messages stay long enough to read: about 90 ms per character, at least 3 s (as in Tether).
+    t.current = window.setTimeout(() => setMsg(null), Math.max(3000, m.length * 90));
   };
   useEffect(() => () => clearTimeout(t.current), []);
   const node = msg ? (

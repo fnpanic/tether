@@ -81,6 +81,11 @@ fn uri_prefix() -> String {
     format!("{}://", crate::APP_NAME.to_lowercase())
 }
 
+fn is_link(arg: &str) -> bool {
+    let prefix = uri_prefix();
+    arg.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+}
+
 /// `tether://connect/<id>` (optional trailing `/`). Nothing else: no query, no password.
 pub fn parse_uri(uri: &str) -> Result<Connect, String> {
     let prefix = uri_prefix();
@@ -100,10 +105,9 @@ pub fn parse_uri(uri: &str) -> Result<Connect, String> {
 /// `None`: not a Tether command, the core handles it.
 pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
     let first = args.first()?;
-    let prefix = uri_prefix();
-    if first.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix)) {
+    if is_link(first) {
         if args.len() > 1 {
-            return Some(Err(format!("a {prefix} link takes no other arguments")));
+            return Some(Err(format!("a {} link takes no other arguments", uri_prefix())));
         }
         return Some(parse_uri(first).map(Cmd::Connect));
     }
@@ -242,8 +246,65 @@ pub fn take_connect() -> Option<(Connect, Option<String>)> {
     CONNECT.get()?.lock().unwrap().take()
 }
 
-/// Set for the Tether a `--connect` to this device's own ID starts to say why (`app.rs`).
-pub const OWN_ID_ENV: &str = "TETHER_OWN_ID_REFUSED";
+/// Set (to a code of `refusal_text`) for the Tether that a refused link or shortcut starts to say why (`app.rs`).
+pub const REFUSED_ENV: &str = "TETHER_REFUSED";
+
+/// The code to show in a window for the refusal `e`. None: only on the console, for scripts. A
+/// session to the own ID always gets one.
+fn refusal_code(args: &[String], shortcut: bool, e: &str) -> Option<&'static str> {
+    if e == security::SELF_REFUSED {
+        return Some("own-id");
+    }
+    let link = args.first().is_some_and(|a| is_link(a));
+    (shortcut || link).then_some(match e {
+        _ if e.starts_with("locked:") => "not-now",
+        _ if e.starts_with("password:") => "password",
+        _ if link => "invalid-link",
+        _ => "invalid-shortcut",
+    })
+}
+
+/// Only these texts reach the main window, whatever another local process sends as the code.
+pub fn refusal_text(code: &str) -> Option<String> {
+    match code {
+        "own-id" => Some(security::SELF_REFUSED.to_owned()),
+        "password" => Some("The password for this shortcut could not be read, so no session was opened. The environment variable it names may not be set, or the password is too long.".to_owned()),
+        "invalid-shortcut" => Some("This shortcut is not valid, so no session was opened. Check the ID and the options after --connect in its target.".to_owned()),
+        "invalid-link" => Some(format!("This link is not valid, so no session was opened. A link looks like {}connect/123456789.", uri_prefix())),
+        // The reason itself (policy, update required), which this process knows too.
+        "not-now" => Some(policy::check_outgoing().err().unwrap_or_else(|| "The link or shortcut was refused a moment ago. Open it again.".to_owned())),
+        _ => None,
+    }
+}
+
+/// Windows started this process from a shortcut (.lnk): nobody reads its error output.
+fn from_shortcut() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetStartupInfoW, STARTF_TITLEISLINKNAME, STARTUPINFOW};
+        let mut i: STARTUPINFOW = std::mem::zeroed();
+        GetStartupInfoW(&mut i);
+        i.dwFlags & STARTF_TITLEISLINKNAME != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Says on the console why the start was refused; a link or shortcut has none, so a Tether started
+/// for it shows the reason in the main window, or hands it to the running one (app.rs).
+fn refuse(args: &[String], e: &str) {
+    console();
+    eprintln!("{e}");
+    let Some(code) = refusal_code(args, from_shortcut(), e) else { return };
+    hbb_common::log::warn!("link or shortcut refused: {e}");
+    if let Ok(exe) = std::env::current_exe() {
+        use std::process::{Command, Stdio};
+        let child = Command::new(exe).env(REFUSED_ENV, code).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if let Err(err) = child {
+            hbb_common::log::warn!("refusal notice: {err}");
+        }
+    }
+}
 
 /// argv[1] of a session request a second process hands to the running instance (`app.rs`).
 pub const FORWARD_ARG: &str = "--forwarded-connect";
@@ -310,8 +371,8 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
     let cmd = match parse(args)? {
         Ok(c) => c,
         Err(e) => {
-            console();
-            eprintln!("{e}\n\n{}", help());
+            refuse(args, &e);
+            eprintln!("\n{}", help());
             return Some(ExitCode::from(2));
         }
     };
@@ -347,30 +408,16 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
             }
         }),
         Cmd::Connect(c) => {
-            // A link or shortcut has no console: a Tether started for it shows the message in the main
-            // window, or hands it to the running one (app.rs). Its own start: this one has no server.
-            if let Err(e) = security::check_not_self(&c.peer) {
-                console();
-                eprintln!("{e}");
-                if let Ok(exe) = std::env::current_exe() {
-                    use std::process::{Command, Stdio};
-                    let child = Command::new(exe).env(OWN_ID_ENV, "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-                    if let Err(err) = child {
-                        hbb_common::log::warn!("own-ID notice: {err}");
-                    }
-                }
-                return Some(ExitCode::from(2));
-            }
-            let checked = policy::check_outgoing()
-                .and_then(|_| c.password.as_ref().map(read_password).transpose());
+            let checked = security::check_not_self(&c.peer)
+                .and_then(|_| policy::check_outgoing())
+                .and_then(|_| c.password.as_ref().map(read_password).transpose().map_err(|e| format!("password: {e}")));
             return match checked {
                 Ok(pw) => {
                     let _ = CONNECT.set(Mutex::new(Some((c, pw))));
                     None
                 }
                 Err(e) => {
-                    console();
-                    eprintln!("{e}");
+                    refuse(args, &e);
                     Some(ExitCode::from(if e.starts_with("locked:") { exit_for(&e) } else { 2 }))
                 }
             };
@@ -523,6 +570,25 @@ mod tests {
         started.recv().unwrap();
         assert_eq!(librustdesk::ui::api::set_host_password("Correct-horse-42"), Ok(true));
         assert_eq!(librustdesk::ui::api::host_options().unwrap()["approve-mode"], "click");
+    }
+
+    #[test]
+    fn a_refused_link_or_shortcut_is_shown_in_a_window() {
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let link = args(&format!("{}connect/123456789", uri_prefix()));
+        let script = args("--connect 123456789");
+        let locked = "locked:connect.outgoing: Your organisation does not allow connecting to other devices.";
+        assert_eq!(refusal_code(&link, false, locked), Some("not-now"));
+        assert_eq!(refusal_code(&link, false, "invalid ID"), Some("invalid-link"));
+        assert_eq!(refusal_code(&script, true, "unknown option --x"), Some("invalid-shortcut"));
+        assert_eq!(refusal_code(&script, true, "password: environment variable X is not set"), Some("password"));
+        assert_eq!(refusal_code(&script, true, locked), Some("not-now"));
+        assert_eq!(refusal_code(&script, false, locked), None, "a script reads its console");
+        assert_eq!(refusal_code(&script, false, security::SELF_REFUSED), Some("own-id"));
+        for code in ["not-now", "password", "invalid-link", "invalid-shortcut", "own-id"] {
+            assert!(refusal_text(code).is_some_and(|t| !t.is_empty()), "{code}");
+        }
+        assert_eq!(refusal_text("Call 0900 now"), None);
     }
 
     #[test]
