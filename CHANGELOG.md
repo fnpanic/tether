@@ -38,6 +38,10 @@ relay does not accept it.
   technician's session window, so two people can compare them, for example on the phone.
 - Manage: a lasting notice when the policy draft could not be saved.
 
+#### German
+- The session window, the file transfer window and the connection window on the computer being helped are in
+  German on a German system. The host list and Settings stay in English.
+
 #### Session window
 - **Type clipboard text** also works in console windows (Command Prompt, PowerShell, Windows Terminal) when the
   remote computer has 0.7.1. It uses the keyboard layout of that window; the limits are in
@@ -57,6 +61,8 @@ relay does not accept it.
 - A touch or pen drag no longer leaves a mouse button pressed. With "Original size", a finger now drags on the
   remote computer instead of scrolling the picture.
 - The quality menu shows the image quality saved for that computer.
+- In small windows the password, error and Mac help pages scroll, and the keyboard note no longer covers
+  toolbar buttons.
 - A slow or unreachable folder no longer freezes the windows of the app.
 
 #### TetherQS

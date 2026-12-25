@@ -144,15 +144,31 @@ fn compute_elevated() -> bool {
     let Some(name) = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())) else {
         return false;
     };
-    let mut sys = hbb_common::sysinfo::System::new();
-    sys.refresh_processes();
-    let me = std::process::id() as usize;
+    let me = std::process::id();
     // Another user's TetherQS on this PC runs in another session.
-    let session = librustdesk::platform::get_current_process_session_id();
     // The helper runs as SYSTEM: its token cannot even be opened from here, which also means elevated.
-    sys.processes().iter().any(|(pid, p)| {
-        usize::from(*pid) != me && p.name().to_lowercase() == name && librustdesk::platform::get_session_id_of_process(usize::from(*pid) as u32) == session && is_elevated(Some(usize::from(*pid) as u32)).unwrap_or(true)
-    })
+    session_processes().iter().any(|(pid, n)| *pid != me && *n == name && is_elevated(Some(*pid)).unwrap_or(true))
+}
+
+/// ID and lower-case name of the processes in this Windows session, those of SYSTEM too
+/// (`ProcessIdToSessionId` is refused for them).
+#[cfg(windows)]
+fn session_processes() -> Vec<(u32, String)> {
+    use windows_sys::Win32::System::RemoteDesktop::{WTSEnumerateProcessesW, WTSFreeMemory};
+    let Some(session) = librustdesk::platform::get_current_process_session_id() else {
+        return vec![];
+    };
+    let (mut list, mut n) = (std::ptr::null_mut(), 0);
+    unsafe {
+        if WTSEnumerateProcessesW(std::ptr::null_mut(), 0, 1, &mut list, &mut n) == 0 {
+            return vec![];
+        }
+        let name = |p: *const u16| if p.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(p, (0..).take_while(|i| *p.add(*i) != 0).count())).to_lowercase() };
+        let all = std::slice::from_raw_parts(list, n as usize);
+        let mine = all.iter().filter(|p| p.SessionId == session).map(|p| (p.ProcessId, name(p.pProcessName))).collect();
+        WTSFreeMemory(list as _);
+        mine
+    }
 }
 
 #[cfg(not(windows))]
@@ -461,6 +477,16 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tether_trust::policy::{resolve, Bundle, PROFILE_CUSTOMER};
+
+    /// The elevated helper is a SYSTEM process of this session, which this process may not open.
+    #[cfg(windows)]
+    #[test]
+    fn sees_system_processes_of_this_session() {
+        let all = session_processes();
+        assert!(all.iter().any(|(pid, _)| *pid == std::process::id()));
+        // winlogon.exe: a user's session, services.exe: the services' session.
+        assert!(all.iter().any(|(_, n)| n == "winlogon.exe" || n == "services.exe"), "{all:?}");
+    }
 
     #[test]
     fn proxy_url_without_credentials() {
