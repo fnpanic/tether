@@ -2536,7 +2536,7 @@ mod tests {
         let eff = tether_trust::policy::resolve(Some(&b), crate::policy::PROFILE, "u", None);
         assert_eq!(eff.get("health.agent"), "install");
         tick(&eff, NOW);
-        assert_eq!(request(Action::Install).state, "not-supported");
+        assert_eq!(request(Action::Install, "").state, "not-supported");
         assert_eq!(status().state, "not-supported");
     }
 

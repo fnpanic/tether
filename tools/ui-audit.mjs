@@ -30,8 +30,10 @@ const SIZES = {
 // ---- helpers for actions
 /** In the page: on how many lines the text of `el` stands. */
 const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
-const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: 4000 });
-const txt = (p, re) => p.getByText(re).first().click({ timeout: 4000 });
+// Layout is checked here, not speed: ten windows with 5000 hosts each keep a small CI machine busy for seconds.
+const CLICK = 20000;
+const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: CLICK });
+const txt = (p, re) => p.getByText(re).first().click({ timeout: CLICK });
 
 /** Desktop: an event from the backend, sent through the mock. */
 const emitMock = (event, name, payload) => (p) => p.evaluate(async ([event, name, payload]) => (await import("/src/lib/mock.ts")).emit(event, name, payload), [event, name, payload]);
@@ -230,20 +232,20 @@ const APPS = {
       ["team-activity-rewritten", "manage", "/?rewritten", { page: "Team activity" }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
-      ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: 4000 }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
+      ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: CLICK }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
       ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
       ["diag-created", "manage", "/", { page: "Diagnostics", act: async (p) => { const t = p.locator("main input, main textarea").first(); await t.fill(LONG); await btn(p, "Create ticket"); } }],
-      ["diag-open", "manage", "/", { page: "Diagnostics", act: (p) => p.getByRole("button", { name: /^Open the upload/ }).first().click({ timeout: 4000 }) }],
+      ["diag-open", "manage", "/", { page: "Diagnostics", act: (p) => p.getByRole("button", { name: /^Open the upload/ }).first().click({ timeout: CLICK }) }],
       ["publish-sheet", "manage", "/", { act: (p) => p.getByRole("button", { name: /^Publish/ }).first().click() }],
-      ["releases-publish", "manage", "/", { page: "Releases", act: (p) => p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: 4000 }) }],
-      ["releases-publish-silent", "manage", "/?silent", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: 4000 }); await p.getByRole("dialog").getByRole("checkbox").check({ timeout: 4000 }); } }],
-      ["releases-result-mixed", "manage", "/?mixed", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: 4000 }); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Sign and publish ·/ }).click({ timeout: 4000 }); await d.getByRole("button", { name: "Done" }).waitFor({ timeout: 8000 }); } }],
+      ["releases-publish", "manage", "/", { page: "Releases", act: (p) => p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: CLICK }) }],
+      ["releases-publish-silent", "manage", "/?silent", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: CLICK }); await p.getByRole("dialog").getByRole("checkbox").check({ timeout: CLICK }); } }],
+      ["releases-result-mixed", "manage", "/?mixed", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: CLICK }); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Sign and publish ·/ }).click({ timeout: CLICK }); await d.getByRole("button", { name: "Done" }).waitFor({ timeout: CLICK }); } }],
       // Publishing in progress (mock progress events): the progress is the sheet's content, the review form is gone, nothing cut at the edge of its scroll area, Cancel in view.
-      ["releases-publishing", "manage", "/?uploading", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: 4000 }); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Sign and publish ·/ }).click({ timeout: 4000 }); await d.getByRole("progressbar").first().waitFor({ timeout: 4000 }); }, expect: publishing }],
-      ["cleanup-silent", "manage", "/?silent", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /Clean up old releases/ }).click({ timeout: 4000 }); await p.getByText("Nothing can be deleted while a relay does not answer.").waitFor({ timeout: 4000 }); } }],
-      ["download-review", "manage", "/", { page: "Download page", act: async (p) => { await p.getByRole("button", { name: "Publish…", exact: true }).last().click({ timeout: 4000 }); await p.getByRole("dialog", { name: "Publish the download page" }).waitFor({ timeout: 4000 }); } }],
+      ["releases-publishing", "manage", "/?uploading", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /^Publish \d+ new build/ }).click({ timeout: CLICK }); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Sign and publish ·/ }).click({ timeout: CLICK }); await d.getByRole("progressbar").first().waitFor({ timeout: CLICK }); }, expect: publishing }],
+      ["cleanup-silent", "manage", "/?silent", { page: "Releases", act: async (p) => { await p.getByRole("button", { name: /Clean up old releases/ }).click({ timeout: CLICK }); await p.getByText("Nothing can be deleted while a relay does not answer.").waitFor({ timeout: CLICK }); } }],
+      ["download-review", "manage", "/", { page: "Download page", act: async (p) => { await p.getByRole("button", { name: "Publish…", exact: true }).last().click({ timeout: CLICK }); await p.getByRole("dialog", { name: "Publish the download page" }).waitFor({ timeout: CLICK }); } }],
       ["signed-in", "manage", "/?signin=policy-editor", { noUnlock: true }],
     ],
   },
@@ -391,7 +393,7 @@ try {
         await ctx.addInitScript(() => { window.__mockCalls = []; window.open = () => null; try { localStorage.setItem("tether.mock.seen", "1"); } catch {} });
         if (o.state) await ctx.addInitScript(fakeTauri, o.state);
         const p = await ctx.newPage();
-        p.setDefaultTimeout(6000);
+        p.setDefaultTimeout(CLICK);
         const errs = [];
         p.on("pageerror", (e) => errs.push(String(e).slice(0, 200)));
         let note = "";
