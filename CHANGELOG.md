@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.7.1
+### 0.7.1 (2026-12-25)
 
 Update the relays first, then the apps. Publish a policy with `connect.invitations` only after that: an older
 relay does not accept it.
