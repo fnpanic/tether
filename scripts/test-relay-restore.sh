@@ -79,6 +79,7 @@ mkdir -p -m 0750 /var/lib/tether-api/download/stable/technician
 echo '{}' | tee /var/lib/tether-api/download/{stable/releases.json,stable/technician/latest.json,index.html} >/dev/null
 echo program > /var/lib/tether-api/download/stable/Tether.exe
 echo '{"policy":1}' > /var/lib/tether-api/kept.json
+echo '[]' > /var/lib/tether-api/invites.json
 sleep 1   # hbbs writes the peer after its answer
 key=$(cat /var/lib/tether/id_ed25519.pub)
 # Written to all the time while it is copied, 500 rows at once: the copy may not hold half of them.
@@ -96,6 +97,7 @@ kill $writer
 [ "$(stat -c %a "$archive")" = 600 ] && [ "$(stat -c %a "$(dirname "$archive")")" = 700 ] || fail "others can read the backup"
 [ -z "$(ls -d /var/tmp/tether-backup.* 2>/dev/null)" ] || fail "a copy of the database was left behind"
 ! tar -tzf "$archive" | grep -q 'Tether.exe' || fail "release files in the backup"
+! tar -tzf "$archive" | grep -q 'invites.json' || fail "invitation links in the backup"
 cp "$archive" "$W/offsite.tar.gz"
 out=$(backup restore "$W/offsite.tar.gz") && fail "replaced a relay without --replace-live"
 grep -q "Nothing was changed" <<<"$out" || fail "no explanation: $out"

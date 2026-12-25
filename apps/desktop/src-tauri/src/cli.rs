@@ -55,6 +55,9 @@ pub struct Connect {
     pub view_only: bool,
     pub relay: bool,
     pub fullscreen: bool,
+    /// Opened from an invitation: the key fingerprint the other computer must have (invites.rs).
+    #[serde(skip)]
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]

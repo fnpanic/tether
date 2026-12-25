@@ -42,6 +42,11 @@ export const TEXTS = {
   },
   "click.only": { en: "When your technician connects, you will be asked to accept here.", de: "Wenn Ihr Techniker sich verbindet, werden Sie hier um Erlaubnis gefragt." },
 
+  // The invitation page (server/api/src/invite.html) names this link.
+  "invite.link": { en: "I have an invitation code", de: "Ich habe einen Einladungscode" },
+  "invite.code": { en: "Invitation code", de: "Einladungscode" },
+  "invite.use": { en: "OK", de: "OK" },
+
   // One per permission of commands.rs PERMS (its test checks that).
   "perm.keyboard": { en: "Control mouse and keyboard", de: "Maus und Tastatur steuern" },
   "perm.clipboard": { en: "Use the clipboard", de: "Zwischenablage benutzen" },

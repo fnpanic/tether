@@ -35,6 +35,7 @@ use tether_trust::team::{self, Grants, ManageRole, Oidc, OpenError, Permissions,
 use tether_trust::{reqauth, VerifyingKey};
 use tiny_http::Request;
 
+use crate::invites::{Owner, Person};
 use crate::oidc::{self, Claims, Reason};
 use crate::teamaudit::{self, Actor, Rec, Target};
 use crate::{audit, empty, hdr, header, json, load_json, lock, mkdirs, now, rate_ok, text, App, Body, Resp, LIMIT_SMALL};
@@ -473,6 +474,22 @@ impl Team {
         self.sessions_dirty = false;
     }
 
+    /// Whether `o` may (still) have invitations here (invites.rs): the roster has the key, or sign-in
+    /// is on with the same provider, the person not denied and their roles still give team access.
+    pub(crate) fn may_invite(&self, o: &Owner) -> bool {
+        match (&o.person, &self.signin) {
+            (None, _) => self.members.kids.get(&o.kid).is_some_and(|i| !self.members.who[*i].service),
+            (Some(p), Some(si)) => si.oidc.issuer == p.issuer && !si.deny.contains(&p.oid) && oidc::permissions(&p.roles, &si.roles).is_some(),
+            (Some(_), None) => false,
+        }
+    }
+
+    /// Who an invitation of this caller belongs to: the signed-in person, else the key.
+    fn owner(&self, actor: &Actor, session: Option<&String>) -> Owner {
+        let person = session.and_then(|k| self.sessions.get(k)).zip(self.signin.as_ref()).map(|(s, si)| Person { issuer: si.oidc.issuer.clone(), oid: s.oid.clone(), roles: s.roles.clone() });
+        Owner { kid: actor.key_fingerprint.clone(), person }
+    }
+
     /// A signed team document is in force (one that could not be read has no members).
     pub(crate) fn signed(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| d.serial > 0)
@@ -550,6 +567,7 @@ impl App {
         let bytes = serde_json::to_vec(&roster).map_err(crate::internal)?;
         self.write_atomic(&self.data.join("team/roster.json"), &bytes, 0o600).map_err(crate::internal)?;
         self.team.set_roster(roster, keys);
+        self.invites_check_owners();
         Ok(empty(204))
     }
 
@@ -574,6 +592,7 @@ impl App {
             }
         }
         let ended = self.team.set_doc(&d, keys, body);
+        self.invites_check_owners();
         eprintln!("team: signed team document {} accepted ({} members, {} with a key here)", d.serial, d.members.len(), self.team.members.who.len());
         for (s, why) in ended {
             eprintln!("team: session of {} ({}) ended: {why}", s.oid, s.kid);
@@ -702,6 +721,17 @@ impl App {
                     let (event, target, detail) = teamaudit::posted(body).map_err(|e| text(400, &e))?;
                     self.audit_pending = Some(Rec { self_reported: true, ..Rec::new(event, Some(actor), Some(ip), target, detail) });
                     Ok(empty(204))
+                }
+                (_, r) if r == "invites" || r.starts_with("invites/") => {
+                    if service {
+                        return Err(text(403, "not for service entries"));
+                    }
+                    let owner = self.team.owner(&actor, session.as_ref());
+                    match (method, r.strip_prefix("invites/")) {
+                        ("POST", _) => self.invite_create(body, owner, &name),
+                        ("GET", _) => self.invite_list(&owner),
+                        (_, id) => self.invite_withdraw(id.unwrap_or_default(), &owner),
+                    }
                 }
                 // Sign-out: the key's session ends (a roster key has none: nothing to end).
                 ("DELETE", "session") => {
@@ -989,6 +1019,9 @@ impl App {
         let none = Value::Null;
         let dev = |r: &str, suffix: &str| r.strip_prefix("status/")?.strip_suffix(suffix).map(str::to_owned);
         Some(match (method, rest) {
+            // The invitation's id is added when it is made (invites.rs).
+            ("POST", "invites") => ("invite-create", Target::default(), none),
+            ("DELETE", r) if r.starts_with("invites/") => ("invite-withdraw", Target::default(), serde_json::json!({"invite": teamaudit::text(&r["invites/".len()..])})),
             ("GET", "audit") => ("session-audit-read", query_param(url, "device").map(|d| Target::asked(&d)).unwrap_or_default(), none),
             // The term and version asked; the search adds the number of hits (never the hits).
             ("GET", "status/software") => ("search", Target::default(), crate::status::search_detail(url)),
@@ -1049,7 +1082,9 @@ pub(crate) fn query_param(url: &str, k: &str) -> Option<String> {
 /// The body limit of a member route; `None`: not one (`404`).
 fn route_limit(method: &str, rest: &str) -> Option<u64> {
     match (method, rest) {
-        ("GET", "me" | "devices" | "tags" | "audit" | "status") => Some(LIMIT_SMALL),
+        ("GET", "me" | "devices" | "tags" | "audit" | "status" | "invites") => Some(LIMIT_SMALL),
+        ("POST", "invites") => Some(LIMIT_SMALL),
+        ("DELETE", r) if r.starts_with("invites/") => Some(LIMIT_SMALL),
         ("GET", r) if r.starts_with("status/") => Some(LIMIT_SMALL),
         ("POST", r) if r.starts_with("status/") && (r.ends_with("/link") || r.ends_with("/allow-claim")) => Some(LIMIT_SMALL),
         ("POST", "audit-event") => Some(LIMIT_SMALL),

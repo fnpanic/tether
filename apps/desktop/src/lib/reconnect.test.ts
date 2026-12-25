@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import invites from "../../src-tauri/src/invites.rs?raw";
 import unattended from "../../src-tauri/src/unattended.rs?raw";
 import { canRetry, classify, delayMs, failureText, onFailure, reconnectMinutes, type Series } from "./reconnect";
 
@@ -115,6 +116,14 @@ describe("reconnect", () => {
       expect(failureText(text), text).toMatch(shown);
       expect(canRetry(err(text, false)), text).toBe(retry);
     }
+  });
+
+  it("another computer than the invited one: said as it is, never retried", () => {
+    const text = /OTHER_COMPUTER: &str = "([^"]*)"/.exec(invites)![1];
+    const m = { type: "error", title: "Connection closed", text, retry: false };
+    expect(failureText(text)).toBe(text);
+    expect(canRetry(m)).toBe(false);
+    expect(onFailure({ attempt: 1, startedAt: 0 }, classify(m), 1000, 10).kind).toBe("give-up");
   });
 
   it("parses the policy value", () => {

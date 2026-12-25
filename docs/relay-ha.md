@@ -244,6 +244,9 @@ Tether Manage (implemented in 0.4.0; the server setting is a comma-separated rel
    artifacts first and `latest.json` last on each node.
 4. Devices: `GET /api/admin/devices` from every node. Merge by `uuid` and keep the newest
    `last_seen`, because a client heartbeats to whichever node it uses.
+   Invitation links ([invitations.md](invitations.md)) are per relay too and are not written to every
+   node: Tether creates one on the first relay that takes it, TetherQS asks all of them. While that
+   relay is down its invitations cannot be used; ID and password work through the other.
 5. Diagnostics: create the ticket on the first reachable node, then `{"ticket": …}` on the others.
    List `GET /api/admin/diag` from all nodes and download from the node that reports `uploaded`.
 

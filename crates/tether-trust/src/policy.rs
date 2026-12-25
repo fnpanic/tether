@@ -131,6 +131,7 @@ pub const FEATURES: &[Feature] = &[
     // Connections.
     b!("connect.outgoing", "connections", "Allow connecting to other devices", "Verbindungen zu anderen Geräten erlauben", "Y", None, TECH),
     b!("connect.incoming", "connections", "Allow incoming sessions", "Eingehende Sitzungen erlauben", "Y", None, BOTH),
+    b!("connect.invitations", "connections", "Invitation links (optional extra beside ID and password)", "Einladungslinks (Zusatz neben ID und Passwort)", "N", None, BOTH),
     b!("connect.chat", "connections", "Chat in sessions", "Chat in Sitzungen", "Y", None, BOTH),
     t!("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "Nach Verbindungsverlust erneut verbinden (Minuten)", Kind::Number, "10", BOTH),
     b!("settings.server", "connections", "Allow changing the relay server", "Relay-Server ändern erlauben", "N", None, TECH),
@@ -409,6 +410,10 @@ impl Effective {
     }
     pub fn is_locked(&self, id: &str) -> bool {
         self.locked.contains(id)
+    }
+    /// Locked and off: not merely off by default.
+    pub fn locked_off(&self, id: &str) -> bool {
+        self.is_locked(id) && !self.on(id)
     }
     /// Core options to force (overwrite settings): locked features with a core option.
     pub fn core_overrides(&self) -> Vec<(&'static str, String)> {

@@ -16,7 +16,11 @@ pub fn run(args: Vec<String>) {
     // Started again while running: show the first window (one ID, one password). A `--cm`
     // process must keep running, the server talks to it.
     if !cm_process {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A newly downloaded file can bring an invitation in its name.
+            if let Some(exe) = argv.first() {
+                crate::invite::from_file(exe);
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -42,6 +46,7 @@ pub fn run(args: Vec<String>) {
                     update::wake();
                 });
                 update::spawn();
+                crate::invite::spawn();
             }
             librustdesk::ui::cm::start();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

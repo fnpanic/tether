@@ -59,6 +59,10 @@ export interface State {
   };
   update: { available: string | null; notes: string; required: boolean; forced_at: number | null; installing: boolean; error: string | null; last_check: string | null; check_failed: boolean; progress: [number, number] | null; serial: number; stale: boolean; phase: string; waiting_idle: boolean };
   clients: Client[];
+  /** What to say about an invitation link, null: none was used. */
+  invite: { tone: "ok" | "wait" | "error"; text: string } | null;
+  /** An invitation code can be typed (policy connect.invitations is not switched off). */
+  invite_code: boolean;
 }
 
 export interface Diagnostics {
@@ -84,6 +88,8 @@ export interface Probe {
 export const api = {
   state: () => invoke<State>("state"),
   refreshPassword: () => invoke("refresh_password"),
+  /** Rejects when it cannot be a code; the rest is told in `State.invite`. */
+  inviteCode: (code: string) => invoke("invite_code", { code }),
   authorize: (id: number) => invoke("cm_authorize", { id }),
   close: (id: number) => invoke("cm_close", { id }),
   chat: (id: number, text: string) => invoke("cm_chat", { id, text }),

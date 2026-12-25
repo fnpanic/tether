@@ -212,6 +212,11 @@ fn answer(r: reqwest::blocking::Response, limit: usize, want: &str) -> R<(u16, O
     Ok((code, etag, raw))
 }
 
+/// A signed request about invitations to one relay (`invites.rs`).
+pub(crate) fn invites_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
+    call_via(Some(&[relay.to_owned()]), method, path, body, &[], limit).map(|(c, _, b)| (c, b))
+}
+
 fn call(method: &str, path: &str, body: Option<&[u8]>, headers: &[(&str, String)], limit: usize) -> R<(u16, Vec<u8>)> {
     call_via(None, method, path, body, headers, limit).map(|(c, _, b)| (c, b))
 }

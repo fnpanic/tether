@@ -57,6 +57,7 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | Chart and alert rules | `scripts/test-deploy-files.sh` (needs `helm` and `promtool`) |
 | Relay | `scripts/build-relay.sh <dir>`, then `scripts/test-relay.sh <dir>` (Linux) |
 | Relay against the last release | then `scripts/test-version-skew.sh <dir> <dir for the old build>` (Linux) |
+| Invitation links, relay with both apps' own code | `scripts/test-invitations.sh` (Git Bash on Windows with WSL; not on GitHub) |
 | Rollout, backup and restore of a relay | `scripts/test-deploy-relay.sh`, `scripts/test-relay-restore.sh <dir>` (Linux, no root) |
 | Dependencies | `node scripts/dep-audit.mjs` (needs `cargo-audit`) |
 | Upstream | `scripts/check-upstream.sh` (needs `jq`) |

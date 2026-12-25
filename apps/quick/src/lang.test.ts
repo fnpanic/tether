@@ -5,7 +5,7 @@ import { setLang, t, TEXTS } from "./lang.ts";
 
 const names = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
 // The same word in both languages.
-const SAME = ["id", "tab.chat", "status.offline", "diag.version", "diag.updates", "diag.server", "diag.server.n", "diag.proxy"];
+const SAME = ["id", "invite.use", "tab.chat", "status.offline", "diag.version", "diag.updates", "diag.server", "diag.server.n", "diag.proxy"];
 
 test("every text exists in both languages, with the same placeholders", () => {
   for (const [key, { en, de }] of Object.entries(TEXTS)) {

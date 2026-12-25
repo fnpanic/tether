@@ -327,7 +327,61 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
         )}
       </Card>
       {clickOnly && <p className="mt-4 text-caption text-muted">{t("click.only")}</p>}
+      <Invitation s={s} />
     </>
+  );
+}
+
+/** Below the ID and password, which stay as they are: what became of an invitation link, and a small
+ *  link to type its code. */
+function Invitation({ s }: { s: State }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  return (
+    <div className="mt-3 text-caption">
+      <p role="status" data-testid="qs-invite" className={s.invite?.tone === "error" ? "text-danger" : "text-ink-80"}>
+        {s.invite?.text}
+      </p>
+      {s.invite_code && !open && s.invite?.tone !== "ok" && (
+        <button data-testid="qs-invite-link" className="mt-1 text-footnote text-muted underline underline-offset-2 hover:text-ink" onClick={() => setOpen(true)}>
+          {t("invite.link")}
+        </button>
+      )}
+      {s.invite_code && open && (
+        <form
+          className="mt-1 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            api.inviteCode(code).then(
+              () => (setOpen(false), setCode(""), setErr("")),
+              (e) => setErr(String(e)),
+            );
+          }}
+        >
+          <input
+            autoFocus
+            data-testid="qs-invite-code"
+            aria-label={t("invite.code")}
+            placeholder="XXXX-XXXX-XXXX"
+            value={code}
+            maxLength={100}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            className="h-9 min-w-0 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 font-mono text-caption tracking-wider focus-visible:border-focus focus-visible:outline-offset-0"
+          />
+          <Button className="!h-9" type="submit" disabled={!code.trim()}>
+            {t("invite.use")}
+          </Button>
+        </form>
+      )}
+      {err && open && (
+        <p role="alert" className="mt-1 text-footnote text-danger">
+          {err}
+        </p>
+      )}
+    </div>
   );
 }
 

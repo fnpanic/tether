@@ -70,6 +70,10 @@ pub struct State {
     update: update::State,
     blocked: bool,
     clients: Vec<Value>,
+    /// What to say about an invitation link, if one was used.
+    invite: Option<crate::invite::Shown>,
+    /// A code can be typed: the policy did not switch invitations off.
+    invite_code: bool,
     /// macOS only: what the Mac allows TetherQS (None elsewhere).
     mac: Option<MacPerms>,
 }
@@ -172,8 +176,16 @@ fn state() -> State {
         update: update::state(),
         blocked: update::blocked(),
         clients: sink::clients(),
+        invite: crate::invite::shown().filter(|_| crate::invite::allowed()),
+        invite_code: crate::invite::allowed(),
         mac: mac_perms(),
     }
+}
+
+/// The code of an invitation link, typed.
+#[tauri::command]
+fn invite_code(code: String) -> R<()> {
+    crate::invite::typed(&code)
 }
 
 #[tauri::command]
@@ -322,7 +334,7 @@ fn update_install() -> R<()> {
     }
     std::thread::spawn(|| {
         if let Err(e) = update::install() {
-            hbb_common::log::error!("update failed: {e}");
+            hbb_common::log::error!("update failed: {}", tether_trust::invite::mask(&e.to_string()));
         }
     });
     Ok(())
@@ -425,6 +437,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
     tauri::generate_handler![
         state,
         refresh_password,
+        invite_code,
         cm_authorize,
         cm_close,
         cm_chat,

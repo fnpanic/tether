@@ -10,6 +10,8 @@ import { useMode } from "./lib/mode";
 import { useToast } from "./components/ui";
 import { errorText } from "./lib/policy";
 import { AgentConsentDialog } from "./components/AgentHere";
+import { InviteDialog } from "./components/InviteDialog";
+import { useInviteWatch } from "./lib/invite";
 
 // Advanced mode is its own chunk: the simple home view never downloads or parses it.
 const Hosts = React.lazy(() => import("./pages/Hosts").then((m) => ({ default: m.Hosts })));
@@ -27,6 +29,7 @@ function Main() {
   }, [mode]);
   // Messages from outside the page (a refused link or shortcut): app.rs notify.
   const toast = useToast();
+  useInviteWatch(toast.show);
   useEffect(() => {
     const take = () => invoke<string | null>("take_notice").then((m) => m && toast.show(errorText(m)), () => {});
     if (!inTauri) return;
@@ -46,6 +49,7 @@ function Main() {
       {mode === "advanced" ? lazyHosts : <Home />}
       {/* The health agent's pre-dialog, in either view (agent_elevated.rs). */}
       <AgentConsentDialog onNotice={toast.show} />
+      <InviteDialog />
       {toast.node}
     </>
   );

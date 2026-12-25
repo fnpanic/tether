@@ -11,6 +11,7 @@ mod fluxrt;
 mod hosts;
 #[cfg(test)]
 mod instance;
+mod invites;
 mod keys;
 mod netpolicy;
 mod oidc;
