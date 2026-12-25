@@ -35,7 +35,10 @@ fi
 LOCK=/c/vms/night/buildlock.sh
 run() { if [ -f "$LOCK" ]; then bash "$LOCK" "$@"; else "$@"; fi; }
 if [ -z "${SKIP_UI_BUILD:-}" ]; then
-  run bash -c "cd '$R/apps/desktop' && npm ci --silent && npm run build && cd '$R/apps/quick' && npm ci --silent && npm run build" >&2
+  # The licence notices need vendor/ and the native libraries of a PC build.
+  export TAURI_ENV_TARGET_TRIPLE=aarch64-apple-darwin VCPKG_ROOT=${VCPKG_ROOT:-C:/vcpkg}
+  ui="npm ci --silent && npm run build && npm run licenses"
+  run bash -c "cd '$R/apps/desktop' && $ui && cd '$R/apps/quick' && $ui" >&2
 fi
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT

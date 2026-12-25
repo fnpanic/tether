@@ -1,7 +1,7 @@
 # Files copied to Linux relays and Macs as they are: keep LF on Windows checkouts too.
 *.sh text eol=lf
 server/systemd/* text eol=lf
-server/caddy/Caddyfile text eol=lf
+server/caddy/* text eol=lf
 
 # Patches are applied to LF checkouts of upstream (scripts/bootstrap.sh): keep them LF everywhere.
 patches/*.patch text eol=lf
@@ -11,7 +11,7 @@ deploy/monitoring/** text eol=lf
 # Kernel settings copied to Linux relays.
 server/sysctl/* text eol=lf
 
-# Paseo relay files, copied to the Hetzner node as they are.
+# Paseo relay files, copied to the server as they are.
 paseo-tunnel/relay/** text eol=lf
 
 # Patched TURN crate, copied into the relay build tree as it is.

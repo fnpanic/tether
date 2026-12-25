@@ -157,6 +157,7 @@ export const TEXTS = {
   "diag.defaults": { en: "Defaults", de: "Standard" },
   "license": { en: "Free software under the GNU Affero General Public License v3.", de: "Freie Software unter der GNU Affero General Public License v3." },
   "source": { en: "Source code:", de: "Quellcode:" },
+  "licenses": { en: "Third-party licences", de: "Lizenzen der enthaltenen Software" },
 
   "support": { en: "Send to support", de: "An den Support senden" },
   "support.how": {

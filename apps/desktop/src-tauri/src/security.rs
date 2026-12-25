@@ -21,6 +21,8 @@ pub(crate) const ENFORCED: &[(&str, &str)] = &[
     // No camera view and no remote terminal on a Tether host: the app has no consent UI for them.
     ("enable-camera", "N"),
     ("enable-terminal", "N"),
+    // No TCP tunnels: no Tether app can open one, so only other RustDesk viewers could use it.
+    ("enable-tunnel", "N"),
     // Tether has no "stop service" control. The core's --uninstall-service (run by every
     // upgrade's old uninstaller) writes stop-service=Y, which would keep the app offline for good.
     ("stop-service", "N"),
@@ -187,7 +189,7 @@ mod tests {
         apply_policy();
         assert_eq!(OVERWRITE_SETTINGS.read().unwrap().get("enable-check-update").map(String::as_str), Some("N"));
         assert_eq!(DEFAULT_SETTINGS.read().unwrap().get("temporary-password-length").map(String::as_str), Some("10"));
-        for k in ["enable-camera", "enable-terminal"] {
+        for k in ["enable-camera", "enable-terminal", "enable-tunnel"] {
             assert_eq!(OVERWRITE_SETTINGS.read().unwrap().get(k).map(String::as_str), Some("N"), "{k}");
             assert_eq!(hbb_common::config::Config::get_option(k), "N");
         }

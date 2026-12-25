@@ -810,6 +810,10 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
           </a>
         </p>
       )}
+      <details className="mt-2 text-footnote text-muted">
+        <summary className="cursor-pointer text-accent">{t("licenses")}</summary>
+        <iframe src="/third-party.html" sandbox="" loading="lazy" title={t("licenses")} className="mt-2 h-48 w-full rounded-lg border border-hairline" />
+      </details>
     </div>
   );
 }

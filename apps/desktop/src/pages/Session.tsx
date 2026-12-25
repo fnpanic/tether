@@ -33,6 +33,7 @@ import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
 import { canRetry, classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
+import { warningKey } from "../lib/power";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
@@ -1212,7 +1213,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
               onElevate,
               adminOn,
             )}
-          {item(t("actions.lock"), service ? t("actions.lock.hint") : t("actions.lock.no"), () => onAsk("lock"))}
+          {item(t("actions.lock"), service || !windows ? t("actions.lock.hint") : t("actions.lock.no"), () => onAsk("lock"))}
           {item(t("actions.restart"), t("actions.restart.hint"), () => onAsk("restart"))}
           {agent && item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
         </div>
@@ -1224,15 +1225,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
 function ConfirmAction({ what, windows, service, onCancel, onConfirm }: { what: "lock" | "restart"; windows: boolean; service: boolean; onCancel: () => void; onConfirm: () => void }) {
   const lock = what === "lock";
   const title = lock ? t("lock.title") : t("restart.title");
-  const text = lock
-    ? service
-      ? t("lock.service")
-      : windows
-        ? t("lock.qs")
-        : t("lock.other")
-    : service
-      ? t("restart.service")
-      : t("restart.qs");
+  const text = t(warningKey(what, windows, service));
   return (
     <div role="dialog" aria-label={title} className="animate-rise absolute left-1/2 top-16 z-30 w-[360px] -translate-x-1/2 rounded-2xl border border-white/10 glass p-4 text-center shadow-float">
       <div className="text-callout font-semibold">{title}</div>

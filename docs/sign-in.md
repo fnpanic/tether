@@ -180,6 +180,8 @@ The issuer is then `https://login.microsoftonline.com/<tenant id>/v2.0`.
 
 ### Release order
 
+For all parts together: [updates.md](updates.md#mixed-versions-and-the-order-of-updates).
+
 1. **Every relay first**: the relay update of release 0.7.0. A relay has it when `GET /api/team/config`
    answers `200` or `404 no sign-in configured`, not `404 not found` (the version number tether-api
    reports is not the release number). A relay without it refuses the signed team document,

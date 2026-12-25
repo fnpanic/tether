@@ -305,11 +305,11 @@ mod tests {
     #[test]
     fn relays_known_to_the_policy_but_not_configured() {
         let mut b = Bundle::default();
-        b.profiles.insert("technician".into(), Layer::from([(policy::SERVERS_LIST.into(), rule(State::Locked, Some("tether-desk.duckdns.org, Tether-Desk2.duckdns.org")))]));
+        b.profiles.insert("technician".into(), Layer::from([(policy::SERVERS_LIST.into(), rule(State::Locked, Some("relay1.example.com, Relay2.example.com")))]));
         b.groups.insert("g".into(), Group { profile: "customer".into(), overrides: Layer::from([(policy::SERVERS_LIST.into(), rule(State::On, Some("wss://relay3.example.com/ws/id")))]) });
-        let one = vec!["https://tether-desk.duckdns.org".to_owned()];
-        assert_eq!(unconfigured_hosts(&one, &[&b]), ["relay3.example.com", "tether-desk2.duckdns.org"]);
-        let all = vec!["https://tether-desk.duckdns.org".into(), "https://tether-desk2.duckdns.org/".into(), "https://relay3.example.com:443".into()];
+        let one = vec!["https://relay1.example.com".to_owned()];
+        assert_eq!(unconfigured_hosts(&one, &[&b]), ["relay2.example.com", "relay3.example.com"]);
+        let all = vec!["https://relay1.example.com".into(), "https://relay2.example.com/".into(), "https://relay3.example.com:443".into()];
         assert!(unconfigured_hosts(&all, &[&b]).is_empty());
         // An off/hidden server list adds nothing.
         b.profiles.get_mut("technician").unwrap().get_mut(policy::SERVERS_LIST).unwrap().state = State::Off;

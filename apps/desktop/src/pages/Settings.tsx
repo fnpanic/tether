@@ -585,6 +585,10 @@ function About({ status }: { status: Status | null }) {
           Source code: {status.source}
         </a>
       )}
+      <details>
+        <summary className="cursor-pointer text-accent">Third-party licences</summary>
+        <iframe src="/third-party.html" sandbox="" loading="lazy" title="Third-party licences" className="mt-2 h-64 w-full rounded-lg border border-hairline" />
+      </details>
     </div>
   );
 }

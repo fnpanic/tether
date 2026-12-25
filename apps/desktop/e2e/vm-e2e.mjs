@@ -15,7 +15,7 @@ const ROOT = resolve(import.meta.dirname, "../../..");
 const VM_IP = process.env.VM_IP || "172.30.252.30";
 const QS_CDP = `http://${VM_IP}:${process.env.QS_CDP || 9334}`;
 const TECH = process.env.TECH_EXE || "C:\\cargo-target\\tether\\release\\tether.exe";
-const SSH_KEY = process.env.SSH_KEY || join(homedir(), ".ssh", "tether_oracle");
+const SSH_KEY = process.env.SSH_KEY || join(homedir(), ".ssh", "id_ed25519");
 const OUT = join(ROOT, "tools/bench/results/vm-e2e.json");
 const REC_DIR = join(homedir(), "Videos", "Tether");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -127,7 +127,8 @@ async function main() {
     // 4. Relay failures mid-session. Interruption = failure -> first picture drawn afterwards
     // (viewer clock; a hook timestamps every canvas draw). A session that was not on the failed
     // relay is simply not interrupted, which is what high availability should give.
-    const RELAYS = ["opc@158.101.205.185", "opc@92.5.231.71"];
+    const RELAYS = (process.env.RELAY_SSH ?? "").split(" ").filter(Boolean); // "user@host user@host"
+    if (RELAYS.length !== 2) throw new Error("set RELAY_SSH to both relays, or use --skip-reconnect");
     const ssh = (host, cmd) => execFileSync("ssh", ["-i", SSH_KEY, "-o", "ConnectTimeout=20", host, cmd], { stdio: "ignore" });
     await v.evaluate(() => {
       if (window.__dh) return;
@@ -159,7 +160,7 @@ async function main() {
       await sleep(6000);
     };
     // Which relay carries the session: each hbbr reports its open sessions at /readyz/relay.
-    const NAMES = ["tether-desk.duckdns.org", "tether-desk2.duckdns.org"];
+    const NAMES = RELAYS.map((r) => r.split("@").pop());
     const carrier = async () => {
       for (let i = 0; i < NAMES.length; i++) {
         const body = await fetch(`https://${NAMES[i]}/readyz/relay`).then((r) => r.text()).catch(() => "");

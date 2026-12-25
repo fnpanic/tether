@@ -38,7 +38,7 @@ The recipe behind "always connects":
 | --- | --- |
 | **Route racing (Happy Eyeballs)** | Up to four routes to the own relay: `wss://relay` on 443 and on 80, each through the detected proxy and direct. They start 300 ms apart; the first completed TLS + WebSocket handshake wins and the rest are dropped. Code: `hbb_common::websocket::{connect_routes, WsFramedStream::race}`. |
 | Cached winner | The winning route (port and proxy/direct) is stored per relay host and tried first next time, for both `/ws/id` and `/ws/relay`. |
-| TLS on port 80 | On the relay, firewalld forwards TCP 80 to Caddy's 443 listener, so it is the same certificate and the same endpoints. The OCI security list allows TCP 80. |
+| TLS on port 80 | Optional on the relay (`TLS_PORT_80=on`, [deployment.md](deployment.md#port-80)): the same certificate and endpoints as on 443. Without it the relay's port 80 only redirects browsers, and the routes on 80 fail. |
 | Dead or wrong proxy | The direct routes run alongside the proxy routes, so a broken proxy setting cannot keep Tether offline. |
 | TLS inspection | Works (OS trust store fallback), unlike AnyDesk. The session stays end-to-end encrypted inside it. |
 | Quiet operation | No upstream `/api/heartbeat` polling. Since 0.3 the policy client sends one small heartbeat per policy check to `tether-api` (see `docs/api.md`). |
@@ -116,7 +116,7 @@ new connection drawn on the canvas.
 
 ## Several rendezvous servers
 
-`TETHER_SERVER` may list several servers (`tether-desk.duckdns.org,tether-desk2.duckdns.org`), and
+`TETHER_SERVER` may list several servers (`relay1.example.com,relay2.example.com`), and
 the policy feature `servers.list` adds more (host names or `wss://host/path` URLs; no ports, IPs,
 plain `ws://` or credentials; all verified with the same compiled-in server key). Hosts keep one
 independent registration loop per server. Viewers ask the last server that worked first and the

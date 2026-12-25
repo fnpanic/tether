@@ -312,7 +312,7 @@
       "type": "stat",
       "title": "Uptime",
       "id": 5,
-      "description": "The Hetzner node reboots nightly at 04:00.",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

@@ -26,15 +26,15 @@ Everything else is installed by the script under `.tools/` in the repository (no
 ## Build
 
 ```bash
-export TETHER_SERVER=tether-desk.duckdns.org
-export TETHER_PUB_KEY=fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=
-export TETHER_ADMIN_PUB_KEY=LdVr9FeDLNbgO6T8PPHddPsicLPr5Hkly1MXqmaLwKI=
-export TETHER_UPDATER_PUB_KEY=dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFBRDBDM0ZCRENBM0I0RUEKUldUcXRLUGMrOFBRR3ZGdVZuSXp2QlBUTGRmUVl1bkVDWjk4Ymh6c0w2YnJBK0tVWm82YXZteFAK
+export TETHER_SERVER=relay.example.com
+export TETHER_PUB_KEY=<your relay's public key>
+export TETHER_ADMIN_PUB_KEY=<admin public key, Tether Manage › Keys>
+export TETHER_UPDATER_PUB_KEY=<update signing public key, Tether Manage › Keys>
 bash scripts/build-macos.sh
 ```
 
-These are the production values (relay `tether-desk.duckdns.org`). The script stops with this
-list if one is missing; release builds refuse to compile without them. The first run takes long
+Use the same four values as for your Windows builds
+([getting-started.md](getting-started.md#the-four-values)). The script stops when one is missing; release builds refuse to compile without them. The first run takes long
 (vcpkg builds ffmpeg and the codecs twice, one per architecture); later runs reuse everything.
 
 Optional variables:
@@ -114,7 +114,7 @@ Settings and add the apps again).
 
 **Stable signature (from 0.5.3, free):** the Mac build runner signs both release apps with one
 self-signed code-signing certificate (`Tether Code Signing`, SHA-1 `BCF53642…FB33`, see
-[code-signing.md](code-signing.md#status-the-two-certificates)). CI signs ad-hoc
+[code-signing.md](code-signing.md#status-the-maintainers-two-certificates)). CI signs ad-hoc
 ([below](#builds-from-github)). The designated requirement then names that certificate
 instead of one build's hash, so the permissions survive updates (one last re-grant when moving from
 an ad-hoc build). Gatekeeper still needs **Open Anyway** once (no Apple notarization), as before.

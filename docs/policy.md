@@ -11,7 +11,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `permission.file-transfer` | permissions | Allow file transfer | `Y` | technician, customer | `enable-file-transfer` |
 | `permission.audio` | permissions | Share audio | `N` | technician, customer | `enable-audio` |
 | `permission.restart` | permissions | Allow remote restart | `Y` | technician, customer | `enable-remote-restart` |
-| `permission.tunnel` | permissions | Allow TCP tunnels | `N` | technician, customer | `enable-tunnel` |
+| `permission.tunnel` | permissions | Allow TCP tunnels (only Tether before 0.8.0) | `N` | technician, customer | – |
 | `permission.block-input` | permissions | Allow blocking local input | `Y` | technician, customer | `enable-block-input` |
 | `security.approve-mode` | security | How incoming sessions are approved (both, click, password) | `both` | technician, customer | `approve-mode` |
 | `security.verification-method` | security | Accepted passwords (both, use-temporary-password, use-permanent-password) | `both` | technician, customer | `verification-method` |

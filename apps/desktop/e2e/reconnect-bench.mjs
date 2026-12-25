@@ -1,11 +1,11 @@
 // Visible interruption when the relay connection is lost (docs/connection-resilience.md).
 //
-//   node e2e/reconnect-bench.mjs --exe path [--runs 5] [--restart "<shell command>"] [--logs dir]
+//   node e2e/reconnect-bench.mjs --exe path [--runs 5] --restart "<shell command>" [--logs dir]
 //
 // One machine, two profiles (host rcx-a with its own ID, viewer rcx-b), driven only over DevTools:
 // no window is moved, raised or focused. DevTools hooks in the viewer timestamp every canvas draw
-// and the moment the reconnect overlay appears. Each run executes --restart (default: restart hbbr
-// on the production relay over SSH). The desktop may be static, so the last frame before the drop
+// and the moment the reconnect overlay appears. Each run executes --restart, a command
+// that restarts hbbr on the relay, e.g. 'ssh <user>@<relay> "sudo systemctl restart tether-hbbr"'. The desktop may be static, so the last frame before the drop
 // is not observable; a new connection always sends a first frame. Reported per run:
 //   loss→frame: overlay shown (drop detected) → first frame drawn after it (lower bound)
 //   cmd→frame:  restart command started → first frame after it (upper bound; includes SSH)
@@ -23,7 +23,7 @@ const { values: opt } = parseArgs({
   options: {
     exe: { type: "string" },
     runs: { type: "string", default: "5" },
-    restart: { type: "string", default: 'ssh -i ~/.ssh/tether_oracle opc@158.101.205.185 "sudo systemctl restart tether-hbbr"' },
+    restart: { type: "string" },
     hold: { type: "string" },
     // Restart the rendezvous server instead: the running session must not notice (the host's
     // re-registration time is in the hbbs log: "IP change of <id>" after "Listening on").

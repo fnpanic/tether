@@ -11,9 +11,9 @@ estimates with the reason given; *computed* ones follow from the two.
 
 ## Short version
 
-| | Today (CX23 + Oracle) | Needed for 10k / 3k |
+| | Two small servers (4 GB + 1 GB) | Needed for 10k / 3k |
 |---|---|---|
-| Rendezvous (hbbs + front end), per node | breaks around 4 000 devices on Oracle (1 GB RAM), ~5 000 on the CX23 (CPU) | 10 000 WebSockets: nginx 0.41 GB + 0.43 core (Caddy 1.1 GB + 0.76 core), hbbs 0.24 GB + 0.22 core (*measured*, [proxy-benchmark.md](proxy-benchmark.md)) |
+| Rendezvous (hbbs + front end), per node | breaks around 4 000 devices with 1 GB RAM, ~5 000 with 2 shared vCPUs (CPU) | 10 000 WebSockets: nginx 0.41 GB + 0.43 core (Caddy 1.1 GB + 0.76 core), hbbs 0.24 GB + 0.22 core (*measured*, [proxy-benchmark.md](proxy-benchmark.md)) |
 | Relay traffic | one 1 Gbit node | 1.6–1.8 Gbit/s peak expected, 2.7 pessimistic, 3.5 Gbit/s if every session were relayed (*computed*) |
 | Relay CPU | – | 3.2–3.5 cores per relayed Gbit/s at 0.5–1 Gbit/s per node, front end + hbbr, about the same for nginx and Caddy (*measured*) |
 | tether-api | fine | 33 req/s normal, 500 req/s with `policy.fast-apply`; 1 500 req/s took one core (*measured*) |
@@ -74,7 +74,7 @@ Monthly relay egress (*computed*, 3 000 concurrent for the equivalent of 6 h on 
 
 ### Rendezvous (hbbs) per node
 
-Each device keeps one TLS WebSocket to every rendezvous node (`tether-desk`, `tether-desk2`), so
+Each device keeps one TLS WebSocket to every rendezvous node (`relay1`, `relay2`), so
 **each** node holds all 10 000:
 
 | | Per second | Source |
@@ -90,7 +90,7 @@ Stock RustDesk clients on UDP or TCP 21116 are cheaper for hbbs than WebSockets 
 
 ### tether-api
 
-All devices use the **first** reachable relay API (`tether-desk`). Per device every
+All devices use the **first** reachable relay API (`relay1`). Per device every
 `policy.refresh-minutes` (15): `GET /api/server-keys`, `GET /api/policy` (304 when current),
 `POST /api/heartbeat`.
 
@@ -517,7 +517,7 @@ Revised after the front-end benchmark ([proxy-benchmark.md](proxy-benchmark.md))
 The old figure of 4.4 cores per relayed Gbit/s came from a single 0.5 Gbit/s run with a Caddy
 client layer; per node at the planned 0.5–0.65 Gbit/s the relay costs 3.5–4 PC cores per Gbit/s
 whichever front runs. What nginx changes is the signalling side (2.7× less memory, 45 % less CPU
-per idle device) and small nodes (Oracle, Cloud).
+per idle device) and small nodes.
 
 ### Options
 
@@ -567,23 +567,23 @@ flowchart LR
   D -- "/api, latest.json" --> F1
   D -. "release files (signed)" .-> OS[(Object Storage)]
   subgraph FSN1
-    F1["front 1 tether-desk: nginx, hbbs+TURN, tether-api, hbbr"]; R1[relay]; R2[relay]
+    F1["front 1 relay1: nginx, hbbs+TURN, tether-api, hbbr"]; R1[relay]; R2[relay]
   end
   subgraph NBG1
-    F2["front 2 tether-desk2: nginx, hbbs+TURN, tether-api, hbbr"]; R3[relay]; R4[relay]
+    F2["front 2 relay2: nginx, hbbs+TURN, tether-api, hbbr"]; R3[relay]; R4[relay]
   end
   subgraph HEL1
     R5[relay]; R6[relay]
   end
   F1 -. "least loaded healthy relay" .-> R1 & R3 & R5
   F2 -. "least loaded healthy relay" .-> R2 & R4 & R6
-  O[Oracle: backup relay only] -.-> F1
+  O[small server elsewhere: backup relay only] -.-> F1
 ```
 
-- **Fronts** keep the names clients know (`tether-desk`, `tether-desk2`) and run the whole bundle;
+- **Fronts** keep the names clients know (`relay1`, `relay2`) and run the whole bundle;
   devices register with both, viewers race both, each hbbs hands out any healthy relay (least
   loaded). They relay too. **Relay nodes** run the same bundle under their own names, listed in
-  both fronts' `RELAY_SERVERS` only (no client change to add one). Oracle stays a `|backup` relay.
+  both fronts' `RELAY_SERVERS` only (no client change to add one). The small one stays a `|backup` relay.
 - Set `TOTAL_BANDWIDTH` on every hbbr above its port (e.g. 2048): its default (1024 Mb/s) would
   cap a node exactly at the port, with seconds of queueing (Measured › Relay).
 - The two fronts sit in different locations; HEL1 holds relays only, so losing it never costs a
@@ -638,7 +638,7 @@ level, early enough to order a node (AX41: usually provisioned within a day):
 |---|---|---|
 | `CapacityEgress` | a node sends > 40 % of its port for 15 min | add a relay node (keep the locations balanced) |
 | `CapacityCpu` | CPU > 40 % for 30 min | add a node |
-| `CapacityMemory` | memory used > 40 % for 30 min | find the cause (on AX41 it should never happen) |
+| `CapacityMemory` | memory used > 40 % for 30 min (nodes of 8 GB and more) | find the cause (on AX41 it should never happen) |
 | `CapacitySignalling` | a front holds > 15 000 WebSockets for 30 min | the device count outgrew the 10 000 plan: fronts need 2× room |
 | `ListenQueueOverflow` | any listen-queue overflow | check backlogs / somaxconn |
 
@@ -646,7 +646,7 @@ The existing `HighCpu` (90 %), `MemoryLow`, `ConntrackAlmostFull`, `HbbrSaturate
 sessions; set its threshold to the node's plan, e.g. 620 for an AX41) and `TurnAllocationsNearCap`
 stay as the "now" alarms. For other layouts the factor is N / (N − largest location).
 
-### Path from today (1 CX23 primary + 1 Oracle backup)
+### Path from two small servers
 
 Relayed peak by device count (pessimistic: 30 % of devices in a session at peak, 75 % of those
 relayed, p99.9 as in the capacity model) and the smallest layout that survives losing its largest
@@ -654,7 +654,7 @@ location at ≤ 65 %:
 
 | Devices | Relayed sessions | Peak out (p99.9) | Layout (FSN1 / NBG1 / HEL1) | Capacity after losing a location | Cost |
 |---|---|---|---|---|---|
-| today (< 1 000) | < 225 | < 0.33 Gbit/s | CX23 + Oracle (no location redundancy) | – | ~€5 |
+| today (< 1 000) | < 225 | < 0.33 Gbit/s | the two small servers (no location redundancy) | – | ~€5 |
 | 1 000 | 225 | 0.33 | 1 / 1 / – (two AX41 fronts) | 0.65 | €118 |
 | 2 500 | 560 | 0.75 | 1 / 1 / 1 | 1.30 | €177 |
 | 5 000 | 1 125 | 1.40 | 2 / 2 / 1 | 1.95 | €295 |
@@ -664,12 +664,12 @@ location at ≤ 65 %:
 Steps (each: watch the alerts and the dashboards for a week before the next):
 
 1. **Now** (no new servers): switch both nodes to nginx (`PROXY=nginx`, proxy-benchmark.md
-   "Migration"): Oracle (1 GB) then holds memory for ~9 000 instead of ~4 000 devices, the CX23
+   "Migration"): the 1 GB node then holds memory for ~9 000 instead of ~4 000 devices, the CX23
    gets 45 % less signalling CPU. Install the monitoring (docs/monitoring.md) if not done.
 2. **At ~1 000 devices, or before relying on the setup**: order an AX41 in NBG1, install it as
-   `tether-desk2` (same key pair; DNS switch as in relay-ha.md "Hetzner primary, Oracle backup"),
-   Oracle becomes `|backup` relay only. Move release files to object storage.
-3. **Before ~2 500 devices**: replace the CX23 front by an AX41 in FSN1 (`tether-desk`: copy key,
+   `relay2` (same key pair, then switch the DNS name),
+   the small backup becomes `|backup` relay only. Move release files to object storage.
+3. **Before ~2 500 devices**: replace the CX23 front by an AX41 in FSN1 (`relay1`: copy key,
    tether-api data and certificate state, switch DNS), add the first HEL1 relay.
 4. **At ~5 000 devices** (or `CapacityEgress`): one more relay in FSN1 and NBG1 (2 / 2 / 1).
 5. **At ~7 500**: second HEL1 relay (2 / 2 / 2).
@@ -677,12 +677,14 @@ Steps (each: watch the alerts and the dashboards for a week before the next):
 
 Adding a relay: `PROXY=nginx install.sh relayN.<domain>` with the same key pair (and `keys.env`
 during a rotation), add it to both fronts' `RELAY_SERVERS`, restart hbbs on the fronts (sessions on
-hbbr are untouched), add it to the monitoring.
+hbbr are untouched), add it to the monitoring ([monitoring.md](monitoring.md#install), "More than two
+relays"): an alert covers only the relays that are listed there.
 
 ## Kernel and limits
 
 `server/sysctl/90-tether.conf` (installed by `install.sh`):
-`nf_conntrack_max` 524 288 (two tracked connections per proxied WebSocket),
+`nf_conntrack_max` 524 288 (two tracked connections per proxied WebSocket; `install.sh` also has the
+module `nf_conntrack` loaded at boot, without which the value is not applied),
 `somaxconn` / `tcp_max_syn_backlog` 8192 (storms), `rmem_max` 8 MiB (hbbs `-M`), BBR + fq,
 `ip_local_reserved_ports` 21114-21126. File descriptors: hbbs/hbbr/Caddy units already have
 `LimitNOFILE` ~1M (a front needs ~20 000 for Caddy, 10 000 for hbbs, plus 2 per relayed session);
@@ -709,8 +711,8 @@ signals behind them:
 
 ## Rollout plan
 
-The steps by device count are in [Path from today](#path-from-today-1-cx23-primary--1-oracle-backup).
-Each software update, on every node (Oracle backup first, then the others one by one): build from
+The steps by device count are in [Path from two small servers](#path-from-two-small-servers).
+Each software update, on every node (the backup first, then the others one by one): build from
 this branch (`scripts/build-relay.sh`, `scripts/test-relay.sh`); back up binaries, front-end
 config and units (`*.bak-…`); install `hbbs`, `hbbr`, `tether-api`, the front-end config
 (`server/caddy/Caddyfile` or, with `PROXY=nginx`, `server/nginx/nginx.conf` through install.sh),

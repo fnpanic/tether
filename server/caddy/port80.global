@@ -1,0 +1,13 @@
+# Installed in /etc/tether/caddy.d/ with TLS_PORT_80=on (server/install.sh). Port 80 answers TLS;
+# plain HTTP on it still gets the redirect to https.
+# Caddy refuses TLS on the port it takes for plain HTTP, so that is moved to one nothing listens on.
+http_port 21126
+auto_https disable_redirects
+servers :80 {
+	max_header_size 32KB
+	protocols h1 h2
+	listener_wrappers {
+		http_redirect
+		tls
+	}
+}

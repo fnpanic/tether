@@ -6,7 +6,21 @@ certificate is trusted only where it is installed. Elsewhere the results are Sma
 and ML detections on Windows (Defender `Bearfoos.A!ml`, Sophos `Generic ML PUA`,
 docs/release-checks.md) and Gatekeeper's "Open Anyway" on the Mac.
 
-## Status: the two certificates
+## Your own deployment
+
+The certificates and installers in `certs/` belong to the maintainer's builds. **Never hand them to your
+users:** they would make their computers trust the maintainer's software and do nothing for yours. The
+fingerprints on this page are the maintainer's too.
+
+1. Make your own certificates: `scripts/make-windows-cert.ps1`, on a Mac `scripts/make-macos-cert.sh`.
+   Each also writes an installer that makes a computer trust it.
+2. They are written beside the private key. Publish only the public files: `Install … certificate.cmd`,
+   `Remove … certificate.cmd`, `.mobileconfig` and `.cer`. Never the `.pfx`, the `.p12` or a password.
+3. `scripts/trust-windows-cert.ps1` and `scripts/trust-macos-cert.sh` accept one certificate only, by its
+   fingerprint: put yours in before you publish them.
+4. Wherever this page says `certs/`, use your own files.
+
+## Status: the maintainer's two certificates
 
 | | Windows | macOS |
 | --- | --- | --- |

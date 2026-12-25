@@ -57,6 +57,18 @@
       flush_interval -1
     }
   }
+  # Readiness of one hbbr pod, for an hbbs or a probe outside the cluster (docs/relay-ha.md): 200
+  # "ready sessions=N", 503 while it drains. Any other /readyz path is an error, never a healthy relay.
+  @readyz path_regexp readyz ^/readyz/relay/([0-9]{1,3})$
+  handle @readyz {
+    rewrite * /readyz
+    reverse_proxy {{ $fn }}-hbbr-{re.readyz.1}:21121
+  }
+  # Two paths: with one alone Caddy would sort this before the expression above.
+  @noreadyz path /readyz /readyz/*
+  handle @noreadyz {
+    respond 404
+  }
   # Public key hbbs signs with (all hbbs pods share the key), for Tether Manage's rotation check.
   handle /rendezvous/pubkey {
     rewrite * /pubkey

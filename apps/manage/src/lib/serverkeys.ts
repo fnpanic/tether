@@ -109,16 +109,16 @@ export function switchCommands(servers: string[]): string {
     .map(host)
     .map(
       (h) =>
-        `ssh opc@${h} 'install -d -m 0700 ~/tether-key'\n` +
-        `scp id_ed25519 id_ed25519.pub rotate-key.sh opc@${h}:tether-key/\n` +
-        `ssh opc@${h} 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'`,
+        `ssh USER@${h} 'install -d -m 0700 ~/tether-key'\n` +
+        `scp id_ed25519 id_ed25519.pub rotate-key.sh USER@${h}:tether-key/\n` +
+        `ssh USER@${h} 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'`,
     )
     .join("\n");
 }
 
 /** Phase 3b on VM relays: stop accepting the old key. */
 export function retireCommands(servers: string[]): string {
-  return servers.map(host).map((h) => `ssh opc@${h} 'sudo bash ~/tether-key/rotate-key.sh retire'`).join("\n");
+  return servers.map(host).map((h) => `ssh USER@${h} 'sudo bash ~/tether-key/rotate-key.sh retire'`).join("\n");
 }
 
 export function helmSwitch(oldKey: string): string {
