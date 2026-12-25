@@ -90,6 +90,11 @@ the host cannot read and names them; same protocol fields `FileTransferError.ski
 `FileTransferSendRequest.skip_unreadable = 6`), `bb87ffe7` and `f271b32d`. Both sides keep working
 with versions that do not know the fields.
 
+Taken in 0.7.1 (shared clipboard, Windows): `c7436845` (a copy made through OLE, such as PowerShell
+`Set-Clipboard`, is read once, after the program is done with it) and from `8a77b376` the checks on what a
+received copy may contain and unpack to. Not taken from it: the change in `wf_cliprdr.c`; also not the
+`arboard` updates that go with them.
+
 Side effects of the pin worth knowing:
 
 - **Windows pipes and versions.** A 1.5.3 client refuses a main or service pipe with the old
@@ -104,7 +109,7 @@ Side effects of the pin worth knowing:
 
 | PR | What it is | Why not now |
 | --- | --- | --- |
-| 16917 (and its larger draft 16975) | Host option: type text as real key presses, so it reaches VM consoles and elevated console windows; the gap noted in [unattended.md](unattended.md) | Off by default, no human review yet, reportedly not read in the portable service, and console windows can report a stale layout |
+| 16917 (and its larger draft 16975) | Host option: type text as real key presses, so it reaches VM consoles and elevated console windows | Consoles are done in our own form since 0.7.1 (`src/server/console_text.rs`: no option, only for a console in the foreground, layout read from the console's input window); VM consoles stay open |
 | 16255 | Hardware encoder told the real frame rate instead of 30 | Our bitrate adaptation and benchmarks are tuned against today's behaviour: measure first |
 | 16612 | macOS host: key-up for Unicode text, against repeated characters in a Parallels guest | Maintainer asked for changes (the key-up must not carry the string) |
 | 16566 | macOS host: click count 1 on single clicks (Telegram menus) | Maintainer sees a regression risk; the fix would be two conditions by hand |

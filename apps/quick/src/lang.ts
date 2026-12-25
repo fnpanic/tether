@@ -39,7 +39,8 @@ export const TEXTS = {
   "perm.keyboard": { en: "Control mouse and keyboard", de: "Maus und Tastatur steuern" },
   "perm.clipboard": { en: "Use the clipboard", de: "Zwischenablage benutzen" },
   "perm.file": { en: "Transfer files", de: "Dateien übertragen" },
-  "perm.audio": { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
+  // A Mac sends its microphone, not what its speakers play.
+  "perm.audio": navigator.userAgent.includes("Mac") ? { en: "Microphone", de: "Mikrofon" } : { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
   "perm.restart": { en: "Restart this computer", de: "Diesen Computer neu starten" },
   "perm.block_input": { en: "Block my mouse and keyboard", de: "Meine Maus und Tastatur sperren" },
   "perm.recording": { en: "Record the session", de: "Sitzung aufzeichnen" },

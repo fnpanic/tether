@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CODEC, decoderConfig, KEY_RETRY_MS, ExactRows, KeyRecovery, NATIVE_MS, STALL_FRAMES, STALL_MS, watchdog, WATCH0, watchNative, type Watch } from "./video";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CODEC, decoderConfig, FPS_MAX, FPS_MIN, KEY_RETRY_MAX_MS, KEY_RETRY_MS, ExactRows, KeyRecovery, Pace, PACE_SETTLE_MS, NATIVE_MS, PKT_RGBA, STALL_FRAMES, STALL_MS, watchdog, WATCH0, VideoPipeline, watchNative, type Watch } from "./video";
 
 describe("decoderConfig", () => {
   it("decodes the software codecs with the host's BT.601 limited-range matrix", () => {
@@ -30,11 +30,26 @@ describe("KeyRecovery", () => {
     expect(k.poll(KEY_RETRY_MS - 1)).toBe(false);
     expect(k.poll(KEY_RETRY_MS)).toBe(true); // first request presumably lost: ask again
     expect(k.poll(KEY_RETRY_MS + 5)).toBe(false);
-    expect(k.poll(2 * KEY_RETRY_MS)).toBe(true);
+    expect(k.poll(3 * KEY_RETRY_MS)).toBe(true);
     expect(k.requests).toBe(3);
-    expect(k.gotKey(2500)).toBe(2500);
+    expect(k.gotKey(3500)).toBe(3500);
     expect(k.waiting).toBe(false);
     expect(k.poll(10_000)).toBe(false); // nothing pending any more
+  });
+
+  it("asks less and less often while none arrives, and starts over after one", () => {
+    const asked = (k: KeyRecovery, from: number, to: number) => {
+      const at: number[] = [];
+      for (let t = from; t <= to; t += 500) if (k.poll(t)) at.push(t - from);
+      return at;
+    };
+    const k = new KeyRecovery();
+    k.need(0);
+    expect(asked(k, 0, 32_000)).toEqual([1000, 3000, 7000, 15_000, 23_000, 31_000]);
+    expect(KEY_RETRY_MAX_MS).toBe(8000);
+    k.gotKey(32_000);
+    k.need(40_000);
+    expect(asked(k, 40_000, 43_000)).toEqual([1000, 3000]);
   });
 
   it("ignores key frames nobody waited for", () => {
@@ -49,6 +64,201 @@ describe("KeyRecovery", () => {
     k.gotKey(50);
     expect(k.need(60)).toBe(true);
     expect(k.gotKey(160)).toBe(100);
+  });
+});
+
+describe("Pace", () => {
+  /** A viewer that decodes `can` pictures a second of a screen that changes all the time. */
+  function run(p: Pace, can: number, secs: number, t0 = 0) {
+    const asked: number[] = [];
+    let queue = 0;
+    for (let ms = 0; ms < secs * 1000; ms += 500) {
+      queue = Math.max(0, queue + (p.fps - can) / 2);
+      const now = t0 + ms;
+      const fps = (queue >= 3 ? p.behind(can, now) : null) ?? (ms % 1000 === 0 ? p.second(Math.min(can, p.fps), now) : null);
+      if (fps !== null) asked.push(fps);
+    }
+    return asked;
+  }
+
+  it("asks for less than the decoder manages, once, and then tries more ever more rarely", () => {
+    const p = new Pace();
+    const asked = run(p, 30, 120);
+    expect(asked.slice(0, 2)).toEqual([30, 24]);
+    expect(asked.length).toBeLessThan(16);
+    expect(Math.max(...asked)).toBeLessThan(45);
+    expect(p.fps).toBeGreaterThanOrEqual(24);
+  });
+
+  it("goes back to the full rate when the decoder keeps up again", () => {
+    const p = new Pace();
+    run(p, 10, 3);
+    expect(p.fps).toBe(8);
+    run(p, 200, 60, 10_000);
+    expect(p.fps).toBe(FPS_MAX);
+    expect(run(p, 200, 60, 80_000)).toEqual([]);
+  });
+
+  it("stays above the floor, lets the queue drain, and learns nothing from a still screen", () => {
+    const p = new Pace();
+    expect(p.behind(3, 0)).toBe(30); // half at most the first time
+    expect(p.behind(3, PACE_SETTLE_MS)).toBe(FPS_MIN);
+    expect(p.behind(3, 2 * PACE_SETTLE_MS)).toBe(null); // already there
+    const q = new Pace();
+    expect(q.behind(45, 0)).toBe(36);
+    expect(q.behind(10, PACE_SETTLE_MS - 1)).toBe(null);
+    expect(q.behind(10, PACE_SETTLE_MS)).toBe(8);
+    for (let s = 3; s < 100; s++) expect(q.second(1, s * 1000)).toBe(null);
+  });
+});
+
+describe("VideoPipeline", () => {
+  /** Milliseconds the mock decoder needs for its next picture. */
+  let cost = () => 5;
+  const closers: (() => void)[] = [];
+
+  class MockDecoder {
+    state = "configured";
+    decodeQueueSize = 0;
+    private free = 0;
+    constructor(private init: { output: (f: unknown) => void }) {}
+    configure() {}
+    close() {
+      this.state = "closed";
+    }
+    decode(chunk: { timestamp: number }) {
+      this.decodeQueueSize++;
+      this.free = Math.max(this.free, performance.now()) + cost();
+      setTimeout(() => {
+        this.decodeQueueSize--;
+        if (this.state !== "closed") this.init.output({ timestamp: chunk.timestamp, codedWidth: 64, codedHeight: 64, close() {} });
+      }, this.free - performance.now());
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("VideoDecoder", MockDecoder);
+    vi.stubGlobal("EncodedVideoChunk", class {
+      timestamp: number;
+      constructor(o: { timestamp: number }) {
+        this.timestamp = o.timestamp;
+      }
+    });
+    vi.stubGlobal("ImageData", class {});
+  });
+  afterEach(() => {
+    closers.splice(0).forEach((c) => c());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function packet(codec: number, key: boolean, pts: number, kind = 0) {
+    const v = new DataView(new ArrayBuffer(16 + (kind === PKT_RGBA ? 4 : 0)));
+    v.setUint8(0, kind);
+    v.setUint8(1, codec);
+    v.setUint8(2, key ? 1 : 0);
+    v.setUint32(4, 1, true);
+    v.setUint32(8, 1, true);
+    v.setUint32(12, pts, true);
+    return v.buffer;
+  }
+
+  /** The session window's wiring, and a host that sends at the rate asked for (`max` at most) and a
+   * key frame one second after each request. */
+  function session(max: number) {
+    const s = { asked: [] as number[], keys: 0, fps: 60, keyAt: 0, pace: new Pace() };
+    const ask = (fps: number | null) => {
+      if (fps !== null) s.asked.push((s.fps = fps));
+    };
+    const canvas = { getContext: () => ({ drawImage() {}, putImageData() {} }) } as unknown as HTMLCanvasElement;
+    const pipe = new VideoPipeline(canvas, {
+      onFail: () => {},
+      onSize: () => {},
+      onNeedKey: () => {
+        s.keys++;
+        s.keyAt = performance.now() + 1000;
+      },
+      onBehind: (drawn) => ask(s.pace.behind(drawn, performance.now())),
+      onDecoder: () => {
+        if (s.pace.fps !== FPS_MAX) ask(FPS_MAX);
+        s.pace = new Pace();
+      },
+    });
+    closers.push(() => pipe.close());
+    let pts = 0;
+    let nextStats = performance.now() + 1000;
+    const run = (secs: number, codec: number = CODEC.vp9) => {
+      const end = performance.now() + secs * 1000;
+      while (performance.now() < end) {
+        const key = performance.now() >= s.keyAt;
+        if (key) s.keyAt = Infinity;
+        pipe.push(packet(codec, key, ++pts));
+        vi.advanceTimersByTime(Math.round(1000 / Math.min(max, s.fps)));
+        if (performance.now() >= nextStats) {
+          nextStats += 1000;
+          ask(s.pace.second(pipe.sample().fps, performance.now()));
+        }
+      }
+    };
+    return { s, pipe, run };
+  }
+
+  it("asks for a key frame once when the host confirms a switch of the display", () => {
+    const { s, pipe } = session(60);
+    pipe.setDisplay(1);
+    vi.advanceTimersByTime(60);
+    pipe.setDisplay(1);
+    expect(s.keys).toBe(1);
+    pipe.setDisplay(2); // another one: its own request
+    expect(s.keys).toBe(2);
+  });
+
+  it("gets a very slow decoder out of dropping frames and asking for key frames", () => {
+    cost = () => 200;
+    const { s, run } = session(60);
+    run(10);
+    expect(s.fps).toBeLessThanOrEqual(6);
+    const keys = s.keys;
+    expect(keys).toBeLessThan(5);
+    run(20);
+    expect(s.keys - keys).toBeLessThan(3);
+  });
+
+  it("does not slow down for a decoder that only starts slowly", () => {
+    let first = true;
+    cost = () => (first ? ((first = false), 600) : 5);
+    const { s, run } = session(30);
+    run(10);
+    expect(s.asked).toEqual([]);
+  });
+
+  it("is back at the full rate soon after one hiccup", () => {
+    let n = 0;
+    cost = () => (++n > 60 && n <= 64 ? 220 : 5);
+    const { s, run } = session(60);
+    run(20);
+    expect(s.asked[0]).toBe(30);
+    expect(Math.min(...s.asked)).toBe(30);
+    expect(s.fps).toBe(FPS_MAX);
+  });
+
+  it("starts at the full rate with another codec or native decoding", () => {
+    cost = () => 200;
+    const { s, pipe, run } = session(60);
+    run(10);
+    expect(s.fps).toBeLessThan(10);
+    cost = () => 5;
+    s.keyAt = 0;
+    run(1, CODEC.vp8);
+    expect(s.fps).toBe(FPS_MAX);
+    cost = () => 200;
+    run(10, CODEC.vp8);
+    expect(s.fps).toBeLessThan(10);
+    pipe.push(packet(0, false, 0, PKT_RGBA));
+    expect(s.fps).toBe(FPS_MAX);
   });
 });
 

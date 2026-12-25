@@ -3,7 +3,7 @@ import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutE
 import { Laptop, Minus, Monitor, Server, Square, X } from "lucide-react";
 import { inTauri } from "../lib/ipc";
 
-const isMac = navigator.userAgent.includes("Mac");
+export const isMac = navigator.userAgent.includes("Mac");
 
 async function win() {
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
