@@ -3,7 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronRight, RefreshCw, Trash2, X } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { api, bytes, host, inTauri, invoke, target, visible, when, type RelayResult } from "../lib/ipc";
+import { api, bytes, host, inTauri, invoke, target, visible, when, type Device, type RelayResult } from "../lib/ipc";
+import { adoption } from "../lib/devices";
 import { idle, percent, track, type Progress } from "../lib/progress";
 import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
@@ -993,7 +994,9 @@ function Rollouts() {
   const [busy, setBusy] = useState("");
   const [results, setResults] = useState<{ title: string; note: string; results: RelayResult[] } | null>(null);
   const load = (ch = channel) => invoke<IndexView>("release_index", { channel: ch.trim() }).then(setView, (e) => setError(e.message));
-  useEffect(() => void load(), []);
+  const [devices, setDevices] = useState<{ list: Device[]; failed: number } | null>(null);
+  const loadDevices = () => api.devices().then((r) => setDevices({ list: r.devices, failed: r.failed.length }), () => setDevices(null));
+  useEffect(() => (void load(), void loadDevices()), []);
   const control = async (key: string, action: string, preset?: string) => {
     if (!view) return;
     // The channel of the table the button is in: the field may hold another one by now.
@@ -1033,15 +1036,16 @@ function Rollouts() {
         </div>
         <div className="flex items-center gap-2">
           <TextField className="w-28" value={channel} onChange={(e) => setChannel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} aria-label="Channel" />
-          <IconButton label="Refresh" onClick={() => load()}>
+          <IconButton label="Refresh" onClick={() => (load(), loadDevices())}>
             <RefreshCw size={16} />
           </IconButton>
         </div>
       </div>
       <ErrorText error={error} />
-      <Table head={["Release", "Version", "Rollout", "Ramp", ""]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
+      <Table head={["Release", "Version", "Rollout", "Ramp and devices", ""]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
         {view?.entries.map((e) => {
           const [kind, platform] = e.key.split("/") as [Kind, Platform];
+          const n = devices && adoption(devices.list, e.key, e.version, Date.now() / 1000);
           return (
             <tr key={e.key}>
               <td>
@@ -1052,7 +1056,19 @@ function Rollouts() {
                 <Badge tone={e.halted ? "danger" : e.percent >= 100 || e.security ? "ok" : "warn"}>{rolloutState(e)}</Badge>
                 {e.cdn && <span className="ml-2 text-footnote text-muted">CDN</span>}
               </td>
-              <td className="text-footnote text-muted">{e.security ? "–" : `${describeRamp(e.steps)} from ${when(e.start)}`}</td>
+              <td className="text-footnote text-muted">
+                {e.security ? "–" : `${describeRamp(e.steps)} from ${when(e.start)}`}
+                {n && (
+                  <>
+                    <p title="Devices of every channel that checked in during the last 24 hours">
+                      {n.on} of {n.of} devices on it or newer (24 h){n.staged > 0 && ` · ${n.staged} staged`}
+                      {n.silent > 0 && ` · ${n.silent} too old to report`}
+                    </p>
+                    {n.failed > 0 && <Badge tone="warn">{n.failed} failed</Badge>}
+                    {devices.failed > 0 && <p className="text-warn">Without the devices of {devices.failed} relay{devices.failed === 1 ? "" : "s"}</p>}
+                  </>
+                )}
+              </td>
               <td>
                 <div className="flex flex-col items-end gap-1">
                   {e.halted ? (

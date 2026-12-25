@@ -426,6 +426,13 @@ async function inputAndErrors(browser, name) {
   await p.goto("about:blank");
   await p.goto(`http://localhost:${PORT}/?status=-1#/`);
   check(tag("hosting process gone: said, the network is not blamed"), await until(async () => (await p.getByText(/^Tether's background process does not answer/).isVisible()) && !(await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  // The proxy keeps this device offline: said at once, and not once the direct way works.
+  for (const [status, shown] of [["0", true], ["-2", true], ["1", false]]) {
+    await p.goto("about:blank");
+    await p.goto(`http://localhost:${PORT}/?status=${status}&proxy=sign-in#/`);
+    await until(() => p.getByLabel("Your ID").isVisible(), 10000);
+    check(tag(`proxy wants a sign-in, status ${status}: ${shown ? "said" : "no fault"}`), await until(async () => (await p.getByText(/^The proxy of this network asks for a sign-in/).isVisible()) === shown, 3000));
+  }
   // ---- Settings of the installed service, with a standard user: Windows asks for an administrator.
   for (const [admin, says, after] of [["1", null, "true"], ["no", /^This change needs an administrator/, "false"]]) {
     await p.goto("about:blank");

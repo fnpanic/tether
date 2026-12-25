@@ -17,7 +17,7 @@ admin-access state and policy serial.
 | System | OS name and build |
 | Policy | Applied policy serial, the group (if assigned) and the layers that contributed: `defaults`, `custom-app` (a custom TetherQS download), `profile`, `group:<name>`, `machine` (GPO/registry). Serial 0 means no policy was ever accepted. |
 | Server | Relay host compiled into the build |
-| Proxy | Proxy Tether uses, without credentials. "none, direct connection" means no proxy was found in `HTTPS_PROXY`/`ALL_PROXY`, the WinINet settings, PAC or WPAD. |
+| Proxy | Proxy Tether uses, without credentials. "none, direct connection" means no proxy was found in `HTTPS_PROXY`/`ALL_PROXY`, the WinINet settings, PAC or WPAD (Mac: System Settings › Network). It also says when the proxy asks for a sign-in Tether cannot give, or when a Mac's PAC file could not be read. |
 | DNS | Addresses the relay name resolves to and the lookup time, or the error |
 | Connection routes | Connection attempts to the relay made by this process, one row per route |
 | Recent errors and warnings | The last 40 `ERROR`/`WARN` lines from the newest log files |
@@ -159,8 +159,8 @@ background process does not answer, Tether and TetherQS say that instead and ask
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Status *Offline*, Proxy "none", all direct routes time out | The network only allows traffic through a proxy that Tether did not find (no WinINet/PAC/WPAD setting for this user, e.g. a service account) | Configure the system proxy (WinINet/PAC/WPAD) for the user, or set `HTTPS_PROXY` (e.g. `http://proxy:8080`). Tether re-detects the proxy every 60 s. Allow `https://<relay>` (TCP 443, WebSocket) on the proxy. |
-| Offline, proxy routes fail with `407` | The proxy requires authentication | Exempt the relay host from proxy authentication. Tether has no setting for proxy credentials in its UI. |
+| Status *Offline*, Proxy "none", all direct routes time out | The network only allows traffic through a proxy that Tether did not find (no WinINet/PAC/WPAD setting for this user, e.g. a service account) | Configure the system proxy (WinINet/PAC/WPAD) for the user, or set `HTTPS_PROXY` (e.g. `http://proxy:8080`; percent-encode special characters in a user name or password). Tether re-detects the proxy every 60 s. Allow `https://<relay>` (TCP 443, WebSocket) on the proxy. |
+| Offline, "The proxy of this network asks for a sign-in …", or proxy routes fail with `407` | The proxy wants a sign-in that Tether cannot give: no Negotiate or NTLM offered, the account refused, a proxy found by WPAD, or a Mac | Exempt the relay host from proxy authentication. On Windows Tether signs in with the Windows account by itself where the proxy offers it; the service uses the computer's account ([corporate-networks.md](corporate-networks.md#proxies-that-want-a-sign-in)). |
 | Every route fails with a certificate error | TLS inspection with a company root CA that is not in the Windows trust store | Deploy the root CA to `LocalMachine\Root` (GPO), or exempt the relay host from inspection. Tether never accepts unknown certificates. |
 | Works for minutes, then drops and reconnects | Proxy or firewall closes long-lived WebSockets | Allow long-lived connections to the relay host; hosts send a heartbeat every 20 s |
 | Session shows "Reconnecting… (attempt n)" repeatedly, then an error with Retry | Host lost its network, went to sleep, or restarted; after a restart it may not have re-registered yet ("could not be end-to-end encrypted") | Wait for the host to come back online, then **Retry**. The reconnect window is `connect.reconnect-minutes` (default 10). Check the host's own Diagnostics page. |

@@ -99,7 +99,7 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), installed: !!q("admin"), needs_admin: !!q("admin"), version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), proxy_notice: q("proxy") ?? "", installed: !!q("admin"), needs_admin: !!q("admin"), version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
       case "device_fingerprint":
         return FINGERPRINT as T;
       // Kept over a reload, as the core keeps it per computer.
@@ -381,6 +381,7 @@ export const mock = {
           policy: { serial: 12, group: "Reception desks Hamburg", sources: ["relay", "cache"] },
           relay: "relay-eu-west-1.support.example-company-name.com",
           proxy: "http://proxy.corp.example-company-name.internal:3128",
+          proxyNotice: q("proxy") ?? "",
           dns: { host: "relay-eu-west-1.support.example-company-name.com", addrs: ["203.0.113.10", "2001:db8::10"], ms: 4 },
           routes: [
             { url: "wss://relay-eu-west-1.support.example-company-name.com/ws/id", via_proxy: true, ok: true, error: "", ms: 229, at: t - 60 },

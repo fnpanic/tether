@@ -36,6 +36,7 @@ export function PolicyBar() {
           Could not save the draft: {saveError}. Your changes are lost when Tether Manage closes. The next change tries again.
         </p>
       )}
+      {draftReady && invalid && <p role="alert" className="w-full text-danger">Not publishable: {invalid}</p>}
       <span className="flex items-center gap-2">
         <StatusDot tone={!draftReady ? (draftError && !noRelay(draftError) ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
         <span className="font-semibold">{!draftReady ? (noRelay(draftError) ? "No policy draft yet" : draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>

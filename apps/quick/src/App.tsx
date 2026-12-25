@@ -269,6 +269,9 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
   );
 }
 
+/** What to say about `State.proxy` and `Diagnostics.proxy_notice`. */
+const PROXY: Record<string, "offline.proxy" | "offline.pac" | "diag.proxy.wpad"> = { "sign-in": "offline.proxy", pac: "offline.pac", wpad: "diag.proxy.wpad" };
+
 function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void; onHelp?: () => void }) {
   const clickOnly = s.branding.approve_mode === "click";
   // Not for a relay restart, which is over in a second or two.
@@ -287,7 +290,7 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
     <>
       {offline ? (
         <p role="alert" data-testid="qs-offline" className="mb-5 mt-2 text-callout text-danger">
-          {t(s.status === -1 ? "offline.host" : "offline")}{" "}
+          {t(s.status === -1 ? "offline.host" : s.proxy === "wpad" ? "offline" : (PROXY[s.proxy] ?? "offline"))}{" "}
           {onHelp && (
             <button className="text-link underline underline-offset-2" onClick={onHelp}>
               {t("help")}
@@ -794,7 +797,13 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
             </span>
           ),
         ]),
-        [t("diag.proxy"), d.proxy],
+        [
+          t("diag.proxy"),
+          <>
+            {d.proxy}
+            {PROXY[d.proxy_notice] && <span className="mt-1 block text-footnote text-muted">{t(PROXY[d.proxy_notice])}</span>}
+          </>,
+        ],
         [t("admin"), d.elevated ? t("diag.on") : t("diag.off")],
         [t("diag.policy"), d.policy_serial ? `#${d.policy_serial}${d.policy_group ? ` (${d.policy_group})` : ""}` : t("diag.defaults")],
       ]

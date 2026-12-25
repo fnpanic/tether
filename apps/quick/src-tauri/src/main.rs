@@ -20,6 +20,8 @@ mod invite;
 mod lang;
 mod netpolicy;
 mod policy;
+#[path = "../../../desktop/src-tauri/src/proxy.rs"]
+mod proxy;
 mod security;
 mod sink;
 mod update;

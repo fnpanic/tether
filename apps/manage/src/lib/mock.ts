@@ -60,7 +60,7 @@ const today = (() => {
 })();
 const devices = [
   { uuid: "a1b2c3d4-0001", id: "482 019 337", profile: "technician", version: "0.4.0", os: "windows 10.0.26300", serial: 4, ip: "84.12.9.20", last_seen: now - 120 },
-  { uuid: "a1b2c3d4-0002", id: "771 204 118", profile: "technician", version: "0.3.1", os: "windows 10.0.22631", serial: 3, ip: "84.12.9.21", last_seen: Math.max(today + 60, now - 7200) },
+  { uuid: "a1b2c3d4-0002", id: "771 204 118", profile: "technician", version: "0.3.1", os: "windows 10.0.22631", serial: 3, ip: "84.12.9.21", last_seen: Math.max(today + 60, now - 7200), update_state: "failed", update_version: "0.5.24" },
   { uuid: "a1b2c3d4-0003", id: "120 554 902", profile: "technician", version: "0.4.0", os: "macos 15.1", serial: 4, ip: "84.12.9.40", last_seen: now - 900 },
   { uuid: "c9f0e1aa-7731", id: "305 662 901", profile: "customer", version: "0.4.0", os: "windows 10.0.19045", serial: 4, ip: "91.4.77.3", last_seen: now - 400 },
   { uuid: "c9f0e1aa-7732", id: "305 662 950", profile: "customer", version: "0.3.0", os: "windows 10.0.19045", serial: 2, ip: "91.4.77.9", last_seen: today - 86400 * 3 },
@@ -170,7 +170,7 @@ const words = (id: string, r?: Rule) => {
 };
 /** Same idea as live::changes in Rust, enough for previews. */
 function diff(from: Bundle | null, to: Bundle) {
-  const out: { scope: string; label: string | null; from: string | null; to: string | null; text: string }[] = [];
+  const out: { scope: string; label: string | null; from: string | null; to: string | null; text: string; devices?: string[] }[] = [];
   const layer = (scope: string, a: Layer = {}, b: Layer = {}) => {
     for (const id of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       if (JSON.stringify(a[id]) === JSON.stringify(b[id])) continue;
@@ -184,10 +184,13 @@ function diff(from: Bundle | null, to: Bundle) {
     if (!to.groups[g]) out.push({ scope: `Group ${g}`, label: null, from: null, to: null, text: `Group ${g} deleted` });
     else layer(`Group ${g}`, from?.groups[g]?.overrides, to.groups[g].overrides);
   }
+  const moves = new Map<string, string[]>();
   for (const d of new Set([...Object.keys(from?.assignments ?? {}), ...Object.keys(to.assignments)])) {
     const [a, b] = [from?.assignments[d], to.assignments[d]];
-    if (a !== b) out.push({ scope: "Devices", label: null, from: a ?? null, to: b ?? null, text: b ? `Device ${d.slice(0, 8)} ${a ? `moved from group ${a} to ${b}` : `added to group ${b}`}` : `Device ${d.slice(0, 8)} removed from group ${a}` });
+    const what = b ? (a ? `moved from group ${a} to ${b}` : `added to group ${b}`) : `removed from group ${a}`;
+    if (a !== b) moves.set(what, [...(moves.get(what) ?? []), d]);
   }
+  for (const [what, devices] of moves) out.push({ scope: "Devices", label: null, from: null, to: null, text: devices.length > 1 ? `${devices.length} devices ${what}` : `Device ${devices[0].slice(0, 8)} ${what}`, ...(devices.length > 1 ? { devices } : {}) });
   return out;
 }
 
@@ -328,7 +331,10 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       draftBase = a.base;
       return (draft = a.bundle);
     },
-    policy_check: () => null,
+    policy_check: () => {
+      const [size, n] = [Math.ceil((JSON.stringify(a.bundle).length * 4) / 3), Object.keys(a.bundle.assignments).length];
+      if (size > 256 << 10) throw new Error(`The policy is too large: ${Math.ceil(size / 1024)} KiB. Relays and apps take at most 256 KiB. Its ${n} device assignments make up most of it.`);
+    },
     policy_minimum_check: () => [],
     grant_create: () => `mockgrant${Date.now()}`,
     grant_revoke: () => servers.map((s) => ok(s, { note: "Grant revoked" })),

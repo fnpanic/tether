@@ -431,11 +431,12 @@ made with `TETHER_SERVER` uses that relay for a folder from before 0.7.2 that ne
 
 **Proxy.** Requests to the relays, to Cloudflare and for the staff sign-in go through the system
 proxy of Windows (a set proxy with its exceptions, automatic detection or a PAC script), or
-`HTTPS_PROXY`/`ALL_PROXY`. Hosts in `NO_PROXY` are always reached directly. A proxy that is gone, refuses
-the relay or wants a sign-in is left out and Manage connects directly; a change is noticed within a
+`HTTPS_PROXY`/`ALL_PROXY`. Hosts in `NO_PROXY` are always reached directly. Of several proxies the first
+that lets this PC through is used; where one wants a Windows sign-in (Negotiate, NTLM), Windows signs in
+with your account ([corporate-networks.md](corporate-networks.md#proxies-that-want-a-sign-in)). If none
+lets it through, Manage connects directly; a change is noticed within a
 minute or two. A name and password work only in the variable (`http://user:password@proxy:3128`). Not
-supported: SOCKS proxies, and proxies that want a Windows sign-in (NTLM, Kerberos); let this PC reach
-the relays without a sign-in there.
+supported: SOCKS proxies.
 
 Each relay row shows its health from `GET /api/admin/status` ("Admin key accepted" or the error),
 relay API version, the policy serial it serves (**Live** or **Behind**), device count, free disk
@@ -499,10 +500,18 @@ state or field from a newer Tether Manage is skipped without a log line. An unpa
 2. Set the group's overrides.
 3. **Devices**: pick the group in the device's *Group* column. Only groups of the device's profile
    are offered. Devices are identified by their install uuid (shown under the ID), so an
-   assignment survives ID changes but not a fresh install.
+   assignment survives ID changes but not a fresh install. For many devices: filter the list, then
+   choose the group under **Group of all … devices shown** and press **Assign**. That is one change of
+   the draft; devices of the other profile are left out and counted.
 4. Publish. Devices pick up assignments only from a published policy.
 
-Deleting a group also removes its assignments.
+Deleting a group also removes its assignments. Assignments of devices that no relay lists
+any more (180 days without a check-in) stay in the policy; when every relay answers, the Devices page
+counts them, and **Remove from the draft…** lists them before it takes them out. When that would be more
+than half of all assignments, it is not offered: a relay may have lost its device list.
+
+Relays and apps take a signed policy of at most 256 KiB, room for about 4,000 assigned devices. A draft
+that is larger is named as "Not publishable" in the top bar and cannot be published.
 
 ### Editor
 
@@ -533,7 +542,8 @@ through. The machine policy layer is not part of the preview.
 
 ### Publish
 
-**Publish…** (top bar) opens the review sheet: the list of changes, the relays with a reachability
+**Publish…** (top bar) opens the review sheet: the list of changes (devices
+that make the same move are one line, **Show the … devices** lists them), the relays with a reachability
 check, and a warning if the policy names a relay that is not in the relay list. **Publish** then:
 
 1. reads the live policy of every relay again and refuses when it is not the one the changes were
@@ -1054,7 +1064,9 @@ free.
 ramp controls (**Everyone now** asks "Offer … to everyone now?"). A control acts on the channel
 of the table it is in, also when the channel field was changed since. When the new index did not
 reach every relay, a sheet "… not on every relay" lists each relay's result: devices that ask a
-relay marked failed still get its old release index, so do it again once that relay answers.
+relay marked failed still get its old release index, so do it again once that relay answers. Under the
+ramp stands how many of the devices that checked in during the last 24 hours run the version or a newer
+one, and how many report a failed update; **Devices** filters by the update state.
 While a relay that may hold a newer index does not answer, or every relay serves an older one than
 this PC published, Resume and Everyone now are refused;
 Halt always goes out to the relays that answer (see "A relay that may hold a newer index").

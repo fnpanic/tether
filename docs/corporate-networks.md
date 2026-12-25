@@ -11,7 +11,7 @@ Palo Alto Prisma. Only traffic that never leaves the LAN may bypass the proxy (s
 | Part | What it does | Where |
 | --- | --- | --- |
 | 443-only policy | Overrides that cannot be changed in the UI: `allow-websocket=Y`, `disable-udp=Y`, `api-server=https://<relay>`. Legacy UDP/IPv6 hole punching and LAN discovery are off. Behind a proxy (detected or configured) WebRTC runs LAN-only: no STUN or TURN server, only private addresses, so every internet-bound packet is the 443 connection through the proxy. Without a proxy and with policy `network.direct = auto`, direct paths (LAN, WebRTC/ICE with STUN and TURN on UDP 21116 of our relays) are raced beside the relay; a network that drops UDP costs at most 0.4 s ([relay-ha.md](relay-ha.md#ipv6-and-nat-hole-punching-webrtcice)). | `apps/desktop/src-tauri/src/netpolicy.rs`, `vendor/rustdesk/src/common.rs` |
-| Proxy auto-detection | Checked in this order: `HTTPS_PROXY` / `ALL_PROXY`, then the system proxy. On Windows that is the WinINet/IE settings, PAC files and WPAD auto-detect (via WinHTTP); the unattended-access service (LocalSystem, no IE settings of its own) also uses the machine WinHTTP proxy (`netsh winhttp set proxy â€¦` or `netsh winhttp import proxy source=ie`, GPO), which is what a proxy-only network needs for the service to be reachable at the logon screen. On macOS it is `scutil --proxy`. Detection repeats every 60 s, so a VPN or a network change is picked up. Supports HTTP CONNECT, HTTPS and SOCKS5 proxies. | `netpolicy.rs` |
+| Proxy auto-detection | Checked in this order: `HTTPS_PROXY` / `ALL_PROXY`, then the system proxy. On Windows that is the WinINet/IE settings, PAC files and WPAD auto-detect (via WinHTTP); the unattended-access service (LocalSystem, no IE settings of its own) also uses the machine WinHTTP proxy (`netsh winhttp set proxy â€¦` or `netsh winhttp import proxy source=ie`, GPO), which is what a proxy-only network needs for the service to be reachable at the logon screen. On macOS it is `scutil --proxy`: the PAC file if one is set (evaluated by the system in the background, at most 3 s; the start waits at most 0.5 s for it), else the HTTPS proxy (SOCKS entries are not used there); *Auto Proxy Discovery* (WPAD) is not used there, Diagnostics says so. When the settings or the PAC file name several proxies, Tether asks them in order whether they let it through to the relay and uses the first that does (see [Proxies that want a sign-in](#proxies-that-want-a-sign-in) for the others). Detection repeats every 60 s, so a VPN or a network change is picked up. Supports HTTP CONNECT, HTTPS and SOCKS5 proxies. | `apps/desktop/src-tauri/src/proxy.rs` (shared by Tether, TetherQS and Tether Manage) |
 | TLS-inspecting proxies | If the proxy re-signs TLS with a company CA (as Zscaler does), Tether falls back from rustls to the OS TLS stack. That stack trusts the CA the company deployed to the machine. There is never an "accept any certificate" fallback. | `hbb_common::websocket` |
 | Relay front end | Caddy on 443 with a Let's Encrypt certificate. `/ws/id` goes to hbbs (rendezvous) and `/ws/relay` to hbbr (relay). | `server/caddy/Caddyfile`, `server/systemd/tether-https.service` |
 | Host registration over WebSocket | Upstream open-source hbbs accepts hosts only over UDP. Tether's patched hbbs adds the following: it accepts `RegisterPeer`/`RegisterPk` over TCP/WebSocket with the same UUID, key, IP-change and rate-limit checks; keeps the host's connection as its signalling path; sends empty-frame heartbeats (every 20 s) so proxies don't close idle connections; and gives each proxied client a unique address (forwarded IP, the last `X-Forwarded-For` hop that Caddy sets, plus the connection port). If a host's heartbeating connection finds its ID's path on another connection that is gone (a second app with the same ID took it, then quit), hbbs answers with `request_pk` (at most every 30 s), and the host's `RegisterPk` takes the ID back with its own key; until then the ID would stay offline with the other app's key. | `patches/rustdesk-server.patch` |
@@ -52,6 +52,23 @@ mitmdump -s tools/bench/corp_proxy.py --listen-host 0.0.0.0 --listen-port 8080
 tools\bench\vm-corp.ps1
 node apps/desktop/e2e/bench-vm.mjs --only tether --id <vm-id>
 ```
+
+## Proxies that want a sign-in
+
+A proxy that answers `407` is handled like this, in Tether, TetherQS and Tether Manage:
+
+| The proxy | What happens |
+| --- | --- |
+| Set with a user name and password in its address (`HTTPS_PROXY=http://user:password@proxy:8080`) | Basic sign-in with them. Special characters must be percent-encoded (`@` is `%40`, `:` is `%3A`, `/` is `%2F`). Logs, diagnostics and the windows show the address without them. |
+| Windows, and the proxy offers `Negotiate` or `NTLM` | Windows signs in with the account Tether runs as (Kerberos where the domain has it, else NTLM; when the proxy refuses `Negotiate` and also offers `NTLM`, that is tried next), as browsers do. Tether never sees, asks for or stores the Windows password. A service (unattended access) signs in as the computer's account, `DOMAIN\COMPUTER$`: allow that account on the proxy, or exempt the relay. |
+| The same, but found by automatic detection (WPAD) | No Windows sign-in: any device of a network can announce such a proxy. Enter the proxy or the address of its PAC file in Windows instead. |
+| Anything else (Basic or Digest without a password in the address, a Mac with a proxy that wants a Windows sign-in, a refused account) | The main window, TetherQS and Diagnostics say that the proxy asks for a sign-in. Let the relay host through without one. |
+
+If the proxy accepts the account but cannot reach the relay or blocks it (`502`, `403`), nothing about a sign-in is
+said: allow the relay host on the proxy. An account that the proxy refused is not tried there again with that method for 30 minutes, so that a wrong state cannot lock it.
+For the Windows sign-in the process opens a port on `127.0.0.1` that passes connections on to the
+proxy; other programs of the PC cannot use it (it wants a random password that changes at each start). The
+direct routes are tried beside the proxy all the time, whatever it answers.
 
 ## LAN paths behind a proxy
 

@@ -1005,6 +1005,7 @@ fn publish_check(app: &App, b: &Bundle) -> R<()> {
 
 fn publish_check_in(app: &App, b: &Bundle, agent: bool) -> R<()> {
     b.validate()?;
+    check_size(b)?;
     // Signed in without the keys (a proposal): the relay's checks; grants are the key holder's.
     if app.admin_key().is_err() && oidc::signed_in() {
         return Ok(());
@@ -1014,6 +1015,22 @@ fn publish_check_in(app: &App, b: &Bundle, agent: bool) -> R<()> {
         return Ok(());
     }
     grants::check(b, &keys, &grant_journal(app)?, api::now())
+}
+
+/// The relays and TetherQS take a signed policy up to `policy::MAX_DOC`: said here, not by a refused upload.
+fn check_size(b: &Bundle) -> R<()> {
+    // As it will be published: the serial and time of a draft can be shorter.
+    let payload = serde_json::to_vec(&Bundle { serial: u64::MAX, issued_at: u64::MAX, ..b.clone() }).unwrap();
+    // Base64, the signature, the key and the field names around them.
+    let (size, max) = (payload.len().div_ceil(3) * 4 + 200, tether_trust::policy::MAX_DOC);
+    if size <= max {
+        return Ok(());
+    }
+    let devices = serde_json::to_vec(&b.assignments).unwrap().len() / 3 * 4;
+    Err(format!(
+        "The policy is too large: {} KiB signed, and relays and apps take at most {} KiB. Its {} device assignments make up {} KiB of that. Take devices out of their groups on the Devices page (set what applies to all of them in the profile instead), or remove rules.",
+        size.div_ceil(1024), max >> 10, b.assignments.len(), devices.div_ceil(1024)
+    ))
 }
 
 #[tauri::command]
@@ -4373,6 +4390,23 @@ mod tests {
         assert!(publish_check_in(&app, &b, true).is_err());
         b.assignments.insert("u".into(), "nope".into());
         assert!(publish_check_in(&app, &b, false).unwrap_err().contains("unknown group"));
+    }
+
+    #[test]
+    fn a_policy_over_the_limit_is_named_before_publishing() {
+        let with = |n: usize| {
+            let mut b = Bundle::default();
+            b.groups.insert("reception".into(), tether_trust::policy::Group { profile: "technician".into(), overrides: Default::default() });
+            b.assignments.extend((0..n).map(|i| (format!("a1b2c3d4-0000-4000-8000-{i:012}"), "reception".to_owned())));
+            b
+        };
+        let signed = |b: &Bundle| serde_json::to_vec(&envelope::sign(&serde_json::to_vec(b).unwrap(), &tether_trust::generate_key())).unwrap().len();
+        let max = tether_trust::policy::MAX_DOC;
+        // Never refused by the relay without having been named here, and not far below the limit either.
+        let most = (3000..5000).step_by(20).rev().find(|n| check_size(&with(*n)).is_ok()).unwrap();
+        assert!(signed(&with(most)) <= max && signed(&with(most + 40)) > max, "{most}");
+        let e = check_size(&with(5000)).unwrap_err();
+        assert!(e.contains("at most 256 KiB") && e.contains("5000 device assignments"), "{e}");
     }
 
     #[test]

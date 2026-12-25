@@ -70,12 +70,28 @@ export interface Status {
   key_confirmed: boolean;
   /** "" | "held <code>" | "held-partly <code>" | "moved": what the servers say about this ID. */
   id_notice: string;
+  /** "" | "sign-in" | "pac" | "wpad": see [proxyText]. */
+  proxy_notice: string;
   installed: boolean;
   /** Windows asks for an administrator before protected settings change. */
   needs_admin: boolean;
   version: string;
   /** Where the source code of this build is. */
   source: string;
+}
+
+/** What the hosting process says about the network's proxy, for the user ("": nothing to do). */
+export function proxyText(notice: string | undefined): string {
+  switch (notice) {
+    case "sign-in":
+      return "The proxy of this network asks for a sign-in that Tether cannot give. Ask your IT to let Tether's server through without a sign-in.";
+    case "pac":
+      return "This Mac uses an automatic proxy configuration (PAC) that Tether could not read. Ask your IT to check its address, or enter the HTTPS proxy in System Settings › Network.";
+    case "wpad":
+      return "This Mac looks for a proxy by itself (Auto Proxy Discovery). Tether does not use that; if this network needs a proxy, enter it in System Settings › Network.";
+    default:
+      return "";
+  }
 }
 
 export interface Peer {
