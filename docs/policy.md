@@ -12,7 +12,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `permission.audio` | permissions | Share audio | `N` | technician, customer | `enable-audio` |
 | `permission.restart` | permissions | Allow remote restart | `Y` | technician, customer | `enable-remote-restart` |
 | `permission.tunnel` | permissions | Allow TCP tunnels | `N` | technician, customer | `enable-tunnel` |
-| `permission.block-input` | permissions | Allow blocking local input | `Y` | technician, customer | `enable-block-input` |
+| `permission.block-input` | permissions | Let technicians block the mouse and keyboard of this PC (Windows, installed) | `N` | technician | `enable-block-input` |
 | `security.approve-mode` | security | How incoming sessions are approved (both, click, password) | `both` | technician, customer | `approve-mode` |
 | `security.verification-method` | security | Accepted passwords (both, use-temporary-password, use-permanent-password) | `both` | technician, customer | `verification-method` |
 | `security.temporary-password-length` | security | One-time password length (6, 8, 10) | `10` | technician, customer | `temporary-password-length` |

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Clipboard, FolderSync, Keyboard, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, Video } from "lucide-react";
+import { Activity, Clipboard, FolderSync, Keyboard, Lock, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, Video } from "lucide-react";
 import { formatId, invoke, subscribe } from "../lib/ipc";
 import { fromCore, t } from "../lib/lang";
 import { Button, isMac, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
@@ -15,6 +15,7 @@ interface Client extends CmClient {
   file: boolean;
   restart: boolean;
   recording: boolean;
+  block_input: boolean;
 }
 
 const PERMS: { key: keyof Client; perm: string; label: string; icon: typeof Keyboard }[] = [
@@ -24,6 +25,8 @@ const PERMS: { key: keyof Client; perm: string; label: string; icon: typeof Keyb
   // macOS gives apps no recording of what the speakers play: there the microphone is sent.
   { key: "audio", perm: "audio", label: isMac ? t("perm.microphone") : t("perm.audio"), icon: Mic },
   { key: "restart", perm: "restart", label: t("perm.restart"), icon: RotateCcw },
+  // Only to take it back: it is allowed in Settings (filtered below).
+  { key: "block_input", perm: "block_input", label: t("perm.block_input"), icon: Lock },
   { key: "recording", perm: "recording", label: t("perm.recording"), icon: Video },
 ];
 
@@ -220,7 +223,7 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
       {/* The request text scrolls with the list: Decline and Accept below always stay in view. */}
       <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-y-auto">
         {!c.authorized && (
-          <div className="mb-3 flex shrink-0 items-start gap-2 rounded-xl bg-warn/10 px-3 py-2.5 text-caption text-ink">
+          <div role="alert" className="mb-3 flex shrink-0 items-start gap-2 rounded-xl bg-warn/10 px-3 py-2.5 text-caption text-ink">
             <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
             <span>
               {requestText(c, formatId(c.peer_id))} {t("cm.ask.only")}
@@ -235,7 +238,7 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
         )}
         {tab === "perm" || !chatOn ? (
           <div className="space-y-1">
-            {PERMS.map(({ key, perm: name, label, icon: Icon }) => (
+            {PERMS.filter((x) => x.key !== "block_input" || c.block_input).map(({ key, perm: name, label, icon: Icon }) => (
               <div key={name} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-parchment">
                 <Icon size={16} className="text-muted" />
                 <span className="flex-1 text-caption">{label}</span>

@@ -124,6 +124,19 @@ or without the hook):
   (`LOCAL_ESCAPE_EVENT` in `keys.rs`, handled in `Session.tsx`). Without the hook the page sees
   the chord itself.
 
+## Session options
+
+**Session options** in the toolbar has switches for this session: **Sound**, **Clipboard** (text and
+pictures), **Copy and paste files** (only while the clipboard is on too) and **Show remote pointer** (where the person at the remote computer moves the mouse; always shown in a
+view-only session). They are kept per computer. What the remote computer has turned off is grey and says so.
+
+**Block remote mouse and keyboard** is there for a Windows PC with Tether installed for unattended access (0.8.0 or later). The PC has
+to allow it first: Settings › Security › **Allow blocking mouse and keyboard**, or policy
+`permission.block-input`. The menu shows what the remote computer answered, not what was clicked. The block ends when
+it is turned off, when the session ends and when the connection drops; after a reconnect it is off. It
+works only while one technician is connected, because it would block the others too: a second one ends it.
+Ctrl+Alt+Del at the PC always works and interrupts it for a moment.
+
 ## Keys that stayed pressed ("keyboard only partly works")
 
 A key whose release the window never sees stayed pressed on the remote computer: Alt+Tab or the

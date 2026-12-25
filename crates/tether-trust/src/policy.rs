@@ -121,7 +121,7 @@ pub const FEATURES: &[Feature] = &[
     b!("permission.audio", "permissions", "Share audio", "Ton übertragen", "N", Some("enable-audio"), BOTH),
     b!("permission.restart", "permissions", "Allow remote restart", "Neustart aus der Ferne erlauben", "Y", Some("enable-remote-restart"), BOTH),
     b!("permission.tunnel", "permissions", "Allow TCP tunnels", "TCP-Tunnel erlauben", "N", Some("enable-tunnel"), BOTH),
-    b!("permission.block-input", "permissions", "Allow blocking local input", "Lokale Eingabe sperren erlauben", "Y", Some("enable-block-input"), BOTH),
+    b!("permission.block-input", "permissions", "Let technicians block the mouse and keyboard of this PC (Windows, installed)", "Techniker dürfen Maus und Tastatur dieses PCs sperren (Windows, installiert)", "N", Some("enable-block-input"), TECH),
     // Access to this device.
     c!("security.approve-mode", "security", "How incoming sessions are approved", "Wie eingehende Sitzungen freigegeben werden", "both", &["both", "click", "password"], "click", Some("approve-mode"), BOTH),
     c!("security.verification-method", "security", "Accepted passwords", "Akzeptierte Passwörter", "both", &["both", "use-temporary-password", "use-permanent-password"], "use-temporary-password", Some("verification-method"), BOTH),
@@ -192,6 +192,7 @@ pub const FLOOR: &[&str] = &[
     "stop-service",
     "enable-camera",
     "enable-terminal",
+    "enable-privacy-mode",
     "allow-websocket",
     "disable-udp",
     "enable-lan-discovery",

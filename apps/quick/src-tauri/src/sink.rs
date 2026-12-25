@@ -127,6 +127,8 @@ impl UiSink for TauriSink {
         // by now is taken again, in the mirror here and in the core (not from inside its callback).
         let mut payload = payload;
         if name == "add_connection" {
+            #[cfg(windows)]
+            crate::after_restart::announced(&mut payload);
             let announced = payload.clone();
             if take_denied(&policy::current(), &mut payload) {
                 std::thread::spawn(move || crate::commands::revoke(&policy::current(), &[announced]));

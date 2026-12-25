@@ -3,6 +3,8 @@
 //! no installation, no service, no tray. The host server and the connection manager both run in
 //! this one process (see app.rs).
 
+#[cfg(windows)]
+mod after_restart;
 mod agent;
 #[path = "../../../desktop/src-tauri/src/agent_elevated.rs"]
 mod agent_elevated;
@@ -66,6 +68,10 @@ fn system_dlls_only() {
 fn main() -> ExitCode {
     #[cfg(windows)]
     system_dlls_only();
+    #[cfg(windows)]
+    if let Some(code) = after_restart::signed_in() {
+        return code;
+    }
     *hbb_common::config::APP_NAME.write().unwrap() = APP_NAME.to_owned();
     // Debug builds: a separate identity (config, logs, IPC) for tests, as the technician app's TETHER_PROFILE.
     #[cfg(debug_assertions)]
@@ -153,6 +159,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             moved_from = old;
+            after_restart::ready();
         }
         #[cfg(not(windows))]
         if !relaunched {
@@ -201,6 +208,8 @@ pub fn one_relaunch() -> Result<MutexGuard<'static, ()>, Both> {
 pub fn leave() {
     LEAVING.store(true, SeqCst);
     drop(RELAUNCH.lock());
+    #[cfg(windows)]
+    after_restart::leaving();
 }
 
 /// Start a new instance of `exe` that takes over from this one (same one-time password, so the

@@ -60,7 +60,7 @@ function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: 
     <section className="flex flex-col rounded-2xl border border-hairline bg-tile p-8 short:p-6">
       <div className="text-caption text-muted">This device</div>
       <div className="mt-2 flex items-center gap-2">
-        <div className="font-mono text-display font-semibold tabular-nums" aria-label="Your ID">
+        <div role="group" className="font-mono text-display font-semibold tabular-nums" aria-label="Your ID">
           {s?.id ? formatId(s.id) : <span className="text-faint">··· ··· ···</span>}
         </div>
         <IconButton label="Copy ID" onClick={() => s && copy(s.id, "ID")}>
@@ -70,8 +70,8 @@ function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: 
 
       <div className="mt-8 text-caption text-muted short:mt-4">One-time password</div>
       <div className="mt-1 flex items-center gap-1">
-        <div className="mr-2 min-w-[7.5rem] font-mono text-headline tabular-nums tracking-[0.12em]" aria-label="One-time password">
-          {s?.password ? (reveal ? s.password : "•".repeat(s.password.length)) : "—"}
+        <div className="mr-2 min-w-[7.5rem] font-mono text-headline tabular-nums tracking-[0.12em]" role="group" aria-label="One-time password">
+          {s?.password ? reveal ? s.password : <><span aria-hidden>{"•".repeat(s.password.length)}</span><span className="sr-only">hidden</span></> : "—"}
         </div>
         <IconButton label={reveal ? "Hide password" : "Show password"} onClick={() => setReveal(!reveal)}>
           {reveal ? <EyeOff size={17} /> : <Eye size={17} />}
@@ -107,7 +107,8 @@ function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: 
 
 function ConnectBox({ peers, onConnect }: { peers: Peer[]; onConnect: (id: string, conn?: string) => void }) {
   const [v, setV] = useState("");
-  const [focus, setFocus] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(-1); // the suggestion chosen with the arrow keys
   const ref = useRef<HTMLInputElement>(null);
   const clean = v.replace(/\s+/g, "");
   const valid = /^\d{6,12}$/.test(clean) || /^[A-Za-z0-9_.@:-]{6,64}$/.test(clean);
@@ -118,7 +119,12 @@ function ConnectBox({ peers, onConnect }: { peers: Peer[]; onConnect: (id: strin
   useEffect(() => {
     ref.current?.focus();
   }, []);
-  const go = (id = clean, conn?: string) => id && onConnect(id, conn);
+  const go = (id = clean, conn?: string) => {
+    setOpen(false);
+    setHi(-1);
+    if (id) onConnect(id, conn);
+  };
+  const listed = open && suggestions.length > 0;
 
   return (
     <section className="flex flex-col rounded-2xl border border-hairline bg-tile p-8 short:p-6">
@@ -133,19 +139,52 @@ function ConnectBox({ peers, onConnect }: { peers: Peer[]; onConnect: (id: strin
         <input
           ref={ref}
           value={/^\d[\d\s]*$/.test(v) ? formatId(v) : v}
-          onChange={(e) => setV(e.target.value.slice(0, 64))}
-          onFocus={() => setFocus(true)}
-          onBlur={() => setTimeout(() => setFocus(false), 120)}
+          onChange={(e) => {
+            setV(e.target.value.slice(0, 64));
+            setOpen(true);
+            setHi(-1);
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => (setOpen(false), setHi(-1))}
+          onKeyDown={(e) => {
+            const n = suggestions.length;
+            if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
+              e.preventDefault();
+              setOpen(true);
+              setHi(e.key === "ArrowDown" ? (hi + 1) % n : hi > 0 ? hi - 1 : n - 1);
+            } else if (e.key === "Enter" && listed && suggestions[hi]) {
+              e.preventDefault();
+              go(suggestions[hi].id);
+            } else if (e.key === "Escape" && listed) {
+              e.preventDefault();
+              setOpen(false);
+              setHi(-1);
+            }
+          }}
           placeholder="Enter ID"
           aria-label="Remote device ID"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={listed}
+          aria-controls="id-suggestions"
+          aria-activedescendant={listed && suggestions[hi] ? `id-suggestion-${hi}` : undefined}
           spellCheck={false}
           autoComplete="off"
           className="h-14 w-full rounded-full border border-hairline bg-parchment px-6 font-mono text-title tabular-nums text-ink outline-none placeholder:font-sans placeholder:text-body placeholder:text-faint focus-visible:border-focus"
         />
-        {focus && suggestions.length > 0 && (
-          <div className="animate-fade absolute inset-x-0 top-[62px] z-10 overflow-hidden rounded-2xl border border-hairline bg-tile p-1 shadow-float">
-            {suggestions.map((p) => (
-              <button type="button" key={p.id} onMouseDown={() => go(p.id)} className="flex h-10 w-full items-center gap-3 rounded-md px-3 text-left hover:bg-tile-2">
+        {listed && (
+          <div id="id-suggestions" role="listbox" aria-label="Known devices" className="animate-fade absolute inset-x-0 top-[62px] z-10 overflow-hidden rounded-2xl border border-hairline bg-tile p-1 shadow-float">
+            {suggestions.map((p, i) => (
+              <div
+                key={p.id}
+                id={`id-suggestion-${i}`}
+                role="option"
+                aria-selected={i === hi}
+                // The focus stays in the field, which keeps the list open until the click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => go(p.id)}
+                className={`flex h-10 w-full cursor-default items-center gap-3 rounded-md px-3 text-left hover:bg-tile-2 ${i === hi ? "bg-accent/12" : ""}`}
+              >
                 <span className="text-muted">
                   <PlatformIcon platform={p.platform} size={16} />
                 </span>
@@ -153,7 +192,7 @@ function ConnectBox({ peers, onConnect }: { peers: Peer[]; onConnect: (id: strin
                 <span className="truncate text-caption text-muted" title={p.hostname}>
                   {p.hostname}
                 </span>
-              </button>
+              </div>
             ))}
           </div>
         )}
@@ -173,8 +212,16 @@ function ConnectBox({ peers, onConnect }: { peers: Peer[]; onConnect: (id: strin
 
 function PeerCard({ p, onConnect, onRemove }: { p: Peer; onConnect: () => void; onRemove: () => void }) {
   const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   return (
-    <div className="group animate-rise relative">
+    <div
+      className="group animate-rise relative"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !menu) return;
+        setMenu(false);
+        more.current?.focus();
+      }}
+    >
       <button
         onClick={onConnect}
         className="flex w-full flex-col rounded-2xl border border-hairline bg-tile p-3 text-left hover:bg-tile-2"
@@ -189,7 +236,9 @@ function PeerCard({ p, onConnect, onRemove }: { p: Peer; onConnect: () => void; 
         <div className="px-1 pb-1 font-mono text-footnote text-muted">{formatId(p.id)}</div>
       </button>
       <button
-        aria-label="More"
+        ref={more}
+        aria-label={`More for ${p.hostname || p.id}`}
+        aria-expanded={menu}
         onClick={() => setMenu(!menu)}
         className="absolute right-5 top-5 grid h-8 w-8 place-items-center rounded-full bg-tile/80 text-muted opacity-0 backdrop-blur hover:text-ink group-focus-within:opacity-100 group-hover:opacity-100"
       >

@@ -29,7 +29,7 @@ function vite(app) {
 }
 
 // TetherQS state with two accepted technicians (the screenshot of the report).
-const PERMS = ["keyboard", "clipboard", "file", "audio", "restart", "block_input"].map((name) => ({ name, allowed: true, locked: false }));
+const PERMS = ["keyboard", "clipboard", "file", "audio", "restart"].map((name) => ({ name, allowed: true, locked: false }));
 const client = (id) => ({ id, peer_id: String(100000000 + id), name: "Thomas", authorized: true, is_file_transfer: false, keyboard: true, clipboard: true, file: true, audio: true, restart: true, block_input: false });
 const STATE = {
   lang: "en",
@@ -107,7 +107,7 @@ async function quick(name, port) {
   // Every permission row (label + switch) of both cards can be brought fully into view: no
   // scrolling container squeezed to a sliver around it.
   const all = p.getByRole("switch");
-  check(tag("both cards show all six switches"), (await all.count()) === 12, String(await all.count()));
+  check(tag("both cards show all five switches"), (await all.count()) === 10, String(await all.count()));
   const clipped = [];
   for (let i = 0; i < (await all.count()); i++) {
     const ok = await all.nth(i).evaluate((sw) => {
@@ -126,11 +126,11 @@ async function quick(name, port) {
     if (!ok) clipped.push(i);
   }
   check(tag("every permission row of both cards can be scrolled fully into view"), clipped.length === 0, clipped.length ? `clipped rows: ${clipped}` : "");
-  const lastSw = all.nth(11);
+  const lastSw = all.nth(9);
   await p.evaluate(() => (window.__calls.length = 0));
   const c2 = await lastSw.click({ timeout: 3000 }).then(() => true, (e) => String(e.message).split("\n")[0]);
   const got = (await calls(p)).filter((c) => c.cmd === "cm_permission");
-  check(tag("card 2: last switch (block input) sends cm_permission for connection 2"), c2 === true && got.length === 1 && got[0].args.id === 2 && got[0].args.name === "block_input" && got[0].args.enabled === true, c2 === true ? JSON.stringify(got) : c2);
+  check(tag("card 2: last switch (restart) sends cm_permission for connection 2"), c2 === true && got.length === 1 && got[0].args.id === 2 && got[0].args.name === "restart" && got[0].args.enabled === false, c2 === true ? JSON.stringify(got) : c2);
   await questions(p, tag, "cm_record_consent", (payload) => p.evaluate((payload) => window.__cbs[window.__listeners.cm]({ event: "cm", id: 1, payload: { name: "record_consent_request", payload } }), payload));
   await browser.close();
 }

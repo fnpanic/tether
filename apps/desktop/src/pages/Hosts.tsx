@@ -44,7 +44,7 @@ import { parse, search } from "../lib/hosts/query";
 import { asOf, chipLines, faultsHint, lookupFor, NEGATED_NOTE, negatedSoftware, runnable, searcher, softwareTerms, termsKey, type SwState } from "../lib/hosts/software";
 import { actions, flush, removeText, useHosts, useReadOnly } from "../lib/hosts/store";
 import { PERM_TEXT, usePerms } from "../lib/signin";
-import { HostTable, smartOrder, sortHosts, type Sort } from "../components/hosts/HostTable";
+import { HostTable, rowId, smartOrder, sortHosts, type Sort } from "../components/hosts/HostTable";
 import { Detail } from "../components/hosts/Detail";
 import { Palette, type Cmd } from "../components/hosts/Palette";
 import { AddHost, BulkTags, Export, Help, Import, Rules, SaveSearch, Sessions, TagColors, Team } from "../components/hosts/Dialogs";
@@ -567,6 +567,12 @@ export function Hosts() {
                 placeholder="Search hosts…"
                 title="Search name, ID, #tag, os:mac, is:online, seen:<7d"
                 aria-label="Search hosts"
+                // The focus stays here while the arrow keys move through the list.
+                role="combobox"
+                aria-expanded
+                aria-haspopup="grid"
+                aria-controls="host-list"
+                aria-activedescendant={cur ? rowId(cur) : undefined}
                 spellCheck={false}
                 autoComplete="off"
                 className="min-w-0 flex-1 bg-transparent font-mono text-caption text-ink outline-none placeholder:font-sans placeholder:text-faint focus-visible:outline-none"

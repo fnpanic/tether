@@ -624,6 +624,15 @@ on, the relay reads part of each list:
 
 ## Least privilege and attack surface
 
+**Blocking the host's mouse and keyboard** (session menu, from 0.8.0) works on a Windows host with the Tether service
+only and is off until the PC's owner allows it (Settings, or policy `permission.block-input`). The host tells the viewer whether it is
+blocked; the block ends with the connection, when the permission is taken away, when the technician
+turns it off and when a second technician connects. Ctrl+Alt+Del always works at the PC. TetherQS never blocks its customer.
+
+**TetherQS and start with Windows:** none, except one entry in the user's `RunOnce` list, written as a
+restart from the session begins and only if the customer switched that on for this session
+([docs/quick-support.md](docs/quick-support.md#after-a-restart)). It restores neither a password nor admin access.
+
 Settings below are **forced** for every Tether process (UI, server, service and connection manager)
 in both apps. Neither the user nor a remote peer can change them (`security.rs` and `netpolicy.rs`
 in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
@@ -643,6 +652,8 @@ in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
   refused) and the same password / Accept / permission checks. The LAN lookup answer carries the
   ID and port only (no host or user names).
 - `enable-remote-printer = N`: no virtual printer driver.
+- `enable-privacy-mode = N`: no blank screen on the host. What the core has for it needs a driver or a
+  DLL that Tether does not ship.
 - `allow-auto-record-incoming/outgoing = N`: nothing is written to disk without an explicit action.
   The outgoing one is forced in the local settings map, where the core reads it
   (`security.rs::ENFORCED_LOCAL`).

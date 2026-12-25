@@ -48,6 +48,16 @@ Destructive buttons use `danger` text on a neutral capsule, not a red fill, exce
 **Contrast.** Every text token (`ink`, `ink-80`, `muted`, `faint`, `accent`, `ok`, `warn`, `danger`)
 has at least 4.5:1 (WCAG 1.4.3) on `canvas`, `tile`, `tile-2` and `parchment` in both themes, and
 `on-accent` has it on `accent`. Check a changed token value with the WCAG formula before it goes in.
+TetherQS takes its accent from the organisation: text in it uses `link` (`text-link`), which is the brand
+colour only where that reaches 4.5:1 (`accentText` in `apps/quick/src/color.ts`), else the accent above.
+
+**Windows contrast themes** replace all colours and drop backgrounds. What only a background or a shadow
+shows (switches, selections, the keyboard's row, status dots) is set in the `forced-colors` block at the end of
+each app's `styles.css`; mark state with `aria-checked`, `aria-pressed`, `aria-selected` or `aria-current` and
+it is covered. Checked by the `*-contrast` scenarios of the [layout audit](docs/ui-audit.md).
+
+**Screen readers.** A connection request is a `role="alert"`. A list worked from a search field is a `combobox`
+with `aria-activedescendant` (ID suggestions, host list).
 
 Session surfaces always use the dark palette regardless of theme: stage `#000000`, glass
 `rgba(39,39,41,.72)` with `backdrop-filter: saturate(180%) blur(20px)`. The palette is the `.dark`

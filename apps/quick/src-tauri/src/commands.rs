@@ -23,7 +23,6 @@ pub(crate) const PERMS: &[(&str, &str)] = &[
     ("file", "permission.file-transfer"),
     ("audio", "permission.audio"),
     ("restart", "permission.restart"),
-    ("block_input", "permission.block-input"),
 ];
 
 #[derive(Serialize)]
@@ -76,6 +75,8 @@ pub struct State {
     invite: Option<crate::invite::Shown>,
     /// A code can be typed: the policy did not switch invitations off.
     invite_code: bool,
+    /// TetherQS can open again after a restart (after_restart.rs), if the customer wants it.
+    after_restart: bool,
     /// macOS only: what the Mac allows TetherQS (None elsewhere).
     mac: Option<MacPerms>,
 }
@@ -166,8 +167,26 @@ fn state() -> State {
         clients: sink::clients(),
         invite: crate::invite::shown().filter(|_| crate::invite::allowed()),
         invite_code: crate::invite::allowed(),
+        after_restart: can_open_again(),
         mac: mac_perms(),
     }
+}
+
+fn can_open_again() -> bool {
+    #[cfg(windows)]
+    return crate::after_restart::possible();
+    #[cfg(not(windows))]
+    false
+}
+
+/// The customer's answer for one connection: open TetherQS again, once, after a restart that this
+/// technician starts. Ends with the session.
+#[tauri::command]
+fn after_restart(id: i32, on: bool) {
+    let on = on && can_open_again();
+    #[cfg(windows)]
+    crate::after_restart::agree(id, on);
+    sink::set_field(id, "after_restart", on);
 }
 
 /// The code of an invitation link, typed.
@@ -430,6 +449,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cm_close,
         cm_chat,
         cm_permission,
+        after_restart,
         cm_record_consent,
         elevate,
         health_agent_consent_pending,

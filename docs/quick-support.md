@@ -1,7 +1,8 @@
 # TetherQS — customer quick-support module
 
 TetherQS (`apps/quick`) is the small program a customer downloads and starts when they need help.
-It is one portable `TetherQS.exe`: no installer, no admin rights, no service, no tray. It shows an
+It is one portable `TetherQS.exe`: no installer, no admin rights, no service, no tray, no start with Windows
+(except once, [after a restart](#after-a-restart), when the customer asked for it). It shows an
 ID and a one-time password; the technician connects to it from the Tether technician app.
 
 It runs the same RustDesk core as the technician app (`vendor/rustdesk`, Tauri bridge
@@ -177,6 +178,36 @@ second user's TetherQS found the first one's pipe and closed.
   another session of the same user a message says that it already runs there.
 - macOS: two users of one Mac still get the same ID, so only one of them should run TetherQS at a time.
 
+## After a restart
+
+A technician can restart the computer from the session (**Remote actions → Restart**) while the
+customer's **Restart this computer** switch is on. TetherQS then ends with the session. From 0.8.0 on
+Windows the customer can switch on **Open TetherQS again after the restart** below it, on the request or
+during the session. It is off by default, belongs to that one session (also after its connection dropped
+and came back) and works once.
+
+When that technician starts the restart, TetherQS puts itself on the user's once-only start list
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce`, value `Tether-QS`,
+`apps/quick/src-tauri/src/after_restart.rs`). Windows takes the entry off the list at the next sign-in
+of this user, before it runs it. TetherQS opens with the **same ID**, a **new one-time password** and
+without admin access: the technician needs the customer's Accept or the new password, as for any session.
+
+Nothing stays behind:
+
+- The entry carries the time of the restart. It opens TetherQS only when the computer really started
+  after that time and the sign-in is within an hour of it. After a sign-out without a restart Windows
+  uses the entry up at the next sign-in and nothing opens.
+- When Windows refuses the restart, the entry goes at once; when the restart has not come after a
+  minute, or TetherQS is started by hand, it goes too. When TetherQS closes before that (by the customer, or
+  policy `customer.close-after-session`), it takes the entry with it unless Windows is shutting down.
+- With **Restart this computer** off, by the customer or by policy `permission.restart`, the restart is
+  refused before an entry is written, and the switch is not there.
+
+The switch is not shown on a Mac, when TetherQS runs as another user than the one signed in, and
+when its path is too long for the list (260 characters with its arguments). Where the organisation has
+switched the list off (Windows policy "Do not process the run once list"), nothing opens and the entry
+stays until the next start of TetherQS by hand. Test in the VM: `apps/desktop/e2e/vm-restart-e2e.mjs`.
+
 ## Admin access (UAC)
 
 A normal-user process cannot see or click UAC prompts or the secure desktop. **Allow admin
@@ -235,7 +266,7 @@ defaults and make no policy/heartbeat requests.
 | Key | Effect in TetherQS |
 | --- | --- |
 | `customer.title` | Window title / company name in the title bar |
-| `customer.accent-color` | Accent colour (`#rrggbb`, invalid values fall back to the default) |
+| `customer.accent-color` | Accent colour (`#rrggbb`, invalid values fall back to the default). Links and the focus ring use it only where it has 4.5:1 contrast to the background, otherwise the built-in blue |
 | `customer.welcome` | Text above the ID |
 | `customer.close-after-session` | Quit 2 s after the last session ends |
 | `customer.elevate` | Offer **Allow admin access** |

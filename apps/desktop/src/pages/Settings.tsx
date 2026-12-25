@@ -118,6 +118,7 @@ function Security({ status }: { status: Status | null }) {
       <BoolOption k="enable-clipboard" f="permission.clipboard" title="Allow clipboard" />
       <BoolOption k="enable-file-transfer" f="permission.file-transfer" title="Allow file transfer" />
       <BoolOption k="enable-audio" f="permission.audio" title={isMac ? "Microphone" : "Share audio"} desc={isMac ? "Remote users hear this Mac's microphone. The sound it plays is not sent." : undefined} />
+      {!isMac && <BoolOption k="enable-block-input" f="permission.block-input" title="Allow blocking mouse and keyboard" desc="Remote users can block this PC's own mouse and keyboard during a session. Only where Tether is installed for unattended access. Ctrl+Alt+Del always works here." />}
       <InvitationLinks />
       <OwnFingerprint />
       <HealthAgentLine />

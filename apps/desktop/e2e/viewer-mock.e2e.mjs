@@ -225,6 +225,71 @@ async function recordingAndTyping(browser, name) {
   await p.close();
 }
 
+/** The "Session options" menu shows what the core and the host say, and the remote pointer stands where the host has it. */
+async function sessionOptions(browser, name) {
+  const tag = (s) => `[${name}] session options: ${s}`;
+  const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await p.addInitScript(() => (window.__mockCalls = []));
+  await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571`, { timeout: 120000 });
+  const toggled = () => p.evaluate(() => window.__mockCalls.filter((c) => c.cmd === "session_toggle").map((c) => c.args.name).join());
+  const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+  const login = (more = {}) => emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: [{ x: 0, y: 0, width: 2560, height: 1440 }], current_display: 0, can_block_input: true, ...more });
+  await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000);
+  await p.getByRole("button", { name: "Pin toolbar" }).click();
+  await p.getByRole("button", { name: "Session options" }).click();
+  const item = (label) => p.getByRole("menuitemcheckbox", { name: label });
+  const is = (label, on) => until(async () => (await item(label).getAttribute("aria-checked")) === String(on), 2000);
+  const SOUND = /^Sound/, CLIP = /^Clipboard/, FILES = /^Copy and paste files/, POINTER = /^Show remote pointer/, BLOCK = /^Block remote/;
+  check(tag("sound, clipboard and files are on, pointer and block are off"), (await is(SOUND, true)) && (await is(CLIP, true)) && (await is(FILES, true)) && (await is(POINTER, false)) && (await is(BLOCK, false)));
+  await item(SOUND).click();
+  await item(CLIP).click();
+  check(tag("sound and clipboard switch off"), (await is(SOUND, false)) && (await is(CLIP, false)) && (await toggled()) === "disable-audio,disable-clipboard", await toggled());
+  const noFiles = () => until(async () => (await item(FILES).isDisabled()) && (await item(FILES).getAttribute("aria-checked")) === "false" && /Only while the clipboard is on/.test(await item(FILES).innerText()), 2000);
+  check(tag("no files without the clipboard, as on the host"), await noFiles());
+  await item(CLIP).click();
+  check(tag("with the clipboard the files are back"), (await is(FILES, true)) && (await item(FILES).isEnabled()));
+  await emit("permission", { name: "clipboard", value: false });
+  check(tag("nor when the host turned the clipboard off"), await noFiles());
+  await emit("permission", { name: "clipboard", value: true });
+  await emit("permission", { name: "audio", value: false });
+  check(tag("what the host turned off is off and says so"), await until(async () => (await item(SOUND).isDisabled()) && /Turned off on the remote computer/.test(await item(SOUND).innerText()), 2000));
+
+  const note = p.getByText("are blocked for the person there");
+  await item(BLOCK).click();
+  await sleep(200);
+  check(tag("a block is asked for, but shown only when the host says so"), /,block-input$/.test(await toggled()) && (await is(BLOCK, false)) && !(await note.isVisible()), await toggled());
+  await emit("msgbox", { type: "custom-error", title: "Block user input", text: "Failed", retry: false });
+  check(tag("a refused block is a notice, the session goes on"), (await until(() => p.getByText(/could not block its mouse and keyboard/).isVisible(), 2000)) && (await item(BLOCK).isVisible()));
+  await emit("block_input", { on: true });
+  check(tag("blocked once the host says so"), (await is(BLOCK, true)) && (await note.isVisible()));
+  await item(BLOCK).click();
+  check(tag("and unblock is asked for next"), /,unblock-input$/.test(await toggled()), await toggled());
+  await login();
+  check(tag("a reconnect ends the block, sound stays off"), (await is(BLOCK, false)) && !(await note.isVisible()) && (await is(SOUND, false)));
+
+  const pointer = p.getByTestId("remote-pointer");
+  await emit("cursor_data", { id: "7", hotx: 4, hoty: 2, width: 32, height: 32, png: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" });
+  await emit("cursor_position", { x: 1280, y: 720 });
+  await sleep(200);
+  check(tag("no remote pointer while it is off"), !(await pointer.isVisible()));
+  await item(POINTER).click();
+  await pointer.waitFor();
+  const [c, i] = [await p.locator("canvas").boundingBox(), await pointer.boundingBox()];
+  const k = c.width / 2560;
+  check(tag("the remote pointer's tip is where the host has it"), Math.abs(i.x + 4 * k - c.x - c.width / 2) < 1 && Math.abs(i.y + 2 * k - c.y - c.height / 2) < 1 && Math.abs(i.width - 32 * k) < 1, JSON.stringify([c, i]));
+  await p.mouse.move(300, 500);
+  await p.mouse.move(310, 510);
+  check(tag("it goes while this side's mouse moves"), await until(async () => !(await pointer.isVisible()), 1000));
+  await emit("cursor_position", { x: 3000, y: 100 });
+  await sleep(200);
+  check(tag("and is not drawn for another monitor"), !(await pointer.isVisible()));
+  await login({ can_block_input: false });
+  await p.getByRole("button", { name: "Session options" }).click();
+  await item(SOUND).waitFor();
+  check(tag("no block line for a host that cannot"), (await item(BLOCK).count()) === 0);
+  await p.close();
+}
+
 /** Who gets the keys (chat, a question, the remote computer), touch drags, the saved quality, failures. */
 async function inputAndErrors(browser, name) {
   const tag = (s) => `[${name}] ${s}`;
@@ -605,6 +670,7 @@ async function run(name) {
   await monitors(browser, name);
   await windowsSessions(browser, name);
   await recordingAndTyping(browser, name);
+  await sessionOptions(browser, name);
   await inputAndErrors(browser, name);
   await german(browser, name);
   await fileTransfers(browser, name);

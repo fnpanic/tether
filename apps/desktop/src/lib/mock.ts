@@ -87,6 +87,9 @@ export const invites = {
   on: () => (q("invites") ? q("invites") === "locked" : state.options.invitations === "Y"),
 };
 
+/** The session window's saved switches. */
+const toggles: Record<string, boolean> = { "enable-file-copy-paste": true };
+
 let removed: [number, (typeof state.peers)[number]?] = [-1];
 
 export const mock = {
@@ -103,6 +106,12 @@ export const mock = {
       case "session_quality":
         sessionStorage.setItem("tether.mock.quality", String(a.quality));
         return undefined as T;
+      case "session_get_toggle":
+        return !!toggles[String(a.name)] as T;
+      case "session_toggle":
+        // The host answers a block with an event of its own; the test sends it.
+        if (/block-input$/.test(String(a.name))) return false as T;
+        return (toggles[String(a.name)] = !toggles[String(a.name)]) as T;
       case "session_quality_get":
         return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
       case "take_new_id":
@@ -174,7 +183,7 @@ export const mock = {
         }
         const who = state.peers.find((p) => p.id === a.peer) ?? (a.peer ? (await fleet()).peers.find((p) => p.id === a.peer) : undefined) ?? { hostname: String(a.peer ?? ""), username: "", platform: "Windows" };
         // `?main=1`: the host's main monitor is its second one.
-        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
+        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], can_block_input: true, current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
         setTimeout(() => emit("session", "fingerprint", { fingerprint: FINGERPRINT }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.

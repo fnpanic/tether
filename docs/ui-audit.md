@@ -8,7 +8,9 @@ Run it again: `node tools/ui-audit.mjs <desktop|quick|manage> <label> [scenario-
 stand-in for the Tauri IPC), takes a screenshot of each state and checks each one in the page:
 elements clipped by a container that does not scroll, elements outside the window, text cut off
 without an ellipsis, interactive elements covered by another element of the same layer, and a
-page that scrolls sideways; in a German window also any English text of the app. Since round 2 also: a table or control that only fits by scrolling
+page that scrolls sideways; in a German window also any English text of the app. The `*-contrast` scenarios
+run in a Windows contrast theme (forced colours) and check that buttons have a border, and that switches, their
+knobs and selections can be told apart. Since round 2 also: a table or control that only fits by scrolling
 sideways inside its box (`hscroll`), a scroll area squeezed below 60 px (`scroll-tiny`), text cut
 with "…" and no tooltip (`ellipsis-notitle`) and a placeholder wider than its empty field
 (`placeholder-cut`); since round 3 a control whose label wraps taller than the control itself

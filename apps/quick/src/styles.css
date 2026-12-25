@@ -24,6 +24,7 @@
   --color-hairline: var(--hairline);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
+  --color-link: var(--link);
   --color-focus: var(--focus);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
@@ -90,7 +91,9 @@
   --hairline: rgba(0, 0, 0, 0.08);
   --accent: #0066cc;
   --on-accent: #ffffff;
-  --focus: #0071e3;
+  /* Accent-coloured text: the brand colour where it can be read (App.tsx sets --brand-link-*). */
+  --link: var(--brand-link-light, #0066cc);
+  --focus: var(--brand-link-light, #0071e3);
   --ok: #198146;
   --warn: #b25000;
   --danger: #d70015;
@@ -110,7 +113,8 @@
   --hairline: rgba(255, 255, 255, 0.1);
   --accent: #2997ff;
   --on-accent: #000000;
-  --focus: #2997ff;
+  --link: var(--brand-link-dark, #2997ff);
+  --focus: var(--link);
   --ok: #30d158;
   --warn: #ffb340;
   --danger: #ff544a;
@@ -191,4 +195,39 @@ button:active:not(:disabled) {
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: content-box;
+}
+
+/* Windows contrast themes drop every background: what is on, selected or a status dot gets its
+   colour from the system palette here (docs/ui-audit.md, scenarios `*-contrast`). */
+@media (forced-colors: active) {
+  button,
+  [role="switch"] {
+    border: 1px solid ButtonText;
+  }
+  [role="switch"],
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) {
+    forced-color-adjust: none;
+  }
+  [role="switch"] {
+    background: Canvas;
+  }
+  [role="switch"] > span {
+    background: ButtonText;
+    margin: -1px;
+  }
+  [role="switch"][aria-checked="true"],
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) {
+    background: Highlight;
+    color: HighlightText;
+  }
+  [role="switch"][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) * {
+    color: inherit;
+  }
+  /* Dots and progress bars: a fill without text. */
+  :is(.bg-ok, .bg-warn, .bg-danger, .bg-accent, .bg-faint, .bg-muted, .bg-current):empty {
+    forced-color-adjust: none;
+  }
 }

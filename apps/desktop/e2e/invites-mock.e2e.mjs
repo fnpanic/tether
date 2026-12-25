@@ -43,7 +43,7 @@ async function run(name) {
   const calls = () => p.evaluate(() => window.__mockCalls.filter((x) => x.cmd.startsWith("invites_")).map((x) => x.cmd));
   const open = async (query = "") => {
     await p.goto(`http://localhost:${PORT}/?${query}#/`, { timeout: 120000 });
-    await until(() => p.getByRole("textbox", { name: "Remote device ID" }).isVisible(), 30000);
+    await until(() => p.getByRole("combobox", { name: "Remote device ID" }).isVisible(), 30000);
     await sleep(300);
   };
   const invite = p.getByRole("button", { name: /^Invite customer/ });
@@ -84,7 +84,7 @@ async function run(name) {
   check(tag("connected through the invitation, then done"), (await until(() => dlg.getByRole("button", { name: "Connect again" }).isVisible())) && (await calls()).includes("invites_connect"));
   await p.keyboard.press("Escape");
   await p.getByRole("button", { name: "Hosts", exact: true }).click();
-  await until(() => p.getByRole("textbox", { name: "Search hosts" }).isVisible(), 30000);
+  await until(() => p.getByRole("combobox", { name: "Search hosts" }).isVisible(), 30000);
   check(tag("also in the Hosts view"), await invite.isVisible());
   await p.getByRole("button", { name: "Simple view" }).click();
 

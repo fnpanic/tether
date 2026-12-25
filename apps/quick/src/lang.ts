@@ -28,6 +28,7 @@ export const TEXTS = {
   "password.once": { en: "One-time password", de: "Einmalpasswort" },
   "password.show": { en: "Show password", de: "Passwort anzeigen" },
   "password.hide": { en: "Hide password", de: "Passwort verbergen" },
+  "password.hidden": { en: "hidden", de: "verborgen" },
   "password.new": { en: "New password", de: "Neues Passwort" },
   "copy": { en: "Copy {what}", de: "{what} kopieren" },
   "copy.failed": { en: "Could not copy. Please try again.", de: "Kopieren hat nicht geklappt. Bitte versuchen Sie es noch einmal." },
@@ -58,7 +59,8 @@ export const TEXTS = {
   // A Mac sends its microphone, not what its speakers play.
   "perm.audio": navigator.userAgent.includes("Mac") ? { en: "Microphone", de: "Mikrofon" } : { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
   "perm.restart": { en: "Restart this computer", de: "Diesen Computer neu starten" },
-  "perm.block_input": { en: "Block my mouse and keyboard", de: "Meine Maus und Tastatur sperren" },
+  // Windows does it once; the technician needs the new password or the user's OK again.
+  "after.restart": { en: "Open TetherQS again after the restart", de: "TetherQS nach dem Neustart wieder öffnen" },
   "perm.recording": { en: "Record the session", de: "Sitzung aufzeichnen" },
 
   "name.unknown": { en: "Unknown", de: "Unbekannt" },

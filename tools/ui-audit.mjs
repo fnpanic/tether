@@ -51,6 +51,22 @@ async function englishLeft() {
   return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s)).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
 }
 
+/** In the page of a Windows contrast theme (`*-contrast`): what is a switch, on or selected can be told apart. */
+function contrast() {
+  const out = [], bg = (el) => getComputedStyle(el).backgroundColor, seen = (el) => el.getClientRects().length > 0;
+  const page = bg(document.body), name = (el) => (el.getAttribute("aria-label") || el.innerText || el.title).trim().slice(0, 40);
+  if (!matchMedia("(forced-colors: active)").matches) return [["contrast", "forced colours are not on"]];
+  const tracks = { true: new Set(), false: new Set() };
+  for (const s of [...document.querySelectorAll("[role=switch]")].filter(seen)) {
+    tracks[s.getAttribute("aria-checked")]?.add(bg(s));
+    if (bg(s.firstElementChild) === bg(s)) out.push(["contrast", `the knob of "${name(s)}" cannot be seen`]);
+  }
+  if ([...tracks.true].some((c) => tracks.false.has(c))) out.push(["contrast", "on and off switches look the same"]);
+  for (const b of [...document.querySelectorAll("button")].filter(seen)) if (!parseFloat(getComputedStyle(b).borderTopWidth)) out.push(["contrast", `no border: ${name(b)}`]);
+  for (const x of [...document.querySelectorAll("[aria-checked=true],[aria-pressed=true],[aria-selected=true],[aria-current=true]")].filter(seen)) if (bg(x) === page) out.push(["contrast", `selected, but looks like the rest: ${name(x)}`]);
+  return out;
+}
+
 // ---- TetherQS stand-in for Tauri IPC
 function fakeTauri(state) {
   let n = 0;
@@ -73,13 +89,13 @@ function fakeTauri(state) {
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 }
-const PERMS = ["keyboard", "clipboard", "file", "audio", "restart", "block_input"].map((name) => ({ name, allowed: true, locked: name === "restart" }));
+const PERMS = ["keyboard", "clipboard", "file", "audio", "restart"].map((name) => ({ name, allowed: true, locked: name === "restart" }));
 const qclient = (id, o = {}) => ({ id, peer_id: String(100000000 + id), name: "Thomas", authorized: true, is_file_transfer: false, keyboard: true, clipboard: true, file: true, audio: true, restart: true, block_input: false, ...o });
 const qstateEn = (o = {}, b = {}, u = {}) => ({
   id: "731204986", password: "k7x9q2", status: 1, version: "0.5.26", elevated: false, blocked: false, mac: null,
   branding: { title: "Tether Support", accent: "#0071e3", elevate: true, chat: true, approve_mode: "", consent_text: "Your technician wants to record this session.", diagnostics: true, perms: PERMS, custom_app: null, logo: "", ...b },
   update: { available: null, notes: "", required: false, forced_at: null, installing: false, error: null, check_failed: false, progress: null, serial: 1, stale: false, phase: "", waiting_idle: false, ...u },
-  clients: [], ...o,
+  clients: [], after_restart: true, ...o,
 });
 const LONG = "Praxis Dr. med. Hans-Joachim Müller-Lüdenscheidt und Kollegen Gemeinschaftspraxis";
 
@@ -93,15 +109,19 @@ const APPS = {
       ["home-empty", "main", "/?recent=0#/"],
       ["home-id-refused", "main", "/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/", { act: (p) => btn(p, "Use a new ID") }],
       ["hosts-id-refused", "adv", "/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts"],
-      ["home-more-menu", "main", "/#/", { act: (p) => btn(p, "More") }],
-      ["home-longid", "main", "/#/", { act: (p) => p.getByRole("textbox", { name: "Remote device ID" }).fill("1234567890123456789012345678901234567890") }],
+      ["home-more-menu", "main", "/#/", { act: (p) => btn(p, /^More for /) }],
+      ["home-longid", "main", "/#/", { act: (p) => p.getByRole("combobox", { name: "Remote device ID" }).fill("1234567890123456789012345678901234567890") }],
       ["home-search-none", "main", "/?hosts=200#/", { act: (p) => p.getByRole("textbox", { name: "Search recent devices" }).fill("zzzzzz") }],
       ...["Security", "Unattended access", "Recording", "Appearance", "Network", "Diagnostics", "About"].map((s) => [`settings-${s.split(" ")[0].toLowerCase()}`, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: s, exact: true }).click(); } }]),
       ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Diagnostics", exact: true }).click(); await p.getByRole("textbox", { name: "Support ticket code" }).fill(code); await btn(p, "Send to support"); await sleep(400); await p.getByRole("button", { name: "Send to support" }).scrollIntoViewIfNeeded(); } }]),
+      ["settings-contrast", "main", "/#/", { contrast: true, act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Security" }).click(); }, expect: contrast }],
+      ["hosts-contrast", "adv", "/?hosts=50#/hosts", { contrast: true, act: (p) => p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(), expect: contrast }],
+      ["cm-contrast", "cm", "/#/cm", { contrast: true, act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click(), expect: contrast }],
+      ["session-options-contrast", "session", "/#/session/mock?peer=184392571", { contrast: true, act: (p) => btn(p, "Session options"), expect: contrast }],
       ["recordings", "main", "/#/", { act: (p) => btn(p, "Recordings") }],
       ["hosts", "adv", "/?hosts=5000#/hosts"],
       ["hosts-empty", "adv", "/?hosts=0#/hosts"],
-      ["hosts-none-found", "adv", "/?hosts=5000#/hosts", { act: (p) => p.getByRole("textbox", { name: "Search hosts" }).fill("zzzzzzzz") }],
+      ["hosts-none-found", "adv", "/?hosts=5000#/hosts", { act: (p) => p.getByRole("combobox", { name: "Search hosts" }).fill("zzzzzzzz") }],
       ["hosts-detail", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); } }],
       ["hosts-selection", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("checkbox", { name: "Select all shown" }).click(); } }],
       ["hosts-palette", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open command palette") }],
@@ -135,6 +155,8 @@ const APPS = {
           ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`cm-${n}`, "cm", cm("?cm=1"), { act: emitMock("cm", "add_connection", { ...qclient(1, { authorized: false, name: LONG }), ...c }) }]),
           ["session", "session", session()],
           ["session-keyboard", "session", session(), { act: (p) => btn(p, tr("Keyboard", "Tastatur")) }],
+          ["session-options", "session", session(), { act: (p) => btn(p, tr("Session options", "Sitzungsoptionen")) }],
+          ["session-blocked", "session", session(), { act: async (p) => { await emitMock("session", "block_input", { on: true })(p); await emitMock("session", "permission", { name: "audio", value: false })(p); await btn(p, tr("Session options", "Sitzungsoptionen")); } }],
           ["session-local", "session", session(), { act: async (p) => { await p.locator("canvas").focus(); await p.keyboard.press("Control+Alt+Home"); } }],
           ["session-actions", "session", session("?agentbuild=1"), { act: actions }],
           ["session-lock-confirm", "session", session(), { act: async (p) => { await actions(p); await p.getByText(tr("Lock screen…", "Bildschirm sperren …")).click(); } }],
@@ -194,6 +216,7 @@ const APPS = {
         ["request-plain", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "Thomas Example" })] }, { approve_mode: "both" }) }],
         ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
         ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
+        ["session-contrast", "quick", "/", { contrast: true, state: qstate({ clients: [qclient(1, { name: LONG }), qclient(2, { audio: false })] }), expect: contrast }],
         ["session-recording", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG, recording: true })] }) }],
         ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
         ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
@@ -240,6 +263,7 @@ const APPS = {
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
       ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: CLICK }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
+      ["policy-contrast", "manage", "/", { page: "Policy", contrast: true, expect: contrast }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
       ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
@@ -401,7 +425,7 @@ try {
     if (filter && !new RegExp(filter).test(name)) continue;
     const combos = SIZES[set].flatMap((s) => ["light", "dark"].map((t) => [...s, t]));
     await Promise.all(combos.map(async ([sz, w, h, dpr, theme]) => {
-        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, colorScheme: theme, reducedMotion: "reduce" });
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, colorScheme: theme, reducedMotion: "reduce", forcedColors: o.contrast ? "active" : "none" });
         await ctx.addInitScript(() => { window.__mockCalls = []; window.open = () => null; try { localStorage.setItem("tether.mock.seen", "1"); } catch {} });
         if (o.state) await ctx.addInitScript(fakeTauri, o.state);
         const p = await ctx.newPage();

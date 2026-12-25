@@ -16,6 +16,8 @@ const ENFORCED: &[(&str, &str)] = &[
     // Incoming screen sessions only: no camera view, no command line into the customer's computer.
     ("enable-camera", "N"),
     ("enable-terminal", "N"),
+    // Nobody blanks the customer's screen: the window has no switch for it.
+    ("enable-privacy-mode", "N"),
 ];
 
 /// Forced like `ENFORCED`; the core reads these from the local config map.

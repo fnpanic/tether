@@ -56,32 +56,43 @@ async function run(name) {
   await p.evaluate(() => localStorage.clear());
   await p.reload();
   const hostsBtn = p.getByRole("button", { name: "Hosts", exact: true });
-  check(tag("simple home view by default"), await until(() => p.getByRole("textbox", { name: "Remote device ID" }).isVisible(), 30000));
+  check(tag("simple home view by default"), await until(() => p.getByRole("combobox", { name: "Remote device ID" }).isVisible(), 30000));
   check(tag("advanced bundle not loaded in simple mode"), hostsModule.length === 0, hostsModule.join(" "));
   await hostsBtn.click();
-  check(tag("Hosts button switches the home view to Advanced"), await until(() => p.getByRole("textbox", { name: "Search hosts" }).isVisible(), 30000));
+  check(tag("Hosts button switches the home view to Advanced"), await until(() => p.getByRole("combobox", { name: "Search hosts" }).isVisible(), 30000));
   check(tag("advanced bundle loaded on demand"), hostsModule.length > 0);
   check(tag("window asked to fit the inventory"), (await calls("main_window_fit")).some((c) => c.advanced === true));
   await p.getByRole("button", { name: "Simple view" }).click();
-  check(tag("Simple view switches back"), await until(() => p.getByRole("textbox", { name: "Remote device ID" }).isVisible()));
+  check(tag("Simple view switches back"), await until(() => p.getByRole("combobox", { name: "Remote device ID" }).isVisible()));
   // Remove from recents: at once, with an Undo that brings the device back to its place.
   const recent = () => p.getByRole("button", { name: /^Connect to / }).allInnerTexts();
   const cards = await recent();
-  await p.getByRole("button", { name: "More" }).first().click({ force: true });
+  await p.getByRole("button", { name: /^More for / }).first().click({ force: true });
   await p.getByRole("button", { name: "Remove from recents" }).click();
   check(tag("a removed recent device is gone, and it says what went with it"), (await until(async () => (await recent()).length === cards.length - 1, 2000)) && (await p.getByText(/removed, with its settings and saved password/).isVisible()));
   await p.getByRole("button", { name: "Undo" }).click();
   check(tag("Undo brings it back"), (await until(async () => String(await recent()) === String(cards), 2000)) && (await calls("restore_peer")).length === 1, String(await recent()));
+  // The suggestions under the ID field, by keyboard: type, Down, Enter.
+  const idField = p.getByRole("combobox", { name: "Remote device ID" });
+  await idField.fill("184");
+  await idField.press("ArrowDown");
+  const active = (f) => f.evaluate((el) => document.getElementById(el.getAttribute("aria-activedescendant") ?? "")?.innerText ?? "");
+  check(tag("Down chooses the suggestion and names it to screen readers"), /184 392 571/.test(await active(idField)), await active(idField));
+  await idField.press("Escape");
+  check(tag("Escape closes the suggestions"), !(await p.getByRole("listbox", { name: "Known devices" }).isVisible()));
+  await idField.press("ArrowDown");
+  await idField.press("Enter");
+  check(tag("Enter connects to it, once"), (await calls("open_session")).map((c) => c.peer).join() === "184392571", JSON.stringify(await calls("open_session")));
   await p.goto(`${base}?hosts=50&ui=off#/`);
   await p.evaluate(() => localStorage.setItem("tether.mode", "advanced"));
   await p.reload();
-  await until(() => p.getByRole("textbox", { name: "Remote device ID" }).isVisible(), 30000);
+  await until(() => p.getByRole("combobox", { name: "Remote device ID" }).isVisible(), 30000);
   await sleep(300);
-  check(tag("policy ui.advanced=off: simple only, no Hosts button"), (await p.getByRole("textbox", { name: "Remote device ID" }).isVisible()) && !(await hostsBtn.isVisible()));
+  check(tag("policy ui.advanced=off: simple only, no Hosts button"), (await p.getByRole("combobox", { name: "Remote device ID" }).isVisible()) && !(await hostsBtn.isVisible()));
   await p.goto(`${base}?hosts=50&ui=forced#/`);
   await p.evaluate(() => localStorage.setItem("tether.mode", "simple"));
   await p.reload();
-  check(tag("policy ui.advanced=forced: Advanced without a way back"), (await until(() => p.getByRole("textbox", { name: "Search hosts" }).isVisible(), 30000)) && !(await p.getByRole("button", { name: "Simple view" }).isVisible()));
+  check(tag("policy ui.advanced=forced: Advanced without a way back"), (await until(() => p.getByRole("combobox", { name: "Search hosts" }).isVisible(), 30000)) && !(await p.getByRole("button", { name: "Simple view" }).isVisible()));
 
   await p.goto(`${base}?hosts=5000#/`);
   await p.evaluate(() => {
@@ -89,7 +100,7 @@ async function run(name) {
     localStorage.setItem("tether.mode", "advanced");
   });
   await p.reload();
-  const search = p.getByRole("textbox", { name: "Search hosts" });
+  const search = p.getByRole("combobox", { name: "Search hosts" });
   const total = async () => Number((await p.getByTestId("result-count").textContent()).replace(/[^\d ]/g, "").trim().split(/\s+/).pop());
   const shown = async () => Number((await p.getByTestId("result-count").textContent()).replace(/[,.]/g, "").match(/\d+/)[0]);
   const rows = () => p.locator("[role=row][data-id]");
@@ -165,6 +176,7 @@ async function run(name) {
   const cursorId = await p.locator("[role=row][data-cursor]").getAttribute("data-id");
   const secondId = await rows().nth(1).getAttribute("data-id");
   check(tag("ArrowDown moves the cursor"), cursorId === secondId, cursorId);
+  check(tag("and the search box, which keeps the focus, names that row"), (await search.getAttribute("aria-activedescendant")) === `host-${cursorId}` && (await active(search)).length > 0);
   await clearCalls();
   await p.keyboard.press("Enter");
   await p.keyboard.press("Shift+Enter");

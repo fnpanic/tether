@@ -21,6 +21,9 @@ pub(crate) const ENFORCED: &[(&str, &str)] = &[
     // No camera view and no remote terminal on a Tether host: the app has no consent UI for them.
     ("enable-camera", "N"),
     ("enable-terminal", "N"),
+    // No blank screen: on Windows it needs a driver or a library Tether does not ship, and nothing
+    // here shows it to the person at the computer.
+    ("enable-privacy-mode", "N"),
     // Tether has no "stop service" control. The core's --uninstall-service (run by every
     // upgrade's old uninstaller) writes stop-service=Y, which would keep the app offline for good.
     ("stop-service", "N"),
@@ -74,6 +77,7 @@ pub const UI_OPTIONS: &[&str] = &[
     "enable-clipboard",
     "enable-file-transfer",
     "enable-audio",
+    "enable-block-input",
     "temporary-password-length",
     "custom-rendezvous-server",
     "relay-server",

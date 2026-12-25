@@ -11,6 +11,9 @@ import { ago, HealthDot, OnlineDot, TagChip } from "./bits";
 export const ROW = 36;
 const OVERSCAN = 8;
 
+/** The row's element, which the search box names as its active one while the arrow keys move there. */
+export const rowId = (id: string) => `host-${id}`;
+
 export type SortKey = "smart" | "name" | "id" | "os" | "version" | "last" | "health" | "products" | "agent" | "customer";
 export interface Sort {
   key: SortKey;
@@ -98,6 +101,7 @@ const Row = memo(function Row({
   return (
     <div
       role="row"
+      id={rowId(h.id)}
       aria-rowindex={index + 2}
       aria-selected={selected}
       data-id={h.id}
@@ -252,7 +256,7 @@ export function HostTable({
   );
 
   return (
-    <div role="grid" aria-label="Hosts" aria-rowcount={rows.length + 1} aria-multiselectable className="@container flex min-h-0 flex-1 flex-col">
+    <div role="grid" id="host-list" aria-label="Hosts" aria-rowcount={rows.length + 1} aria-multiselectable className="@container flex min-h-0 flex-1 flex-col">
       <div role="row" aria-rowindex={1} className={`grid h-8 shrink-0 ${hv ? HCOLS : COLS} items-center gap-3 border-b border-hairline px-4`}>
         <span className="grid place-items-center">
           <input type="checkbox" aria-label="Select all shown" checked={all} onChange={onToggleAll} tabIndex={-1} className="h-3.5 w-3.5 accent-[var(--accent)]" />

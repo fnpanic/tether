@@ -1,7 +1,7 @@
 // TetherQS: one 420×560 window. Visual rules: /DESIGN.md.
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import { onAccent } from "./color";
+import { accentText, onAccent } from "./color";
 import { setLang, t } from "./lang";
 import { agentLine, consentsAfter, filesOffCloses } from "./perms";
 import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type RecordConsent, type State } from "./ipc";
@@ -66,10 +66,12 @@ export function App() {
     if (!s) return;
     const r = document.documentElement.style;
     // The brand colour can be anything: its text is black or white, whichever reads better, in
-    // both themes. Not a colour: the theme's own accent.
-    const on = onAccent(s.branding.accent);
-    for (const [k, v] of [["--accent", s.branding.accent], ["--focus", s.branding.accent], ["--on-accent", on]] as const) {
-      if (on) r.setProperty(k, v);
+    // both themes. As text and as the focus ring it is used only where it can be read. Not a colour:
+    // the theme's own accent.
+    const c = s.branding.accent;
+    const on = onAccent(c);
+    for (const [k, v] of [["--accent", on && c], ["--on-accent", on], ["--brand-link-light", accentText(c, false)], ["--brand-link-dark", accentText(c, true)]] as const) {
+      if (v) r.setProperty(k, v);
       else r.removeProperty(k);
     }
     document.title = s.branding.title;
@@ -195,7 +197,7 @@ function TitleBar({ title, logo, onHelp, helpOpen }: { title: string; logo: stri
         {title}
       </span>
       {onHelp && (
-        <button aria-label={t("help")} title={t("help")} className={helpOpen ? `${base} text-accent` : btn} onClick={onHelp}>
+        <button aria-label={t("help")} title={t("help")} className={helpOpen ? `${base} text-link` : btn} onClick={onHelp}>
           <HelpCircle size={16} />
         </button>
       )}
@@ -212,7 +214,7 @@ function TitleBar({ title, logo, onHelp, helpOpen }: { title: string; logo: stri
 function Button({ variant = "pearl", className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "pearl" | "secondary" | "disconnect" }) {
   const v = {
     primary: "rounded-full bg-accent text-on-accent hover:brightness-110",
-    secondary: "rounded-full border border-accent text-accent hover:bg-accent/10",
+    secondary: "rounded-full border border-link text-link hover:bg-accent/10",
     pearl: "rounded-xl border border-hairline bg-tile-2 text-ink-80 hover:bg-parchment",
     // DESIGN.md: the in-session disconnect is the one red control. Not on-accent (that follows
     // the brand colour): white on the light theme's red, black on the dark theme's.
@@ -287,7 +289,7 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
         <p role="alert" data-testid="qs-offline" className="mb-5 mt-2 text-callout text-danger">
           {t(s.status === -1 ? "offline.host" : "offline")}{" "}
           {onHelp && (
-            <button className="text-accent underline underline-offset-2" onClick={onHelp}>
+            <button className="text-link underline underline-offset-2" onClick={onHelp}>
               {t("help")}
             </button>
           )}
@@ -314,15 +316,24 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
         {!clickOnly && (
           <>
             <div className="my-5 h-px bg-hairline" />
-            <div className="text-footnote text-muted">{t("password.once")}</div>
-            <div className="mt-1 flex items-center gap-1">
+            <div id="qs-password-label" className="text-footnote text-muted">{t("password.once")}</div>
+            {/* The label names the group: on the value itself it would be read instead of the password. */}
+            <div role="group" aria-labelledby="qs-password-label" className="mt-1 flex items-center gap-1">
               <span
                 data-testid="qs-password"
                 data-password={s.password}
-                aria-label={t("password.once")}
                 className={`flex-1 font-mono text-headline font-semibold tabular-nums ${reveal ? "select-text" : "select-none tracking-[0.12em]"}`}
               >
-                {s.password ? (reveal ? s.password : "•".repeat(s.password.length)) : "—"}
+                {!s.password ? (
+                  "—"
+                ) : reveal ? (
+                  s.password
+                ) : (
+                  <>
+                    <span aria-hidden>{"•".repeat(s.password.length)}</span>
+                    <span className="sr-only">{t("password.hidden")}</span>
+                  </>
+                )}
               </span>
               <button aria-label={reveal ? t("password.hide") : t("password.show")} title={reveal ? t("password.hide") : t("password.show")} aria-pressed={reveal} className={icon} onClick={() => setReveal(!reveal)}>
                 {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -430,6 +441,13 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
         </div>
         );
       })}
+      {/* The user's choice for this session; a file transfer or tunnel restarts nothing. */}
+      {s.after_restart && !!c.restart && !c.is_file_transfer && !c.port_forward && s.branding.perms.some((p) => p.name === "restart") && (
+        <div className="flex h-9 items-center gap-3 rounded-md px-1">
+          <span className="flex-1 text-caption">{t("after.restart")}</span>
+          <Toggle label={t("after.restart")} checked={!!c.after_restart} onChange={(v) => api.afterRestart(c.id, v).catch((e) => onError(String(e)))} />
+        </div>
+      )}
     </div>
   );
 }
@@ -456,7 +474,7 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
           <div className="font-mono text-footnote text-muted">ID {formatId(c.peer_id)}</div>
         </div>
       </div>
-      <div data-testid="qs-request-text" className="mt-3 flex items-start gap-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
+      <div data-testid="qs-request-text" role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
         <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
         <span>
           <b className="font-semibold">{c.name || t("name.someone")}</b> {t("ask", { id: formatId(c.peer_id), what })}
@@ -502,7 +520,7 @@ function Indicator({ on, icon, label, tone = "accent" }: { on: boolean; icon?: R
   if (!on) return null;
   return (
     <span className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-parchment px-2 py-1 text-footnote">
-      <span className={`inline-flex ${tone === "danger" ? "text-danger" : "text-accent"}`}>{icon ?? <span className="h-1.5 w-1.5 rounded-full bg-current" />}</span>
+      <span className={`inline-flex ${tone === "danger" ? "text-danger" : "text-link"}`}>{icon ?? <span className="h-1.5 w-1.5 rounded-full bg-current" />}</span>
       {label}
     </span>
   );
@@ -641,12 +659,12 @@ function MacBanner({ s, onError }: { s: State; onError: (m: string) => void }) {
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-3">
         {!m.screen && (
-          <button className="text-caption text-accent" onClick={() => fix("screen")}>
+          <button className="text-caption text-link" onClick={() => fix("screen")}>
             {t("mac.fix.screen")}
           </button>
         )}
         {!m.accessibility && (
-          <button className="text-caption text-accent" onClick={() => fix("accessibility")}>
+          <button className="text-caption text-link" onClick={() => fix("accessibility")}>
             {t("mac.fix.accessibility")}
           </button>
         )}
@@ -674,11 +692,14 @@ function UpdateBanner({ s, onError }: { s: State; onError: (m: string) => void }
         {u.waiting_idle && countdown === null && <span className="text-muted"> {t("update.waiting")}</span>}
         {u.error && <div className="text-footnote text-danger">{u.error}</div>}
       </div>
-      {u.available && (
-        <button className="shrink-0 text-caption text-accent disabled:opacity-40" disabled={u.installing} onClick={() => api.installUpdate().catch((e) => onError(String(e)))}>
-          {u.installing ? (u.progress?.[1] ? t("update.percent", { n: Math.floor((100 * u.progress[0]) / u.progress[1]) }) : t("update.running")) : t("update.do")}
-        </button>
-      )}
+      {u.available &&
+        (u.installing ? (
+          <span className="shrink-0 text-caption">{u.progress?.[1] ? t("update.percent", { n: Math.floor((100 * u.progress[0]) / u.progress[1]) }) : t("update.running")}</span>
+        ) : (
+          <button className="shrink-0 text-caption text-link" onClick={() => api.installUpdate().catch((e) => onError(String(e)))}>
+            {t("update.do")}
+          </button>
+        ))}
     </div>
   );
 }
@@ -705,7 +726,7 @@ function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
           </span>
         ) : (
           <div className="flex min-w-0 flex-col items-end gap-0.5 text-right">
-            <button className="inline-flex items-center gap-1.5 text-caption text-accent disabled:opacity-40" disabled={elevating} onClick={elevate}>
+            <button className="inline-flex items-center gap-1.5 text-caption text-link disabled:opacity-40" disabled={elevating} onClick={elevate}>
               <ShieldCheck size={14} /> {t("admin.allow")}
             </button>
             <span className="text-footnote text-muted">{t("admin.hint")}</span>
@@ -763,7 +784,7 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
                 <span className="inline-flex flex-wrap items-center gap-1.5 text-muted">
                   <Dot tone={p[sv].reachable ? "ok" : "danger"} />
                   {p[sv].reachable ? t("diag.reachable", { ms: p[sv].ms ?? 0 }) : t("diag.unreachable", { error: p[sv].error ?? "" })}
-                  <button className="text-accent" onClick={() => probe(sv)}>
+                  <button className="text-link" onClick={() => probe(sv)}>
                     {t("diag.retry")}
                   </button>
                 </span>
@@ -780,7 +801,7 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
     : [];
   return (
     <div className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2">
-      <button className="mb-3 inline-flex items-center gap-1.5 self-start text-caption text-accent" onClick={onBack}>
+      <button className="mb-3 inline-flex items-center gap-1.5 self-start text-caption text-link" onClick={onBack}>
         <ArrowLeft size={14} /> {t("back")}
       </button>
       <Card className="!p-5">
@@ -800,7 +821,7 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
           {t("license")}{" "}
           <a
             href={d.source}
-            className="text-accent"
+            className="text-link"
             onClick={(e) => {
               e.preventDefault();
               api.openSource().catch(() => {});
@@ -886,7 +907,7 @@ function UpdateCheck({ last, failed, stale }: { last: string | null; failed: boo
         {text}
       </span>
       {stale && <span className="text-warn">{t("check.stale")}</span>}
-      <button className="self-start text-accent disabled:opacity-40" disabled={busy} onClick={check}>
+      <button className="self-start text-link disabled:opacity-40" disabled={busy} onClick={check}>
         {t("check")}
       </button>
     </span>
