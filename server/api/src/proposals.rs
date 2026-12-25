@@ -10,11 +10,12 @@
 //! `GET /api/admin/team`, the channel's release index; empty: there was none), so a proposal made
 //! stale by a later publish is recognised; `doc` the unsigned payload (policy: a `Bundle`; team: a
 //! `TeamDoc`, both validated as a publish would be; release: a JSON object of at most
-//! [`RELEASE_DOC_MAX`]). Stored with its author (the session's person, or `admin` for an admin
-//! signature), time, base, serial (the doc's). At most [`PER_KIND`] per kind. `GET` answers
-//! `{"live","proposals":[…oldest first]}` (`live`: the hash of the policy or team document served
-//! now; `null` for releases or none), each `doc` as stored (not parsed), a file that cannot be read
-//! as `{"id","unreadable":true}`; one list read at a time relay-wide (`429`, `Retry-After: 1`).
+//! [`RELEASE_DOC_MAX`] whose `files` names at least one build file with its SHA-256). Stored with
+//! its author (the session's person, or `admin` for an admin signature), time, base, serial (the
+//! doc's). At most [`PER_KIND`] per kind. `GET` answers `{"live","proposals":[…oldest first]}`
+//! (`live`: the hash of the policy or team document served now; `null` for releases or none), each
+//! `doc` as stored (not parsed), a file that cannot be read as `{"id","unreadable":true}`; one
+//! list read at a time relay-wide (`429`, `Retry-After: 1`).
 //! `DELETE /api/admin/proposals/<kind>/<id>`: its author, a KeyHolder, or the admin signature (an
 //! unreadable one: a KeyHolder or the admin signature); the record names the author's oid and
 //! `same_person` (the remover proposed it).
@@ -113,9 +114,15 @@ fn check(kind: &str, doc: &Value) -> Result<Option<u64>, String> {
             Ok(Some(d.serial))
         }
         _ if serde_json::to_vec(doc).map_or(true, |b| b.len() > RELEASE_DOC_MAX) => Err(format!("a release proposal's doc is at most {} KiB", RELEASE_DOC_MAX >> 10)),
-        _ if doc.is_object() => Ok(doc["serial"].as_u64()),
-        _ => Err("a release proposal is a JSON object".into()),
+        _ if !doc.is_object() => Err("a release proposal is a JSON object".into()),
+        // The key holder's Tether Manage signs only files with these hashes.
+        _ if !doc["files"].as_array().is_some_and(|f| !f.is_empty() && f.iter().all(file_ok)) => Err("files: at least one, each with its name and its SHA-256 as 64 hex digits".into()),
+        _ => Ok(doc["serial"].as_u64()),
     }
+}
+
+fn file_ok(f: &Value) -> bool {
+    f["name"].is_string() && f["sha256"].as_str().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn valid_id(id: &str) -> bool {

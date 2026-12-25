@@ -658,7 +658,8 @@ export function Releases() {
   };
   // A release proposal under review: its fields filled in, its files' SHA-256 checked before signing.
   const [fromProposal, setFromProposal] = useState<Proposal | null>(null);
-  const expect = (fromProposal?.doc as ReleaseDoc | undefined)?.files ?? [];
+  // Null: no proposal. An empty list is one without files, which the backend refuses.
+  const expect = fromProposal && ((fromProposal.doc as ReleaseDoc).files ?? []);
   const reviewProposal = (p: Proposal) => {
     const d = p.doc as ReleaseDoc;
     setFromProposal(p);
@@ -756,7 +757,7 @@ export function Releases() {
         <p className="mb-3 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the release proposal of {fromProposal.author.name}
           {state.signin.upn && fromProposal.author.upn === state.signin.upn && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
-          {(fromProposal.doc as ReleaseDoc).where ? `; files at ${(fromProposal.doc as ReleaseDoc).where}` : ""}. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({expect.map((f) => f.name).join(", ") || "none"}).{" "}
+          {(fromProposal.doc as ReleaseDoc).where ? `; files at ${(fromProposal.doc as ReleaseDoc).where}` : ""}. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({expect?.map((f) => f.name).join(", ") || "none"}).{" "}
           <Button size="sm" variant="ghost" onClick={() => setFromProposal(null)}>
             Stop reviewing
           </Button>
