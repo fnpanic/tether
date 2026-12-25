@@ -656,6 +656,7 @@ const SYNTAX: [string, string][] = [
   ["seen:<7d  seen:>30d", "Last activity (m, h, d, w)"],
   ["has:notes  has:tags  has:name", "Has a value"],
   ["health:crit  health:stale  health:none", "Health: crit, warn, stale, setup, ok, none (no monitor agent), conflict (two devices linked to one host)"],
+  ["health:attention", "What Needs attention lists: critical, link conflict, not reporting (without computers that have only client products: most likely switched off)"],
   ["product:records  version:26.3  role:server", "Detected products, version prefix, role (server, client, single)"],
   ["check:backup  check:backup=crit", "A check whose id contains the text is not OK; =crit or =warn: in that state"],
   ["software:garnet  software:\"garnet browser\"@126", "An installed program (name or publisher contains the text, @ a version prefix), as of each computer's last upload; Enter searches the servers"],

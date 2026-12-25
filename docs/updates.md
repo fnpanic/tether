@@ -379,8 +379,14 @@ sources changed, and ask the passphrase) publishes it:
 - `refresh --channel <c> --relay <relays>` signs the published index again, unchanged but for
   serial + 1 and a new expiry, and uploads it to every relay that holds the files it names; it
   refuses when nothing is published and prints the new expiry.
-- Both keep the highest serial they ever published per channel in `monitor-serials.json` next to
-  the key file, and refuse to publish or refresh below it, also when every relay answers 404 or an
+- `halt|resume --channel <c> --app monitor|monitor-packs --relay <relays>` sets or clears `halted` on
+  that app's published entry, signed like a refresh (serial + 1, new expiry). `refresh` keeps the
+  mark, publishing a newer version clears it. `resume` works like `refresh`. `halt` goes ahead
+  without the relays that do not answer (it names them and exits non-zero: run it again), and it
+  signs above the highest serial published from here even when only an older index can be read
+  ([health.md](health.md#stopping-a-bad-version)).
+- All of them keep the highest serial they ever published per channel in `monitor-serials.json` next to
+  the key file, and all but `halt` refuse to go below it, also when every relay answers 404 or an
   older index (a relay that lost or rolled back its `monitor.json`: restore it from a backup).
   A missing `monitor-serials.json` means no floor: keep the file with the key file, and copy it
   along when another machine takes over publishing.
@@ -405,6 +411,8 @@ bash scripts/status-token.sh office 7
 bash scripts/monitor-publish.sh stable monitor 0.1.0 dist/tether-monitor-0.1.0.exe https://relay1,https://relay2
 bash scripts/monitor-publish.sh stable monitor-packs 2026.11.23 dist/monitor-packs-2026.11.23.json https://relay1,https://relay2
 bash scripts/monitor-refresh.sh stable https://relay1,https://relay2
+# a bad version: stop it (the tool the scripts build, MANAGE_PASSPHRASE as above)
+tools/monitor-publish/target/release/monitor-publish halt --channel stable --app monitor --relay https://relay1,https://relay2
 ```
 
 `monitor.json` expires 30 days after the last publish or refresh. Run `refresh` (or publish a new
@@ -413,7 +421,8 @@ it needs the admin key's passphrase. `tether_api_release_index_expires_timestamp
 shows the expiry ([monitoring.md](monitoring.md)). What an agent does with an expired index is
 defined by the agent, not by the relay or this tool.
 
-**Tether reads `monitor.json` too** (from 0.7.0, Windows only), never as a Tether update: to install
+**Tether reads `monitor.json` too** (from 0.7.0, Windows only, in a build made with
+`TETHER_HEALTH_AGENT=1`, [health.md](health.md#the-build-switch)), never as a Tether update: to install
 the agent and to keep an agent it installed at the minimum version, when the policy feature
 `health.agent` asks for it ([health.md](health.md#installing-the-agent-through-tether)). It fetches
 `download/<channel>/monitor.json` (its `update.channel`; the agent has `stable` and `test`) from its
@@ -473,7 +482,8 @@ and, unless issued for one Tether ID, reusable until they expire or are revoked.
   it, above); its serials, summed over all channels, are the `releases` hint of status answers.
 - Order: tether-api (+ Caddyfile) first, then hbbs; clients and Manage after. Each step works
   without the next ones; old clients ignore `ReleaseHint` and the heartbeat body.
-- **Release order for the agent through Tether (0.7.0):** relays first (the relay update of release 0.7.0:
+- **Release order for the agent through Tether (0.7.0; apps and Manage built with [the
+  switch](health.md#the-build-switch)):** relays first (the relay update of release 0.7.0:
   tether-api and hbbs, a relay has it when `GET /api/team/config` answers `200` or `404 no sign-in
   configured`, not `404 not found`; with `HBBS_PEER_URL` and `PEER_LOOKUP_FROM` where they run apart,
   [deployment.md](deployment.md#update-the-agent-through-tether-070)), then the agent 0.2.0 or later to

@@ -41,7 +41,7 @@ import { HealthDot, HEALTH_LABEL } from "../components/hosts/bits";
 import { HealthSection, useStatusHost } from "../components/hosts/Health";
 import { AgentDialog } from "../components/AgentDialog";
 import { AGENT_MENU, agentMenu } from "../lib/agent";
-import { loadPerms, usePerms } from "../lib/signin";
+import { loadPerms, useAgentBuild, usePerms } from "../lib/signin";
 import { ADMIN_ON, elevationError, hostNote, NOTE_TEXT, UAC_SETTLE_MS, uacOutcome, type HostNote } from "../lib/elevation";
 
 interface Display {
@@ -794,6 +794,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const name = info?.hostname || formatId(peer);
   const connected = phase.kind === "connected";
   const agentAllowed = usePerms((p) => p.agent);
+  const agentBuild = useAgentBuild();
   useEffect(() => {
     if (connected) void loadPerms();
   }, [connected]);
@@ -969,7 +970,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             onCad={() => act(invoke("session_ctrl_alt_del", { key }))}
             onElevate={() => act(invoke("session_elevate", { key }))}
             onAsk={(a) => (setAgentOpen(false), setAsk(a))}
-            agent={agentMenu(viewOnly, controlOff, agentAllowed)}
+            agent={agentBuild ? agentMenu(viewOnly, controlOff, agentAllowed) : null}
             onAgent={() => (setAsk(null), setAgentOpen(true))}
           />
           <Sep />
@@ -1136,7 +1137,7 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSet
 }
 
 /** Ctrl+Alt+Del, lock and restart: disruptive, so grouped, explained and (lock, restart) confirmed. */
-function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent, onAgent }: { windows: boolean; service: boolean; adminOn: boolean | null; onCad: () => void; onElevate: () => void; onAsk: (a: "lock" | "restart") => void; agent: { disabled: boolean; hint: string }; onAgent: () => void }) {
+function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent, onAgent }: { windows: boolean; service: boolean; adminOn: boolean | null; onCad: () => void; onElevate: () => void; onAsk: (a: "lock" | "restart") => void; agent: { disabled: boolean; hint: string } | null; onAgent: () => void }) {
   const [open, setOpen] = useState(false);
   const item = (label: string, hint: string, run: () => void, disabled = false) => (
     <button
@@ -1178,7 +1179,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
             )}
           {item("Lock screen…", service ? "Locks the remote computer" : "You will not be able to sign back in", () => onAsk("lock"))}
           {item("Restart…", "Ends the session", () => onAsk("restart"))}
-          {item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
+          {agent && item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
         </div>
       )}
     </div>

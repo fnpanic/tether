@@ -259,7 +259,7 @@ async function run(name) {
   const attention = nav.getByRole("button", { name: /^Needs attention/ });
   const navCount = Number((await attention.textContent()).replace(/\D/g, ""));
   await attention.click();
-  check(tag("Needs attention applies health:crit | health:stale | health:conflict"), (await search.inputValue()) === "health:crit | health:stale | health:conflict");
+  check(tag("Needs attention applies health:attention"), (await search.inputValue()) === "health:attention");
   check(tag("Needs attention count equals its result count"), navCount > 0 && navCount === (await shown()), `${navCount} vs ${await shown()}`);
   const dotsOf = () => rows().evaluateAll((rs) => rs.map((r) => r.querySelector("[role=img][aria-label^='Health:']")?.getAttribute("aria-label")));
   check(tag("every row of the view is critical, not reporting or in a link conflict"), (await dotsOf()).every((d) => d === "Health: Critical" || d === "Health: Not reporting" || d === "Health: Link conflict"));

@@ -511,6 +511,13 @@ signed by a key you no longer have.
 
 ## Health monitoring agent
 
+This section is about a Tether Manage built with `TETHER_HEALTH_AGENT=1`, together with apps built the
+same way ([health.md](health.md#the-build-switch)); no agent is supplied with Tether. The normal
+build has no **Health monitoring** area. When a policy already contains the two features, it shows
+"Also set in this layer, not managed by this build of Tether Manage and kept as it is: …" and signs
+them unchanged. Deleting a group still revokes its grants when you publish; one that a relay refuses to
+revoke is tried again with the next policy you publish.
+
 The policy features `health.agent` and `health.enrol-grant` let Tether on Windows install, keep
 current and remove the health monitoring agent ([health.md](health.md#installing-the-agent-through-tether),
 [policy.md](policy.md#the-health-monitoring-agent-healthagent-healthenrol-grant)). Give every
@@ -733,7 +740,7 @@ document with the same serial is named, and the review lists the changes against
 | `write` | Change the shared tags; link and unlink agents, allow a claim, remove a device |
 | `audit` | Read the session audit log of one device at a time |
 | `sbom` | Software lists and the software search (the app hides them without it) |
-| `agent` | Install or remove the health monitoring agent in a session (checked by the technician's app; the remote computer decides by its own policy) |
+| `agent` | Install or remove the health monitoring agent in a session (checked by the technician's app; the remote computer decides by its own policy). Has an effect only in apps built with [the switch](health.md#the-build-switch) |
 | customers | Only devices with these customer references (`4711`, `47*`; `*`: every device, also those without one) on every status route, in the summary and the search, and in the session history. The device list and the shared tags stay the whole team's |
 
 **From a plain roster.** While the relays still serve the plain roster of a Tether Manage before

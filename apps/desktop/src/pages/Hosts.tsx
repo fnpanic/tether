@@ -35,7 +35,7 @@ import { RecordingSaved } from "../components/RecordingSaved";
 import { UpdateCard } from "../components/UpdateCard";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { buildHosts, label, type Host } from "../lib/hosts/model";
-import { linkHolder } from "../lib/hosts/health";
+import { linkHolder, needsAttention } from "../lib/hosts/health";
 import { healthAlerts, type Sent } from "../lib/hosts/notify";
 import { applyRules } from "../lib/hosts/rules";
 import { parse, search } from "../lib/hosts/query";
@@ -190,7 +190,7 @@ export function Hosts() {
       recent: hosts.filter((h) => h.recent).length,
       org: hosts.filter((h) => h.org).length,
       untagged: hosts.filter((h) => !h.tags.length && !h.auto.length).length,
-      attention: hosts.filter((h) => h.health === "crit" || h.health === "stale" || h.health === "conflict").length,
+      attention: hosts.filter(needsAttention).length,
     }),
     [hosts],
   );
@@ -405,7 +405,7 @@ export function Hosts() {
     ...(st.org.length ? ([["Organisation", "is:org", counts.org, <Users size={15} />]] as [string, string, number, React.ReactNode][]) : []),
     ["Untagged", "-has:tags", counts.untagged, <Tag size={15} />],
     // Built in, not a saved search: saved searches sync to the whole team (spec 10.1).
-    ...(hasHealth ? ([["Needs attention", "health:crit | health:stale | health:conflict", counts.attention, <HeartPulse size={15} />]] as [string, string, number, React.ReactNode][]) : []),
+    ...(hasHealth ? ([["Needs attention", "health:attention", counts.attention, <HeartPulse size={15} />]] as [string, string, number, React.ReactNode][]) : []),
   ];
 
   const navItem = (key: string, text: React.ReactNode, n: number | undefined, active: boolean, onClick: (e: React.MouseEvent) => void, icon?: React.ReactNode, extra?: React.ReactNode) => (

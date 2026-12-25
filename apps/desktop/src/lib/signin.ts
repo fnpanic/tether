@@ -49,11 +49,15 @@ export const PERM_TEXT: Record<Perm, { what: string; missing: string }> = {
 /** This app's permissions as the backend knows them (the session's, else the roster entry's; all
  *  allowed without team access). Any window: the session window has no host list of its own. */
 export const usePerms = create<Perms>(() => ({ write: true, audit: true, sbom: true, agent: true }));
-export const loadPerms = () =>
-  invoke<Perms & { signed_in: boolean }>("team_permissions").then(
+/** This build installs and removes the health monitoring agent (`TETHER_HEALTH_AGENT`, docs/health.md). */
+export const useAgentBuild = create<boolean>(() => false);
+export const loadPerms = () => {
+  void invoke<boolean>("health_agent_build").then((on) => useAgentBuild.setState(on === true), () => {});
+  return invoke<Perms & { signed_in: boolean }>("team_permissions").then(
     (p) => p && usePerms.setState({ write: p.write !== false, audit: p.audit !== false, sbom: p.sbom !== false, agent: p.agent !== false }),
     () => {},
   );
+};
 
 /** A backend sentence without the state prefix it carries (`provider:`, `timeout:`, …). */
 const plain = (s: string) => s.replace(/^[a-z-]+: /, "");
@@ -62,7 +66,7 @@ const time = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { h
 
 /** "May …; not: …" for a signed-in person, and the customers the relay limits them to. */
 export function permissionLine(s: Partial<Perms> & { customers?: string[] }): string {
-  const all: Perm[] = ["write", "audit", "sbom", "agent"];
+  const all: Perm[] = ["write", "audit", "sbom", ...(useAgentBuild.getState() ? (["agent"] as const) : [])];
   const may = all.filter((p) => s[p]).map((p) => PERM_TEXT[p].what);
   const not = all.filter((p) => !s[p]).map((p) => PERM_TEXT[p].what);
   const c = s.customers ?? ["*"];

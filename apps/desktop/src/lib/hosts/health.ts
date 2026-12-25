@@ -42,8 +42,21 @@ export function healthOf(s: StatusSummary | undefined): HealthState {
   return s.counts.setup > 0 ? "setup" : "ok";
 }
 
+type Judged = Pick<Host, "health" | "status">;
+
+/** Stopped reporting, but every product detected on it is a client: most likely just switched off.
+ *  An unknown role (a file server, a domain controller) counts as a machine that should run. */
+export function quietStale(h: Judged): boolean {
+  const roles = (h.status?.products ?? []).map((p) => p.role);
+  return h.health === "stale" && roles.length > 0 && roles.every((r) => r === "client");
+}
+
+/** What "Needs attention" counts and `health:attention` finds. */
+export const needsAttention = (h: Judged): boolean => h.health === "crit" || h.health === "conflict" || (h.health === "stale" && !quietStale(h));
+
 const RANK: Record<HealthState, number> = { conflict: 6, crit: 5, stale: 4, warn: 3, setup: 2, ok: 1, none: 0 };
-export const healthRank = (h: HealthState): number => RANK[h];
+/** Worst first in the list; a computer that was likely just switched off comes after the warnings. */
+export const healthRank = (h: Judged): number => (quietStale(h) ? 2.5 : RANK[h.health]);
 
 /** Not OK since: the earliest `since` of the warn and crit faults (unix s), null when none has one. */
 export function notSince(s: StatusSummary): number | null {

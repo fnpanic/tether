@@ -74,8 +74,11 @@ fn main() -> ExitCode {
     security::apply_policy();
     netpolicy::apply();
     policy::load_cached();
-    // A technician's health agent request in a session: the elevated path (spec 11).
-    librustdesk::ui::agent::set_handler(agent::host_agent);
+    // A technician's health agent request in a session: the elevated path (spec 11). Without a
+    // handler the core answers "not-supported".
+    if agent_elevated::BUILD {
+        librustdesk::ui::agent::set_handler(agent::host_agent);
+    }
     if std::env::args().nth(1).as_deref() == Some("--diagnostics") {
         // Same archive as the technician app's `--diagnostics` (docs/troubleshooting.md).
         let Some(out) = std::env::args().nth(2) else {

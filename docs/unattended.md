@@ -149,8 +149,9 @@ Added after the runs above (not part of them; unit tests in `apps/desktop/src-ta
   resume, where the connection window runs (`sink::enforce_permission_locks` and `revoke_locked`,
   in the `--cm` process). A running file-transfer connection is closed when file transfer is
   locked off.
-- The service also manages the health monitoring agent when the policy feature `health.agent` asks
-  for it (0.7.0, Windows): after each policy check its `--server` process, and only that process
+- In a build made with `TETHER_HEALTH_AGENT=1` ([health.md](health.md#the-build-switch); off in the
+  normal builds) the service also manages the health monitoring agent when the policy feature
+  `health.agent` asks for it (0.7.0, Windows): after each policy check its `--server` process, and only that process
   running as LocalSystem, installs the organisation's signed agent from `monitor.json`, keeps it at
   the index's minimum version, enrols it again and removes it by policy; on a technician's request
   in a session it installs or removes it at once. Nobody at the computer is asked: the policy (or the
