@@ -24,6 +24,13 @@ chart StatefulSet,Service --set $key,proxy.enabled=false # examples/ingress-ngin
 chart PersistentVolumeClaim,ServiceMonitor --set $key,api.enabled=true,api.adminPubKey=x,proxy.tls.secretName=tls,metrics.enabled=true,metrics.serviceMonitor.enabled=true
 chart PersistentVolumeClaim -f $C/examples/scale-10k.yaml --set $key,api.adminPubKey=x
 chart StatefulSet -f deploy/kind/values-kind.yaml
+grep -qF 'name: HBBS_PEER_URL, value: "http://h:21122"' <<<"$(helm template tether "$C" --set $key,api.enabled=true,api.env.HBBS_PEER_URL=http://h:21122)" ||
+  { echo "FAIL: api.env does not reach tether-api" >&2; exit 1; }
+# From a values file, where YAML turns a bare off into false.
+api_env() { printf 'api: {enabled: true, env: {TETHER_SIG_V1: %s}}\n' "$1" | helm template tether "$C" --set $key -f - 2>&1; }
+grep -qF 'name: TETHER_SIG_V1, value: "off"' <<<"$(api_env '"off"')" || { echo "FAIL: a quoted off in api.env" >&2; exit 1; }
+out="$(api_env off)" && { echo "FAIL: an unquoted off in api.env is accepted" >&2; exit 1; }
+grep -qF 'api.env.TETHER_SIG_V1 must be a quoted string' <<<"$out" || { echo "FAIL: $out" >&2; exit 1; }
 
 "$PROMTOOL" check rules deploy/monitoring/prometheus/rules/tether.yml
 "$PROMTOOL" test rules deploy/monitoring/prometheus/rules/rules.test.yml

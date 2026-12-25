@@ -558,7 +558,7 @@ before this change answered that `DELETE` with `404` and kept the file.
 | Setting | Default | Meaning |
 |---|---|---|
 | `STATUS_SBOM` | off | `on` enables the software list. |
-| `STATUS_SBOM_MAX_KB` | `512` | The largest document, in KiB. A larger `Content-Length` is `413`, answered before the body is read. |
+| `STATUS_SBOM_MAX_KB` | `512` | The largest document, in KiB. A larger `Content-Length` is `413`, answered before the body is read. Above `1024` with `PROXY=nginx`, raise `client_max_body_size` in `server/nginx/nginx.conf` too and run `install.sh` again: nginx answers `413` above 1 MiB itself. Caddy has no such limit. |
 | `STATUS_SBOM_RPS` | `2` | Uploads the relay takes up per second, all devices together (at least 1). More in the same second is `429 busy` with `Retry-After: 60`. |
 | `STATUS_SBOM_MAX_TOTAL_MB` | `2048` | The sum of all stored lists, in MiB. An upload that would exceed it is `507`; a device that already has a list can still replace it with one that is not larger. |
 

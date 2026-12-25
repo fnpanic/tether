@@ -92,6 +92,9 @@ api:
   # tether-api (policy, heartbeats, releases, diagnostics) with a PVC; one replica (flat files).
   enabled: false
   adminPubKey: ""     # Tether Manage admin public key(s), comma-separated
+  # More settings of tether-api (docs/api.md), e.g. HBBS_PEER_URL, STATUS_SBOM, TETHER_SIG_V1.
+  # Quote every value (TETHER_SIG_V1: "off"): YAML reads a bare off as false. Unquoted ones are refused.
+  env: {}
   persistence:
     size: 5Gi         # tether-api refuses uploads leaving < 2 GiB free
     storageClass: ""

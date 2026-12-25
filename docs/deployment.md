@@ -30,7 +30,7 @@ No other paid resources were created.
 1. `dist/linux-relay` copied to the VM, then `sudo ./install.sh tether-desk.duckdns.org`. The
    installer opens firewalld and creates the hardened systemd units. It gives everything in
    `/var/lib/tether` to user `tether` (private keys 0600; hbbs and hbbr exit when they cannot read
-   the key) and in `/var/lib/tether-api` to `tether-api`, keeps settings added to `server.env`, and ends with an error when one of the four services does not stay up (active 4
+   the key) and in `/var/lib/tether-api` to `tether-api`, keeps settings added to `server.env` and `api.env`, and ends with an error when one of the four services does not stay up (active 4
    seconds in a row within 30 s). On hosts with raw iptables it inserts its rules before the first
    REJECT rule.
 2. OCI security list: ingress rules for TCP 21115–21117 and UDP 21116 from `0.0.0.0/0`.
@@ -242,31 +242,49 @@ Keep the passphrase apart from the file, for example with the one of the Tether 
 1. Copy the install bundle (`dist/linux-relay`, the version that ran before or a newer one) to the machine.
 2. Put the files back. Nothing is started yet:
    `gpg -d relay-backup.tar.gz.gpg | ssh <user>@<new machine> 'sudo bash linux-relay/backup.sh restore -'`
-3. If the relay does not use DuckDNS, point its DNS name at the new machine. With DuckDNS the next step
+3. An archive from before or during a [key rotation](key-rotation.md) brings back the old key, or goes on
+   accepting it. Do not start the relay before both points are done. Compare the server key with the one
+   in use today:
+   `ssh <user>@<new machine> 'sudo cat /var/lib/tether/id_ed25519.pub'` must show the same as
+   `https://<other relay>/rendezvous/pubkey` or, without another relay, the `TETHER_PUB_KEY` you build
+   the apps with now.
+   - If it differs: apps refuse a retired key, and it may have been retired because it leaked. Put the
+     current `id_ed25519` and `id_ed25519.pub` over the two files in `/var/lib/tether`: from the other
+     relay, from the folder of **Save key files…**, or from a newer archive.
+     Not with `rotate-key.sh switch`: it needs an installed relay and would keep accepting the old key.
+   - Also if it is the same: delete `/var/lib/tether/id_ed25519.old*` and `/etc/tether/keys.env`, unless a
+     rotation is under way; then `keys.env` must name the other key in use (`KEYS_ACCEPT=<public key>`),
+     as on the other relay. If you ever rotated the key, replace `/var/lib/tether-api/server-keys.json`
+     (the signed server key list) with the one of the other relay, or with the newest
+     `server-keys/published/<serial>.json` of Tether Manage ([its files](management.md#data-folder)).
+4. If the relay does not use DuckDNS, point its DNS name at the new machine. With DuckDNS the next step
    does it: for a trial beside the running relay, delete `/etc/tether/duckdns.env` first.
-4. `cd linux-relay && sudo ./install.sh <relay name>` (the restore prints the command). It creates the
+5. `cd linux-relay && sudo ./install.sh <relay name>` (the restore prints the command). It creates the
    users, gives them the files and starts the services with the restored settings. Open the ports in
    the cloud firewall.
-5. Check: `cat /var/lib/tether/id_ed25519.pub` shows the old public key, Tether Manage › Status shows
+6. Check: `cat /var/lib/tether/id_ed25519.pub` shows the current public key, Tether Manage › Status shows
    the relay, a known host is online and accepts a session.
-6. In Tether Manage publish again what is newer than the backup: the policy, the team document
+7. In Tether Manage publish again what is newer than the backup: the policy, the team document
    ([Team](management.md#team)) and revocations.
-7. Bring the releases back. The restored relay offers none, since the programs are not in the archive:
+8. Bring the releases back. The restored relay offers none, since the programs are not in the archive:
    - Another relay has them: in Tether Manage run **Publish to missing relays** for each release, then
      publish the download page again. For the monitoring agent run its publish command again
      ([health.md](health.md#publishing-an-agent-or-a-check-pack-update)).
-   - It is the only relay: before step 4 also put back the signed release indexes, which hold the
+   - It is the only relay: before step 5 also put back the signed release indexes, which hold the
      rollouts and halts (Tether Manage does not publish over a lost one):
      `gpg -d relay-backup.tar.gz.gpg | ssh <user>@<new machine> "sudo tar -xzp --no-same-owner -C / --wildcards 'var/lib/tether-api/download/*.json' --exclude=latest.json"`.
-     Then publish the current releases and the download page again right after step 5: until then the
+     Then publish the current releases and the download page again right after step 6: until then the
      indexes name programs this relay does not have, and updates fail.
 
-An older state is in force until step 6: a technician removed or a token revoked after the backup is
+An older state is in force until step 7: a technician removed or a token revoked after the backup is
 accepted again.
 
 `restore` changes nothing on a machine that already has a relay. `--replace-live` (after the archive)
-overrides that: it first makes a backup of the present state, stops the services, replaces key,
-settings and data, and leaves the releases. The relay is down until `install.sh` has run. If a service
+overrides that: it first makes a backup of the present state (also when the server key is missing;
+`restore` does not take such an archive, unpack what you need with `tar`), and replaces nothing when that
+fails. A damaged peer database is saved as it is. If the disk cannot read it at all, the message names the
+file: move it to another folder and run the command again. Then `restore` stops the services, replaces
+key, settings and data, and leaves the releases. The relay is down until `install.sh` has run. If a service
 does not stop, it starts the others again and changes nothing.
 
 With two relays, the other one keeps serving, and its server key is the same; restore the lost one

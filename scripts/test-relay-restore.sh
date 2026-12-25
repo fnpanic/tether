@@ -20,9 +20,10 @@ fake() { printf '#!/bin/bash\n%s\n' "$2" > "$W/fake/$1"; chmod +x "$W/fake/$1"; 
 # Active: what was restarted last. Units of the machine before are gone with its folder.
 # /var/lib/stuck: hbbr does not stop.
 fake systemctl 'case $1 in is-active) grep -qw -- "${@: -1}" /var/lib/running 2>/dev/null;; restart | start) shift; echo "$*" >> /var/lib/running;; stop) rm -f /var/lib/running; [ ! -e /var/lib/stuck ] || echo tether-hbbr > /var/lib/running;; *) echo "$*" >> /var/lib/calls;; esac'
-fake runuser 'shift 3; exec "$@"'
+# /var/lib/nouser: install.sh never ran here, so there is no user tether.
+fake runuser '[ ! -e /var/lib/nouser ] || exit 1; shift 3; exec "$@"'
 fake chown 'echo "$*" >> /var/lib/calls'
-fake install 'args=(); while [ $# -gt 0 ]; do case $1 in -o | -g) shift 2;; *) args+=("$1"); shift;; esac; done; exec /usr/bin/install "${args[@]}"'
+fake install 'args=(); while [ $# -gt 0 ]; do case $1 in -o | -g) [ ! -e /var/lib/nouser ] || exit 1; shift 2;; *) args+=("$1"); shift;; esac; done; exec /usr/bin/install "${args[@]}"'
 for c in useradd usermod sysctl restorecon firewall-cmd ufw iptables; do fake $c :; done
 
 machine() { # name: an empty machine
@@ -128,8 +129,10 @@ relay_up
 [ "$(register 123456789 machine-a key-a)" = 0 ] || fail "the existing host is refused"
 echo "ok: the restored relay accepts the existing host and nobody else under its ID"
 relay_down
+ADMIN_PUB_KEY=key-1,key-2 install_sh
+[ "$(sort /etc/tether/api.env)" = "$(printf 'ADMIN_PUB_KEY=key-1,key-2\nTETHER_SIG_V1=off')" ] || fail "install.sh with ADMIN_PUB_KEY: $(cat /etc/tether/api.env)"
 
-# The only relay takes the indexes from the archive (docs/deployment.md, step 6).
+# The only relay takes the indexes from the archive (docs/deployment.md, step 8).
 tar -xzp --no-same-owner -C / --wildcards 'var/lib/tether-api/download/*.json' --exclude=latest.json < "$W/offsite.tar.gz" || fail "no release indexes in the archive"
 [ "$(cat /var/lib/tether-api/download/stable/releases.json)" = '{}' ] && [ "$(find /var/lib/tether-api/download -type f | wc -l)" = 1 ] || fail "the indexes from the archive"
 
@@ -148,6 +151,26 @@ grep -q policy /var/lib/tether-api/kept.json || fail "the data was not replaced"
 [ -e /var/lib/tether-api/download/stable/Tether.exe ] && grep -q newer /var/lib/tether-api/download/stable/releases.json || fail "the releases of the live relay were changed"
 saved=$(ls /var/backups/tether-relay/*.tar.gz)
 tar -xzOf "$saved" var/lib/tether-api/kept.json | grep -qx other || fail "the replaced state was not saved"
+# Without a server key too: the rest of the data has no other copy.
+rm /var/lib/tether/id_ed25519
+echo keyless > /var/lib/tether-api/kept.json
+sleep 1; out=$(backup restore "$W/offsite.tar.gz" --replace-live) || fail "restore over a relay without a key: $out"
+keyless=$(ls -1t /var/backups/tether-relay/*.tar.gz | head -n 1)
+[ "$keyless" != "$saved" ] && tar -xzOf "$keyless" var/lib/tether-api/kept.json | grep -qx keyless || fail "the state without a server key was not saved"
+[ "$(cat /var/lib/tether/id_ed25519.pub)" = "$key" ] && [ -s /var/lib/tether/id_ed25519 ] || fail "the server key is not back"
+rm "$keyless"
+# A damaged relay: no download folder, and a peer database SQLite cannot read.
+for d in damaged nouser; do
+  rm -rf /var/lib/tether-api/download
+  if [ $d = damaged ]; then echo damaged > /var/lib/tether/db_v2.sqlite3; else touch /var/lib/nouser; fi
+  before=$(md5sum < /var/lib/tether/db_v2.sqlite3)
+  if [ $d = damaged ]; then out=$(backup backup) && fail "a daily backup took a damaged database"; fi
+  sleep 1; out=$(backup restore "$W/offsite.tar.gz" --replace-live) || fail "restore over a relay ($d): $out"
+  raw=$(ls -1t /var/backups/tether-relay/*.tar.gz | head -n 1)
+  [ "$raw" != "$saved" ] && [ "$(tar -xzOf "$raw" var/lib/tether/db_v2.sqlite3 | md5sum)" = "$before" ] || fail "the database was not saved as it is ($d)"
+  [ "$(stat -c %a /var/lib/tether-api/download)" = 750 ] || fail "the front end cannot read the download folder"
+  rm -f "$raw" /var/lib/nouser
+done
 for i in $(seq 20); do touch -d "-$i days" "/var/backups/tether-relay/old-$i.tar.gz"; done
 sleep 1; new=$(backup backup | tail -n 1)
 [ "$(ls /var/backups/tether-relay/*.tar.gz | wc -l)" = 14 ] && [ -s "$new" ] && [ -s "$saved" ] || fail "retention"
@@ -159,4 +182,8 @@ sleep 1; new=$(backup backup | tail -n 1) || fail "no old archive deleted to mak
 rm /var/lib/room.*
 out=$(backup backup) && fail "made a backup without room"
 [ "$(ls /var/backups/tether-relay/*.tar.gz | wc -l)" = 2 ] && [ -s "$new" ] || fail "the newest two archives do not stay"
+rm /var/lib/tether/id_ed25519
+echo unsaved > /var/lib/tether-api/kept.json
+out=$(backup restore "$W/offsite.tar.gz" --replace-live) && fail "replaced a relay it could not save"
+grep -qx unsaved /var/lib/tether-api/kept.json || fail "data lost although it could not be saved"
 echo "relay backup and restore: all passed"
