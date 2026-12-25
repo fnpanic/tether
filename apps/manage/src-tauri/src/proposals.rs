@@ -40,7 +40,7 @@ pub async fn proposal_put(app: State<'_, App>, kind: String, doc: Value, note: S
 
 pub(crate) async fn put(app: &App, kind: &str, doc: &Value, note: &str) -> R<Vec<RelayResult>> {
     kind_ok(kind)?;
-    let servers = app.servers();
+    let servers = app.relays()?;
     let path = format!("/api/admin/proposals/{kind}");
     let path = &path;
     let got = futures_util::future::join_all(servers.iter().map(|sv| async move {
@@ -95,7 +95,7 @@ pub async fn proposals_list(app: State<'_, App>, kind: String) -> R<Value> {
 
 pub(crate) async fn list(app: &App, kind: &str) -> R<Value> {
     kind_ok(kind)?;
-    let servers = app.servers();
+    let servers = app.relays()?;
     let path = format!("/api/admin/proposals/{kind}");
     let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", &path, Vec::new(), "application/json"))).await;
     let (mut answers, mut failed) = (Vec::new(), Vec::new());

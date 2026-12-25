@@ -15,6 +15,8 @@ export interface LiveKeys {
   serial?: number | null;
   keys?: KeyEntry[];
   note?: string;
+  /** The list was signed with a previous admin key: publish it again with the present one. */
+  previous_key?: boolean;
   /** Public key the relay's hbbs signs with (`/rendezvous/pubkey`); absent when it cannot tell. */
   signing?: string;
   signing_note?: string;
@@ -83,6 +85,13 @@ export function announceList(r: Rotation, expires?: number): KeyEntry[] {
 
 /** Phase 3: only the new key. */
 export const retireList = (r: Rotation): KeyEntry[] => [{ key: r.to! }];
+
+/** The list the relays serve, to be signed again: null unless the newest one is signed with a
+ *  previous admin key. Without keys whose time is over: devices do not trust them any more. */
+export function againList(relays: LiveKeys[], now = Date.now() / 1000): KeyEntry[] | null {
+  const r = relays.find((r) => r.verified && r.serial === newest(relays)?.serial);
+  return r?.previous_key ? (r.keys ?? []).filter((k) => !k.expires || k.expires > now + 3600) : null;
+}
 
 /** Devices active in the last 24 h, and how many of them applied list `serial` or newer. */
 export function confirmed(devices: Device[], serial: number, now = Date.now() / 1000): { done: number; of: number } {

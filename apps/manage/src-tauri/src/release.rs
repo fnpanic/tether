@@ -433,6 +433,8 @@ var mine=/mac/i.test(p)?"macos":/win/i.test(p)?"windows":"";
 var tabs=document.querySelectorAll(".switch a");
 function pick(os){d.setAttribute("data-os",os);for(var i=0;i<tabs.length;i++){tabs[i].setAttribute("aria-current",tabs[i].getAttribute("data-os")===os?"true":"false")}}
 for(var i=0;i<tabs.length;i++){tabs[i].addEventListener("click",function(e){e.preventDefault();pick(this.getAttribute("data-os"))})}
+// An iPad says it is a Mac, but a Mac has no touch screen.
+if(/iphone|ipad|ipod|android/i.test(navigator.userAgent)||(mine==="macos"&&navigator.maxTouchPoints>1)){mine="";document.getElementById("phone").hidden=false}
 if(mine&&document.getElementById(mine)){d.setAttribute("data-mine",mine);pick(mine)}
 // Build the PowerShell install line from this relay's origin and show the Copy button (needs JS).
 var btns=document.querySelectorAll(".copy");
@@ -526,7 +528,7 @@ h2{{font-size:28px;line-height:1.14;letter-spacing:-.01em;font-weight:600;margin
 footer{{margin-top:80px;font-size:12px;color:var(--muted)}}
 footer a{{color:inherit}}
 </style></head>
-<body><main><h1>{title}</h1>{intro}<nav class="switch" aria-label="Operating system">{switch}</nav>{body}<footer>Downloads are signed and served over HTTPS. Free software (AGPL-3.0): <a href="{source}">source code</a>.</footer></main><script>{SCRIPT}</script></body></html>
+<body><main><h1>{title}</h1>{intro}<p id="phone" hidden>These programs run on Windows and Mac computers, not on phones and tablets. Open this page on the computer that needs help.</p><nav class="switch" aria-label="Operating system">{switch}</nav>{body}<footer>Downloads are signed and served over HTTPS. Free software (AGPL-3.0): <a href="{source}">source code</a>.</footer></main><script>{SCRIPT}</script></body></html>
 "#,
         title = esc(title),
         source = esc(SOURCE)

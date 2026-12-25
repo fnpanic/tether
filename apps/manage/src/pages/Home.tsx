@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp } from "../App";
 import { api, bytes, host, type RelayResult } from "../lib/ipc";
-import { liveCount, unchecked } from "../lib/live";
+import { liveCount, noRelay, unchecked } from "../lib/live";
 import { Badge, Button, Card, ErrorText, IconButton, PageHeader, StatusDot, Table, TextField } from "../components/ui";
 
 function uptime(s: number) {
@@ -22,6 +22,7 @@ function Relays() {
 
   const check = () => {
     setHealth(null);
+    if (!state.servers.length) return;
     api.relays().then(setHealth, (e) => setError(e.message));
   };
   useEffect(check, [state.settings.server]);
@@ -61,6 +62,17 @@ function Relays() {
           <RefreshCw size={16} />
         </IconButton>
       </div>
+      {state.settings_error && (
+        <p role="alert" className="mt-3 select-text rounded-xl border border-danger/60 p-3 text-caption text-danger">
+          {state.settings_error}
+        </p>
+      )}
+      {!state.servers.length && !state.settings_error && (
+        <p className="mt-3 rounded-xl border border-accent/60 p-3 text-caption">
+          <span className="font-semibold">Add your relay to start.</span>{" "}
+          <span className="text-muted">Enter the address of the server you installed (docs/deployment.md), then save the list. Tether Manage contacts no server before that.</span>
+        </p>
+      )}
       {live?.unconfigured.length ? (
         <p className="mt-3 rounded-xl border border-warn/60 p-3 text-caption">
           <span className="font-semibold text-warn">The policy sends devices to {live.unconfigured.join(", ")}, which is not in this list.</span>{" "}
@@ -124,7 +136,7 @@ function Relays() {
           addOne();
         }}
       >
-        <TextField className="max-w-sm" placeholder="tether-desk2.duckdns.org" aria-label="Relay to add" value={add} onChange={(e) => setAdd(e.target.value)} />
+        <TextField className="max-w-sm" placeholder="relay.example.com" aria-label="Relay to add" value={add} onChange={(e) => setAdd(e.target.value)} />
         <Button type="submit" disabled={!add.trim()}>
           <Plus size={14} /> Add relay
         </Button>
@@ -149,7 +161,7 @@ export function Home() {
   const { live, liveError, changes, dirty, go, publish, invalid } = useApp();
   const { on, of } = liveCount(live);
   // Nothing found where the relays could not be read is not "None published".
-  const why = live?.serial == null ? (unchecked(live) ?? (live ? null : liveError)) : null;
+  const why = live?.serial == null && !noRelay(liveError) ? (unchecked(live) ?? (live ? null : liveError)) : null;
   return (
     <>
       <PageHeader title="Status and relays" />
@@ -158,7 +170,7 @@ export function Home() {
         <Card className="flex flex-wrap items-center gap-6">
           <div className="min-w-[240px] flex-1">
             <p className="text-caption text-muted">Live policy</p>
-            <p className="mt-1 text-title font-semibold">{live?.serial != null ? `Serial ${live.serial}` : why ? "Could not check" : live ? "None published" : "…"}</p>
+            <p className="mt-1 text-title font-semibold">{live?.serial != null ? `Serial ${live.serial}` : why ? "Could not check" : live || noRelay(liveError) ? "None published" : "…"}</p>
             <p className={`mt-1 text-caption ${why ? "text-danger" : "text-muted"}`}>{live?.serial != null ? `On ${on} of ${of} relays` : (why ?? "")}</p>
           </div>
           <div className="min-w-[240px] flex-1">

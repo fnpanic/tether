@@ -306,7 +306,7 @@ pub async fn team_activity(app: State<'_, App>, filter: Option<Filter>, deep: Op
 
 async fn activity(app: &App, filter: Filter, deep: bool) -> R<Value> {
     let pages = if deep { DEEP_PAGES } else { VERIFY_PAGES };
-    let servers = app.servers();
+    let servers = app.relays()?;
     let heads = load(app);
     let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &filter, pages))).await;
     let (mut all, mut relays, mut heads_new) = (Vec::new(), Vec::new(), heads.clone());

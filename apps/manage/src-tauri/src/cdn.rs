@@ -19,8 +19,6 @@ use std::collections::BTreeMap;
 use crate::api;
 
 pub const API: &str = "https://api.cloudflare.com/client/v4";
-pub const DEFAULT_WORKER: &str = "tether-dl";
-pub const DEFAULT_BASE: &str = "https://tether-dl.thomas-schend.workers.dev";
 /// The script, only run for paths without an asset (wrangler.toml: never `run_worker_first`).
 const SCRIPT: &str = include_str!("../../../../server/cloudflare/worker/src/index.js");
 const COMPAT_DATE: &str = "2026-10-01";
@@ -74,7 +72,7 @@ pub fn check_size(path: &str, size: u64) -> Result<(), String> {
 }
 
 /// The next version's assets: `current` plus `new` (`(path, bytes)` of one release), then only the
-/// newest [`KEEP`] versions of each group.
+/// newest [`KEEP`] versions of each group (and always the one published now).
 pub fn next_assets(current: &Assets, group: &str, version: &str, new: &[(String, &[u8])]) -> Result<Assets, String> {
     let mut out = current.clone();
     for (path, bytes) in new {
@@ -95,7 +93,7 @@ pub fn next_assets(current: &Assets, group: &str, version: &str, new: &[(String,
             vs.into_iter().take(KEEP).map(move |v| (g.to_owned(), v.to_owned()))
         })
         .collect();
-    out.retain(|_, a| keep.contains(&(a.group.clone(), a.version.clone())));
+    out.retain(|_, a| (a.group == group && a.version == version) || keep.contains(&(a.group.clone(), a.version.clone())));
     Ok(out)
 }
 

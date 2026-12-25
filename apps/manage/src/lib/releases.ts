@@ -6,6 +6,12 @@ export interface ReleaseFile {
   modified: number;
 }
 
+/** What a Halt of `key` (`customer/windows-x86_64`) does to links, for its result message. */
+export function haltNote(key: string, channel: string): string {
+  const links = key.startsWith("customer/") ? " Private links of this channel give the newest older version that was published and not halted, on relays with version 0.7.2 or newer; without one they say that the download is not available." : "";
+  return links + (channel === "stable" ? " Publish the download page again: until then it links the halted version." : "");
+}
+
 /** Every file of one release (artifact, .sig, mac .dmg + .sig), or a folder's latest.json. */
 export interface ReleaseGroup {
   key: string;
