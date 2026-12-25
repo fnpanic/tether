@@ -40,7 +40,10 @@ test_programs() (
 if [ "$(cat "$OLD/built" 2>/dev/null)" != "$OLD_TAG" ]; then
   src="$(mktemp -d)"
   trap 'git -C "$HERE/.." worktree remove --force "$src/tether" 2>/dev/null || true; rm -rf "$src"' EXIT
-  git -C "$HERE/.." rev-parse -q --verify "$OLD_TAG^{commit}" >/dev/null || git -C "$HERE/.." fetch -q --depth 1 origin tag "$OLD_TAG"
+  # A fork made with GitHub's default settings has no tags: then the release comes from the original repository.
+  git -C "$HERE/.." rev-parse -q --verify "$OLD_TAG^{commit}" >/dev/null ||
+    git -C "$HERE/.." fetch -q --depth 1 origin tag "$OLD_TAG" 2>/dev/null ||
+    git -C "$HERE/.." fetch -q --depth 1 https://github.com/fnpanic/tether tag "$OLD_TAG"
   git -C "$HERE/.." worktree add -q --detach "$src/tether" "$OLD_TAG"
   bash "$src/tether/scripts/bootstrap.sh"
   bash "$src/tether/scripts/build-relay.sh" "$OLD"

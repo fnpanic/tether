@@ -114,8 +114,8 @@ Settings and add the apps again).
 
 **Stable signature (from 0.5.3, free):** the Mac build runner signs both release apps with one
 self-signed code-signing certificate (`Tether Code Signing`, SHA-1 `BCF53642…FB33`, see
-[code-signing.md](code-signing.md#status-the-two-certificates)). CI signs ad-hoc; its builds are not
-released. The designated requirement then names that certificate
+[code-signing.md](code-signing.md#status-the-two-certificates)). CI signs ad-hoc
+([below](#builds-from-github)). The designated requirement then names that certificate
 instead of one build's hash, so the permissions survive updates (one last re-grant when moving from
 an ad-hoc build). Gatekeeper still needs **Open Anyway** once (no Apple notarization), as before.
 The smoke test prints each app's signature and, with `EXPECT_SIGNED=1`, fails when it is not made with
@@ -144,6 +144,23 @@ What the apps do about it (0.5.4):
   refused they show the Accessibility warning (Mac) and the "input is ignored" message
   (technician). Fix: Fix Accessibility, switch the app on, then quit and reopen it. Don't press
   Fix again while the switch is on and the app has not been reopened: Fix clears the entry.
+
+### Builds from GitHub
+
+The Mac files of the `desktop` workflow (artifact `tether-release`) are the same universal build, but ad-hoc
+signed: no certificate is on GitHub. Each such build has an identity of its own. For a Mac with Tether
+installed, whether from GitHub or signed with a certificate, an update to such a build means:
+
+- **Update in the app, or a new install over the old one:** it works, but macOS asks for Screen Recording and
+  Accessibility again. Until somebody allows them at the Mac, it shares no picture and takes no input. The
+  same goes for TetherQS.
+- **Unattended update** (service installed, from 0.7.0): refused, "not signed with the installed app's
+  identity, install it by hand" ([unattended.md](unattended.md#updates)). The Mac stays on its version.
+- **From an ad-hoc build to one signed with a certificate:** the same, one last time. After that the
+  identity stays.
+
+So do not publish these files to Macs that run a signed build. Whoever has unattended Macs builds on a Mac,
+always with the same certificate (`APPLE_SIGNING_IDENTITY`, `scripts/build-macos.sh`).
 
 ## Unattended access
 

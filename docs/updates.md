@@ -280,8 +280,9 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the app's own entry in
    `src-tauri/Cargo.lock`. Tether Manage is not in the release index (it is not published to
    devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and keep
-   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. Nothing enforces the rule:
-   before publishing, check that `dist/` holds every file of the new version (Windows setup,
+   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. The desktop build on
+   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); local builds do not check.
+   Before publishing, check that `dist/` holds every file of the new version (Windows setup,
    TetherQS exe, Mac dmg, `.app.tar.gz`, TetherQS zip); "Publish the latest builds" takes the
    highest version per app and platform it finds.
 2. Commit and push first, and build from that clean commit (`git status --short` shows nothing):
@@ -289,7 +290,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    `TETHER_ADMIN_PUB_KEY`, `TETHER_UPDATER_PUB_KEY`), see [deployment.md](deployment.md):
    technician `npx tauri build --bundles nsis` → `Tether_<version>_x64-setup.exe`; TetherQS
    `npx tauri build` → `TetherQS.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
-   `dist/macos/` ([macos.md](macos.md)).
+   `dist/macos/` ([macos.md](macos.md)). Or let GitHub build all of it from one commit
+   ([below](#building-a-release-on-github)).
 3. Windows: sign both files with `scripts/sign-windows.ps1` ([code-signing.md](code-signing.md#signing-a-release-built-on-the-pc)),
    then copy them to `dist/windows` and `dist/quick`. Custom TetherQS apps keep this signature.
 4. Test the build on one machine (install, connect, `tether --version`).
@@ -308,6 +310,37 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
 Do not publish a version lower than the one already in a channel: clients only install newer
 versions. Tether Manage asks for a tick first, unless the published one is halted. A version that
 is published cannot be published again with other bytes: raise the version.
+
+### Building a release on GitHub
+
+The workflow `desktop` replaces step 2 of the list above; the other steps stay. It needs the four values
+as repository secrets. What it does and does not do: [ci.md](ci.md#a-release-build).
+
+1. Push the commit and wait until `checks` is green. Start `desktop` on that branch or on its tag:
+   **Actions → desktop → Run workflow**, or
+
+   ```bash
+   gh workflow run desktop.yml --ref v<version>
+   gh run list --workflow desktop.yml          # the run's id
+   ```
+2. When it is green, download the files into a new, empty folder and check them:
+
+   ```bash
+   gh run download <run id> -n tether-release -D <folder>
+   cd <folder> && sha256sum -c SHA256SUMS
+   ```
+
+   In PowerShell: `Get-FileHash <file>`. The run's summary page shows the commit and the same sums: compare
+   them with `SHA256SUMS`, and the commit with the one you want to release.
+3. Mac files from GitHub have no certificate, but the same names as signed ones. If any of your Macs runs a
+   build signed with a certificate, delete the downloaded folder `macos` and take the Mac files from the Mac
+   that holds the certificate, built from the same commit. Otherwise those Macs lose their permissions and the
+   unattended update refuses the file ([macos.md](macos.md#builds-from-github)).
+4. Copy the folders that are left (`windows`, `quick`, `manage`, and `macos` if you kept it) into `dist/`, then
+   go on with step 3 of the list above (signing). Signing changes a Windows file, so its sum matches only
+   before that.
+
+Do not compare with a build made on a PC: two builds of the same commit are not the same byte for byte.
 
 ## Staged rollout with a `test` channel
 

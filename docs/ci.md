@@ -3,7 +3,7 @@
 | Workflow | When | What |
 | --- | --- | --- |
 | `checks` | every pull request, pushes to `main` and `release/**`, by hand | everything below, then the job **checks** that sums it up |
-| `desktop` | inside `checks`, or by hand (a fork builds its own apps with it) | Tether and TetherQS: Rust tests on Windows and macOS, Windows setup, macOS bundles, macOS smoke test |
+| `desktop` | inside `checks`, or by hand | Tether and TetherQS: Rust tests on Windows and macOS, Windows setup, macOS bundles, macOS smoke test. By hand also all files of a release ([below](#a-release-build)) |
 | `server` | inside `checks`, or by hand | relay build and tests, the relay against the last release, SCTP and TURN crates, tools, Helm chart, alert rules, Docker image |
 | `scheduled` | Mondays; first of the month; by hand | known advisories in the locked dependencies; what moved upstream. Not required |
 | `macos-smoke` | by hand | the smoke test again on the Mac apps of an earlier run |
@@ -28,6 +28,23 @@ the `needs` of `checks`; `scripts/ci-checks.test.mjs` fails when it is missing t
 
 `[skip ci]` in the last commit of a pull request also skips `checks`, and the pull request then waits
 for a check that never comes: push a commit without it.
+
+## A release build
+
+`desktop`, started by hand on a branch or a tag, builds every file of a release from that one commit.
+Besides its usual work it builds `TetherQS.exe` and Tether Manage. The job `release-files` runs only when
+all the others passed. It gives the files their release names, in the folders of `dist/`, and uploads them
+with `SHA256SUMS` as the artifact `tether-release` (GitHub keeps it 90 days by default).
+`checks` started by hand does this too.
+
+The run stops at the start when one of the four values is missing, when the three apps do not have the same
+version, or when it runs on a tag that is not `v<version>` (`scripts/release-files.mjs`). Only Tether Manage
+builds without the values.
+
+It publishes nothing: no GitHub release, nothing on a relay, no signing key. A person checks the files and
+publishes them in Tether Manage, which signs the release index ([updates.md](updates.md#building-a-release-on-github)).
+Once SignPath has accepted the project, its signing goes between the Windows builds and `release-files`
+([code-signing.md](code-signing.md)).
 
 ## The same checks on a PC
 
@@ -54,7 +71,7 @@ time stands still.
 ## New against the last release
 
 `scripts/test-version-skew.sh` builds the last release from its tag (`OLD_TAG`, raised with each
-release) and runs both ways: the released version's own relay tests against the new `tether-api` and
+release; a fork without that tag fetches it from this repository) and runs both ways: the released version's own relay tests against the new `tether-api` and
 the new tests against the released one (policy, server keys, heartbeat, releases, custom apps,
 diagnostics, audit, team list, tags), and the relay failover with released peers on the new
 `hbbs`/`hbbr` and the reverse. A test that no longer holds because something changed on purpose is
@@ -71,4 +88,4 @@ names entries that are gone.
 Actions are pinned to a commit, with the version in a comment. Look up a new one with
 `git ls-remote --tags https://github.com/<owner>/<action>`. The workflows use four values as secrets
 (`TETHER_SERVER` and the three public keys, [getting-started.md](getting-started.md)); no signing key is used.
-Releases are built and signed elsewhere ([code-signing.md](code-signing.md)).
+Certificates and update keys stay outside GitHub ([code-signing.md](code-signing.md)).
