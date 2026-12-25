@@ -719,7 +719,7 @@ fn missing(c: &reqwest::blocking::Client, admin: &SigningKey, relay: &str, chann
 fn put(c: &reqwest::blocking::Client, admin: &SigningKey, relay: &str, rel: &str, body: Vec<u8>) -> R<()> {
     let path = format!("/api/admin/release/{rel}");
     let sig = reqauth::sign_request_for(admin, relay, "PUT", &path, &body, now());
-    let res = c.put(format!("{relay}{path}")).header(reqauth::HEADER, sig).header("Content-Type", "application/octet-stream").body(body).send().map_err(|e| format!("{rel}: {e}"))?;
+    let res = c.put(format!("{relay}{path}")).header(reqauth::HEADER, sig).header(reqauth::BODY_HEADER, reqauth::body_digest(&body)).header("Content-Type", "application/octet-stream").body(body).send().map_err(|e| format!("{rel}: {e}"))?;
     if res.status().is_success() {
         return Ok(());
     }

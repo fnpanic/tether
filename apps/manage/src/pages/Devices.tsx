@@ -4,6 +4,7 @@ import { useApp } from "../App";
 import { ago, api, midnight, type Device } from "../lib/ipc";
 import { paginate } from "../lib/paging";
 import { compareVersion } from "../lib/releases";
+import { DeviceKeys } from "../components/host-keys";
 import { Badge, ErrorText, IconButton, PageHeader, Pager, Segmented, Select, Sub, Table, TextField } from "../components/ui";
 
 /** "windows 10.0.26300" → "windows"; "macos 15.1" / "darwin 24.1" → "macos". */
@@ -29,9 +30,11 @@ export function Devices() {
   const [group, setGroup] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [refresh, setRefresh] = useState(0);
 
   const load = () => {
     setError(null);
+    setRefresh((n) => n + 1);
     api.devices().then(
       (r) => {
         setDevices(r.devices);
@@ -77,6 +80,8 @@ export function Devices() {
           <RefreshCw size={16} />
         </IconButton>
       </PageHeader>
+
+      <DeviceKeys devices={all} refresh={refresh} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <TextField className="max-w-56 rounded-full" placeholder="Search ID, uuid, IP…" aria-label="Search devices" value={q} onChange={(e) => setQ(e.target.value)} />

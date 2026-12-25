@@ -95,7 +95,7 @@ What happens to them:
 | --- | --- |
 | Service stopped | The window does not host in its place; the PC is not reachable. *Install as service* in Settings starts it again with its key, password and 2FA unchanged. |
 | Service removed (Settings, `--uninstall-service`, uninstaller) | Nothing is copied to the user. The window hosts with the same ID, its own key, no permanent password and no 2FA; viewers see a changed key. The service's files stay, unless the uninstaller deletes the application data. |
-| Service installed again | Key, password, 2FA, trusted devices and device id of the earlier service on this PC count again. A permanent password set in the window in the meantime replaces the old one, which ends the trusted devices made with it. An import never turns 2FA off. |
+| Service installed again | The key the relays know: the window's, if a relay accepted it for the same ID while there was no service, otherwise the earlier service's. Password, 2FA, trusted devices and device id of the earlier service on this PC count again. A permanent password set in the window in the meantime replaces the old one, which ends the trusted devices made with it. An import never turns 2FA off. |
 | Uninstall with "Delete the application data" | Also deletes the team sign-in from the Windows credentials of the signed-in user and of the administrator who confirmed. Other users keep theirs. |
 
 macOS: the signed-in user's process hosts, so the user can read and change these settings there.
@@ -154,6 +154,10 @@ service runs always worked (it goes to the service over IPC).
 Fix: that condition is dropped; the import still only happens when the user's config is newer than the
 service's (from 0.7.2 with the exceptions [above](#who-may-change-the-settings-windows)). The password (`Tether.toml`) and the options in `Tether2.toml` (accepted passwords, and the 2FA
 secret, which was not exercised in the VM) reach the service (steps 2 and 7).
+
+From 0.7.2 a service that was on this PC before keeps its own key pair in an import, except when a relay has
+accepted the window's key for the same ID in the meantime: then the service takes that one, because the relays
+could refuse the old one.
 
 ### Also fixed: no reconnect after *Restart remote computer*
 

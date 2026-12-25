@@ -36,6 +36,10 @@ export const TEXTS = {
     en: "No connection to the support server, so your technician cannot connect yet. Please check your internet connection.",
     de: "Keine Verbindung zum Support-Server. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte prüfen Sie Ihre Internetverbindung.",
   },
+  "id.moved": {
+    en: "This device has a new ID, because the server knows the old one as another device.",
+    de: "Dieses Gerät hat eine neue ID, weil der Server die alte als anderes Gerät kennt.",
+  },
   "offline.host": {
     en: "TetherQS is not working properly, so your technician cannot connect yet. Please close TetherQS and open it again.",
     de: "TetherQS arbeitet gerade nicht richtig. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte schließen Sie TetherQS und öffnen Sie es noch einmal.",

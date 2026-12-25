@@ -665,13 +665,90 @@
       }
     },
     {
-      "type": "row",
-      "title": "Connections between peers",
+      "type": "timeseries",
+      "title": "Changed host keys / h",
       "id": 10,
-      "collapsed": false,
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "gridPos": {
         "x": 0,
         "y": 22,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (node, result, client) (increase(hbbs_host_key_changes_total{node=~\"$node\"}[1h]))",
+          "legendFormat": "{{node}} {{result}} ({{client}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 70,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#56A64B",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Connections between peers",
+      "id": 11,
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
         "w": 24,
         "h": 1
       },
@@ -680,7 +757,7 @@
     {
       "type": "timeseries",
       "title": "Punch-hole requests / min",
-      "id": 11,
+      "id": 12,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -688,7 +765,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 29,
         "w": 12,
         "h": 8
       },
@@ -757,7 +834,7 @@
     {
       "type": "timeseries",
       "title": "Brute-force guard: refused / min",
-      "id": 12,
+      "id": 13,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -765,7 +842,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 23,
+        "y": 29,
         "w": 12,
         "h": 8
       },
@@ -834,11 +911,11 @@
     {
       "type": "row",
       "title": "Relay choice",
-      "id": 13,
+      "id": 14,
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 37,
         "w": 24,
         "h": 1
       },
@@ -847,7 +924,7 @@
     {
       "type": "state-timeline",
       "title": "Relay health (3 s checks)",
-      "id": 14,
+      "id": 15,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -855,7 +932,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 38,
         "w": 24,
         "h": 6
       },
@@ -923,7 +1000,7 @@
     {
       "type": "timeseries",
       "title": "Relay handed out / min",
-      "id": 15,
+      "id": 16,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -931,7 +1008,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -1000,7 +1077,7 @@
     {
       "type": "timeseries",
       "title": "Sessions reported by each relay",
-      "id": 16,
+      "id": 17,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1008,7 +1085,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -1077,7 +1154,7 @@
     {
       "type": "state-timeline",
       "title": "Failover state",
-      "id": 17,
+      "id": 18,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1085,7 +1162,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 52,
         "w": 12,
         "h": 4
       },
@@ -1153,7 +1230,7 @@
     {
       "type": "timeseries",
       "title": "Failover transitions",
-      "id": 18,
+      "id": 19,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1161,7 +1238,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 46,
+        "y": 52,
         "w": 12,
         "h": 4
       },
@@ -1227,11 +1304,11 @@
     {
       "type": "row",
       "title": "TURN",
-      "id": 19,
+      "id": 20,
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 50,
+        "y": 56,
         "w": 24,
         "h": 1
       },
@@ -1240,7 +1317,7 @@
     {
       "type": "timeseries",
       "title": "Allocations",
-      "id": 20,
+      "id": 21,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1248,7 +1325,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 57,
         "w": 8,
         "h": 8
       },
@@ -1326,7 +1403,7 @@
     {
       "type": "timeseries",
       "title": "TURN traffic",
-      "id": 21,
+      "id": 22,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1334,7 +1411,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 51,
+        "y": 57,
         "w": 8,
         "h": 8
       },
@@ -1403,7 +1480,7 @@
     {
       "type": "timeseries",
       "title": "Requests and drops / s",
-      "id": 22,
+      "id": 23,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1411,7 +1488,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 51,
+        "y": 57,
         "w": 8,
         "h": 8
       },
@@ -1498,11 +1575,11 @@
     {
       "type": "row",
       "title": "Process",
-      "id": 23,
+      "id": 24,
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 59,
+        "y": 65,
         "w": 24,
         "h": 1
       },
@@ -1511,7 +1588,7 @@
     {
       "type": "timeseries",
       "title": "CPU",
-      "id": 24,
+      "id": 25,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1519,7 +1596,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 66,
         "w": 8,
         "h": 8
       },
@@ -1588,7 +1665,7 @@
     {
       "type": "timeseries",
       "title": "Memory (RSS)",
-      "id": 25,
+      "id": 26,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1596,7 +1673,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 60,
+        "y": 66,
         "w": 8,
         "h": 8
       },
@@ -1665,7 +1742,7 @@
     {
       "type": "timeseries",
       "title": "Open files / threads",
-      "id": 26,
+      "id": 27,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1673,7 +1750,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 60,
+        "y": 66,
         "w": 8,
         "h": 8
       },

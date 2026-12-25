@@ -29,6 +29,8 @@ export interface State {
   /** The system's language: German, or English for any other. */
   lang: Lang;
   id: string;
+  /** The ID was replaced, because a server knows the old one as another device. */
+  moved: boolean;
   password: string;
   /** 1 registered at a relay, 0 connecting, below 0 offline. */
   status: number;

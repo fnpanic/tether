@@ -68,6 +68,8 @@ export interface Status {
   password: string;
   status: number;
   key_confirmed: boolean;
+  /** "" | "held <code>" | "held-partly <code>" | "moved": what the servers say about this ID. */
+  id_notice: string;
   installed: boolean;
   /** Windows asks for an administrator before protected settings change. */
   needs_admin: boolean;
@@ -85,6 +87,7 @@ export interface Peer {
 
 export const api = {
   status: () => invoke<Status>("status"),
+  takeNewId: () => invoke("take_new_id"),
   refreshPassword: () => invoke("refresh_password"),
   setPermanentPassword: (password: string) => invoke("set_permanent_password", { password }),
   getOption: (key: string) => invoke<string>("get_option", { key }),

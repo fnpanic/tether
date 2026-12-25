@@ -20,6 +20,10 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 pub const HEADER: &str = "Tether-Sig";
+/// [`body_digest`] of a release upload, so the relay checks the signature before it takes the body.
+pub const BODY_HEADER: &str = "Tether-Body-Sha256";
+/// The public key of a signed heartbeat ([`heartbeat_key`]), base64.
+pub const KEY_HEADER: &str = "Tether-Key";
 pub const MAX_SKEW_SECS: u64 = 300;
 /// Longer than the whole window (ts - skew ..= ts + skew) in which a signature is accepted.
 pub const NONCE_TTL_SECS: u64 = 2 * MAX_SKEW_SECS + 1;
@@ -225,6 +229,25 @@ pub fn sign_device_request(key: &SigningKey, uuid: &str, relay: &str, method: &s
     let (host, nonce) = (host_of(relay), new_nonce());
     let sig = key.sign(&message(DEVICE_PREFIX, Some(&host), method, path, now, &nonce, &body_digest(body)));
     format!("{DEVICE_VERSION} uuid={uuid} host={host} ts={now} nonce={nonce} sig={}", b64().encode(sig.to_bytes()))
+}
+
+/// The key an app signs its heartbeats with (`Tether-Sig: device-v1`, [`KEY_HEADER`]): the relay
+/// keeps the first one it sees for an install uuid. Made from the machine uuid, which the device
+/// list does not show, so every process of the machine has it and nothing is stored.
+pub fn heartbeat_key(machine_uuid: &[u8], install_uuid: &str) -> SigningKey {
+    let mut h = Sha256::new();
+    h.update(b"tether-heartbeat-1\n");
+    h.update(install_uuid.as_bytes());
+    h.update(b"\n");
+    h.update(machine_uuid);
+    SigningKey::from_bytes(&h.finalize().into())
+}
+
+/// Headers of a signed heartbeat to `relay` (its base URL or host name) with this body.
+pub fn heartbeat_headers(machine_uuid: &[u8], install_uuid: &str, relay: &str, body: &[u8], now: u64) -> [(&'static str, String); 2] {
+    let key = heartbeat_key(machine_uuid, install_uuid);
+    let sig = sign_device_request(&key, install_uuid, relay, "POST", "/api/heartbeat", body, now);
+    [(HEADER, sig), (KEY_HEADER, crate::key_to_b64(&key.verifying_key()))]
 }
 
 /// The uuid of a device header without verifying anything (key lookup before the signature check).

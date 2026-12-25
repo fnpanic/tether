@@ -85,6 +85,10 @@ outside `PEER_LOOKUP_FROM`, so a range that misses the api pods shows as `409 te
 this relay` on every such enrolment. The health port listens on IPv4 only, so an IPv6 range in
 `PEER_LOOKUP_FROM` never matches.
 
+Leave `HOST_KEYS` ([deployment.md](deployment.md#changed-device-keys-host_keys)) on its default `count`
+here: hbbs and tether-api share no volume, so an approval from Tether Manage does not reach hbbs. A
+Tether that is refused takes a new ID with its button *Use a new ID*.
+
 The WebSocket ports (hbbs 21118, hbbr 21119) listen on 127.0.0.1 by default (`WS_BIND`), because
 hbbs and hbbr take the client IP from `X-Forwarded-For`/`X-Real-IP`. The proxy runs in its own pod
 here, so the chart sets `WS_BIND=0.0.0.0`: keep these ports on the cluster network (ClusterIP

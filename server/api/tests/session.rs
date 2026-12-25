@@ -805,7 +805,7 @@ mod with_the_mock {
         let put = |k: &SigningKey, kind: &str, doc: &Value| s.signed(k, true, "PUT", &format!("/api/admin/proposals/{kind}"), json!({"base": "", "note": "why", "doc": doc}).to_string().as_bytes());
         let signed_policy = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&policy).unwrap(), &admin)).unwrap();
         // (route, body, [auditor, operator, editor, publisher, key holder] may)
-        let reads = ["/api/admin/status", "/api/admin/devices", "/api/admin/status/devices", "/api/admin/status/revoked", "/api/admin/audit?device=123456789", "/api/admin/team-audit", "/api/admin/policy-history", "/api/admin/releases"];
+        let reads = ["/api/admin/status", "/api/admin/devices", "/api/admin/status/devices", "/api/admin/status/revoked", "/api/admin/audit?device=123456789", "/api/admin/team-audit", "/api/admin/policy-history", "/api/admin/releases", "/api/admin/host-keys"];
         for path in reads {
             for (who, k) in [("auditor", &auditor), ("operator", &operator), ("editor", &editor), ("publisher", &publisher), ("holder", &holder)] {
                 let r = s.signed(k, true, "GET", path, b"");
@@ -825,6 +825,7 @@ mod with_the_mock {
             ("PUT", "/api/admin/policy", signed_policy.clone(), [false; 5]),
             ("PUT", "/api/admin/team", doc.clone(), [false; 5]),
             ("PUT", "/api/admin/download-page", b"<p>x</p>".to_vec(), [false; 5]),
+            ("POST", "/api/admin/host-keys", b"{}".to_vec(), [false; 5]),
             ("GET", "/api/admin/custom", vec![], [false; 5]),
             ("POST", "/api/admin/releases/prune", br#"{"dry_run":true}"#.to_vec(), [false; 5]),
             ("DELETE", "/api/admin/release/stable/x/y.exe", vec![], [false; 5]),

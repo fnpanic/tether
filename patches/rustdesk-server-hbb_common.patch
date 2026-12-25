@@ -1,5 +1,5 @@
 diff --git a/protos/rendezvous.proto b/protos/rendezvous.proto
-index b9b8ed7..31e1043 100644
+index b9b8ed7..2976baf 100644
 --- a/protos/rendezvous.proto
 +++ b/protos/rendezvous.proto
 @@ -12,6 +12,7 @@ enum ConnType {
@@ -76,23 +76,29 @@ index b9b8ed7..31e1043 100644
  }
  
  message RegisterPk {
-@@ -60,6 +106,7 @@ message RegisterPk {
+@@ -60,6 +106,11 @@ message RegisterPk {
    bytes uuid = 2;
    bytes pk = 3;
    string old_id = 4;
 +  bool no_register_device = 5;
++  // Tether: 1001 is kept free (a signature by the old key, should one ever be needed).
++  // What a refused app does: 0 = it does not say, 1 = takes a new id and says so (TetherQS),
++  // 2 = keeps its id and shows a message (Tether).
++  uint32 on_refusal = 1002;
  }
  
  message RegisterPkResponse {
-@@ -71,6 +118,7 @@ message RegisterPkResponse {
+@@ -71,6 +122,9 @@ message RegisterPkResponse {
      INVALID_ID_FORMAT = 5;
      NOT_SUPPORT = 6;
      SERVER_ERROR = 7;
 +    NOT_DEPLOYED = 8;
++    // Tether: the id belongs to another key; only sent to an app that keeps its id (on_refusal 2).
++    KEY_REFUSED = 1001;
    }
    Result result = 1;
    int32 keep_alive = 2;
-@@ -93,6 +141,10 @@ message PunchHoleResponse {
+@@ -93,6 +147,10 @@ message PunchHoleResponse {
    }
    string other_failure = 7;
    int32 feedback = 8;
@@ -103,7 +109,7 @@ index b9b8ed7..31e1043 100644
  }
  
  message ConfigUpdate {
-@@ -109,6 +161,9 @@ message RequestRelay {
+@@ -109,6 +167,9 @@ message RequestRelay {
    string licence_key = 6;
    ConnType conn_type = 7;
    string token = 8;
@@ -113,7 +119,7 @@ index b9b8ed7..31e1043 100644
  }
  
  message RelayResponse {
-@@ -122,6 +177,9 @@ message RelayResponse {
+@@ -122,6 +183,9 @@ message RelayResponse {
    string refuse_reason = 6;
    string version = 7;
    int32 feedback = 9;
@@ -123,7 +129,7 @@ index b9b8ed7..31e1043 100644
  }
  
  message SoftwareUpdate { string url = 1; }
-@@ -130,9 +188,12 @@ message SoftwareUpdate { string url = 1; }
+@@ -130,9 +194,12 @@ message SoftwareUpdate { string url = 1; }
  // even some router has below connection error if we connect itself,
  //  { kind: Other, error: "could not resolve to any address" },
  // so we request local address to connect.
@@ -138,7 +144,7 @@ index b9b8ed7..31e1043 100644
  }
  
  message LocalAddr {
-@@ -141,6 +202,7 @@ message LocalAddr {
+@@ -141,6 +208,7 @@ message LocalAddr {
    string relay_server = 3;
    string id = 4;
    string version = 5;
@@ -146,7 +152,7 @@ index b9b8ed7..31e1043 100644
  }
  
  message PeerDiscovery {
-@@ -164,12 +226,59 @@ message OnlineResponse {
+@@ -164,12 +232,59 @@ message OnlineResponse {
  
  message KeyExchange {
    repeated bytes keys = 1; 
@@ -206,7 +212,7 @@ index b9b8ed7..31e1043 100644
  message RendezvousMessage {
    oneof union {
      RegisterPeer register_peer = 6;
-@@ -193,5 +302,10 @@ message RendezvousMessage {
+@@ -193,5 +308,10 @@ message RendezvousMessage {
      OnlineResponse online_response = 24;
      KeyExchange key_exchange = 25;
      HealthCheck hc = 26;
@@ -217,6 +223,46 @@ index b9b8ed7..31e1043 100644
 +    ReleaseHint release_hint = 1001;
    }
  }
+diff --git a/src/lib.rs b/src/lib.rs
+index 9475b96..2989ba4 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -305,6 +305,18 @@ pub fn get_uuid() -> Vec<u8> {
+     Config::get_key_pair().1
+ }
+ 
++/// Tether: one value for "this key on this machine" (lowercase hex), the same in both copies of
++/// hbb_common. hbbs, Tether Manage and the device show it; it does not reveal the machine uuid.
++pub fn device_code(uuid: &[u8], pk: &[u8]) -> String {
++    use sha2::{Digest, Sha256};
++    let mut h = Sha256::new();
++    h.update(b"tether-device-1\n");
++    h.update((pk.len() as u32).to_be_bytes());
++    h.update(pk);
++    h.update(uuid);
++    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
++}
++
+ #[inline]
+ pub fn get_time() -> i64 {
+     std::time::SystemTime::now()
+@@ -486,6 +498,16 @@ mod test {
+         assert!(!is_ipv6_str("1:2::0]:1"));
+     }
+ 
++    // The same vector in both copies of hbb_common.
++    #[test]
++    fn device_code_is_the_same_everywhere() {
++        let pk: Vec<u8> = (0..32).collect();
++        let code = "c6ca78d530eed5cbb05edb7c6e6383719e277a99e5b51a038402f230e27c8b9f";
++        assert_eq!(device_code(b"machine-uuid", &pk), code);
++        assert_ne!(device_code(b"other-uuid", &pk), code);
++        assert_ne!(device_code(b"machine-uuid", &pk[1..]), code);
++    }
++
+     #[test]
+     fn test_ipv4() {
+         assert!(is_ipv4_str("1.2.3.4"));
 diff --git a/src/tcp.rs b/src/tcp.rs
 index c85338d..31b9a8d 100644
 --- a/src/tcp.rs

@@ -1772,7 +1772,7 @@ index 0000000..b660d01
 +    }
 +}
 diff --git a/src/common.rs b/src/common.rs
-index 9c76f41..8bc00ff 100644
+index 9c76f41..ff8908d 100644
 --- a/src/common.rs
 +++ b/src/common.rs
 @@ -1,15 +1,20 @@
@@ -1856,7 +1856,7 @@ index 9c76f41..8bc00ff 100644
                  let s = base64::encode(&sk);
                  if f.write_all(s.as_bytes()).is_ok() {
                      log::info!("Private/public key written to {}/{}", sk_file, pub_file);
-@@ -215,4 +248,451 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
+@@ -215,4 +248,468 @@ async fn check_software_update_() -> hbb_common::ResultType<()> {
         log::info!("new version is available: {}", latest_release_version);
      }
      Ok(())
@@ -1933,6 +1933,8 @@ index 9c76f41..8bc00ff 100644
 +    pub from: Vec<ipnetwork::IpNetwork>,
 +    /// The key held for an ID, None when the ID is unknown.
 +    pub pk: Box<dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<u8>>> + Send>> + Send + Sync>,
++    /// `/host-keys`: devices that asked for a known ID with another key (host_keys.rs).
++    pub host_keys: Box<dyn Fn() -> String + Send + Sync>,
 +}
 +
 +/// Tether: `PEER_LOOKUP_FROM`, comma-separated CIDRs (a bare address is a /32 or /128).
@@ -1951,14 +1953,14 @@ index 9c76f41..8bc00ff 100644
 +
 +/// Tether: the ID rule of the clients (RustDesk's custom IDs, numeric generated IDs): 6 to 16
 +/// of `A-Z a-z 0-9 _ -`. Anything else is not looked up.
-+fn lookup_id_ok(id: &str) -> bool {
++pub(crate) fn lookup_id_ok(id: &str) -> bool {
 +    (6..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 +}
 +
 +/// Plain HTTP health endpoint on HEALTH_PORT (default `default_port`, 0 = off), for Kubernetes
 +/// probes and for hbbs checking its relays: `/healthz` is 200 while the process runs, `/readyz`
 +/// is 200 `ready sessions=N` or 503 `draining sessions=N`, `/pubkey` (hbbs) the signing public key,
-+/// `/peer-pk/<id>` (hbbs, Tether) the key held for an ID, see [`PeerLookup`].
++/// `/peer-pk/<id>` (hbbs, Tether) the key held for an ID and `/host-keys`, see [`PeerLookup`].
 +pub async fn serve_health(default_port: u16, sessions: fn() -> usize, lookup: Option<PeerLookup>) {
 +    let port: u16 = std::env::var("HEALTH_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(default_port);
 +    if port == 0 {
@@ -1971,7 +1973,7 @@ index 9c76f41..8bc00ff 100644
 +            return;
 +        }
 +    };
-+    log::info!("Health endpoint on http :{port} (/healthz, /readyz, /pubkey{})", if lookup.is_some() { ", /peer-pk" } else { "" });
++    log::info!("Health endpoint on http :{port} (/healthz, /readyz, /pubkey{})", if lookup.is_some() { ", /peer-pk, /host-keys" } else { "" });
 +    let lookup = std::sync::Arc::new(lookup);
 +    while let Ok((mut stream, peer)) = listener.accept().await {
 +        let lookup = lookup.clone();
@@ -2004,6 +2006,11 @@ index 9c76f41..8bc00ff 100644
 +            }
 +        }
 +    }
++    if let ("/host-keys", Some(l)) = (path, lookup) {
++        if peer_lookup_allowed(peer, &l.from) {
++            return ("200 OK", (l.host_keys)());
++        }
++    }
 +    match path {
 +        "/pubkey" if pubkey.is_some() => ("200 OK", format!("{}\n", pubkey.unwrap_or_default())),
 +        "/healthz" => ("200 OK", "ok\n".to_owned()),
@@ -2025,12 +2032,12 @@ index 9c76f41..8bc00ff 100644
 +
 +    /// A peer map holding one ID, `123456789`, with the key bytes 1, 2, 3 (base64 `AQID`).
 +    fn one_peer(from: &str) -> PeerLookup {
-+        PeerLookup { from: parse_peer_lookup_from(from).unwrap(), pk: Box::new(|id| Box::pin(async move { (id == "123456789").then(|| vec![1u8, 2, 3]) })) }
++        PeerLookup { from: parse_peer_lookup_from(from).unwrap(), pk: Box::new(|id| Box::pin(async move { (id == "123456789").then(|| vec![1u8, 2, 3]) })), host_keys: Box::new(|| "{}".to_owned()) }
 +    }
 +
 +    /// A peer map that has a key for whatever ID it is asked about.
 +    fn any_peer() -> PeerLookup {
-+        PeerLookup { from: vec![], pk: Box::new(|_| Box::pin(async { Some(vec![1u8, 2, 3]) })) }
++        PeerLookup { pk: Box::new(|_| Box::pin(async { Some(vec![1u8, 2, 3]) })), ..one_peer("") }
 +    }
 +
 +    async fn get(path: &str, peer: &str, lookup: Option<&PeerLookup>) -> (&'static str, String) {
@@ -2072,7 +2079,7 @@ index 9c76f41..8bc00ff 100644
 +        // hbbr has no peer map.
 +        assert_eq!(get("/peer-pk/123456789", "127.0.0.1", None).await.0, "404 Not Found");
 +        // A peer entry without a key is no key.
-+        let empty = PeerLookup { from: vec![], pk: Box::new(|_| Box::pin(async { Some(vec![]) })) };
++        let empty = PeerLookup { pk: Box::new(|_| Box::pin(async { Some(vec![]) })), ..one_peer("") };
 +        assert_eq!(get("/peer-pk/123456789", "127.0.0.1", Some(&empty)).await.0, "404 Not Found");
 +    }
 +
@@ -2090,6 +2097,16 @@ index 9c76f41..8bc00ff 100644
 +        assert_eq!(get("/peer-pk/123456789", "192.0.2.7", Some(&l)).await.0, "200 OK");
 +        assert_eq!(get("/peer-pk/123456789", "192.0.2.8", Some(&l)).await.0, "404 Not Found");
 +        assert_eq!(get("/peer-pk/123456789", "fd00::5", Some(&l)).await.0, "200 OK");
++    }
++
++    #[tokio::test]
++    async fn host_keys_answers_whom_peer_pk_answers() {
++        let l = one_peer("10.0.0.0/8");
++        for (peer, answered) in [("127.0.0.1", true), ("::1", true), ("10.0.0.5", true), ("11.0.0.5", false)] {
++            let want = if answered { ("200 OK", "{}".to_owned()) } else { ("404 Not Found", "not found\n".to_owned()) };
++            assert_eq!(get("/host-keys", peer, Some(&l)).await, want, "{peer}");
++        }
++        assert_eq!(get("/host-keys", "127.0.0.1", None).await.0, "404 Not Found");
 +    }
 +
 +    #[tokio::test]
@@ -2310,6 +2327,38 @@ index 9c76f41..8bc00ff 100644
 +        Pin::new(&mut *self.stream).poll_shutdown(cx)
 +    }
 +}
+diff --git a/src/database.rs b/src/database.rs
+index fa1b6ed..5b7e300 100644
+--- a/src/database.rs
++++ b/src/database.rs
+@@ -128,12 +128,14 @@ impl Database {
+         &self,
+         guid: &Vec<u8>,
+         id: &str,
++        uuid: &[u8],
+         pk: &[u8],
+         info: &str,
+     ) -> ResultType<()> {
+         sqlx::query!(
+-            "update peer set id=?, pk=?, info=? where guid=?",
++            "update peer set id=?, uuid=?, pk=?, info=? where guid=?",
+             id,
++            uuid,
+             pk,
+             info,
+             guid
+@@ -142,6 +144,11 @@ impl Database {
+         .await?;
+         Ok(())
+     }
++
++    #[cfg(test)]
++    pub async fn exec(&self, sql: &str) {
++        sqlx::query(sql).execute(self.pool.get().await.unwrap().deref_mut()).await.unwrap();
++    }
+ }
+ 
+ #[cfg(test)]
 diff --git a/src/hbbr.rs b/src/hbbr.rs
 index 4c8a784..3cb82ac 100644
 --- a/src/hbbr.rs
@@ -2341,25 +2390,461 @@ index 4c8a784..3cb82ac 100644
          .author("Purslane Ltd. <info@rustdesk.com>")
          .about("RustDesk Relay Server")
          .args_from_usage(&args)
+diff --git a/src/host_keys.rs b/src/host_keys.rs
+new file mode 100644
+index 0000000..6d38f6c
+--- /dev/null
++++ b/src/host_keys.rs
+@@ -0,0 +1,429 @@
++//! Tether: which `RegisterPk` may put another key behind a known ID (docs/encryption.md, W8).
++//!
++//! A known ID changes its key only for the device an administrator allowed: a signed reset that
++//! names the ID and the device code (`hbb_common::device_code`: the key and its machine). With
++//! `HOST_KEYS=count` (default) the change that was always accepted, another key with the same
++//! machine uuid from the same IP, still is, and is counted; `HOST_KEYS=enforce` refuses it.
++//! Resets come from Tether Manage through tether-api, which keeps them in KEY_RESETS_FILE; each is
++//! verified here with ADMIN_PUB_KEY, so tether-api cannot give an ID away.
++
++use crate::peer::Peer;
++use crate::rendezvous_server::norm_ip;
++use hbb_common::{device_code, log, rendezvous_proto::RegisterPk};
++use once_cell::sync::Lazy;
++use serde_derive::{Deserialize, Serialize};
++use sodiumoxide::crypto::sign;
++use std::collections::HashMap;
++use std::sync::Mutex;
++use std::time::SystemTime;
++
++const RESETS_FILE: &str = "/var/lib/tether-api/key-resets.json";
++/// Key changes remembered for `/host-keys`, one per ID and device. shortcut: somebody who
++/// registers many IDs and changes their keys pushes older ones out; the log and the metric keep them.
++const SEEN_MAX: usize = 1000;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) enum KeyChange {
++    /// Nobody holds the ID.
++    First,
++    /// The registered key on the registered machine.
++    Same,
++    /// The device an administrator allowed.
++    Reset,
++    /// The registered key on another machine: a copy, or somebody who read the public key.
++    OtherMachine,
++    /// Another key, same machine uuid and IP: accepted while counting.
++    Unproven,
++    Refused,
++}
++
++/// `reset`: the device code allowed for this ID. A datagram's sender address proves nothing, so
++/// over UDP a registered key stays.
++pub(crate) fn key_change(peer: &Peer, rk: &RegisterPk, ip: &str, udp: bool, reset: Option<&str>) -> KeyChange {
++    let same_uuid = peer.uuid == rk.uuid;
++    if peer.uuid.is_empty() {
++        KeyChange::First
++    } else if same_uuid && peer.pk == rk.pk {
++        KeyChange::Same
++    } else if !udp && reset.map_or(false, |r| r == device_code(&rk.uuid, &rk.pk)) {
++        KeyChange::Reset
++    } else if peer.pk == rk.pk {
++        KeyChange::OtherMachine
++    } else if same_uuid && norm_ip(&peer.info.ip) == ip && (!udp || peer.pk.is_empty()) {
++        KeyChange::Unproven
++    } else {
++        KeyChange::Refused
++    }
++}
++
++/// `HOST_KEYS`: true = enforce.
++pub(crate) fn parse_mode(v: &str) -> Result<bool, String> {
++    match v.trim() {
++        "" | "count" => Ok(false),
++        "enforce" => Ok(true),
++        v => Err(format!("{v:?} is neither count nor enforce")),
++    }
++}
++
++// ---- resets ----
++
++static ADMIN_KEYS: Lazy<Vec<sign::PublicKey>> = Lazy::new(|| parse_admin_keys(&std::env::var("ADMIN_PUB_KEY").unwrap_or_default()));
++/// ID -> (allowed device code, when it was signed).
++type Resets = HashMap<String, (String, u64)>;
++static RESETS: Lazy<Mutex<Resets>> = Lazy::new(Default::default);
++
++fn parse_admin_keys(v: &str) -> Vec<sign::PublicKey> {
++    v.split(',')
++        .map(str::trim)
++        .filter(|k| !k.is_empty())
++        .filter_map(|k| {
++            let key = base64::decode(k).ok().and_then(|b| sign::PublicKey::from_slice(&b));
++            if key.is_none() {
++                log::error!("ADMIN_PUB_KEY: ignoring {:.8}, not a base64 Ed25519 public key", k);
++            }
++            key
++        })
++        .collect()
++}
++
++#[derive(Deserialize)]
++struct Envelope {
++    payload: String,
++    sig: String,
++    key: String,
++}
++
++/// crates/tether-trust/src/hostkey.rs
++#[derive(Deserialize)]
++struct Reset {
++    kind: String,
++    id: String,
++    device: String,
++    at: u64,
++}
++
++fn open_reset(v: serde_json::Value, admin: &[sign::PublicKey]) -> Result<Reset, String> {
++    let e: Envelope = serde_json::from_value(v).map_err(|e| e.to_string())?;
++    let b64 = |s: &str| base64::decode(s).map_err(|e| e.to_string());
++    let (key, payload) = (b64(&e.key)?, b64(&e.payload)?);
++    let key = admin.iter().find(|k| k.as_ref() == &key[..]).ok_or("signed by an untrusted key")?;
++    let sig = sign::Signature::from_bytes(&b64(&e.sig)?).map_err(|_| "bad signature")?;
++    if !sign::verify_detached(&sig, &payload, key) {
++        return Err("signature does not match".into());
++    }
++    let r: Reset = serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
++    let code = r.device.len() == 64 && r.device.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
++    if r.kind != "host-key-reset" || !crate::common::lookup_id_ok(&r.id) || !code {
++        return Err("not a host key reset".into());
++    }
++    Ok(r)
++}
++
++/// The valid resets in the file, the newest per ID. A missing file means none; an error when it
++/// cannot be read or is not a list.
++fn read_resets(path: &str, admin: &[sign::PublicKey]) -> Result<Resets, String> {
++    let raw = match std::fs::read(path) {
++        Ok(b) => b,
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
++        Err(e) => return Err(e.to_string()),
++    };
++    let list: Vec<serde_json::Value> = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
++    let mut out = Resets::new();
++    for v in list {
++        match open_reset(v, admin) {
++            Ok(r) => {
++                if out.get(&r.id).map_or(true, |o| o.1 < r.at) {
++                    out.insert(r.id, (r.device, r.at));
++                }
++            }
++            Err(e) => log::warn!("{path}: one reset ignored: {e}"),
++        }
++    }
++    Ok(out)
++}
++
++/// KEY_RESETS_FILE, read when it changed; a broken one leaves the last good set in force.
++pub(crate) struct ResetFile {
++    path: String,
++    read: Option<Option<SystemTime>>,
++}
++
++impl ResetFile {
++    pub(crate) fn from_env() -> Self {
++        Self::new(std::env::var("KEY_RESETS_FILE").unwrap_or_else(|_| RESETS_FILE.to_owned()))
++    }
++
++    fn new(path: String) -> Self {
++        Self { path, read: None }
++    }
++
++    pub(crate) fn refresh(&mut self) {
++        self.refresh_with(&ADMIN_KEYS)
++    }
++
++    fn refresh_with(&mut self, admin: &[sign::PublicKey]) {
++        let changed = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
++        if self.read == Some(changed) {
++            return;
++        }
++        match read_resets(&self.path, admin) {
++            Ok(r) => {
++                if !r.is_empty() {
++                    log::info!("{} allowed host keys in {}", r.len(), self.path);
++                }
++                *lock(&RESETS) = r;
++            }
++            Err(e) => log::error!("{}: {e}; the allowed host keys stay as they were", self.path),
++        }
++        self.read = Some(changed);
++    }
++}
++
++fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
++    m.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// The device code allowed for `id`.
++pub(crate) fn allowed_device(id: &str) -> Option<String> {
++    lock(&RESETS).get(id).map(|r| r.0.clone())
++}
++
++// ---- what was seen ----
++
++#[derive(Clone, Serialize)]
++struct Seen {
++    /// Device code of the one asking.
++    device: String,
++    /// Device code of the one registered.
++    held: String,
++    result: &'static str,
++    client: &'static str,
++    same_uuid: bool,
++    /// The registered device was online.
++    online: bool,
++    ip: String,
++    first: u64,
++    last: u64,
++    count: u64,
++}
++
++static SEEN: Lazy<Mutex<HashMap<(String, String), Seen>>> = Lazy::new(Default::default);
++
++/// Who asks, and what the ID's record was when it did.
++#[derive(Clone)]
++pub(crate) struct Asked {
++    pub id: String,
++    pub device: String,
++    pub held: String,
++    pub client: u32,
++    pub same_uuid: bool,
++    pub online: bool,
++    pub ip: String,
++}
++
++/// One entry per ID and device: a device that keeps asking is counted and logged once.
++/// Never for UDP (the sender's address may be forged).
++pub(crate) fn note_change(a: Asked, result: &'static str) {
++    if !crate::common::lookup_id_ok(&a.id) {
++        return;
++    }
++    let now = crate::common::now();
++    let client = crate::metrics::HOST_KEY_CLIENTS[(a.client as usize).min(2)];
++    let mut seen = lock(&SEEN);
++    if result == "reset" {
++        seen.retain(|(id, _), s| *id != a.id || s.result != "refused");
++    }
++    let key = (a.id, a.device);
++    let old = seen.get(&key);
++    if old.map_or(true, |o| o.result != result) {
++        crate::metrics::host_key_change(result, client);
++        log::warn!(
++            "host key change id={} result={result} client={client} same_uuid={} online={} ip={} held={:.16} asks={:.16}",
++            key.0, a.same_uuid, a.online, a.ip, a.held, key.1
++        );
++    }
++    let (first, count) = old.map_or((now, 0), |o| (o.first, o.count));
++    if old.is_none() && seen.len() >= SEEN_MAX {
++        if let Some(k) = seen.iter().min_by_key(|(_, s)| s.last).map(|(k, _)| k.clone()) {
++            seen.remove(&k);
++        }
++    }
++    let s = Seen { device: key.1.clone(), held: a.held, result, client, same_uuid: a.same_uuid, online: a.online, ip: a.ip, first, last: now, count: count + 1 };
++    seen.insert(key, s);
++}
++
++/// `GET /host-keys` on the health port, for tether-api (docs/api.md).
++pub(crate) fn report(enforce: bool) -> String {
++    #[derive(Serialize)]
++    struct Row<'a> {
++        id: &'a str,
++        #[serde(flatten)]
++        seen: &'a Seen,
++    }
++    let seen = lock(&SEEN).clone();
++    let mut changes: Vec<Row> = seen.iter().map(|((id, _), seen)| Row { id, seen }).collect();
++    changes.sort_by(|a, b| b.seen.last.cmp(&a.seen.last));
++    serde_json::json!({
++        "mode": mode_name(enforce),
++        "admin_key": !ADMIN_KEYS.is_empty(),
++        "changes": changes,
++    })
++    .to_string()
++}
++
++fn mode_name(enforce: bool) -> &'static str {
++    if enforce { "enforce" } else { "count" }
++}
++
++/// Logged at start.
++pub(crate) fn log_mode(enforce: bool) {
++    log::info!("HOST_KEYS={}", mode_name(enforce));
++    if enforce && ADMIN_KEYS.is_empty() {
++        log::error!("HOST_KEYS=enforce without a valid ADMIN_PUB_KEY: changed host keys are refused and none can be allowed");
++    }
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++    use hbb_common::bytes::Bytes;
++
++    /// The tests that read or set RESETS and SEEN run one at a time.
++    pub(crate) static LOCK: Mutex<()> = Mutex::new(());
++
++    pub(crate) fn allow(id: &str, device: String) {
++        lock(&RESETS).insert(id.to_owned(), (device, 1));
++    }
++
++    pub(crate) fn forget(id: &str) {
++        lock(&RESETS).remove(id);
++    }
++
++    pub(crate) fn seen(id: &str) -> Vec<(String, String, u64)> {
++        lock(&SEEN).iter().filter(|(k, _)| k.0 == id).map(|(_, s)| (s.result.to_owned(), s.client.to_owned(), s.count)).collect()
++    }
++
++    fn rk(uuid: &'static str, pk: &'static str) -> RegisterPk {
++        RegisterPk { id: "123456789".into(), uuid: Bytes::from_static(uuid.as_bytes()), pk: Bytes::from_static(pk.as_bytes()), ..Default::default() }
++    }
++
++    #[test]
++    fn what_may_change_a_key() {
++        let ip = "198.51.100.7";
++        let held = Peer { uuid: "u1".into(), pk: "k1".into(), info: crate::peer::PeerInfo { ip: format!("::ffff:{ip}") }, ..Default::default() };
++        let ask = |uuid, pk, from: &str, udp, reset: Option<&str>| key_change(&held, &rk(uuid, pk), from, udp, reset);
++        use KeyChange::*;
++        assert_eq!(key_change(&Peer::default(), &rk("u1", "k1"), ip, true, None), First);
++        for udp in [false, true] {
++            assert_eq!(ask("u1", "k1", ip, udp, None), Same);
++            assert_eq!(ask("u1", "k1", "203.0.113.1", udp, None), Same);
++            assert_eq!(ask("u2", "k1", ip, udp, None), OtherMachine);
++            assert_eq!(ask("u2", "k2", ip, udp, None), Refused);
++            assert_eq!(ask("u1", "k2", "203.0.113.1", udp, None), Refused);
++        }
++        assert_eq!(ask("u1", "k2", ip, false, None), Unproven);
++        assert_eq!(ask("u1", "k2", ip, true, None), Refused);
++        let new = device_code(b"u2", b"k2");
++        assert_eq!(ask("u2", "k2", "203.0.113.1", false, Some(&new)), Reset);
++        assert_eq!(ask("u2", "k2", "203.0.113.1", true, Some(&new)), Refused);
++        // Allowed for one device: neither the same key elsewhere nor another key there.
++        assert_eq!(ask("u3", "k2", ip, false, Some(&new)), Refused);
++        assert_eq!(ask("u2", "k3", ip, false, Some(&new)), Refused);
++    }
++
++    #[test]
++    fn mode_is_count_or_enforce() {
++        assert_eq!((parse_mode(""), parse_mode("count"), parse_mode(" enforce ")), (Ok(false), Ok(false), Ok(true)));
++        assert!(parse_mode("on").is_err());
++    }
++
++    /// Signed with the test key `[7; 32]`; the same document is opened in crates/tether-trust.
++    const ADMIN: &str = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
++    const SIGNED: &str = r#"{"payload":"eyJraW5kIjoiaG9zdC1rZXktcmVzZXQiLCJpZCI6IjEyMzQ1Njc4OSIsImRldmljZSI6ImM2Y2E3OGQ1MzBlZWQ1Y2JiMDVlZGI3YzZlNjM4MzcxOWUyNzdhOTllNWI1MWEwMzg0MDJmMjMwZTI3YzhiOWYiLCJhdCI6MTgwMDAwMDAwMH0=","sig":"883Y2yFlTFH0zm7kR1IvCGEGwF1EUtFIyb7E8fcGrYInq8HVrLqTJgc7X6vukLlmwYfZzIRcqc0r9pifYRKnCA==","key":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="}"#;
++    const CODE: &str = "c6ca78d530eed5cbb05edb7c6e6383719e277a99e5b51a038402f230e27c8b9f";
++
++    #[test]
++    fn resets_are_verified_and_a_broken_file_keeps_the_last_ones() {
++        let _g = lock(&LOCK);
++        let admin = parse_admin_keys(&format!("nonsense, {ADMIN}"));
++        assert_eq!(admin.len(), 1);
++        let (pk, sk) = sign::keypair_from_seed(&sign::Seed([7; 32]));
++        assert_eq!(pk, admin[0]);
++        let signed = |payload: String, sk: &sign::SecretKey| {
++            let key = base64::encode(&sk[32..]);
++            serde_json::json!({"payload": base64::encode(&payload), "sig": base64::encode(sign::sign_detached(payload.as_bytes(), sk)), "key": key}).to_string()
++        };
++        let doc = |kind: &str, id: &str, device: &str, at: u64| format!(r#"{{"kind":"{kind}","id":"{id}","device":"{device}","at":{at}}}"#);
++        let (c1, c2) = ("1".repeat(64), "2".repeat(64));
++        let (_, other) = sign::keypair_from_seed(&sign::Seed([8; 32]));
++        let ok = signed(doc("host-key-reset", "newest-1", &c2, 9), &sk);
++        let mut changed: serde_json::Value = serde_json::from_str(&ok).unwrap();
++        changed["payload"] = base64::encode(doc("host-key-reset", "changed-1", &c1, 9)).into();
++        let list = [
++            SIGNED.to_owned(),
++            ok.clone(),
++            signed(doc("host-key-reset", "newest-1", &c1, 8), &sk),
++            signed(doc("host-key-reset", "foreign-1", &c1, 1), &other),
++            signed(doc("policy", "badkind-1", &c1, 1), &sk),
++            signed(doc("host-key-reset", "bad id", &c1, 1), &sk),
++            signed(doc("host-key-reset", "badcode-1", &c1.replace('1', "A"), 1), &sk),
++            // Another payload under a good signature.
++            changed.to_string(),
++            "{}".to_owned(),
++        ];
++        let path = std::env::temp_dir().join(format!("hbbs-resets-{}.json", std::process::id()));
++        std::fs::write(&path, format!("[{}]", list.join(","))).unwrap();
++        let mut f = ResetFile::new(path.to_str().unwrap().to_owned());
++        f.refresh_with(&admin);
++        assert_eq!(allowed_device("123456789").as_deref(), Some(CODE));
++        assert_eq!(allowed_device("newest-1"), Some(c2));
++        assert_eq!(lock(&RESETS).len(), 2, "{:?}", lock(&RESETS));
++        // Another modification time each time, whatever the file system's resolution.
++        let write = |s: &str, t: u64| {
++            std::fs::write(&path, s).unwrap();
++            std::fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(t)).unwrap();
++        };
++        write("[{", 1_000_000);
++        f.refresh_with(&admin);
++        assert_eq!(lock(&RESETS).len(), 2, "a broken file dropped the resets");
++        write("[]", 2_000_000);
++        f.refresh_with(&admin);
++        assert!(lock(&RESETS).is_empty());
++        std::fs::remove_file(&path).unwrap();
++        f.refresh_with(&admin);
++        assert!(lock(&RESETS).is_empty());
++        // Without an admin key nothing is allowed.
++        std::fs::write(&path, format!("[{SIGNED}]")).unwrap();
++        assert!(read_resets(path.to_str().unwrap(), &[]).unwrap().is_empty());
++        std::fs::remove_file(&path).unwrap();
++    }
++
++    #[test]
++    fn seen_changes_are_bounded_and_say_who_asked() {
++        let _g = lock(&LOCK);
++        lock(&SEEN).clear();
++        let asked = |id: &str, n: usize, client| Asked { id: id.into(), device: format!("{n:064x}"), held: "0".repeat(64), client, same_uuid: true, online: false, ip: "198.51.100.7".into() };
++        for (client, name) in [(0, "old"), (1, "quick"), (2, "tether"), (77, "tether")] {
++            note_change(asked("client-1", client as usize, client), "refused");
++            assert!(seen("client-1").iter().any(|s| s.1 == name));
++        }
++        note_change(asked("client-1", 0, 0), "refused");
++        assert_eq!(seen("client-1").iter().map(|s| s.2).max(), Some(2), "asked twice, one entry");
++        note_change(asked("client-1", 1, 1), "reset");
++        assert_eq!(seen("client-1"), [("reset".to_owned(), "quick".to_owned(), 1)], "refused ones are settled by a reset");
++        note_change(asked("bad", 1, 0), "refused");
++        note_change(asked("bad id 1", 1, 0), "refused");
++        assert_eq!(lock(&SEEN).len(), 1);
++        for i in 0..SEEN_MAX + 5 {
++            note_change(asked("many-1", i, 0), "unproven");
++        }
++        assert_eq!(lock(&SEEN).len(), SEEN_MAX);
++        let r: serde_json::Value = serde_json::from_str(&report(true)).unwrap();
++        assert_eq!((r["mode"].as_str(), r["admin_key"].as_bool()), (Some("enforce"), Some(false)));
++        assert_eq!(r["changes"].as_array().unwrap().len(), SEEN_MAX);
++        let mut keys: Vec<&String> = r["changes"][0].as_object().unwrap().keys().collect();
++        keys.sort();
++        assert_eq!(keys, ["client", "count", "device", "first", "held", "id", "ip", "last", "online", "result", "same_uuid"]);
++        lock(&SEEN).clear();
++    }
++}
 diff --git a/src/lib.rs b/src/lib.rs
-index 8da29a2..5c72db5 100644
+index 8da29a2..cbbc006 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  mod rendezvous_server;
  pub use rendezvous_server::*;
  pub mod common;
 +pub mod turn;
 +pub mod metrics;
  mod database;
++mod host_keys;
  mod peer;
  mod version;
 diff --git a/src/metrics.rs b/src/metrics.rs
 new file mode 100644
-index 0000000..92a0eb9
+index 0000000..a29c97c
 --- /dev/null
 +++ b/src/metrics.rs
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,589 @@
 +//! Tether: Prometheus metrics of hbbs and hbbr (text exposition format 0.0.4), served on
 +//! `METRICS_ADDR`:`METRICS_PORT` (default 127.0.0.1, hbbs 21123, hbbr 21124; port 0 = off).
 +//! Labels come from fixed sets only (no peer IDs, IPs or keys); the one exception is the relay
@@ -2433,17 +2918,35 @@ index 0000000..92a0eb9
 +pub static REGISTER_PEER: [Counter; 3] = [Counter::new(), Counter::new(), Counter::new()];
 +/// Open TCP / WebSocket connections to hbbs's rendezvous ports (index transport()).
 +pub static CONNECTIONS: [Gauge; 3] = [Gauge::new(), Gauge::new(), Gauge::new()];
-+/// RegisterPk answers by register_pk_response::Result value (0..=8; 1 is unused).
-+pub static REGISTER_PK: [Counter; 9] = [
++/// RegisterPk answers by register_pk_response::Result value (0..=8; 1 is unused), 9 = KEY_REFUSED.
++pub static REGISTER_PK: [Counter; 10] = [
 +    Counter::new(), Counter::new(), Counter::new(), Counter::new(), Counter::new(),
-+    Counter::new(), Counter::new(), Counter::new(), Counter::new(),
++    Counter::new(), Counter::new(), Counter::new(), Counter::new(), Counter::new(),
 +];
-+const REGISTER_PK_RESULTS: [&str; 9] = [
-+    "ok", "1", "uuid_mismatch", "id_exists", "too_frequent", "invalid_id_format", "not_support", "server_error", "not_deployed",
++const REGISTER_PK_RESULTS: [&str; 10] = [
++    "ok", "1", "uuid_mismatch", "id_exists", "too_frequent", "invalid_id_format", "not_support", "server_error", "not_deployed", "key_refused",
 +];
++const KEY_REFUSED: i32 = 1001;
 +pub fn register_pk(result: i32) {
-+    if let Some(c) = REGISTER_PK.get(result as usize) {
++    if let Some(c) = REGISTER_PK.get(if result == KEY_REFUSED { 9 } else { result as usize }) {
 +        c.inc();
++    }
++}
++
++/// Known IDs asked for by another device (host_keys.rs), by RegisterPk.on_refusal of the app.
++pub const HOST_KEY_CLIENTS: [&str; 3] = ["old", "quick", "tether"];
++const HOST_KEY_RESULTS: [&str; 4] = ["reset", "unproven", "refused", "other_machine"];
++static HOST_KEY_CHANGES: [[Counter; 3]; 4] = [
++    [Counter::new(), Counter::new(), Counter::new()],
++    [Counter::new(), Counter::new(), Counter::new()],
++    [Counter::new(), Counter::new(), Counter::new()],
++    [Counter::new(), Counter::new(), Counter::new()],
++];
++pub fn host_key_change(result: &str, client: &str) {
++    let r = HOST_KEY_RESULTS.iter().position(|r| *r == result);
++    let c = HOST_KEY_CLIENTS.iter().position(|c| *c == client);
++    if let (Some(r), Some(c)) = (r, c) {
++        HOST_KEY_CHANGES[r][c].inc();
 +    }
 +}
 +
@@ -2575,6 +3078,12 @@ index 0000000..92a0eb9
 +    for (i, r) in REGISTER_PK_RESULTS.iter().enumerate() {
 +        if i != 1 {
 +            sample(&mut o, "hbbs_register_pk_total", &format!("result=\"{r}\""), REGISTER_PK[i].get() as f64);
++        }
++    }
++    header(&mut o, "hbbs_host_key_changes_total", "counter", "Devices that asked for a known ID with another key or machine (reset = allowed by an administrator, unproven = accepted while counting).");
++    for (r, counts) in HOST_KEY_RESULTS.iter().zip(&HOST_KEY_CHANGES) {
++        for (c, n) in HOST_KEY_CLIENTS.iter().zip(counts) {
++            sample(&mut o, "hbbs_host_key_changes_total", &format!("result=\"{r}\",client=\"{c}\""), n.get() as f64);
 +        }
 +    }
 +    header(&mut o, "hbbs_punch_hole_total", "counter", "PunchHoleRequest outcomes (ok = punch hole sent, lan = local address fetch).");
@@ -2830,6 +3339,8 @@ index 0000000..92a0eb9
 +        let before = render_hbbs(&now());
 +        PUNCH[PUNCH_OFFLINE].inc();
 +        register_pk(4);
++        register_pk(KEY_REFUSED);
++        host_key_change("unproven", "old");
 +        register_pk(99); // out of range: ignored
 +        REGISTER_PEER[transport(true)].inc();
 +        TURN_BYTES[1].add(1500);
@@ -2837,10 +3348,13 @@ index 0000000..92a0eb9
 +        for s in [
 +            "hbbs_punch_hole_total{result=\"offline\"}",
 +            "hbbs_register_pk_total{result=\"too_frequent\"}",
++            "hbbs_register_pk_total{result=\"key_refused\"}",
 +            "hbbs_register_peer_total{transport=\"ws\"}",
 +        ] {
 +            assert_eq!(value(&after, s), value(&before, s) + 1., "{s}");
 +        }
++        // Other tests of the crate count here too.
++        assert!(value(&after, "hbbs_host_key_changes_total{result=\"unproven\",client=\"old\"}") >= 1.);
 +        assert_eq!(value(&after, "hbbs_turn_bytes_total{direction=\"from_peer\"}"), value(&before, "hbbs_turn_bytes_total{direction=\"from_peer\"}") + 1500.);
 +        assert_eq!(value(&after, "hbbs_peers_signalling{transport=\"udp\"}"), 3.);
 +        assert_eq!(value(&after, "hbbs_turn_allocations_max"), 64.);
@@ -2921,10 +3435,73 @@ index 0000000..92a0eb9
 +    }
 +}
 diff --git a/src/peer.rs b/src/peer.rs
-index 4ca87cf..7efd9c5 100644
+index 4ca87cf..987a6e6 100644
 --- a/src/peer.rs
 +++ b/src/peer.rs
-@@ -173,6 +173,18 @@ impl PeerMap {
+@@ -89,6 +89,8 @@ impl PeerMap {
+         Ok(pm)
+     }
+ 
++    /// Tether: a new key that could not be stored is not kept in memory either, and the client is
++    /// told: it asks again. Only the address changed: the registration stands.
+     #[inline]
+     pub(crate) async fn update_pk(
+         &mut self,
+@@ -99,9 +101,10 @@ impl PeerMap {
+         pk: Bytes,
+         ip: String,
+     ) -> register_pk_response::Result {
+-        log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
+-        let (info_str, guid) = {
++        log::info!("update_pk {} {:?}", id, addr);
++        let (info_str, guid, old) = {
+             let mut w = peer.write().await;
++            let old = (w.socket_addr, w.uuid.clone(), w.pk.clone(), w.last_reg_time, w.info.clone());
+             w.socket_addr = addr;
+             w.uuid = uuid.clone();
+             w.pk = pk.clone();
+@@ -110,24 +113,34 @@ impl PeerMap {
+             (
+                 serde_json::to_string(&w.info).unwrap_or_default(),
+                 w.guid.clone(),
++                old,
+             )
+         };
+-        if guid.is_empty() {
++        let stored = if guid.is_empty() {
+             match self.db.insert_peer(&id, &uuid, &pk, &info_str).await {
+                 Err(err) => {
+                     log::error!("db.insert_peer failed: {}", err);
+-                    return register_pk_response::Result::SERVER_ERROR;
++                    false
+                 }
+                 Ok(guid) => {
+                     peer.write().await.guid = guid;
++                    true
+                 }
+             }
++        } else if let Err(err) = self.db.update_pk(&guid, &id, &uuid, &pk, &info_str).await {
++            log::error!("db.update_pk failed: {}", err);
++            false
+         } else {
+-            if let Err(err) = self.db.update_pk(&guid, &id, &pk, &info_str).await {
+-                log::error!("db.update_pk failed: {}", err);
+-                return register_pk_response::Result::SERVER_ERROR;
+-            }
+             log::info!("pk updated instead of insert");
++            true
++        };
++        if !stored && (old.1 != uuid || old.2 != pk) {
++            let mut w = peer.write().await;
++            // Unless another registration came in meanwhile.
++            if w.uuid == uuid && w.pk == pk {
++                (w.socket_addr, w.uuid, w.pk, w.last_reg_time, w.info) = old;
++            }
++            return register_pk_response::Result::SERVER_ERROR;
+         }
+         register_pk_response::Result::OK
+     }
+@@ -173,6 +186,18 @@ impl PeerMap {
          self.map.read().await.get(id).cloned()
      }
  
@@ -4145,10 +4722,25 @@ index 0000000..ebfc839
 +    }
 +}
 diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
-index dff45eb..a7a9293 100644
+index dff45eb..1cf3641 100644
 --- a/src/rendezvous_server.rs
 +++ b/src/rendezvous_server.rs
-@@ -44,10 +44,30 @@ use std::{
+@@ -1,4 +1,5 @@
+ use crate::common::*;
++use crate::host_keys::{self, KeyChange};
+ use crate::peer::*;
+ use hbb_common::{
+     allow_err, bail,
+@@ -13,7 +14,7 @@ use hbb_common::{
+     log,
+     protobuf::{Message as _, MessageField},
+     rendezvous_proto::{
+-        register_pk_response::Result::{TOO_FREQUENT, UUID_MISMATCH},
++        register_pk_response::Result::{KEY_REFUSED, TOO_FREQUENT, UUID_MISMATCH},
+         *,
+     },
+     tcp::{listen_any, FramedStream},
+@@ -44,10 +45,30 @@ use std::{
  enum Data {
      Msg(Box<RendezvousMessage>, SocketAddr),
      RelayServers0(String),
@@ -4180,7 +4772,7 @@ index dff45eb..a7a9293 100644
  type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
  type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
  enum Sink {
-@@ -57,17 +77,87 @@ enum Sink {
+@@ -57,17 +78,88 @@ enum Sink {
  type Sender = mpsc::UnboundedSender<Data>;
  type Receiver = mpsc::UnboundedReceiver<Data>;
  static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -4248,11 +4840,12 @@ index dff45eb..a7a9293 100644
 +    changed
 +}
 +
-+async fn watch_release_generation() {
++async fn watch_release_generation(mut resets: host_keys::ResetFile) {
 +    let path = std::env::var("RELEASE_GENERATION_FILE").unwrap_or_else(|_| "/var/lib/tether-api/release-generation".to_owned());
 +    let mut t = interval(Duration::from_secs(5));
 +    loop {
 +        t.tick().await;
++        resets.refresh();
 +        if let Some(g) = read_release_generation(&path) {
 +            if set_release_generation(g) {
 +                log::info!("release generation {g}: hinting registered hosts");
@@ -4269,7 +4862,13 @@ index dff45eb..a7a9293 100644
  
  #[derive(Clone)]
  struct Inner {
-@@ -81,10 +171,13 @@ struct Inner {
+@@ -77,14 +169,19 @@ struct Inner {
+     mask: Option<Ipv4Network>,
+     local_ip: String,
+     sk: Option<sign::SecretKey>,
++    /// HOST_KEYS=enforce (host_keys.rs).
++    enforce_keys: bool,
+ }
  
  #[derive(Clone)]
  pub struct RendezvousServer {
@@ -4285,7 +4884,7 @@ index dff45eb..a7a9293 100644
      relay_servers0: Arc<RelayServers>,
      rendezvous_servers: Arc<Vec<String>>,
      inner: Arc<Inner>,
-@@ -101,6 +194,17 @@ impl RendezvousServer {
+@@ -101,6 +198,25 @@ impl RendezvousServer {
      #[tokio::main(flavor = "multi_thread")]
      pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
          let (key, sk) = Self::get_server_sk(key);
@@ -4300,10 +4899,18 @@ index dff45eb..a7a9293 100644
 +            std::process::exit(1);
 +        });
 +        log::info!("PEER_LOOKUP_FROM={:?} (and loopback)", lookup_from);
++        let enforce_keys = host_keys::parse_mode(&std::env::var("HOST_KEYS").unwrap_or_default()).unwrap_or_else(|e| {
++            println!("Fatal error: HOST_KEYS: {e}");
++            std::process::exit(1);
++        });
++        host_keys::log_mode(enforce_keys);
++        // Before the first host registers.
++        let mut resets = host_keys::ResetFile::from_env();
++        resets.refresh();
          let nat_port = port - 1;
          let ws_port = port + 2;
          let pm = PeerMap::new().await?;
-@@ -108,8 +212,15 @@ impl RendezvousServer {
+@@ -108,8 +224,15 @@ impl RendezvousServer {
          let rendezvous_servers = get_servers(&get_arg("rendezvous-servers"), "rendezvous-servers");
          log::info!("Listening on tcp/udp :{}", port);
          log::info!("Listening on tcp :{}, extra port for NAT test", nat_port);
@@ -4320,7 +4927,7 @@ index dff45eb..a7a9293 100644
          let (tx, mut rx) = mpsc::unbounded_channel::<Data>();
          let software_url = get_arg("software-url");
          let version = hbb_common::get_version_from_url(&software_url);
-@@ -129,6 +240,7 @@ impl RendezvousServer {
+@@ -129,6 +252,7 @@ impl RendezvousServer {
          };
          let mut rs = Self {
              tcp_punch: Arc::new(Mutex::new(HashMap::new())),
@@ -4328,7 +4935,14 @@ index dff45eb..a7a9293 100644
              pm,
              tx: tx.clone(),
              relay_servers: Default::default(),
-@@ -147,9 +259,11 @@ impl RendezvousServer {
+@@ -141,15 +265,18 @@ impl RendezvousServer {
+                 sk,
+                 mask,
+                 local_ip,
++                enforce_keys,
+             }),
+         };
+         log::info!("mask: {:?}", rs.inner.mask);
          log::info!("local-ip: {:?}", rs.inner.local_ip);
          std::env::set_var("PORT_FOR_API", port.to_string());
          rs.parse_relay_servers(&get_arg("relay-servers"));
@@ -4341,7 +4955,7 @@ index dff45eb..a7a9293 100644
          let test_addr = std::env::var("TEST_HBBS").unwrap_or_default();
          if std::env::var("ALWAYS_USE_RELAY")
              .unwrap_or_default()
-@@ -216,12 +330,32 @@ impl RendezvousServer {
+@@ -216,12 +343,33 @@ impl RendezvousServer {
                      }
                      LoopFailure::Listener3 => {
                          drop(listener3);
@@ -4363,9 +4977,10 @@ index dff45eb..a7a9293 100644
 +                    Some(pk)
 +                })
 +            }),
++            host_keys: Box::new(move || host_keys::report(enforce_keys)),
 +        };
 +        tokio::spawn(serve_health(HEALTH_PORT, || TCP_PEERS.try_lock().map_or(0, |p| p.len()), Some(lookup)));
-+        tokio::spawn(watch_release_generation());
++        tokio::spawn(watch_release_generation(resets));
 +        tokio::spawn(crate::metrics::serve(21123, move || {
 +            let pm = pm_metrics.clone();
 +            async move { render_metrics(&pm).await }
@@ -4376,7 +4991,7 @@ index dff45eb..a7a9293 100644
          tokio::select!(
              res = main_task => res,
              res = listen_signal => res,
-@@ -237,10 +371,14 @@ impl RendezvousServer {
+@@ -237,10 +385,14 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> LoopFailure {
@@ -4391,7 +5006,7 @@ index dff45eb..a7a9293 100644
                      if self.relay_servers0.len() > 1 {
                          let rs = self.relay_servers0.clone();
                          let tx = self.tx.clone();
-@@ -251,17 +389,34 @@ impl RendezvousServer {
+@@ -251,17 +403,34 @@ impl RendezvousServer {
                  }
                  Some(data) = rx.recv() => {
                      match data {
@@ -4430,7 +5045,7 @@ index dff45eb..a7a9293 100644
                              }
                          }
                          Some(Err(err)) => {
-@@ -321,10 +476,26 @@ impl RendezvousServer {
+@@ -321,10 +490,26 @@ impl RendezvousServer {
          socket: &mut FramedSocket,
          key: &str,
      ) -> ResultType<()> {
@@ -4457,7 +5072,7 @@ index dff45eb..a7a9293 100644
                      if !rp.id.is_empty() {
                          log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
                          self.update_addr(rp.id, addr, socket).await?;
-@@ -340,89 +511,9 @@ impl RendezvousServer {
+@@ -340,89 +525,9 @@ impl RendezvousServer {
                      }
                  }
                  Some(rendezvous_message::Union::RegisterPk(rk)) => {
@@ -4512,7 +5127,9 @@ index dff45eb..a7a9293 100644
 -                        req_pk.0 = 0;
 -                    } else if req_pk.0 > 2 {
 -                        return send_rk_res(socket, addr, TOO_FREQUENT).await;
--                    }
++                    if let Some(msg_out) = self.register_pk(rk, addr, true).await {
++                        socket.send(&msg_out, addr).await?
+                     }
 -                    req_pk.0 += 1;
 -                    req_pk.1 = Instant::now();
 -                    peer.write().await.reg_pk = req_pk;
@@ -4537,9 +5154,7 @@ index dff45eb..a7a9293 100644
 -                    }
 -                    if changed {
 -                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
-+                    if let Some(msg_out) = self.register_pk(rk, addr, true).await {
-+                        socket.send(&msg_out, addr).await?
-                     }
+-                    }
 -                    let mut msg_out = RendezvousMessage::new();
 -                    msg_out.set_register_pk_response(RegisterPkResponse {
 -                        result: register_pk_response::Result::OK.into(),
@@ -4549,7 +5164,7 @@ index dff45eb..a7a9293 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                      // UDP PunchHoleRequest is intentionally unsupported.
-@@ -431,8 +522,8 @@ impl RendezvousServer {
+@@ -431,8 +536,8 @@ impl RendezvousServer {
                  Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
                      self.handle_hole_sent(phs, addr, Some(socket)).await?;
                  }
@@ -4560,7 +5175,7 @@ index dff45eb..a7a9293 100644
                  }
                  Some(rendezvous_message::Union::ConfigureUpdate(mut cu)) => {
                      if try_into_v4(addr).ip().is_loopback() && cu.serial > self.inner.serial {
-@@ -479,13 +570,41 @@ impl RendezvousServer {
+@@ -479,13 +584,41 @@ impl RendezvousServer {
          addr: SocketAddr,
          key: &str,
          ws: bool,
@@ -4603,7 +5218,7 @@ index dff45eb..a7a9293 100644
                      }
                      allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                      return true;
-@@ -493,11 +612,16 @@ impl RendezvousServer {
+@@ -493,11 +626,16 @@ impl RendezvousServer {
                  Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                      // there maybe several attempt, so sink can be none
                      if let Some(sink) = sink.take() {
@@ -4621,7 +5236,7 @@ index dff45eb..a7a9293 100644
                          msg_out.set_request_relay(rf);
                          let peer_addr = peer.read().await.socket_addr;
                          self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
-@@ -521,14 +645,24 @@ impl RendezvousServer {
+@@ -521,14 +659,24 @@ impl RendezvousServer {
                              rr.relay_server = self.get_relay_server(addr.ip(), addr_b.ip());
                          }
                      }
@@ -4648,7 +5263,7 @@ index dff45eb..a7a9293 100644
                  }
                  Some(rendezvous_message::Union::TestNatRequest(tar)) => {
                      let mut msg_out = RendezvousMessage::new();
-@@ -545,14 +679,31 @@ impl RendezvousServer {
+@@ -545,14 +693,31 @@ impl RendezvousServer {
                      msg_out.set_test_nat_response(res);
                      Self::send_to_sink(sink, msg_out).await;
                  }
@@ -4688,7 +5303,7 @@ index dff45eb..a7a9293 100644
                  }
                  _ => {}
              }
-@@ -567,7 +718,19 @@ impl RendezvousServer {
+@@ -567,7 +732,19 @@ impl RendezvousServer {
          socket_addr: SocketAddr,
          socket: &mut FramedSocket,
      ) -> ResultType<()> {
@@ -4708,7 +5323,7 @@ index dff45eb..a7a9293 100644
              let mut old = old.write().await;
              let ip = socket_addr.ip();
              let ip_change = if old.socket_addr.port() != 0 {
-@@ -576,7 +739,7 @@ impl RendezvousServer {
+@@ -576,7 +753,7 @@ impl RendezvousServer {
                  ip.to_string() != old.info.ip
              } && !ip.is_loopback();
              let request_pk = old.pk.is_empty() || ip_change;
@@ -4717,7 +5332,7 @@ index dff45eb..a7a9293 100644
                  old.socket_addr = socket_addr;
                  old.last_reg_time = Instant::now();
              }
-@@ -601,7 +764,128 @@ impl RendezvousServer {
+@@ -601,7 +778,129 @@ impl RendezvousServer {
              request_pk,
              ..Default::default()
          });
@@ -4766,43 +5381,38 @@ index dff45eb..a7a9293 100644
 +            return Some(rk_res(TOO_FREQUENT));
 +        }
 +        let peer = self.pm.get_or(&id).await;
-+        let (changed, ip_changed) = {
++        // Tether: which device may have a known id (host_keys.rs).
++        let allowed = host_keys::allowed_device(&id);
++        let (change, ip_changed, asked) = {
 +            let peer = peer.read().await;
-+            if peer.uuid.is_empty() {
-+                (true, false)
-+            } else {
-+                if peer.uuid == rk.uuid {
-+                    // Tether: over UDP "same IP" proves nothing, so a registered key stays: else a
-+                    // spoofed datagram replaces it, and the host then loses its id to the new key.
-+                    if (norm_ip(&peer.info.ip) != ip || udp && !peer.pk.is_empty()) && peer.pk != rk.pk {
-+                        log::warn!(
-+                            "Peer {} ip/pk mismatch: {}/{:?} vs {}/{:?}",
-+                            id,
-+                            ip,
-+                            rk.pk,
-+                            peer.info.ip,
-+                            peer.pk,
-+                        );
-+                        drop(peer);
-+                        return Some(rk_res(UUID_MISMATCH));
-+                    }
-+                } else {
-+                    log::warn!(
-+                        "Peer {} uuid mismatch: {:?} vs {:?}",
-+                        id,
-+                        rk.uuid,
-+                        peer.uuid
-+                    );
-+                    drop(peer);
-+                    return Some(rk_res(UUID_MISMATCH));
-+                }
-+                let ip_changed = norm_ip(&peer.info.ip) != ip;
-+                (
-+                    peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
-+                    ip_changed,
-+                )
-+            }
++            let change = host_keys::key_change(&peer, &rk, &ip, udp, allowed.as_deref());
++            let asked = (!matches!(change, KeyChange::First | KeyChange::Same)).then(|| host_keys::Asked {
++                id: id.clone(),
++                device: hbb_common::device_code(&rk.uuid, &rk.pk),
++                held: hbb_common::device_code(&peer.uuid, &peer.pk),
++                client: rk.on_refusal,
++                same_uuid: peer.uuid == rk.uuid,
++                online: (peer.last_reg_time.elapsed().as_millis() as i64) < REG_TIMEOUT,
++                ip: ip.clone(),
++            });
++            (change, change != KeyChange::First && norm_ip(&peer.info.ip) != ip, asked)
 +        };
++        let changed = change != KeyChange::Same || ip_changed;
++        let refused = match change {
++            KeyChange::OtherMachine => Some("other_machine"),
++            KeyChange::Refused => Some("refused"),
++            KeyChange::Unproven if self.inner.enforce_keys => Some("refused"),
++            _ => None,
++        };
++        if let (Some(result), Some(asked)) = (refused, asked.as_ref()) {
++            // An app that waits for an administrator keeps its id, unless the id is another
++            // device's: the same key elsewhere (a disk image), or another machine that is online.
++            let keeps = rk.on_refusal == 2 && change != KeyChange::OtherMachine && (asked.same_uuid || !asked.online);
++            if !udp {
++                host_keys::note_change(asked.clone(), result);
++            }
++            return Some(rk_res(if keeps { KEY_REFUSED } else { UUID_MISMATCH }));
++        }
 +        let mut req_pk = peer.read().await.reg_pk;
 +        if req_pk.1.elapsed().as_secs() > 6 {
 +            req_pk.0 = 0;
@@ -4835,7 +5445,13 @@ index dff45eb..a7a9293 100644
 +        // take the path of a host whose TCP/WebSocket connection is open.
 +        let path = peer.read().await.socket_addr;
 +        if changed && !(udp && TCP_PEERS.lock().await.contains_key(&try_into_v4(path))) {
-+            self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
++            let stored = self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
++            if stored != register_pk_response::Result::OK {
++                return Some(rk_res(stored));
++            }
++        }
++        if let (Some(asked), false) = (asked, udp) {
++            host_keys::note_change(asked, if change == KeyChange::Reset { "reset" } else { "unproven" });
 +        }
 +        crate::metrics::register_pk(0);
 +        let mut msg_out = RendezvousMessage::new();
@@ -4847,7 +5463,7 @@ index dff45eb..a7a9293 100644
      }
  
      #[inline]
-@@ -620,18 +904,29 @@ impl RendezvousServer {
+@@ -620,18 +919,29 @@ impl RendezvousServer {
              &addr
          );
          let mut msg_out = RendezvousMessage::new();
@@ -4879,7 +5495,7 @@ index dff45eb..a7a9293 100644
          } else {
              self.send_to_tcp(msg_out, addr_a).await;
          }
-@@ -639,34 +934,21 @@ impl RendezvousServer {
+@@ -639,34 +949,21 @@ impl RendezvousServer {
      }
  
      #[inline]
@@ -4918,7 +5534,7 @@ index dff45eb..a7a9293 100644
          Ok(())
      }
  
-@@ -679,8 +961,9 @@ impl RendezvousServer {
+@@ -679,8 +976,9 @@ impl RendezvousServer {
          ws: bool,
      ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
          let mut ph = ph;
@@ -4929,7 +5545,7 @@ index dff45eb..a7a9293 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
-@@ -700,6 +983,7 @@ impl RendezvousServer {
+@@ -700,6 +998,7 @@ impl RendezvousServer {
                  (r.last_reg_time.elapsed().as_millis() as i64, r.socket_addr)
              };
              if elapsed >= REG_TIMEOUT {
@@ -4937,7 +5553,7 @@ index dff45eb..a7a9293 100644
                  let mut msg_out = RendezvousMessage::new();
                  msg_out.set_punch_hole_response(PunchHoleResponse {
                      failure: punch_hole_response::Failure::OFFLINE.into(),
-@@ -721,7 +1005,12 @@ impl RendezvousServer {
+@@ -721,7 +1020,12 @@ impl RendezvousServer {
                          break;
                      }
                  }
@@ -4951,7 +5567,7 @@ index dff45eb..a7a9293 100644
              }
  
              let mut msg_out = RendezvousMessage::new();
-@@ -743,7 +1032,8 @@ impl RendezvousServer {
+@@ -743,7 +1047,8 @@ impl RendezvousServer {
                          _ => false,
                      }
                  });
@@ -4961,7 +5577,7 @@ index dff45eb..a7a9293 100644
              if same_intranet {
                  log::debug!(
                      "Fetch local addr {:?} {:?} request from {:?}",
-@@ -754,6 +1044,7 @@ impl RendezvousServer {
+@@ -754,6 +1059,7 @@ impl RendezvousServer {
                  msg_out.set_fetch_local_addr(FetchLocalAddr {
                      socket_addr,
                      relay_server,
@@ -4969,7 +5585,7 @@ index dff45eb..a7a9293 100644
                      ..Default::default()
                  });
              } else {
-@@ -763,15 +1054,39 @@ impl RendezvousServer {
+@@ -763,15 +1069,39 @@ impl RendezvousServer {
                      peer_addr,
                      addr
                  );
@@ -5009,7 +5625,7 @@ index dff45eb..a7a9293 100644
              let mut msg_out = RendezvousMessage::new();
              msg_out.set_punch_hole_response(PunchHoleResponse {
                  failure: punch_hole_response::Failure::ID_NOT_EXIST.into(),
-@@ -787,6 +1102,13 @@ impl RendezvousServer {
+@@ -787,6 +1117,13 @@ impl RendezvousServer {
          stream: &mut FramedStream,
          peers: Vec<String>,
      ) -> ResultType<()> {
@@ -5023,7 +5639,7 @@ index dff45eb..a7a9293 100644
          let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
          for (i, peer_id) in peers.iter().enumerate() {
              if let Some(peer) = self.pm.get_in_memory(peer_id).await {
-@@ -805,32 +1127,82 @@ impl RendezvousServer {
+@@ -805,32 +1142,82 @@ impl RendezvousServer {
              states: states.into(),
              ..Default::default()
          });
@@ -5123,7 +5739,7 @@ index dff45eb..a7a9293 100644
          }
      }
  
-@@ -840,8 +1212,7 @@ impl RendezvousServer {
+@@ -840,8 +1227,7 @@ impl RendezvousServer {
          msg: RendezvousMessage,
          addr: SocketAddr,
      ) -> ResultType<()> {
@@ -5133,7 +5749,7 @@ index dff45eb..a7a9293 100644
          Ok(())
      }
  
-@@ -880,6 +1251,17 @@ impl RendezvousServer {
+@@ -880,6 +1266,17 @@ impl RendezvousServer {
          Ok(())
      }
  
@@ -5151,7 +5767,7 @@ index dff45eb..a7a9293 100644
      async fn check_ip_blocker(&self, ip: &str, id: &str) -> bool {
          let mut lock = IP_BLOCKER.lock().await;
          let now = Instant::now();
-@@ -887,7 +1269,8 @@ impl RendezvousServer {
+@@ -887,7 +1284,8 @@ impl RendezvousServer {
              let counter = &mut old.0;
              if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
                  counter.0 = 0;
@@ -5161,7 +5777,7 @@ index dff45eb..a7a9293 100644
                  return false;
              }
              counter.0 += 1;
-@@ -897,7 +1280,10 @@ impl RendezvousServer {
+@@ -897,7 +1295,10 @@ impl RendezvousServer {
              let is_new = counter.0.get(id).is_none();
              if counter.1.elapsed().as_secs() > DAY_SECONDS {
                  counter.0.clear();
@@ -5173,7 +5789,7 @@ index dff45eb..a7a9293 100644
                  return !is_new;
              }
              if is_new {
-@@ -905,25 +1291,55 @@ impl RendezvousServer {
+@@ -905,25 +1306,55 @@ impl RendezvousServer {
              }
              counter.1 = now;
          } else {
@@ -5238,7 +5854,7 @@ index dff45eb..a7a9293 100644
      }
  
      async fn check_cmd(&self, cmd: &str) -> String {
-@@ -948,8 +1364,9 @@ impl RendezvousServer {
+@@ -948,8 +1379,9 @@ impl RendezvousServer {
                  if let Some(rs) = fds.next() {
                      self.tx.send(Data::RelayServers0(rs.to_owned())).ok();
                  } else {
@@ -5250,7 +5866,7 @@ index dff45eb..a7a9293 100644
                      }
                  }
              }
-@@ -1110,6 +1527,7 @@ impl RendezvousServer {
+@@ -1110,6 +1542,7 @@ impl RendezvousServer {
          let stream = FramedStream::from(stream, addr);
          tokio::spawn(async move {
              let mut stream = stream;
@@ -5258,7 +5874,7 @@ index dff45eb..a7a9293 100644
              if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                  if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
                      match msg_in.union {
-@@ -1148,43 +1566,138 @@ impl RendezvousServer {
+@@ -1148,43 +1581,138 @@ impl RendezvousServer {
          key: &str,
          ws: bool,
      ) -> ResultType<()> {
@@ -5414,7 +6030,7 @@ index dff45eb..a7a9293 100644
          if sink.is_none() {
              self.tcp_punch.lock().await.remove(&try_into_v4(addr));
          }
-@@ -1233,6 +1746,7 @@ impl RendezvousServer {
+@@ -1233,6 +1761,7 @@ impl RendezvousServer {
  
          if key.is_empty() || key == "-" || key == "_" {
              let (pk, sk) = crate::common::gen_sk(0);
@@ -5422,7 +6038,7 @@ index dff45eb..a7a9293 100644
              out_sk = sk;
              if !key.is_empty() {
                  key = pk;
-@@ -1268,24 +1782,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
+@@ -1268,24 +1797,51 @@ async fn check_relay_servers(rs0: Arc<RelayServers>, tx: Sender) {
      let mut futs = Vec::new();
      let rs = Arc::new(Mutex::new(Vec::new()));
      for x in rs0.iter() {
@@ -5480,7 +6096,7 @@ index dff45eb..a7a9293 100644
      if !rs.is_empty() {
          tx.send(Data::RelayServers(rs)).ok();
      }
-@@ -1329,18 +1870,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
+@@ -1329,18 +1885,45 @@ async fn test_hbbs(addr: SocketAddr) -> ResultType<()> {
      }
  }
  
@@ -5532,7 +6148,7 @@ index dff45eb..a7a9293 100644
  }
  
  async fn create_udp_listener(port: i32, rmem: usize) -> ResultType<FramedSocket> {
-@@ -1361,3 +1929,871 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
+@@ -1361,3 +1944,1024 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
      log::debug!("listen on tcp {:?}", s.local_addr());
      Ok(s)
  }
@@ -5596,7 +6212,7 @@ index dff45eb..a7a9293 100644
 +    Some(xff.rsplit(',').next()?.trim().to_owned()).filter(|ip| !ip.is_empty())
 +}
 +
-+fn norm_ip(ip: &str) -> String {
++pub(crate) fn norm_ip(ip: &str) -> String {
 +    match ip.parse::<std::net::IpAddr>() {
 +        Ok(std::net::IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
 +            Some(v4) => v4.to_string(),
@@ -5701,6 +6317,7 @@ index dff45eb..a7a9293 100644
 +                mask: None,
 +                local_ip: String::new(),
 +                sk: None,
++                enforce_keys: false,
 +            }),
 +        }
 +    }
@@ -6158,6 +6775,158 @@ index dff45eb..a7a9293 100644
 +        });
 +    }
 +
++    fn ask(id: &str, uuid: &'static str, pk: &'static str, on_refusal: u32) -> RegisterPk {
++        RegisterPk { id: id.into(), uuid: uuid.into(), pk: pk.into(), on_refusal, ..Default::default() }
++    }
++
++    fn result(m: Option<RendezvousMessage>) -> register_pk_response::Result {
++        m.unwrap().register_pk_response().result.enum_value().unwrap()
++    }
++
++    async fn record(rs: &RendezvousServer, id: &str) -> (Bytes, Bytes, SocketAddr) {
++        let p = rs.pm.get(id).await.unwrap();
++        let p = p.read().await;
++        (p.uuid.clone(), p.pk.clone(), p.socket_addr)
++    }
++
++    /// A reset lets in the device it names, whatever HOST_KEYS says, and nobody else; it survives
++    /// a restart. Who is refused is told what its app can do with it.
++    #[test]
++    fn a_reset_lets_in_one_device() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        let _s = host_keys::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        use register_pk_response::Result::OK;
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-reset-{}.sqlite3", std::process::id()));
++            for (enforce, id, net) in [(false, "resetcount", 120), (true, "resetforce", 121)] {
++                let _ = std::fs::remove_file(&db);
++                std::env::set_var("DB_URL", db.to_str().unwrap());
++                let mut rs = server(PeerMap::new().await.unwrap());
++                Arc::make_mut(&mut rs.inner).enforce_keys = enforce;
++                let addr = |n: u8| -> SocketAddr { format!("203.0.{net}.{n}:5000").parse().unwrap() };
++                let (old, new, evil) = (addr(1), addr(2), addr(3));
++                assert_eq!(result(rs.register_pk(ask(id, "old-uuid", "old-pk", 2), old, false).await), OK);
++                // Two machines with one id, the owner online: the other one takes a new id.
++                for on_refusal in 0..3 {
++                    assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "new-pk", on_refusal), new, false).await), UUID_MISMATCH);
++                }
++                // A reinstalled PC: its old registration is offline.
++                rs.pm.get(id).await.unwrap().write().await.last_reg_time = get_expired_time();
++                for (on_refusal, want) in [(0, UUID_MISMATCH), (1, UUID_MISMATCH), (2, KEY_REFUSED)] {
++                    for udp in [false, true] {
++                        assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "new-pk", on_refusal), new, udp).await), want);
++                    }
++                }
++                // A copy of the disk image.
++                assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "old-pk", 2), new, false).await), UUID_MISMATCH);
++                host_keys::tests::allow(id, hbb_common::device_code(b"new-uuid", b"new-pk"));
++                assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "new-pk", 2), new, true).await), KEY_REFUSED, "over UDP");
++                assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "new-pk", 2), new, false).await), OK);
++                let held = record(&rs, id).await;
++                assert_eq!((held.0.as_ref(), held.1.as_ref(), held.2), (&b"new-uuid"[..], &b"new-pk"[..], new));
++                assert!(host_keys::tests::seen(id).iter().all(|s| s.0 != "refused"));
++                // The public key is no secret: with another machine uuid it opens nothing.
++                assert_eq!(result(rs.register_pk(ask(id, "evil-uuid", "new-pk", 2), evil, false).await), UUID_MISMATCH);
++                assert_eq!(result(rs.register_pk(ask(id, "evil-uuid", "evil-pk", 0), evil, false).await), UUID_MISMATCH);
++                assert_eq!(record(&rs, id).await, held);
++                // A restart reads the uuid back too.
++                let mut rs = server(PeerMap::new().await.unwrap());
++                Arc::make_mut(&mut rs.inner).enforce_keys = enforce;
++                host_keys::tests::forget(id);
++                assert_eq!(result(rs.register_pk(ask(id, "old-uuid", "old-pk", 0), old, false).await), UUID_MISMATCH);
++                assert_eq!(result(rs.register_pk(ask(id, "new-uuid", "new-pk", 2), new, false).await), OK);
++            }
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// Another key from the same machine and IP: accepted and counted once, or refused.
++    #[test]
++    fn a_changed_key_is_counted_or_refused() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        let _s = host_keys::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        use register_pk_response::Result::OK;
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-keycount-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let host: SocketAddr = "203.0.122.1:5000".parse().unwrap();
++            let id = "keycount1";
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k1", 0), host, false).await), OK);
++            assert!(host_keys::tests::seen(id).is_empty());
++            for _ in 0..2 {
++                assert_eq!(result(rs.register_pk(ask(id, "u", "k2", 0), host, false).await), OK);
++            }
++            assert_eq!(host_keys::tests::seen(id), [("unproven".to_owned(), "old".to_owned(), 1)]);
++
++            Arc::make_mut(&mut rs.inner).enforce_keys = true;
++            let id = "keyforce1";
++            let msg = |rk: RegisterPk| {
++                let mut m = RendezvousMessage::new();
++                m.set_register_pk(rk);
++                m.write_to_bytes().unwrap()
++            };
++            let (tx, _h) = mpsc::channel(PEER_QUEUE);
++            assert!(rs.handle_tcp(&msg(ask(id, "u", "k1", 2)), &mut None, host, "", true, &tx).await);
++            let held = record(&rs, id).await;
++            let host2: SocketAddr = "203.0.122.1:5001".parse().unwrap();
++            for ws in [false, true] {
++                rs.handle_tcp(&msg(ask(id, "u", "k2", 2)), &mut None, host2, "", ws, &tx).await;
++                assert!(!is_signalling_path(host2).await);
++            }
++            for (on_refusal, want) in [(0, UUID_MISMATCH), (1, UUID_MISMATCH), (2, KEY_REFUSED)] {
++                for udp in [false, true] {
++                    assert_eq!(result(rs.register_pk(ask(id, "u", "k2", on_refusal), host2, udp).await), want);
++                }
++            }
++            assert_eq!(record(&rs, id).await, held);
++            // Two over handle_tcp, three over register_pk; datagrams are not counted.
++            assert_eq!(host_keys::tests::seen(id), [("refused".to_owned(), "tether".to_owned(), 5)]);
++            // The registered key passes, from another address too.
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k1", 0), "203.0.122.9:1".parse().unwrap(), false).await), OK);
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
++    /// A key that could not be stored is not confirmed, and the next try stores it; a host that
++    /// only moved stays registered.
++    #[test]
++    fn a_registration_is_confirmed_only_when_stored() {
++        let _g = DB_ENV.lock().unwrap_or_else(|e| e.into_inner());
++        let _s = host_keys::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        use register_pk_response::Result::{OK, SERVER_ERROR};
++        tokio::runtime::Runtime::new().unwrap().block_on(async {
++            let db = std::env::temp_dir().join(format!("hbbs-dbfail-{}.sqlite3", std::process::id()));
++            let _ = std::fs::remove_file(&db);
++            std::env::set_var("DB_URL", db.to_str().unwrap());
++            let mut rs = server(PeerMap::new().await.unwrap());
++            let host: SocketAddr = "203.0.123.1:5000".parse().unwrap();
++            let id = "dbfail001";
++            let fail = "create trigger fail_i before insert on peer begin select raise(abort, 'full'); end;
++                        create trigger fail_u before update on peer begin select raise(abort, 'full'); end;";
++            let work = "drop trigger fail_i; drop trigger fail_u;";
++            rs.pm.db.exec(fail).await;
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k1", 0), host, false).await), SERVER_ERROR);
++            assert!(record(&rs, id).await.0.is_empty(), "the id was taken without a record");
++            rs.pm.db.exec(work).await;
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k1", 0), host, false).await), OK);
++            assert_eq!(rs.pm.db.get_peer(id).await.unwrap().unwrap().pk, b"k1");
++
++            rs.pm.db.exec(fail).await;
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k2", 0), host, false).await), SERVER_ERROR);
++            assert_eq!(record(&rs, id).await, ("u".into(), "k1".into(), host));
++            rs.pm.get(id).await.unwrap().write().await.reg_pk.0 = 0;
++            let moved: SocketAddr = "203.0.123.2:5000".parse().unwrap();
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k1", 0), moved, false).await), OK);
++            assert_eq!(path(&rs, id).await, moved);
++            rs.pm.db.exec(work).await;
++            assert_eq!(result(rs.register_pk(ask(id, "u", "k2", 0), moved, false).await), OK);
++            assert_eq!(rs.pm.db.get_peer(id).await.unwrap().unwrap().pk, b"k2");
++            let _ = std::fs::remove_file(&db);
++        });
++    }
++
 +    /// What hbbs does with datagrams: a forged RegisterPeer or RegisterPk from the IP of a host
 +    /// registered over WebSocket neither moves its signalling path nor changes its key, and a
 +    /// client whose connection has ended registers over UDP as before.
@@ -6406,10 +7175,10 @@ index dff45eb..a7a9293 100644
 +}
 diff --git a/src/turn.rs b/src/turn.rs
 new file mode 100644
-index 0000000..4ca9991
+index 0000000..d560365
 --- /dev/null
 +++ b/src/turn.rs
-@@ -0,0 +1,1134 @@
+@@ -0,0 +1,1189 @@
 +//! Tether: a TURN server (RFC 5766, UDP) inside hbbs, on hbbs's own UDP port (21116), so a
 +//! WebRTC session that cannot form a direct pair is relayed over UDP instead of hbbr's
 +//! TCP/WebSocket leg. The core's WebRTC data channel (KCP-style SCTP, see
@@ -6455,7 +7224,14 @@ index 0000000..4ca9991
 +const SESSION_MAX: u64 = 12 * 3600;
 +const QUEUE: usize = 512;
 +/// Unauthenticated TURN requests (the first Allocate of each session) per second, all clients.
-+const UNAUTH_PER_SEC: usize = 50;
++/// The nonce table (200 000) holds more than six minutes of them, a session needs seconds.
++const UNAUTH_PER_SEC: usize = 500;
++/// The share of one source ([`source`]) of these, so one sender does not use up everyone's.
++/// shortcut: forged sender addresses still can (sessions then take hbbr); stateless nonces would
++/// remove the need for a budget, should that ever be abused.
++const UNAUTH_PER_SOURCE: u32 = 25;
++/// Sources counted per second; past that many only the common budget counts.
++const UNAUTH_SOURCES_MAX: usize = 10_000;
 +/// Client addresses remembered for ChannelData and Send indications: those whose last
 +/// authenticated request is the most recent (a client refreshes its permissions every few minutes).
 +const MAX_CLIENTS: usize = 10_000;
@@ -6542,6 +7318,14 @@ index 0000000..4ca9991
 +            None => addr,
 +        },
 +        _ => addr,
++    }
++}
++
++/// A client as the limits per address count it: an IPv6 client has a whole /64 to send from.
++fn source(ip: IpAddr) -> IpAddr {
++    match ip {
++        IpAddr::V6(a) if a.to_ipv4_mapped().is_none() => IpAddr::V6((u128::from(a) & (!0 << 64)).into()),
++        _ => ip,
 +    }
 +}
 +
@@ -6724,7 +7508,7 @@ index 0000000..4ca9991
 +    sock: Mutex<Option<Arc<UdpSocket>>>,
 +    control: Tx,
 +    clients: Mutex<HashMap<SocketAddr, Instant>>,
-+    /// Client IP of the request the TURN crate is handling (its read loop handles one at a time),
++    /// Client IP ([`source`]) of the request the TURN crate is handling (its read loop handles one at a time),
 +    /// which `allocate_conn` is not told.
 +    handling: Mutex<IpAddr>,
 +    /// Open allocations per client IP.
@@ -6737,6 +7521,8 @@ index 0000000..4ca9991
 +    server: Mutex<Option<Server>>,
 +    /// Unauthenticated TURN requests per second (see `dispatch`).
 +    unauth: Mutex<Bucket>,
++    /// ... and of each source in the current second (since when).
++    unauth_by_source: Mutex<(Instant, HashMap<IpAddr, u32>)>,
 +}
 +
 +static TURN: once_cell::sync::OnceCell<Arc<Turn>> = once_cell::sync::OnceCell::new();
@@ -6766,6 +7552,7 @@ index 0000000..4ca9991
 +            next_id: AtomicU64::new(1),
 +            server: Default::default(),
 +            unauth: Bucket::new(UNAUTH_PER_SEC),
++            unauth_by_source: Mutex::new((Instant::now(), HashMap::new())),
 +        });
 +        let server = Server::new(ServerConfig {
 +            conn_configs: vec![ConnConfig {
@@ -6910,8 +7697,8 @@ index 0000000..4ca9991
 +    /// Whether a TURN request goes on to the server. Authenticated (a valid MESSAGE-INTEGRITY
 +    /// under a credential `RestAuth::check` still accepts from this address): always, and only
 +    /// such a request claims its credential's first use and makes its sender a known client.
-+    /// Anything else (the first Allocate of a session, a bad or expired credential): within
-+    /// `UNAUTH_PER_SEC`.
++    /// Anything else (the first Allocate of a session, a bad or expired credential): within its
++    /// source's `UNAUTH_PER_SOURCE`, then within `UNAUTH_PER_SEC`.
 +    fn admit(&self, b: &[u8], from: SocketAddr) -> bool {
 +        let now = now_secs();
 +        match self.auth.verified_user(b).filter(|u| self.auth.check(u, from, now).is_ok()) {
@@ -6920,8 +7707,22 @@ index 0000000..4ca9991
 +                self.client(from);
 +                true
 +            }
-+            None => self.unauth.lock().unwrap().take(1),
++            None => self.source_has_room(from.ip()) && self.unauth.lock().unwrap().take(1),
 +        }
++    }
++
++    fn source_has_room(&self, ip: IpAddr) -> bool {
++        let mut s = self.unauth_by_source.lock().unwrap();
++        if s.0.elapsed() >= Duration::from_secs(1) {
++            *s = (Instant::now(), HashMap::new());
++        }
++        let ip = source(ip);
++        if s.1.len() >= UNAUTH_SOURCES_MAX && !s.1.contains_key(&ip) {
++            return true;
++        }
++        let n = s.1.entry(ip).or_insert(0);
++        *n += 1;
++        *n <= UNAUTH_PER_SOURCE
 +    }
 +
 +    fn client(&self, from: SocketAddr) {
@@ -6972,7 +7773,7 @@ index 0000000..4ca9991
 +    async fn recv_from(&self, buf: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
 +        match self.rx.lock().await.recv().await {
 +            Some((b, from)) => {
-+                *self.turn.handling.lock().unwrap() = from.ip();
++                *self.turn.handling.lock().unwrap() = source(from.ip());
 +                let n = b.len().min(buf.len());
 +                buf[..n].copy_from_slice(&b[..n]);
 +                Ok((n, from))
@@ -7446,9 +8247,32 @@ index 0000000..4ca9991
 +            let from = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 30)), 10_000 + i as u16);
 +            passed += t.admit(&bogus_signed_allocate(i), from) as usize;
 +        }
-+        // Only what the unauthenticated budget (UNAUTH_PER_SEC, burst a quarter of it) let through.
-+        assert!(passed <= UNAUTH_PER_SEC / 2, "{passed} requests with a bogus MESSAGE-INTEGRITY passed the cap");
++        // Only what this address's share of the unauthenticated budget let through.
++        assert!(passed <= 2 * UNAUTH_PER_SOURCE as usize, "{passed} requests with a bogus MESSAGE-INTEGRITY passed the cap");
 +        assert!(t.clients.lock().unwrap().is_empty(), "an unauthenticated request made a known client");
++        t.close().await;
++    }
++
++    /// One sender without credentials (an IPv6 one with its whole /64) does not keep another
++    /// client's first Allocate out; the table of senders stays bounded.
++    #[tokio::test(flavor = "multi_thread")]
++    async fn a_flood_from_one_source_leaves_room_for_others() {
++        let t = lab_turn().await;
++        for net in ["203.0.113.5", "2001:db8:1:2::"] {
++            let flood = |i: u32| match net.parse().unwrap() {
++                IpAddr::V6(a) => IpAddr::V6((u128::from(a) + i as u128).into()),
++                v4 => v4,
++            };
++            let passed = (0..5_000).filter(|i| t.admit(&bogus_signed_allocate(*i), SocketAddr::new(flood(*i), 4000))).count();
++            assert!(passed <= 4 * UNAUTH_PER_SOURCE as usize, "{passed} from {net}");
++        }
++        for other in ["198.51.100.45:4000", "[2001:db8:1:3::1]:4000"] {
++            assert!(t.admit(&bogus_signed_allocate(1), other.parse().unwrap()), "{other} was kept out");
++        }
++        for i in 0..UNAUTH_SOURCES_MAX as u32 + 100 {
++            t.source_has_room(IpAddr::V4(i.into()));
++        }
++        assert!(t.unauth_by_source.lock().unwrap().1.len() <= UNAUTH_SOURCES_MAX);
 +        t.close().await;
 +    }
 +

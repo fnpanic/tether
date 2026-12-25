@@ -5,6 +5,7 @@ import { Button, copyText, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, 
 import { Settings } from "./Settings";
 import { UpdateCard } from "../components/UpdateCard";
 import { AgentCard } from "../components/AgentHere";
+import { IdNotice } from "../components/IdNotice";
 import { InviteButton } from "../components/InviteDialog";
 import { errorText, usePolicy } from "../lib/policy";
 import { useMode } from "../lib/mode";
@@ -42,9 +43,10 @@ const isOffline = (s: Status | null) => !!s && s.status < 0;
 
 function StatusPill({ s }: { s: Status | null }) {
   const ready = s && s.status === 1 && s.key_confirmed;
-  const [tone, text] = ready ? (["ok", "Ready"] as const) : isOffline(s) ? (["danger", "Offline"] as const) : (["warn", "Connecting"] as const);
+  const held = !isOffline(s) && !!s?.id_notice.startsWith("held");
+  const [tone, text] = held ? (["warn", "ID refused"] as const) : ready ? (["ok", "Ready"] as const) : isOffline(s) ? (["danger", "Offline"] as const) : (["warn", "Connecting"] as const);
   return (
-    <div data-testid="status" className="no-drag flex items-center gap-2 rounded-full bg-parchment px-3 py-1 text-footnote text-muted" title={ready ? "Connected to your server. Others can reach this device." : isOffline(s) ? offlineText(s) : undefined}>
+    <div data-testid="status" className="no-drag flex items-center gap-2 rounded-full bg-parchment px-3 py-1 text-footnote text-muted" title={held ? undefined : ready ? "Connected to your server. Others can reach this device." : isOffline(s) ? offlineText(s) : undefined}>
       <StatusDot tone={tone} />
       {text}
     </div>
@@ -287,6 +289,7 @@ export function Home() {
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 pb-6 pt-4">
         <div className="mx-auto flex min-h-0 w-full max-w-[980px] flex-1 flex-col short:min-h-fit">
           <MacPermissions />
+          <IdNotice s={s} onToast={toast.show} />
           <AgentCard />
           <div className="grid shrink-0 grid-cols-[1.1fr_1fr] gap-6">
             <ThisDevice s={s} onToast={toast.show} onRefresh={refresh} />

@@ -342,6 +342,7 @@ dashboard("tether-signalling", "Tether · Signalling (hbbs)", "Registrations, pu
   ts("RegisterPk results / min", [[`sum by (node, result) (rate(hbbs_register_pk_total{${N}}[$__rate_interval])) * 60`, "{{node}} {{result}}"]], {
     colors: [],
   });
+  ts("Changed host keys / h", [[`sum by (node, result, client) (increase(hbbs_host_key_changes_total{${N}}[1h]))`, "{{node}} {{result}} ({{client}})"]], { bars: true, fill: 70, w: 24, h: 6 });
   row("Connections between peers");
   ts("Punch-hole requests / min", [[`sum by (node, result) (rate(hbbs_punch_hole_total{${N}}[$__rate_interval])) * 60`, "{{node}} {{result}}"]], { bars: true, fill: 70, stack: true });
   ts("Brute-force guard: refused / min", [[`sum by (node, reason) (rate(hbbs_ip_blocked_total{${N}}[$__rate_interval])) * 60`, "{{node}} {{reason}}"]], { bars: true, fill: 70 });
@@ -430,7 +431,7 @@ dashboard("tether-api", "Tether · API", "tether-api requests, latency, errors, 
   row("Releases");
   stat("Release generation", [[`max by (node) (${api("tether_api_release_generation")})`, "{{node}} api"], [`max by (node) (hbbs_release_generation{${N}})`, "{{node}} hbbs"]], { color: C.blue, w: 6, desc: "G bumps on every release index or latest.json change; hbbs pushes it to every registered host." });
   stat("Index serial", [[`max by (node, channel) (${api("tether_api_release_index_serial")})`, "{{node}} {{channel}}"]], { color: C.teal, w: 6 });
-  stat("Index valid for", [[`min by (channel) (${api("tether_api_release_index_expires_timestamp")}) - time()`, "{{channel}}"]], {
+  stat("Index valid for", [[`min by (channel) (${api("tether_api_release_index_expires_timestamp", ',index=""')}) - time()`, "{{channel}}"]], {
     unit: "s",
     thresholds: { mode: "absolute", steps: [{ color: C.red, value: null }, { color: C.orange, value: 0 }, { color: C.green, value: 7 * 86400 }] },
     w: 6,

@@ -145,6 +145,8 @@ pub const STALL: Duration = if cfg!(test) { Duration::from_secs(2) } else { Dura
 /// After the last byte of an upload the relay checks the signature over the whole file and moves
 /// it into place before it answers (200 MB on a local relay: see docs/management.md).
 pub const ANSWER: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(30) };
+/// Before a busy relay is asked again (its `Retry-After`).
+const BUSY_WAIT: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
 pub const CANCELLED: &str = "Cancelled.";
 
 /// The release publish or copy in progress (its run id) and the run the last Cancel was for.
@@ -190,7 +192,8 @@ pub async fn admin(server: &str, key: &SigningKey, method: &str, path: &str, bod
     let sig = sig(key, server, method, path, &body, now());
     let mut req = client(server).await.request(m, url(server, path)).header(reqauth::HEADER, sig).timeout(WRITE);
     if !body.is_empty() {
-        req = req.header("Content-Type", content_type).body(body);
+        // The body's hash lets the relay check the signature before it takes a release upload.
+        req = req.header(reqauth::BODY_HEADER, reqauth::body_digest(&body)).header("Content-Type", content_type).body(body);
     }
     read_body(started(req).await?).await
 }
@@ -224,8 +227,19 @@ pub async fn admin_quick(server: &str, key: &SigningKey, path: &str) -> Result<V
     finish(client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await).await
 }
 
-/// [`admin_quick`], and whether the answer carries the response header `flag`.
+/// [`admin_quick`], and whether the answer carries the response header `flag`. Asked again a few
+/// times when the relay is busy (429): it reads one audit log at a time.
 pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
+    for _ in 0..3 {
+        match quick_flag(server, key, path, flag).await {
+            Err(e) if e.contains("HTTP 429") => tokio::time::sleep(BUSY_WAIT).await,
+            r => return r,
+        }
+    }
+    quick_flag(server, key, path, flag).await
+}
+
+async fn quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
     let sig = sig(key, server, "GET", path, b"", now());
     let res = client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await.map_err(unreachable)?;
     let set = res.headers().contains_key(flag);
@@ -236,7 +250,7 @@ pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: 
 /// body goes out (256 KiB steps).
 pub async fn admin_upload(server: &str, key: &SigningKey, path: &str, body: Vec<u8>, content_type: &str, sent: impl Fn(u64) + Send + Sync + 'static) -> Result<Vec<u8>, String> {
     let sig = sig(key, server, "PUT", path, &body, now());
-    let req = client(server).await.put(url(server, path)).header(reqauth::HEADER, sig).header("Content-Type", content_type);
+    let req = client(server).await.put(url(server, path)).header(reqauth::HEADER, sig).header(reqauth::BODY_HEADER, reqauth::body_digest(&body)).header("Content-Type", content_type);
     let res = upload(req, body, sent).await?;
     cancellable(read_body(res)).await
 }
@@ -407,7 +421,7 @@ pub(crate) mod tests {
             r.read_line(&mut line).unwrap();
             let mut parts = line.split_whitespace();
             let (method, path) = (parts.next().unwrap().to_owned(), parts.next().unwrap().to_owned());
-            let (mut sig, mut len) = (String::new(), 0usize);
+            let (mut sig, mut hash, mut len) = (String::new(), String::new(), 0usize);
             loop {
                 let mut h = String::new();
                 r.read_line(&mut h).unwrap();
@@ -417,6 +431,7 @@ pub(crate) mod tests {
                 let (k, v) = h.split_once(':').unwrap();
                 match k.to_ascii_lowercase().as_str() {
                     "tether-sig" => sig = v.trim().to_owned(),
+                    "tether-body-sha256" => hash = v.trim().to_owned(),
                     "content-length" => len = v.trim().parse().unwrap(),
                     _ => {}
                 }
@@ -424,7 +439,8 @@ pub(crate) mod tests {
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
             let relay = reqauth::Relay { hosts: &["127.0.0.1".to_owned()], v1: false };
-            let ok = reqauth::verify_request_for(&sig, &pk, relay, &method, &path, &reqauth::body_digest(&body), now(), |_| true);
+            let ok = reqauth::verify_request_for(&sig, &pk, relay, &method, &path, &hash, now(), |_| true);
+            assert_eq!(hash, reqauth::body_digest(&body));
             let (code, text) = if ok.is_ok() { (200, "{\"ok\":true}".to_owned()) } else { (401, ok.unwrap_err()) };
             write!(&s, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
             (method, path, body)
@@ -482,6 +498,19 @@ pub(crate) mod tests {
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, p, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), p.as_str(), b.as_slice()), ("POST", "/api/admin/diag-ticket?x=1", &br#"{"note":"hi"}"#[..]));
+    }
+
+    #[test]
+    fn a_busy_relay_is_asked_again() {
+        let left = std::sync::atomic::AtomicU64::new(2);
+        let (server, seen) = fake_relay(move |_, _, _| match left.load(Ordering::SeqCst) {
+            0 => (200, b"[]".to_vec()),
+            n => (left.store(n - 1, Ordering::SeqCst), (429, b"busy".to_vec())).1,
+        });
+        let key = tether_trust::generate_key();
+        assert_eq!(tauri::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
+        let sigs: std::collections::BTreeSet<String> = seen.lock().unwrap().iter().map(|s| s.2.clone()).collect();
+        assert_eq!(sigs.len(), 3, "each one signed anew");
     }
 
     /// Streamed with a Content-Length (the test server reads exactly that), signed over the whole

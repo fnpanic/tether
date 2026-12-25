@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tether_trust::custom::{self, CustomProfile};
+use tether_trust::hostkey::HostKeyReset;
 use signin::{policy, team};
 use tether_trust::policy::{Bundle, Effective, Layer};
 use tether_trust::serverkeys::{KeyList, ServerKey};
@@ -582,6 +583,90 @@ async fn devices_all(app: State<'_, App>) -> R<Value> {
         return Err(failed.join("; "));
     }
     Ok(json!({ "devices": live::merge_devices(lists), "failed": failed }))
+}
+
+/// What one relay says about changed host keys (`GET /api/admin/host-keys`), with the resets that
+/// verify: the newest per Tether ID, and the signed document to send on.
+struct HostKeys {
+    mode: Value,
+    admin_key: Value,
+    changes: Value,
+    resets: BTreeMap<String, (HostKeyReset, Vec<u8>)>,
+}
+
+fn host_keys_of(raw: &[u8], keys: &[VerifyingKey]) -> R<HostKeys> {
+    let mut v: Value = serde_json::from_slice(raw).map_err(|_| "unexpected list of host keys".to_owned())?;
+    let mut resets: BTreeMap<String, (HostKeyReset, Vec<u8>)> = BTreeMap::new();
+    for doc in v["resets"].as_array().into_iter().flatten().map(|d| d.to_string().into_bytes()) {
+        let Ok(r) = HostKeyReset::open(&doc, keys) else { continue };
+        if resets.get(&r.id).is_none_or(|o| o.0.at < r.at) {
+            resets.insert(r.id.clone(), (r, doc));
+        }
+    }
+    Ok(HostKeys { mode: v["mode"].take(), admin_key: v["admin_key"].take(), changes: v["changes"].take(), resets })
+}
+
+const HOST_KEYS: &str = "/api/admin/host-keys";
+
+async fn read_host_keys(app: &App) -> Vec<(String, R<HostKeys>)> {
+    let (servers, keys) = (app.servers(), app.verify_keys());
+    let got = futures_util::future::join_all(servers.iter().map(|sv| app.call_on(sv, "GET", HOST_KEYS, Vec::new(), ""))).await;
+    servers.into_iter().zip(got).map(|(sv, r)| (sv, r.and_then(|b| host_keys_of(&b, &keys)))).collect()
+}
+
+/// Changed host keys on every relay (docs/encryption.md, section 8). `old`: a relay without the route.
+#[tauri::command]
+async fn host_keys_all(app: State<'_, App>) -> R<Vec<Value>> {
+    app.request_key()?;
+    let rows = read_host_keys(&app).await.into_iter().map(|(sv, r)| match r {
+        Ok(h) => json!({ "server": sv, "error": null, "old": false, "mode": h.mode, "admin_key": h.admin_key, "changes": h.changes, "resets": h.resets.values().map(|r| &r.0).collect::<Vec<_>>() }),
+        Err(e) => json!({ "server": sv, "old": e.contains("HTTP 404"), "error": e, "mode": null, "admin_key": null, "changes": [], "resets": [] }),
+    });
+    Ok(rows.collect())
+}
+
+/// Allows one device (its whole code) to use a Tether ID: signed here, stored on every relay.
+#[tauri::command]
+async fn host_key_reset(app: State<'_, App>, id: String, device: String) -> R<Vec<RelayResult>> {
+    reset_host_key(&app, &id, &device).await
+}
+
+async fn reset_host_key(app: &App, id: &str, device: &str) -> R<Vec<RelayResult>> {
+    let admin = app.admin_key()?;
+    let known = read_host_keys(app).await.into_iter().filter_map(|(_, r)| r.ok()?.resets.get(id).map(|r| r.0.at)).max();
+    // Above the newest one: a clock that is behind must not make this one count as the older.
+    let reset = HostKeyReset::new(id, device, api::now().max(known.map_or(0, |at| at.saturating_add(1))))?;
+    let doc = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&reset).unwrap(), &admin)).unwrap();
+    Ok(app.fan_out("POST", HOST_KEYS, doc, "application/json").await)
+}
+
+/// Brings every relay up to the newest reset per ID (one that was away, or was set up again).
+#[tauri::command]
+async fn host_keys_send(app: State<'_, App>) -> R<Vec<RelayResult>> {
+    send_host_keys(&app).await
+}
+
+async fn send_host_keys(app: &App) -> R<Vec<RelayResult>> {
+    app.admin_key()?;
+    let relays = read_host_keys(app).await;
+    let mut newest: BTreeMap<&String, &(HostKeyReset, Vec<u8>)> = BTreeMap::new();
+    for (id, r) in relays.iter().filter_map(|(_, r)| r.as_ref().ok()).flat_map(|h| &h.resets) {
+        if newest.get(id).is_none_or(|o| o.0.at < r.0.at) {
+            newest.insert(id, r);
+        }
+    }
+    let newest = &newest;
+    Ok(futures_util::future::join_all(relays.iter().map(|(sv, got)| async move {
+        let send = async {
+            let has = got.as_ref().map_err(Clone::clone)?;
+            for (id, r) in newest.iter().filter(|(id, r)| has.resets.get(**id).is_none_or(|h| h.0.at < r.0.at)) {
+                app.call_on(sv, "POST", HOST_KEYS, r.1.clone(), "application/json").await.map_err(|e| format!("ID {id}: {e}"))?;
+            }
+            Ok(Value::Null)
+        };
+        RelayResult::of(sv, send.await)
+    }))
+    .await)
 }
 
 /// Session audit records of every relay (`GET /api/admin/audit`), each tagged with `relay`. Hosts
@@ -3685,6 +3770,9 @@ fn main() {
             admin,
             relays_check,
             devices_all,
+            host_keys_all,
+            host_key_reset,
+            host_keys_send,
             audit_all,
             text_save,
             features,
@@ -4690,6 +4778,42 @@ mod tests {
     }
 
     /// The warning when a relay refuses the revoke, and Revoke again.
+    /// Two relays, one of which has an old reset for the ID, signed on a PC whose clock is ahead.
+    #[test]
+    fn a_device_is_allowed_on_every_relay_and_a_relay_that_lacks_it_is_brought_up_to_date() {
+        let admin = tether_trust::generate_key();
+        let sign = |at| serde_json::to_value(envelope::sign(&serde_json::to_vec(&HostKeyReset::new("123456789", &"a".repeat(64), at).unwrap()).unwrap(), &admin)).unwrap();
+        let relay = |resets: Vec<Value>| {
+            let list = Mutex::new(resets);
+            api::tests::fake_relay(move |method, path, body| {
+                assert_eq!(path, HOST_KEYS);
+                let mut l = list.lock().unwrap();
+                if method == "POST" {
+                    l.push(serde_json::from_slice(body).unwrap());
+                    return (204, Vec::new());
+                }
+                (200, json!({"mode": "count", "admin_key": true, "changes": [], "resets": *l}).to_string().into_bytes())
+            })
+        };
+        let ahead = api::now() + 1000;
+        let foreign = serde_json::to_value(envelope::sign(&serde_json::to_vec(&HostKeyReset::new("123456789", &"c".repeat(64), ahead + 50).unwrap()).unwrap(), &tether_trust::generate_key())).unwrap();
+        let (a, _) = relay(vec![sign(ahead), sign(5), foreign]);
+        let (b, seen_b) = relay(vec![]);
+        let app = with_relays("host-keys", &[&a, &b]);
+        app.keys.lock().unwrap().as_mut().unwrap().admin = admin.clone();
+        use tauri::async_runtime::block_on as run;
+        let posts = || seen_b.lock().unwrap().iter().filter(|r| r.0 == "POST").map(|r| HostKeyReset::open(&r.3, &[admin.verifying_key()]).unwrap()).collect::<Vec<_>>();
+
+        // Sent on: the newest one that verifies, once.
+        assert!(run(send_host_keys(&app)).unwrap().iter().all(|r| r.ok));
+        assert!(run(send_host_keys(&app)).unwrap().iter().all(|r| r.ok));
+        assert_eq!(posts().iter().map(|r| r.at).collect::<Vec<_>>(), [ahead]);
+        // A new one is newer than every one the relays have.
+        assert!(run(reset_host_key(&app, "123456789", &"b".repeat(64))).unwrap().iter().all(|r| r.ok));
+        assert_eq!((posts()[1].at, posts()[1].device.as_str()), (ahead + 1, "b".repeat(64).as_str()));
+        assert!(run(reset_host_key(&app, "123456789", "3FA9 01C2")).is_err());
+    }
+
     #[test]
     fn a_refused_revoke_is_a_warning_and_revoke_again_finishes_it() {
         let _one = api::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());

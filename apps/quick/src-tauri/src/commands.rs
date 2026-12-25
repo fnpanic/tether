@@ -61,6 +61,8 @@ pub struct State {
     /// `de` or `en`: the window's language.
     lang: &'static str,
     id: String,
+    /// The ID was replaced, because a server knows the old one as another device.
+    moved: bool,
     password: String,
     /// -1 offline, 0 connecting, 1 ready
     status: i32,
@@ -152,6 +154,7 @@ fn state() -> State {
         incoming_off: !policy::current().on("connect.incoming"),
         lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
+        moved: api::id_notice() == "moved",
         password: api::temporary_password(),
         // Not ready while the relay has not confirmed this device's key.
         status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },

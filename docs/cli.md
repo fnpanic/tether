@@ -20,6 +20,7 @@ the scheme `tether-north://` ([below](#tether-links)). Its `--help` text names t
 | `--connect <id> [password]` | Open a session window to `<id>` | – |
 | `tether://connect/<id>` | Same as `--connect <id>`, without a password | – |
 | `--get-id` | Print this device's Tether ID | the ID |
+| `--set-id <id>` | Give this device another ID (6 to 16 digits, or letters, digits, `-` and `_` starting with a letter), with unattended access installed and as administrator. If the server knows the ID as another device (this PC was reinstalled or replaced), Tether shows a code and an administrator allows it in Tether Manage ([management.md](management.md#device-keys)); switch the old PC off first | `Done! …` |
 | `--version` | Print the version | e.g. `0.6.3` |
 | `--check-update` | Check the update channel now | `update 0.6.3 available (installed 0.6.2)` or `0.6.3 is up to date` |
 | `--policy-refresh` | Fetch the organisation policy and the server key list ([key-rotation.md](key-rotation.md)) now and apply them | `policy serial 12 (defaults, profile, group:pilot)` |

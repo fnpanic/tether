@@ -60,6 +60,9 @@ pub struct Status {
     /// 1 registered at a relay, 0 connecting, -1 the hosting process does not answer, -2 offline
     status: i32,
     key_confirmed: bool,
+    /// A server knows this ID as another device: "" | "held <code>" | "held-partly <code>" (another
+    /// server accepts it) | "moved" (this device took a new ID).
+    id_notice: String,
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
     installed: bool,
     /// Windows asks for an administrator before protected settings change.
@@ -77,6 +80,7 @@ fn status() -> Status {
         password: api::temporary_password(),
         status: s.status_num,
         key_confirmed: s.key_confirmed,
+        id_notice: api::id_notice(),
         installed: api::is_service_installed(),
         needs_admin: crate::admin_settings::needs_administrator(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -89,6 +93,13 @@ fn status() -> Status {
 #[tauri::command]
 async fn device_fingerprint() -> R<String> {
     blocking(api::get_fingerprint).await
+}
+
+/// Replaces an ID that a server refuses; the user confirmed it.
+#[tauri::command]
+fn take_new_id(window: tauri::WebviewWindow) -> R<()> {
+    main_only(&window)?;
+    api::new_id()
 }
 
 #[tauri::command]
@@ -881,6 +892,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mac_fix,
         status,
         device_fingerprint,
+        take_new_id,
         refresh_password,
         set_permanent_password,
         get_option,
