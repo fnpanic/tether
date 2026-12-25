@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.7.0 (in work)
+### 0.7.0 (2026-12-25)
 
 #### File transfer
 - Deleting a link to a folder on the remote device removes only the link, never the files it leads to

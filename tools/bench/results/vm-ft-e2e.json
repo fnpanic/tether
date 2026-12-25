@@ -1,7 +1,7 @@
 {
-  "when": "2026-12-24T23:38:09.338Z",
+  "when": "2026-12-25T04:18:07.267Z",
   "vm": "172.19.123.217",
-  "key": "9bfb2268cb264f088313b8ef3a313b5b",
+  "key": "f630bdabbdc94977bd3353cd6da04885",
   "results": [
     {
       "name": "QS diagnostics list every server, each checked",
@@ -67,7 +67,7 @@
     {
       "name": "file transfer opens without a second accept on TetherQS; one card there",
       "ok": true,
-      "ms": 1956,
+      "ms": 721,
       "cards": 1,
       "indicator": true,
       "listed": true
@@ -81,7 +81,7 @@
       "ok": true
     },
     {
-      "name": "upload a 45.9 MB file to the customer's home folder",
+      "name": "upload a 46.8 MB file to the customer's home folder",
       "ok": true
     },
     {

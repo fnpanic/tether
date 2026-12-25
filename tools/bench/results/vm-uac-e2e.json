@@ -1,12 +1,12 @@
 {
- "at": "2026-12-24T23:46:38.699Z",
+ "at": "2026-12-25T04:26:55.679Z",
  "host": "475766598",
  "results": [
   {
    "name": "No: request -> notice (no dialog) -> No -> notice gone, 'declined' toast, session goes on",
    "ok": true,
    "notice": "An admin prompt (UAC) is open on the remote computer. You cannot see or answer it from here: the person there has to click Yes or No.",
-   "gone_ms": 9,
+   "gone_ms": 24,
    "toast": "Admin access was declined on the remote computer (or its prompt was closed). The session continues without admin rights; you can request it again under Remote actions.",
    "vm": [
     "consent.exe before: True",
@@ -16,7 +16,7 @@
   {
    "name": "Timeout: unanswered prompt for up to 180 s, session stays usable",
    "ok": true,
-   "open_s": 127,
+   "open_s": 123,
    "closed_by": "windows",
    "toast": "Admin access was declined on the remote computer (or its prompt was closed). The session continues without admin rights; you can request it again under Remote actions."
   },
@@ -29,7 +29,7 @@
    "name": "Yes: request again -> Yes -> 'admin access is on', item disabled, TetherQS elevated",
    "ok": true,
    "toast": "Admin access is on: admin windows and UAC prompts now work in this session.",
-   "after_ms": 8,
+   "after_ms": 31,
    "item": {
     "disabled": true,
     "hint": "Request admin access\nAdmin access is on"
@@ -42,19 +42,20 @@
   }
  ],
  "events": [
-  "0.4s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
-  "1.6s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
-  "7.6s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
-  "19.0s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
-  "20.6s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
-  "142.6s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
-  "163.6s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
-  "172.6s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
-  "183.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
-  "185.6s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
-  "191.6s portable_service {\"running\":true}",
-  "191.6s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Elevate successfully\",\"title\":\"Successful\",\"type\":\"custom-nocancel-success\"}",
-  "191.6s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
-  "217.6s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}"
+  "0.8s portable_service {\"running\":false}",
+  "0.9s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
+  "2.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
+  "8.8s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
+  "20.3s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
+  "21.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
+  "143.8s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
+  "161.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
+  "172.8s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
+  "184.2s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"\",\"title\":\"\",\"type\":\"wait-uac\"}",
+  "185.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Please wait for confirmation of UAC...\",\"title\":\"Prompt\",\"type\":\"custom-uac-nocancel\"}",
+  "192.8s portable_service {\"running\":true}",
+  "192.8s msgbox {\"link\":\"\",\"retry\":false,\"text\":\"Elevate successfully\",\"title\":\"Successful\",\"type\":\"custom-nocancel-success\"}",
+  "193.8s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}",
+  "220.8s cancel_msgbox {\"tag\":\"custom-uac-nocancel-Prompt-Please wait for confirmation of UAC...-\"}"
  ]
 }

@@ -1,15 +1,15 @@
 {
-  "when": "2026-12-24T23:39:25.014Z",
+  "when": "2026-12-25T04:19:27.067Z",
   "results": [
     {
       "name": "unplugged: the technician sees Reconnecting",
       "ok": true,
-      "ms": 4773
+      "ms": 6759
     },
     {
       "name": "plugged in: back by itself, no password, no Accept",
       "ok": true,
-      "ms": 9715,
+      "ms": 10435,
       "asked": null,
       "active": true
     },

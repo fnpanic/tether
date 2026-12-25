@@ -1,17 +1,17 @@
 {
-  "when": "2026-12-24T23:52:07.165Z",
+  "when": "2026-12-25T04:16:34.617Z",
   "results": [
     {
       "name": "password login: session starts without Accept, TetherQS shows it",
       "ok": true,
-      "ms": 192,
+      "ms": 825,
       "askedAccept": false,
       "active": true
     },
     {
       "name": "after the session the one-time password is new",
       "ok": true,
-      "ms": 3
+      "ms": 1056
     }
   ]
 }
