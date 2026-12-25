@@ -6,9 +6,10 @@
 #   HBBR=1 bash scripts/deploy-relay-update.sh ...   # hbbr too: its restart ends the relayed
 #                                                    # sessions on that node (they reconnect)
 # Stops when the bundle holds another hbbr than the relay and HBBR=1 is not set. Every run keeps the
-# files it replaces in /var/backups/tether/<time>, with the restore.sh that puts them back.
+# files it replaces in /var/backups/tether/<time>, with the restore.sh that puts them back, and first
+# saves the relay's key, settings and data (server/backup.sh); without that backup it stops.
 set -euo pipefail
-[ $# = 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# = 2 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
 r=$1 key=$2
 cd "$(dirname "$0")/../dist"
 B=linux-relay
@@ -22,7 +23,7 @@ echo "== $r"
 ssh -i "$key" "$r" 'rm -rf ~/tether-update && install -d -m 0700 ~/tether-update'
 scp -q -i "$key" $B/bin/hbbs $B/bin/hbbr $B/bin/tether-api ${caddy:+$B/$caddy} $B/systemd/tether-hbbs.service \
   $B/systemd/tether-hbbr.service $B/systemd/tether-api.service $B/systemd/tether-ddns.service \
-  $B/caddy/Caddyfile "$r:tether-update/"
+  $B/caddy/Caddyfile $B/systemd/tether-backup.service $B/systemd/tether-backup.timer $B/backup.sh "$r:tether-update/"
 ssh -i "$key" "$r" HBBR="${HBBR:-0}" 'bash -s' <<'EOF'
 set -euo pipefail
 cd ~/tether-update
@@ -38,6 +39,9 @@ sudo RELAY_HOST="$RELAY_HOST" $C validate --config Caddyfile --adapter caddyfile
 if [ "$HBBR" != 1 ] && ! cmp -s hbbr /usr/local/bin/hbbr; then
   echo "hbbr differs from the running one: run again with HBBR=1 (ends relayed sessions on this relay)"; exit 1
 fi
+
+echo "Backup of the key, settings and data (docs/deployment.md, \"Backup and restore\"):"
+sudo bash backup.sh backup || { echo "no backup: nothing was changed"; exit 1; }
 
 BAK=/var/backups/tether/$(date +%Y%m%d-%H%M%S)
 sudo install -d -m 0700 "$BAK"
@@ -67,6 +71,9 @@ rollback() {
   echo "Restore points, newest first (undo them in this order):"; sudo ls -1r /var/backups/tether
 }
 trap rollback EXIT
+put backup.sh /usr/local/bin/tether-backup 0755
+put tether-backup.service $U/tether-backup.service 0644
+put tether-backup.timer $U/tether-backup.timer 0644
 put tether-api /usr/local/bin/tether-api 0755
 put tether-api.service $U/tether-api.service 0644
 [ ! -e caddy ] || put caddy /usr/local/bin/caddy 0755
@@ -78,6 +85,7 @@ if [ "$HBBR" = 1 ]; then
   put tether-hbbr.service $U/tether-hbbr.service 0644
 fi
 sudo systemctl daemon-reload
+sudo systemctl enable --now tether-backup.timer
 sudo systemctl restart $units
 sudo systemctl restart tether-https            # WebSockets through Caddy reconnect within seconds
 if systemctl cat tether-ddns.service >/dev/null 2>&1; then

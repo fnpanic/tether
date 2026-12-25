@@ -238,7 +238,8 @@ come back. Where both have a name yours wins, except at the very first sync, whe
 After an update from 0.6 the base stored there (`team.base`, without its relay) is used when only
 one relay is configured; with several it counts as the very first sync. A
 restored relay whose revision has caught up again is not noticed. Organisation devices are those
-that heartbeat to the relay that answers.
+that heartbeat to the relay that answers. The session log of a host
+is read from every relay and merged, and names a relay it could not read.
 
 ## Security
 

@@ -258,12 +258,15 @@ export const mock = {
         team.at = Math.floor(Date.now() / 1000);
         return { ok: true, rev: team.rev } as T;
       case "team_audit": {
+        // `?auditdown`: the relay that has this host's records does not answer.
+        if (q("auditdown") !== null) return { rows: [], missing: ["relay.example.com"] } as T;
         const t = Math.floor(Date.now() / 1000);
-        return [
+        const rows = [
           { ts: t - 3600, action: "login", id: a.device, peer_id: "731204986", peer_name: "anna", conn_type: "remote", ip: "198.51.100.7" },
           { ts: t - 2400, action: "disconnect", id: a.device },
           { ts: t - 86400 * 3, action: "login", id: a.device, peer_id: "402118736", peer_name: "ben", conn_type: "file_transfer", ip: "203.0.113.20" },
-        ] as T;
+        ];
+        return { rows, missing: [] } as T;
       }
       case "session_agent":
       case "health_agent_status": {

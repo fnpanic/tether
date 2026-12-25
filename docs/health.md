@@ -430,8 +430,9 @@ hold up heartbeats and policy requests. A failed background write is counted
 A device whose pin has had no post for 180 days (never posted: 180 days since enrolment) is
 removed with its files, as in the device list.
 
-Back up `keys.jsonl` and `revoked.json` with the rest of `/var/lib/tether-api` ([deployment.md](deployment.md)).
-Reports and history are worth keeping only if you want the history across a restore.
+The relay's daily backup holds all of it ([deployment.md](deployment.md#backup-and-restore)). In a copy
+of your own, `keys.jsonl` and `revoked.json` are what matters; reports and history are worth keeping
+only if you want the history across a restore.
 
 ### The software list
 

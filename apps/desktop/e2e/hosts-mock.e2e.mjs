@@ -540,6 +540,23 @@ async function run(name) {
   check(tag("Ctrl+Alt+Del goes to that session"), await until(async () => (await calls("session_ctrl_alt_del"))[0]?.key === "k1"));
   await p.keyboard.press("Escape");
 
+  // The session log of a host: its records; a relay that could not be read is named, also with no records.
+  const orgLog = async (qs) => {
+    await p.goto(`${base}?hosts=5000${qs}#/`);
+    await search.waitFor({ timeout: 60000 });
+    await until(async () => (await total()) > 4000, 30000);
+    await setQuery("health:crit");
+    await rows().first().click();
+    await p.getByRole("button", { name: "Load organisation log" }).click();
+    const log = p.getByRole("list", { name: "Organisation log" });
+    await until(() => log.isVisible());
+    return log.textContent();
+  };
+  const full = await orgLog("");
+  check(tag("organisation log: the records, no relay missing"), /anna · Remote control.*Disconnected.*ben · File transfer/.test(full) && !/missing/.test(full), full);
+  const part = await orgLog("&auditdown");
+  check(tag("organisation log: a relay that could not be read is named, not 'Nothing'"), /Records of relay\.example\.com are missing/.test(part) && !/Nothing in/.test(part), part);
+
   // A member without write sees the claim, but cannot link, unlink or remove.
   await p.goto(`${base}?hosts=5000&team=ro#/`);
   await search.waitFor({ timeout: 60000 });

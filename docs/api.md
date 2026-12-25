@@ -102,7 +102,11 @@ The host side of every Tether app (`vendor/rustdesk/src/server/connection.rs`, `
 `post_file_audit` / `post_alarm_audit`, RustDesk Pro shape) posts one record per event to
 `<api-server>/api/audit/<kind>`. `api-server` is `https://<first TETHER_SERVER host>`
 (`netpolicy.rs`), so every host posts to the **first relay of its build**, through Caddy's
-`/api/*` route; Tether Manage reads every relay and merges. Bodies (JSON, ≤ 32 KiB, unknown fields
+`/api/*` route. When that relay does not store the record (no answer within 25 s, or any answer but
+an empty 2xx), a host from 0.7.0 sends it with the same `nonce` to its other relays (`TETHER_SERVER`,
+then the policy's `servers.list`) in turn, and starts with the one that took it for the next 5
+minutes. Older hosts know only the first relay. Tether Manage and the technician app read every
+relay and list a record two relays have once, by its `nonce`. Bodies (JSON, ≤ 32 KiB, unknown fields
 rejected), all with `"id"` (Tether ID, ≤ 32), `"uuid"` (base64 machine uuid, ≤ 128; not the
 heartbeat install uuid), `"conn_id"` (per-process connection number) and `"nonce"` (unique per
 record, ≤ 64 `[A-Za-z0-9-]`):
@@ -128,8 +132,8 @@ holds its outcome (posted also when the session has ended by then; lost only if 
 first). `conn_id` ties it to the session's `conn` records. Only an action the host acted on is
 recorded: not a status request, nor one refused (`not-allowed`, `needs-service`, `not-supported`)
 or `busy`; a connection gets an install or remove through at most every 10 s, and one action runs
-on the computer at a time. Each post is one attempt of at most 10 s (no retries); a relay that
-refuses it only loses the record; the session goes on.
+on the computer at a time. Each relay is asked once, at most 10 s for all of them (no retries); if
+none takes the record it is lost, and the session goes on.
 The session message itself (end to end in the session, never through tether-api): the viewer sends
 `Misc.tether_agent_request` (tag 1001, `{action: Status | Install | Remove}`, nothing else), the host
 answers `Misc.tether_agent_answer` (tag 1002, `{state, version, installed_by, detail, at, action}`;
@@ -145,9 +149,13 @@ in `…`.
 
 Answers: `204` with an empty body when stored (also when the same `nonce` was stored in the last
 10 minutes: a client retry), `400` invalid (the client drops it), `413` too large, `429` more than
-120 posts/min from one IP (IPv6: one /64) or 60/min from one device `uuid` (the client retries 429 and 5xx for up
-to 120 s), `507` disk low or the log at its size cap. Not authenticated: see SECURITY.md
+120 posts/min from one IP (IPv6: one /64) or 60/min from one device `uuid` (see
+"Retries" below), `507` disk low or the log at its size cap. Not authenticated: see SECURITY.md
 "Session audit log". Records never change devices, policy or anything else on the relay.
+
+Retries: when no relay stored the record and at least one of them gave no answer, 408, 429 or 5xx, the
+client asks them all again after 10 s and after 30 s more, and starts no attempt later than 120 s after
+the first. It keeps at most 500 records waiting, in memory only.
 
 Stored record (one JSON line in `audit/<YYYY-MM-DD>.jsonl`, UTC day; files `0600`):
 `{"ts": <server unix time>, "src": "<poster ip from X-Forwarded-For>", "kind": "conn|file|alarm",
@@ -669,7 +677,7 @@ newest lines are not those last written). The read is itself recorded.
 | `TEAM_AUDIT_MAX_MB` | `2048` | all day files together; above it the oldest day goes, never today's; today's file alone at the cap: new records are dropped and counted |
 | `TEAM_SESSION_MAX_MINUTES` | `60` | the longest staff sign-in session (1 to 1440 minutes), whatever the token's lifetime ([sign-in](#staff-sign-in-sessions-postdelete-apiteamsession)) |
 
-Backup: copy `team-audit/` with the rest of `/var/lib/tether-api`. A restored older copy is a
+Backup: `team-audit/` is in the relay's backup ([deployment.md](deployment.md#backup-and-restore)). A restored older copy is a
 shorter chain: a head stored elsewhere after the backup is no longer reached, so note the restore
 where the heads are kept. Retention and who may read the
 log (staff personal data) are for the organisation to agree on (works council, data protection).

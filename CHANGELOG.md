@@ -27,6 +27,45 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   incomplete file.
 - Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
 
+#### Unattended computers
+- Computers with Tether's service (Windows and macOS) install updates themselves while no session runs
+  and nobody has Tether open: same signed release index, staged rollout, halt and policy as the app. On
+  Windows the old version comes back when the new one does not keep hosting. Computers with an older
+  version need 0.7.0 installed once by hand or with your deployment tool.
+- `tether --set-password` sets the permanent password from standard input, for scripts run as
+  administrator, with documented exit codes ([docs/unattended.md](docs/unattended.md)). It replaces
+  `tether --password <password>`, which is refused.
+- When the policy does not allow a permanent password, the computer itself refuses a new one, whichever
+  program asks.
+- A forced update opens the main window for its countdown when Tether is closed to the tray.
+
+#### Recording
+- Tether no longer freezes while a recording uploads, and a new recording can start meanwhile. Finished
+  uploads are remembered after each file.
+- If the file cannot be written (folder not available, disk full), the session says so and the REC sign
+  goes. With recording set to "always" the session shows "Not recorded" until recording runs.
+- A recording is also saved and uploaded when the other person took a while to allow it. On a Mac a
+  running recording is no longer picked up, uploaded or deleted.
+- TetherQS: "Recording allowed" has a switch to stop the recording, and questions of several technicians
+  come one after the other. A double click on Allow answers one question only.
+
+#### Sessions, hosts and team
+- Keyboard > **Type clipboard text** types your clipboard into the remote computer, for example a
+  password at the sign-in screen (up to 4,096 characters; not in console windows yet).
+- With several relays, switching between them no longer removes names and tags. **Remove hosts** says what
+  happens for your team. **Remove from recents** can be undone for 10 seconds.
+- Settings and lists are written to disk completely before they replace the old file; an empty host
+  list file is reported instead of being replaced by a new list.
+- Session log: when the first relay does not answer, a computer sends its records to its other relays.
+  The log of a host is read from every relay, and names a relay whose records could not be read.
+
+#### Relay
+- Daily backup of the server key, settings and data (`tether-backup`, the newest 14 are kept) and a
+  restore that refuses to replace a running relay without `--replace-live`
+  ([docs/deployment.md](docs/deployment.md)). A restored relay offers no releases until they are
+  published to it again. The update script makes a backup first and stops when that fails.
+- `install.sh` works again on a machine that never had a relay, and keeps settings added to `server.env`.
+
 #### Tether Manage
 - A policy or team document that another key holder published since you reviewed yours is no longer
   replaced unseen: the review shows your changes against the new version. Relays with different
@@ -36,6 +75,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Refuses a release file that does not match its version, other bytes under a published version, and an
   index signed by an unknown key. A version lower than the published one needs a tick.
 - Importing a key backup keeps the previous keys as a file and says first what the backup lacks.
+- The recording setting says that "always" still asks and does not cover unattended sessions.
 
 #### Development
 - One result, `checks`, for every pull request; new: browser tests, layout audit, Rust tests on macOS,

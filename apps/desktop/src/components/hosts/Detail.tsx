@@ -18,6 +18,11 @@ interface AuditRow {
   conn_type?: string;
   ip?: string;
 }
+/** `missing`: the relays whose records could not be read. */
+interface AuditLog {
+  rows: AuditRow[];
+  missing: string[];
+}
 
 const CONN: Record<string, string> = { default: "Remote control", "file-transfer": "File transfer", "view-only": "View only", remote: "Remote control", file_transfer: "File transfer", terminal: "Terminal", port_forward: "Port forward", view_camera: "Camera" };
 
@@ -49,7 +54,7 @@ export function Detail({
   const teamOn = useHosts((s) => !!s.store.team?.enabled);
   const [name, setName] = useState(h.name);
   const [notes, setNotes] = useState(h.notes);
-  const [audit, setAudit] = useState<AuditRow[] | string | null>(null);
+  const [audit, setAudit] = useState<AuditLog | string | null>(null);
   const ro = useReadOnly();
   const report = useStatusHost(h);
   // Mounted per host (key = id). What was typed and is not saved yet: saved on blur, and on unmount,
@@ -65,8 +70,8 @@ export function Detail({
 
   const loadAudit = () => {
     setAudit("Loading…");
-    invoke<AuditRow[]>("team_audit", { device: h.id, since: Math.floor(Date.now() / 1000) - 90 * 86400 })
-      .then((r) => setAudit(r ?? []))
+    invoke<AuditLog>("team_audit", { device: h.id, since: Math.floor(Date.now() / 1000) - 90 * 86400 })
+      .then(setAudit)
       .catch((e) => setAudit(errorText(e)));
   };
   const why = canConnect ? undefined : "Your organisation does not allow connecting to other devices.";
@@ -240,8 +245,9 @@ export function Detail({
             <div className="text-footnote text-muted">{audit}</div>
           ) : (
             <ul aria-label="Organisation log" className="space-y-0.5">
-              {audit.length === 0 && <li className="text-footnote text-muted">Nothing in the last 90 days.</li>}
-              {audit.slice(0, 20).map((r, i) => (
+              {audit.missing.length > 0 && <li className="text-footnote text-muted">Records of {audit.missing.join(", ")} are missing: the server could not be read.</li>}
+              {audit.rows.length === 0 && <li className="text-footnote text-muted">{audit.missing.length ? "No other records in the last 90 days." : "Nothing in the last 90 days."}</li>}
+              {audit.rows.slice(0, 20).map((r, i) => (
                 <li key={i} className="flex justify-between gap-2 text-footnote">
                   <span className="truncate text-ink-80" title={r.ip}>
                     {r.action === "login" ? `${r.peer_name || r.peer_id || "Someone"} · ${CONN[r.conn_type ?? ""] ?? "session"}` : r.action === "disconnect" ? "Disconnected" : r.action}
