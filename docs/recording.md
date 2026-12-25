@@ -63,14 +63,14 @@ for a key frame when recording starts so each file begins with one.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `recording.mode` | `on-request` | `off` hides the toolbar button and refuses `session_record`; `on-request` shows the button; `always` requests recording as soon as each session (and each reconnect) is established. It still asks, so a session that nobody at the computer can allow (unattended access) is **not** recorded. |
+| `recording.mode` | `on-request` | `off` hides the toolbar button and refuses `session_record`; `on-request` shows the button; `always` requests recording as soon as each session is established. It still asks (a reconnect that keeps the answer does not ask again, see [Consent](#consent)), so a session that nobody at the computer can allow (unattended access) is **not** recorded. |
 | `recording.folder` | `%USERPROFILE%\Videos\Tether` | Where recordings are written. `%VAR%` is expanded. When the feature is not locked, a folder picked in Settings → Recording (local option `tether-recording-folder`) wins. |
 | `recording.upload` | `none` | `none`, `unc` (copy to a share or local folder) or `https-put`. |
 | `recording.upload-target` | | UNC/local folder, or base HTTPS URL (the file is PUT to `<target>/<filename>`). |
 | `recording.upload-token` | | Bearer token for `https-put`. Not a secret: see [Storage, upload and retention](#storage-upload-and-retention). |
 | `recording.keep-local` | `Y` | `N` deletes the local file after a successful upload. |
 | `recording.max-days` | `0` | Delete local recordings older than this many days (`0` = never). |
-| `recording.consent-text` | "The technician wants to record this session. Allow?" | Question shown to the remote user. |
+| `recording.consent-text` | "The technician wants to record this session. Allow?" | Question shown to the remote user. Off or empty: the built-in question (in TetherQS in the system's language), never none. |
 | `connect.reconnect-minutes` | `10` | How long a dropped session keeps reconnecting (see below). |
 
 The core options `allow-auto-record-incoming/outgoing` stay in the policy floor: Tether never records
@@ -106,7 +106,15 @@ A viewer that keeps asking is shown to the host user at most once per 10 s per c
 
 Limits: consent needs an interactive user on the host (an unattended host never answers, so nothing
 is recorded, also with `recording.mode` = `always`; this is intended). A modified viewer could still capture the frames it receives; consent is enforced by
-Tether's own viewer. A reconnect is a new connection and asks again.
+Tether's own viewer.
+
+Once allowed, the permission holds for the session, not only for one connection: a session that reconnects while its old
+connection still runs, or within 2 minutes after that ended, keeps the permission, and recording can
+start again without a new question. It ends when the person at the computer switches "Record the
+session" off, or when either side ends the session. A later connection asks again. While it is not
+allowed (after Deny, without an answer, or switched off), the question can come again: when the technician
+presses Record, or after a reconnect with `recording.mode` = `always`. Say so in a consent
+notice you base on this page.
 
 ### Storage, upload and retention
 

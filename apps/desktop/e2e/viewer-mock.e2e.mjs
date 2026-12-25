@@ -343,6 +343,25 @@ async function fileTransfers(browser, name) {
   await sleep(800);
   check(tag("delete: one reload for a folder of 100 files"), sent.length === 100 && (await calls("fs_remote_dir")).length === 1, `${sent.length}, ${(await calls("fs_remote_dir")).length}`);
 
+  // A link to a folder is one entry; a listing that arrives meanwhile does not move the delete.
+  await listing("C:\\work", [{ name: "current", type: 2, size: 0, modified: 0 }]);
+  await row("current").click();
+  await clear();
+  await p.keyboard.press("Delete");
+  await dialog.waitFor({ timeout: 2000 });
+  await listing("C:\\work\\later", entries(8));
+  await until(() => row("file-0.txt").isVisible(), 1000);
+  const linkText = await dialog.innerText();
+  check(tag("delete: a link is called a link, in the folder it was chosen in"), /C:\\work\\current/.test(linkText) && /only the link is deleted/.test(linkText) && !/everything in them/.test(linkText), linkText);
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await count("fs_remove", 1);
+  const [link] = await calls("fs_remove");
+  check(tag("delete: a link is removed as one entry"), link.isDir === false && link.path === "C:\\work\\current", JSON.stringify(link));
+  await emit("folder_files", { id: link.id, path: link.path, is_local: false, only_count: false, entries: entries(3) });
+  await sleep(100);
+  check(tag("delete: nothing behind a link is deleted"), (await calls("fs_remove")).length === 1 && (await calls("fs_remove_empty_dirs")).length === 0);
+  await emit("job_done", { id: link.id, file_num: 0 });
+
   // ---- The connection is lost while a dialog is open: nothing can be asked for that nobody answers.
   const lose = () => emit("msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true });
   for (const [what, open] of [

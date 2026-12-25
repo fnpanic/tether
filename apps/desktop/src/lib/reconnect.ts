@@ -33,7 +33,8 @@ export function classify(m: { type: string; title: string; text: string; retry?:
   // "Restart remote computer": the core ends the session as the peer goes down; bring it back.
   if (m.type.startsWith("restarting")) return "retryable";
   // While the peer restarts it is offline, then briefly has no signed key (E2E refused).
-  if (t.includes("offline") || t.includes("not exist") || t.includes("end-to-end encrypted")) return "transient";
+  // While it installs a release by itself (`refusal` in unattended.rs) it hosts again soon.
+  if (t.includes("installing a new release") || t.includes("offline") || t.includes("not exist") || t.includes("end-to-end encrypted")) return "transient";
   if (m.type.includes("password") || FATAL.test(m.text) || FATAL.test(m.title)) return "fatal";
   if (m.type === "error" && m.retry !== false) return "retryable";
   // Such a failure while reconnecting (the relay is still restarting) must not end the series.

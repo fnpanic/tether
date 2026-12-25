@@ -226,6 +226,9 @@ struct State {
     /// Recordings closed after this time (ms since epoch) have not been picked up yet.
     #[serde(default)]
     since_ms: Option<u64>,
+    /// The latest start: its file may not exist yet (the first key frame creates it).
+    #[serde(default)]
+    started_ms: Option<u64>,
 }
 
 fn load(q: &Path) -> State {
@@ -337,11 +340,11 @@ pub fn started() {
 fn mark_started(q: &Path) {
     let _g = LOCK.lock().unwrap();
     let mut st = load(q);
-    if st.since_ms.is_none() {
-        // Slack for clock granularity between this call and the recorder creating its file.
-        st.since_ms = Some(ms(SystemTime::now()).saturating_sub(5_000));
-        save(q, &st);
-    }
+    let now = ms(SystemTime::now());
+    st.started_ms = Some(now);
+    // Slack for clock granularity between this call and the recorder creating its file.
+    st.since_ms.get_or_insert(now.saturating_sub(5_000));
+    save(q, &st);
 }
 
 /// Picks up recordings closed since `started`, uploads everything queued, prunes old files.
@@ -476,7 +479,8 @@ pub fn open(name: Option<&str>, reveal: bool) -> Result<(), String> {
 
 /// Moves closed recordings written since `since_ms` into the queue (renamed by `nice_name`) and
 /// returns them. While another recording is still open the marker moves to `now`: that file's
-/// last write (and so its mtime) comes later.
+/// last write (and so its mtime) comes later. While one was only just started it moves behind the
+/// collected files, so that they are not queued again after their upload.
 fn collect(dir: &Path, q: &Path, now: SystemTime) -> Vec<PathBuf> {
     let mut st = load(q);
     let Some(since) = st.since_ms else { return vec![] };
@@ -491,9 +495,9 @@ fn collect(dir: &Path, q: &Path, now: SystemTime) -> Vec<PathBuf> {
     let open = fs::read_dir(dir)
         .map(|rd| rd.flatten().any(|e| is_recording(&e.path()) && in_use(&e.path())))
         .unwrap_or(false);
-    // Just started: the first key frame creates the file.
-    let starting = new.is_empty() && ms(now) < since + 35_000;
-    st.since_ms = if open { Some(ms(now)) } else { starting.then_some(since) };
+    let starting = st.started_ms.is_some_and(|s| ms(now) < s + 35_000);
+    let behind = new.iter().filter_map(|f| modified(f)).max().map_or(since, |m| ms(m) + 1);
+    st.since_ms = if open { Some(ms(now)) } else { starting.then_some(behind) };
     save(q, &st);
     new
 }
@@ -543,7 +547,7 @@ mod tests {
         let f = local.join("outgoing_1_a.webm");
         fs::write(&f, b"video").unwrap();
         let q = d.join("q.json");
-        save(&q, &State { pending: vec![f.clone()], since_ms: None });
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
         run_queue(&q, &settings("unc", &share, false), upload_one);
         assert_eq!(fs::read(share.join("outgoing_1_a.webm")).unwrap(), b"video");
         assert!(!f.exists());
@@ -558,7 +562,7 @@ mod tests {
         let q = d.join("q.json");
         let share = d.join("share-later");
         // Share does not exist yet: the copy fails and the file is persisted in the queue.
-        save(&q, &State { pending: vec![f.clone()], since_ms: None });
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
         run_queue(&q, &settings("unc", &share, true), upload_one);
         assert_eq!(load(&q).pending, vec![f.clone()]);
         // Next start: share is back, nothing new, the queued file goes up and the copy is kept.
@@ -576,7 +580,7 @@ mod tests {
         let (a, b) = (d.join("outgoing_1_a.webm"), d.join("outgoing_1_b.webm"));
         fs::write(&a, b"a").unwrap();
         fs::write(&b, b"b").unwrap();
-        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: None });
+        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: None, ..Default::default() });
         let (ok, failed) = run_queue(&q, &settings("unc", &d, true), |_, f| {
             // Another thread, like the Record button: it must not wait for this upload.
             let (tx, rx) = std::sync::mpsc::channel();
@@ -605,7 +609,7 @@ mod tests {
         fs::write(&a, b"a").unwrap();
         fs::write(&b, b"b").unwrap();
         // The marker keeps the queue from becoming empty, which deletes the file instead.
-        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: Some(1) });
+        save(&q, &State { pending: vec![a.clone(), b.clone()], since_ms: Some(1), ..Default::default() });
         // A folder in the place of the temp file: every save fails, also for an administrator.
         fs::create_dir(d.join(format!("q.json.{}.tmp", std::process::id()))).unwrap();
         let sent = std::cell::Cell::new(0);
@@ -633,7 +637,27 @@ mod tests {
         mark_started(&q);
         fs::write(d.join("outgoing_1_20261105140322123_display0_vp9.webm"), b"x").unwrap();
         assert_eq!(collect(&d, &q, SystemTime::now()).len(), 1);
+        assert!(collect(&d, &q, now + Duration::from_secs(60)).is_empty());
         assert_eq!(load(&q).since_ms, None);
+    }
+
+    #[test]
+    fn a_recording_that_starts_while_another_is_collected_is_not_lost() {
+        let d = tmp("second-start");
+        let q = d.join("q.json");
+        let file = |id: u32| d.join(format!("outgoing_{id}_20261105140322123_display0_vp9.webm"));
+        mark_started(&q);
+        fs::write(file(1), b"a").unwrap();
+        mark_started(&q); // the second session, no key frame yet
+        let now = SystemTime::now();
+        let first = collect(&d, &q, now);
+        assert_eq!(first.len(), 1);
+        // Uploaded and kept: not queued a second time.
+        dequeue(&q, |f| first.contains(f));
+        assert!(collect(&d, &q, now).is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(file(2), b"b").unwrap();
+        assert_eq!(collect(&d, &q, SystemTime::now()), vec![d.join("2026-11-05_14-03-22_2.webm")]);
     }
 
     #[test]
@@ -645,7 +669,7 @@ mod tests {
         // As the core's recorder does; on Windows the open handle is enough.
         #[cfg(not(windows))]
         rec.lock().unwrap();
-        save(&q, &State { pending: vec![], since_ms: Some(0) });
+        save(&q, &State { pending: vec![], since_ms: Some(0), ..Default::default() });
         let now = SystemTime::now();
         assert!(collect(&d, &q, now).is_empty());
         assert!(d.join(name).exists());
@@ -663,7 +687,7 @@ mod tests {
         let before = d.join("outgoing_1_20261105130000000_display0_vp9.webm");
         fs::write(&before, b"x").unwrap();
         let start = SystemTime::now() + Duration::from_secs(1);
-        save(&q, &State { pending: vec![], since_ms: Some(ms(start)) });
+        save(&q, &State { pending: vec![], since_ms: Some(ms(start)), ..Default::default() });
         let rec = d.join("outgoing_1_20261105140322123_display0_vp9.webm");
         fs::write(&rec, b"x").unwrap();
         fs::File::options().write(true).open(&rec).unwrap().set_modified(start + Duration::from_secs(1)).unwrap();
@@ -702,7 +726,7 @@ mod tests {
         let d = tmp("rename");
         let q = d.join("q.json");
         let start = SystemTime::now() - Duration::from_secs(10);
-        save(&q, &State { pending: vec![], since_ms: Some(ms(start)) });
+        save(&q, &State { pending: vec![], since_ms: Some(ms(start)), ..Default::default() });
         fs::write(d.join("outgoing_999000111_20261105140322123_display0_vp9.webm"), b"x").unwrap();
         let new = collect(&d, &q, SystemTime::now());
         // No saved peer 999000111 here, so no name part.
@@ -720,7 +744,7 @@ mod tests {
         fs::write(&b, b"bb").unwrap();
         fs::write(d.join("notes.txt"), b"x").unwrap();
         fs::create_dir(d.join("2026-11-04_09-00-00_dir_3.webm")).unwrap();
-        save(&q, &State { pending: vec![a.clone()], since_ms: None });
+        save(&q, &State { pending: vec![a.clone()], since_ms: None, ..Default::default() });
         let old = SystemTime::now() - Duration::from_secs(86_400);
         fs::File::options().write(true).open(&a).unwrap().set_modified(old).unwrap();
         let v = list(&d, &q);
@@ -767,7 +791,7 @@ mod tests {
         fs::write(&f, b"x").unwrap();
         fs::write(&outside, b"x").unwrap();
         let q = d.join("q.json");
-        save(&q, &State { pending: vec![f.clone()], since_ms: None });
+        save(&q, &State { pending: vec![f.clone()], since_ms: None, ..Default::default() });
         assert!(delete_in(&dir, &q, &format!("../{name}")).is_err());
         assert!(outside.exists());
         delete_in(&dir, &q, name).unwrap();
@@ -788,7 +812,7 @@ mod tests {
             fs::write(f, b"x").unwrap();
         }
         let q = d.join("q.json");
-        save(&q, &State { pending: vec![queued.clone()], since_ms: None });
+        save(&q, &State { pending: vec![queued.clone()], since_ms: None, ..Default::default() });
         let later = SystemTime::now() + Duration::from_secs(3 * 86_400);
         prune(&d, &q, 0, later);
         assert!(old.exists(), "max-days 0 keeps everything");

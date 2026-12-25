@@ -184,7 +184,8 @@ user. An open Tether asks its user itself; since 0.7.0 a forced update opens its
 for the countdown. Otherwise it looks again every minute.
 
 - Windows: from the last check until the service stops, new sessions are refused with "This device is
-  installing an update. Try again in a few minutes."
+  installing a new release. Connect again in a few minutes." A technician whose session is reconnecting
+  goes on trying (0.6.x too).
 - macOS: the agents accept sessions, not the daemon that installs, so nothing is refused. The daemon
   looks once more right before it swaps the bundles, after all checks, and waits when a session began
   or Tether was opened. A session that begins in the moment of the swap is not cut: its agent goes on
@@ -208,7 +209,8 @@ build with another identity (or none) is therefore never installed this way.
 **Retries.** Each attempt is written to `state.json` in that folder before it starts. After a failed
 download or install the next attempt waits 1 h, then 6 h, then 24 h; after three installs that did
 not work the version is left alone until a newer one is published (delete `state.json` as
-administrator to try again). The new version removes the file, but on Windows only after
+administrator to try again). The service looks again at that time, also when it was restarted in between and
+`update.check-hours` is longer. The new version removes the file, but on Windows only after
 `tether-update.exe` has ended: until then the old version can still come back and needs the count.
 
 **Log.** Lines starting with `unattended update:` in the service's `server` log (Windows) or
@@ -277,8 +279,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 the first minute. Exit code 3 means that no relay answered and no policy is known yet: run it again
 once the computer is online.
 
-The computer accepts that password unless the policy `security.verification-method` is
-`use-temporary-password` ([policy.md](policy.md)). On a Mac *Install as service* still needs a person
+The computer accepts that password unless `security.verification-method` is
+`use-temporary-password` or `security.approve-mode` is `click` (then somebody there must click Accept for
+every session), by policy ([policy.md](policy.md)) or, where the policy does not lock them, in its Settings. `--set-password` saves it in both cases, prints a warning on
+standard error and still exits 0. On a Mac *Install as service* still needs a person
 for the administrator prompt; `sudo tether --set-password` works afterwards.
 Run as SYSTEM in the test VM (2026-12-25), the session 0 of such a script keeps no Tether window.
 

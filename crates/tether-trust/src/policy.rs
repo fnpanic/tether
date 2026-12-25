@@ -205,6 +205,10 @@ pub fn feature(id: &str) -> Option<&'static Feature> {
     FEATURES.iter().find(|f| f.id == id)
 }
 
+fn plain_text(v: &str) -> bool {
+    v.len() <= 1024 && !v.chars().any(|c| crate::hidden_char(c) && c != '\n')
+}
+
 fn check_value(f: &Feature, v: &str) -> Result<(), String> {
     let ok = match (f.id, f.kind) {
         (SERVERS_LIST, _) => return parse_servers(v).map(|_| ()).map_err(|e| format!("feature {}: {e}", f.id)),
@@ -217,7 +221,9 @@ fn check_value(f: &Feature, v: &str) -> Result<(), String> {
         (_, Kind::Bool) => v == "Y" || v == "N",
         (_, Kind::Choice) => f.choices.contains(&v),
         (_, Kind::Number) => v.parse::<u32>().is_ok(),
-        (_, Kind::Text) => v.len() <= 1024 && !v.chars().any(|c| crate::hidden_char(c) && c != '\n'),
+        // Prose only: Persian and Hindi words need U+200C and U+200D, joined emoji the second.
+        ("customer.title" | "customer.welcome" | "recording.consent-text", _) => plain_text(&v.replace(['\u{200c}', '\u{200d}'], "")) && v.len() <= 1024,
+        (_, Kind::Text) => plain_text(v),
     };
     if ok {
         Ok(())
@@ -805,9 +811,16 @@ mod tests {
     #[test]
     fn text_values_refuse_format_and_separator_characters() {
         let check = |id: &str, v: &str| check_value(feature(id).unwrap(), v).is_ok();
-        assert!(check("customer.welcome", "Hallo\nÄrger, 你好"), "a line break and any script stay allowed");
-        for bad in ["https://up.example.com/\u{202e}piz.exe", "a\u{2066}b\u{2069}", "a\u{200b}b", "a\u{2028}b", "a\u{2029}b", "a\u{feff}", "a\tb"] {
-            assert!(!check("recording.upload-target", bad), "{bad:?}");
+        for ok in ["Hallo\nÄrger, 你好", "\u{1f469}\u{200d}\u{1f4bb} Support", "می\u{200c}خواهم", "क्\u{200d}ष"] {
+            for id in ["customer.title", "customer.welcome", "recording.consent-text"] {
+                assert!(check(id, ok), "a line break and any script stay allowed: {id} {ok:?}");
+            }
+        }
+        assert!(!check("customer.welcome", "a\u{202e}b") && !check("customer.welcome", &"\u{200d}".repeat(400)));
+        for bad in ["https://up.example.com/\u{202e}piz.exe", "a\u{2066}b\u{2069}", "a\u{200b}b", "a\u{2028}b", "a\u{2029}b", "a\u{feff}", "a\tb", "https://up.example.com/a\u{200d}b", "\\\\files\u{200c}\\rec"] {
+            for id in ["recording.upload-target", "recording.upload-token", "recording.folder", "customer.accent-color"] {
+                assert!(!check(id, bad), "{id} {bad:?}");
+            }
         }
     }
 }

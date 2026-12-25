@@ -756,7 +756,9 @@ tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals]
 review, and the policy review, shows values without format characters (direction marks and
 overrides, zero-width) and line separators; names, the sign-in settings and policy text values
 that contain them are refused anyway (by Tether Manage and the relays), so a value cannot read as
-another one. The serial is one above the highest live one and above this PC's own newest. The result is shown per relay as for everything else:
+another one. Only the texts people read (`customer.title`, `customer.welcome`, `recording.consent-text`) may
+contain the two joiners (U+200C, U+200D) that some scripts and joined emoji need; the review marks such a
+change "(contains invisible joiners)". The serial is one above the highest live one and above this PC's own newest. The result is shown per relay as for everything else:
 "Each relay only knows the document it was given: a relay that does not get this one keeps the old
 entries and roles." A removed key entry, and a person on the deny list, is locked out at once on
 every relay that got the document; a relay that missed the publish still lets them in, so publish
