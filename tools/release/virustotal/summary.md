@@ -54,3 +54,6 @@
 | 2026-12-25 22:40 | Tether_0.7.1_x64-setup.exe | `eaffa2b9030ac72f` | WARN | 1 malicious, 0 suspicious, 69 undetected | Sophos: Generic ML PUA (PUA) |
 | 2026-12-25 22:42 | TetherQS-0.7.1.exe | `24aadffabd21f243` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: malicious.moderate.ml.score |
 | 2026-12-25 22:44 | Tether Manage 0.7.1.exe | `53186cef13f95a90` | CLEAN | 0 malicious, 0 suspicious, 70 undetected | - |
+| 2026-12-25 22:53 | Tether_0.7.1_universal.app.tar.gz | `9450de1f4eb209d9` | CLEAN | 0 malicious, 0 suspicious, 61 undetected | - |
+| 2026-12-25 22:55 | TetherQS-0.7.1-universal.zip | `79dae16e7f8b0cf5` | CLEAN | 0 malicious, 0 suspicious, 67 undetected | - |
+| 2026-12-25 22:57 | Tether_0.7.1_universal.dmg | `70b5ba6d81b1d574` | CLEAN | 0 malicious, 0 suspicious, 62 undetected | - |
