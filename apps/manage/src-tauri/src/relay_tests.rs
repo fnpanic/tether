@@ -33,6 +33,12 @@ fn relay() -> (String, Files) {
             }
             "DELETE" => (if f.remove(&stored).is_some() { 204 } else { 404 }, Vec::new()),
             "HEAD" => (if f.contains_key(path) { 200 } else { 404 }, Vec::new()),
+            // The last proposal put, as tether-api lists it.
+            _ if path.starts_with("/api/admin/proposals/") => {
+                let live = f.get(if path.ends_with("policy") { "/api/policy" } else { "/api/admin/team" }).map(|b| proposals::sha256_hex(b));
+                let p: Vec<Value> = f.get(path).map(|b| serde_json::from_slice(b).unwrap()).into_iter().collect();
+                (200, json!({"live": live, "proposals": p}).to_string().into_bytes())
+            }
             _ if path == "/api/admin/status" => (200, b"{}".to_vec()),
             _ if path == "/api/admin/custom" => {
                 let rows: Vec<Value> = f.iter().filter(|(k, _)| k.starts_with("/api/admin/custom/")).map(|(_, v)| serde_json::from_slice(v).unwrap()).collect();
@@ -108,6 +114,61 @@ fn a_rotated_admin_key_goes_on_from_what_the_previous_one_signed() {
 
     let k = run(live_server_keys(&r, &a.verify_keys()));
     assert_eq!((verified_serial(&k), &k["previous_key"]), (Some(3), &json!(true)));
+}
+
+/// A proposal names what its draft was started from: a publish between the start of the draft and
+/// Propose makes it stale, and so does not knowing what it was started from.
+#[test]
+fn a_proposal_is_stale_when_something_was_published_after_its_draft_was_started() {
+    let (r, _) = relay();
+    let a = app("draft-base", &[&r]);
+    let publish = |deny: &str| {
+        let group = tether_trust::policy::Group { profile: "customer".into(), overrides: Default::default() };
+        let b = Bundle { groups: BTreeMap::from([(deny.to_owned(), group)]), ..Bundle::default() };
+        let seen: Vec<Bundle> = serde_json::from_value(json!([run(load_live(&a)).unwrap()["bundle"]])).unwrap_or_default();
+        let drafts = [DRAFT, DRAFT_BASE].map(|f| (f, fs::read(a.path(f)).ok()));
+        let hash = run(super::publish(&a, b, None, seen)).unwrap()["hash"].clone();
+        assert_eq!(run(load_draft(&a, false)).unwrap().1, hash, "the published one is the new base");
+        // Another PC published: this one's draft stays.
+        for (f, was) in drafts {
+            match was {
+                Some(b) => a.write(f, &b).unwrap(),
+                None => fs::remove_file(a.path(f)).unwrap(),
+            }
+        }
+    };
+    let stale = |kind: &str, doc: &Value, base: &str| {
+        run(proposals::put(&a, kind, doc, "", base)).unwrap();
+        let l = run(proposals::list(&a, kind)).unwrap();
+        assert_eq!(l["proposals"][0]["base"], json!(base), "what Review and a new proposal go on from");
+        l["proposals"][0]["stale"] == json!([r])
+    };
+    publish("one");
+    let (draft, base) = run(load_draft(&a, false)).unwrap();
+    assert_eq!(json!(base), run(load_live(&a)).unwrap()["hash"]);
+    save_draft(&a, &draft, &base).unwrap();
+    let doc = json!(draft);
+    assert!(!stale("policy", &doc, &run(load_draft(&a, false)).unwrap().1));
+    publish("two");
+    assert!(stale("policy", &doc, &run(load_draft(&a, false)).unwrap().1), "it would undo group two");
+    // An earlier version's draft has no base, or changed the draft beside the base: kept, stale.
+    save_draft(&a, &draft, run(load_live(&a)).unwrap()["hash"].as_str().unwrap()).unwrap();
+    assert!(!stale("policy", &doc, &run(load_draft(&a, false)).unwrap().1));
+    a.write(DRAFT, &serde_json::to_vec(&draft).unwrap()).unwrap();
+    let changed = run(load_draft(&a, false)).unwrap();
+    fs::remove_file(a.path(DRAFT_BASE)).unwrap();
+    assert_eq!((&changed, &run(load_draft(&a, false)).unwrap()), (&(draft, String::new()), &changed));
+    assert!(stale("policy", &doc, &changed.1));
+
+    let mut team = TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: Vec::new() };
+    let key = a.admin_key().unwrap();
+    run(a.fan_out("PUT", "/api/admin/team", team_upload(&TeamDoc { serial: 1, ..team.clone() }, &key).unwrap(), "application/json"));
+    let started = run(load_team(&a)).unwrap();
+    let base = started["base"].as_str().unwrap();
+    assert!(!stale("team", &started["doc"], base));
+    team.deny.push("00000000-0000-0000-0000-000000000001".into());
+    run(publish_team(&a, team, None, vec![serde_json::from_value(started["doc"].clone()).unwrap()])).unwrap();
+    assert!(stale("team", &started["doc"], base), "it would undo the deny list");
 }
 
 #[test]

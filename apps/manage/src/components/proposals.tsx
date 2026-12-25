@@ -43,7 +43,7 @@ export function Proposals({ kind, list, error, reload, review }: { kind: Proposa
             </span>
             {p.serial != null && <Badge tone="muted">based on serial {p.serial}</Badge>}
             {p.stale.length > 0 && (
-              <Badge tone="warn" title="What these relays serve changed since the proposal was made: review it against what is live now.">
+              <Badge tone="warn" title="These relays serve something else than what the proposal was started from: publishing it can undo a newer change. Review it against what is live now.">
                 stale on {p.stale.map(host).join(", ")}
               </Badge>
             )}
@@ -75,17 +75,32 @@ export function Proposals({ kind, list, error, reload, review }: { kind: Proposa
   );
 }
 
-/** The sheet that stores a draft as a proposal on every relay. */
-export function ProposeSheet({ kind, doc, changes, onClose, onDone }: { kind: Proposal["kind"]; doc: unknown; changes: string[]; onClose: () => void; onDone?: () => void }) {
+/** The tick before publishing something that was not started from what is live now. */
+export function StaleTick({ what, checked, onChange }: { what: "draft" | "proposal"; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+      <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      This {what} was not started from what is live now, so publishing it can undo a newer change. I checked every change above.
+    </label>
+  );
+}
+
+/** The sheet that stores a draft as a proposal on every relay. `base`: what the draft was started
+ *  from; `stale`: that is not what is live now; `check` reads what is live again (somebody may have
+ *  published since); `pending`: `changes` are not compared with it yet; `unread`: why it could not be read. */
+export function ProposeSheet({ kind, doc, base, stale, check, pending, unread, changes, onClose, onDone }: { kind: Proposal["kind"]; doc: unknown; base: string; stale?: boolean; check?: () => Promise<void>; pending?: boolean; unread?: string | null; changes: string[]; onClose: () => void; onDone?: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<RelayResult[] | null>(null);
+  const [reading, setReading] = useState(!!check);
+  useEffect(() => void check?.().finally(() => setReading(false)), []);
+  const checking = reading || !!pending;
   const go = async () => {
     setBusy(true);
     setError(null);
     try {
-      setResults(await invoke<RelayResult[]>("proposal_put", { kind, doc, note }));
+      setResults(await invoke<RelayResult[]>("proposal_put", { kind, doc, note, base }));
       onDone?.();
     } catch (e: any) {
       setError(e.message);
@@ -107,8 +122,8 @@ export function ProposeSheet({ kind, doc, changes, onClose, onDone }: { kind: Pr
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>{results ? "Done" : "Cancel"}</Button>
           {!results && (
-            <Button variant="primary" disabled={busy || !changes.length} onClick={go}>
-              {busy ? "Storing…" : "Propose"}
+            <Button variant="primary" disabled={busy || checking || !changes.length} onClick={go}>
+              {busy ? "Storing…" : checking ? "Checking what is live…" : "Propose"}
             </Button>
           )}
         </div>
@@ -121,6 +136,12 @@ export function ProposeSheet({ kind, doc, changes, onClose, onDone }: { kind: Pr
           <ul className="flex max-h-64 flex-col gap-1 overflow-auto text-caption">
             {changes.length ? changes.map((c, i) => <li key={i}>{c}</li>) : <li>No changes against what is live.</li>}
           </ul>
+          {stale && (
+            <p className="text-caption text-warn">
+              This draft was not started from what is live now, so it can undo a newer change. The key holder sees it marked as stale. To start from the live {kind === "team" ? "document, reload it on the Team page" : "policy, load the live version under Policy, History"} and make your changes again.
+            </p>
+          )}
+          {unread && !checking && <p className="select-text text-caption text-warn">Could not check everything that is live now ({unread}): this draft may undo a newer change.</p>}
           <Label text="Note for the key holder" hint="Why, ticket number. At most 500 characters.">
             <TextArea rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </Label>

@@ -101,8 +101,8 @@ try {
 
   // Policy publish + live read-back
   const live0 = await invoke("policy_live");
-  const draft = await invoke("policy_draft");
-  const pub = await invoke("policy_publish", { bundle: draft });
+  const [draft] = await invoke("policy_draft");
+  const pub = await invoke("policy_publish", { bundle: draft, reviewed: live0.bundle ? [live0.bundle, ...live0.split.map((s) => s.doc)] : [] });
   const live = await invoke("policy_live");
   const serials = JSON.stringify(live).match(/"serial":\s*(\d+)/g) || [];
   check("policy published and read back from both relays", JSON.stringify(pub).length > 2 && serials.length >= 2, `${serials.join(" ")}; before ${JSON.stringify(live0).slice(0, 80)}`);

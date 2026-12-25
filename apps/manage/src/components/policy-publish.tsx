@@ -3,13 +3,13 @@ import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
 import { api, host, invoke, midnight, type Change, type Device, type RelayResult } from "../lib/ipc";
-import { liveCount, liveLine, noRelay } from "../lib/live";
+import { liveCount, liveLine, noRelay, unchecked } from "../lib/live";
 import { ChangeList, PublishSheet, RelayResults, useLiveChanged } from "./publish";
-import { ProposeSheet, removeProposal } from "./proposals";
+import { ProposeSheet, removeProposal, StaleTick } from "./proposals";
 import { Badge, Button, IconButton, Modal, StatusDot } from "./ui";
 
 export function PolicyBar() {
-  const { live, liveError, changes, split, dirty, invalid, publish, go, reloadLive, can, draft, draftReady, draftError, saveError } = useApp();
+  const { live, liveError, changes, split, comparedWith, dirty, invalid, publish, go, reloadLive, can, draft, draftBase, draftStale, draftReady, draftError, saveError } = useApp();
   const [synced, setSynced] = useState<RelayResult[] | null>(null);
   const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -89,7 +89,7 @@ export function PolicyBar() {
           Read only
         </span>
       )}
-      {proposing && <ProposeSheet kind="policy" doc={draft} changes={changes.map((c) => c.text)} onClose={() => setProposing(false)} />}
+      {proposing && <ProposeSheet kind="policy" doc={draft} base={draftBase} stale={draftStale} check={reloadLive} pending={(comparedWith[0] ?? null) !== (live?.bundle ?? null)} unread={liveError ?? unchecked(live)} changes={changes.map((c) => c.text)} onClose={() => setProposing(false)} />}
       {synced && (
         <Modal
           onClose={() => setSynced(null)}
@@ -111,11 +111,12 @@ export function PolicyBar() {
 }
 
 export function PolicyPublish({ onClose }: { onClose: () => void }) {
-  const { draft, setDraft, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
+  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
   const [serial, setSerial] = useState<number | null>(null);
   const missing = live?.unconfigured ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
   const [ticked, setTicked] = useState(false);
+  const [staleOk, setStaleOk] = useState(false);
   // Signed with a previous admin key: whoever still has that key could have written it, so every rule is listed.
   const previous = !!live?.previous_key;
   const [all, setAll] = useState<Change[] | null>(null);
@@ -131,7 +132,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
   // Another key holder may have published since the last check.
   useEffect(() => void reloadLive(), []);
   // A tick covers only the changes it was set for.
-  useEffect(() => setTicked(false), [compared]);
+  useEffect(() => (setTicked(false), setStaleOk(false)), [compared]);
   useEffect(() => {
     invoke<string[]>("policy_minimum_check", { bundle: draft }).then(setMinimum, (e) => setMinimum([`Could not check the minimum version: ${e.message}`]));
   }, [draft]);
@@ -139,6 +140,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
   const run = async (skip: string[]) => {
     const r = await api.publish(draft, skip, comparedWith).catch(async (e) => {
       setTicked(false);
+      setStaleOk(false);
       await reloadLive();
       throw e;
     });
@@ -148,7 +150,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
       removeProposal(reviewing).catch(() => {});
       setReviewing(null);
     }
-    setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) });
+    setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) }, r.hash);
     reloadLive();
     return r.relays;
   };
@@ -157,7 +159,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
     <PublishSheet
       title="Publish policy"
       action="Publish"
-      blocked={(mustTick && !ticked) || (previous && (!all || !checked)) || !!notice || !minimum}
+      blocked={(mustTick && !ticked) || (draftStale && !staleOk) || (previous && (!all || !checked)) || !!notice || !minimum}
       run={run}
       onClose={onClose}
       after={() => serial != null && <Adoption serial={serial} />}
@@ -213,6 +215,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
           </label>
         </div>
       )}
+      {draftStale && <StaleTick what={reviewing?.kind === "policy" ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
       {mustTick && (
         <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
           <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />

@@ -107,7 +107,7 @@ compromise that reaches content.
 | Windows of the host process | From 0.7.2 the host accepts a connection window (`--cm`) only when the pipe is served by the same program in the same Windows session. Otherwise it starts its own window, and without one it refuses the session. | core `ipc/windows.rs` `connect_window` |
 | TetherQS's admin helper | From 0.7.2 the program file is locked (no writing, renaming or deleting) and compared with the file the running process was started from before a helper is started from it; helper and TetherQS check each other's program, and the picture is passed in named memory that only SYSTEM, administrators and that user can open. Between the customer's Yes and the start of the elevated process Windows itself protects the file no further, and without a code signature its prompt names no publisher. | core `platform/windows/own_exe.rs`, `ipc/portable.rs`, `server/portable_service` |
 | Recording consent | Tether's recorder requires an explicit Allow from the other party for every session, regardless of policy. A reconnect of the same session (resume ticket, up to 2 minutes) keeps the answer until the person switches it off. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
-| Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). | `diag.rs`, `server/api` |
+| Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). Tether Manage reads at most 4 MiB of an upload's `diagnostics.json` and shows at most 8 MiB of text. | `diag.rs`, `server/api` |
 
 ### Invitation links
 
@@ -240,7 +240,13 @@ operate (devices, status, session and team audit, policy history, releases; diag
 device removal and token revocation for an Operator) and stores **proposals** (unsigned, never
 live). Everything that signs or publishes needs the admin key, which stays in the vault on a key
 holder's PC under the passphrase; while someone without KeyHolder is signed in, Tether Manage's
-vault does not sign. The same person may propose and sign (a key holder can publish alone anyway);
+vault does not sign. A proposal is only what its proposer states. A policy or team proposal names
+the live document its draft was started from; when another one is live now, publishing it needs an
+extra tick, because it can undo a newer change (a deny list entry, a minimum version). Somebody can
+state a current one, so the list of changes in the publish sheet is the check that counts. The file
+address and SHA-256 values of a release proposal are shown as not verified: a matching file is the
+proposed one, not necessarily the built one. The key holder confirms with a tick that the file comes
+from the build run and matches its `SHA256SUMS`; Tether Manage cannot check that itself. The same person may propose and sign (a key holder can publish alone anyway);
 the record says so (`same_person`). A publish without a sign-in (break-glass) is recorded under the
 admin key only, naming no person ([docs/management.md](docs/management.md#sign-in-and-roles)).
 

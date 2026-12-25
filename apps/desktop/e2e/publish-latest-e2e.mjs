@@ -130,7 +130,9 @@ try {
 
   // Seed a live policy on both relays, then lock: the run starts at the unlock screen like the admin's.
   await invoke("keys_unlock", { passphrase: PASS });
-  const seeded = await invoke("policy_publish", { bundle: await invoke("policy_draft") });
+  const [bundle] = await invoke("policy_draft");
+  const now = await invoke("policy_live");
+  const seeded = await invoke("policy_publish", { bundle, reviewed: now.bundle ? [now.bundle, ...now.split.map((s) => s.doc)] : [] });
   await invoke("keys_lock");
   await page.reload();
   await page.locator("input[type=password]").waitFor({ timeout: 30000 });
