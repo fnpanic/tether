@@ -29,6 +29,8 @@ const vm = (...a) => {
   if (!m) throw new Error(`vm-console ${a.join(" ")}: ${out.slice(-300)}`);
   return m[1].trim();
 };
+// The page has several canvases; an unused one is 0 or 300 wide.
+const pictureWidth = (v) => v.evaluate(() => Math.max(0, ...[...document.querySelectorAll("canvas")].map((c) => c.width).filter((w) => w > 300)));
 const arrived = () => Buffer.from(vm("-Action", "read"), "base64").toString("utf8");
 const killTech = () => execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name='tether.exe'" | Where-Object { $_.ExecutablePath -eq '${resolve(TECH)}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: "ignore" });
 
@@ -56,9 +58,9 @@ try {
   await until("first frame", async () => {
     const accept = qs.getByRole("button", { name: "Accept" });
     if (await accept.isVisible().catch(() => false)) await accept.click();
-    return v.evaluate(() => (document.querySelector("canvas")?.width ?? 300) !== 300);
+    return pictureWidth(v);
   }, 60000);
-  const width = await v.evaluate(() => document.querySelector("canvas").width);
+  const width = await pictureWidth(v);
   const mouse = (mask, x, y) => ipc(v, "session_mouse", { key, mask, x, y, alt: false, ctrl: false, shift: false, command: false });
   const type = (text) => ipc(v, "session_type_text", { key, text });
 
@@ -67,9 +69,8 @@ try {
     const lines = [TEXT[layout], PASSWORD, LACKS[layout]];
     try {
       const st = vm("-Action", "start", "-Kind", kind, "-Layout", layout);
-      // The title bar: a click into a classic console starts a selection.
       const x = Math.round(width / 2);
-      for (const m of [0, 1 | 8, 2 | 8]) await mouse(m, x, kind === "form" ? 200 : 8), await sleep(120);
+      for (const m of [0, 1 | 8, 2 | 8]) await mouse(m, x, 200), await sleep(120);
       await sleep(800);
       for (const l of lines) await type(kind === "psreadline" ? `put '${l}'\n\n` : `${l}\n\n`), await sleep(1500);
       if (process.env.SHOTS) await v.screenshot({ path: join(process.env.SHOTS, `${kind}-${layout}.png`) });

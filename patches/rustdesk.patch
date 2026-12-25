@@ -8118,7 +8118,7 @@ index c331cd5..9ecc899 100644
  #[cfg(target_os = "linux")]
  mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 4b2eec8..fa2f865 100644
+index 4b2eec8..263b53b 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -28,6 +28,7 @@ use cidr_utils::cidr::IpCidr;
@@ -9877,7 +9877,7 @@ index 4b2eec8..fa2f865 100644
 +    use hbb_common::config::OVERWRITE_SETTINGS;
 +    use hbb_common::rendezvous_proto::control_permissions::Permission as Relayed;
 +
-+    const SETTINGS: [(&str, &str); 2] = [(keys::OPTION_APPROVE_MODE, "click"), (keys::OPTION_ENABLE_TERMINAL, "N")];
++    const SETTINGS: [(&str, &str); 3] = [("2fa", ""), (keys::OPTION_APPROVE_MODE, "click"), (keys::OPTION_ENABLE_TERMINAL, "N")];
 +
 +    /// One pipe name, one set of options and one registry of unauthorized connections per process:
 +    /// one test at a time, with these settings while it runs.
@@ -10384,10 +10384,10 @@ index 4b2eec8..fa2f865 100644
 +}
 diff --git a/src/server/console_text.rs b/src/server/console_text.rs
 new file mode 100644
-index 0000000..f6fa472
+index 0000000..1bc16e5
 --- /dev/null
 +++ b/src/server/console_text.rs
-@@ -0,0 +1,472 @@
+@@ -0,0 +1,491 @@
 +//! Tether: text typed into a console window of this Windows computer (Command Prompt, PowerShell,
 +//! Windows Terminal).
 +//!
@@ -10395,7 +10395,10 @@ index 0000000..f6fa472
 +//! foreground, and only for one, `input_service` types a text with the keys of the layout in use.
 +//! The sign-in screen, admin prompts and all other windows keep getting the characters.
 +
-+use std::collections::HashMap;
++use std::{
++    collections::HashMap,
++    sync::{Arc, Mutex},
++};
 +use winapi::{
 +    ctypes::c_int,
 +    shared::{
@@ -10422,28 +10425,34 @@ index 0000000..f6fa472
 +struct Layout {
 +    /// The simplest press first.
 +    keys: Vec<(char, Stroke)>,
-+    /// These type nothing by themselves; what they make of the next key is asked with `compose`.
-+    dead: Vec<Stroke>,
++    /// What a dead key makes of the key after it.
++    composed: Vec<(char, [Stroke; 2])>,
++}
++
++impl Layout {
++    fn new(
++        keys: Vec<(char, Stroke)>,
++        dead: &[Stroke],
++        mut compose: impl FnMut(Stroke, Stroke) -> Option<char>,
++    ) -> Self {
++        let mut composed = vec![];
++        for d in dead {
++            for (_, k) in &keys {
++                composed.extend(compose(*d, *k).map(|c| (c, [*d, *k])));
++            }
++        }
++        Self { keys, composed }
++    }
 +}
 +
 +/// The presses that type `c`: one key, or a dead key and the key after it ("^" is the dead key and
 +/// Space on a German keyboard). `None`: the layout cannot type it.
-+fn strokes(
-+    c: char,
-+    layout: &Layout,
-+    mut compose: impl FnMut(Stroke, Stroke) -> Option<char>,
-+) -> Option<Vec<Stroke>> {
-+    if let Some((_, key)) = layout.keys.iter().find(|(k, _)| *k == c) {
-+        return Some(vec![*key]);
-+    }
-+    for dead in &layout.dead {
-+        for (_, key) in &layout.keys {
-+            if compose(*dead, *key) == Some(c) {
-+                return Some(vec![*dead, *key]);
-+            }
-+        }
-+    }
-+    None
++fn strokes(c: char, layout: &Layout) -> Option<Vec<Stroke>> {
++    let key = layout.keys.iter().find(|(k, _)| *k == c);
++    key.map(|(_, k)| vec![*k]).or_else(|| {
++        let pair = layout.composed.iter().find(|(k, _)| *k == c);
++        pair.map(|(_, p)| p.to_vec())
++    })
 +}
 +
 +/// One event for `SendInput`.
@@ -10508,12 +10517,12 @@ index 0000000..f6fa472
 +    let Some((conhost, hkl)) = foreground_console() else {
 +        return false;
 +    };
-+    let layout = read_layout(hkl);
++    let layout = known_layout(hkl);
 +    release_held();
 +    let mut known = HashMap::new();
 +    for c in text.replace("\r\n", "\r").replace('\n', "\r").chars() {
 +        let keys = known.entry(c).or_insert_with(|| {
-+            strokes(c, &layout, |dead, key| compose(dead, key, hkl))
++            strokes(c, &layout)
 +                .map(|s| presses(&s))
 +                // Windows Terminal takes characters it is sent, and not every version Alt codes.
 +                .or_else(|| ansi(c, hkl).filter(|_| conhost).map(alt_code))
@@ -10584,6 +10593,19 @@ index 0000000..f6fa472
 +    altgr: false,
 +};
 +
++/// Read once per layout, before its first key is sent: asking what a dead key does uses the state in
++/// which the console's own dead key waits for its letter, so between two keys it garbles the text.
++fn known_layout(hkl: HKL) -> Arc<Layout> {
++    static KNOWN: Mutex<Vec<(usize, Arc<Layout>)>> = Mutex::new(vec![]);
++    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some((_, layout)) = known.iter().find(|(h, _)| *h == hkl as usize) {
++        return layout.clone();
++    }
++    let layout = Arc::new(read_layout(hkl));
++    known.push((hkl as usize, layout.clone()));
++    layout
++}
++
 +fn read_layout(hkl: HKL) -> Layout {
 +    // The typing keys without the number pad, Escape and Backspace.
 +    let scans = (0x02..=0x0D)
@@ -10591,20 +10613,17 @@ index 0000000..f6fa472
 +        .chain(0x1E..=0x29)
 +        .chain(0x2B..=0x35)
 +        .chain([0x39, 0x56, 0x73, 0x7D]);
-+    let mut layout = Layout {
-+        keys: vec![],
-+        dead: vec![],
-+    };
++    let (mut keys, mut dead) = (vec![], vec![]);
 +    for (altgr, shift) in [(false, false), (false, true), (true, false), (true, true)] {
 +        for scan in scans.clone() {
 +            let vk = unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, hkl) } as u8;
 +            let (scan, s) = (scan as u8, |scan| Stroke { vk, scan, shift, altgr });
 +            match typed(s(scan), 4, hkl) {
 +                Ok(Some(c)) if vk != 0 && (!c.is_control() || matches!(c, '\r' | '\t')) => {
-+                    layout.keys.push((c, s(scan)))
++                    keys.push((c, s(scan)))
 +                }
 +                Err(()) => {
-+                    layout.dead.push(s(scan));
++                    dead.push(s(scan));
 +                    // Before Windows 10 1607 the dead key waits now; elsewhere this does nothing.
 +                    typed(SPACE, 4, hkl).ok();
 +                }
@@ -10612,13 +10631,16 @@ index 0000000..f6fa472
 +            }
 +        }
 +    }
-+    layout
++    Layout::new(keys, &dead, |d, k| compose(d, k, hkl))
 +}
 +
 +/// What `key` types right after the dead key `dead`.
 +fn compose(dead: Stroke, key: Stroke, hkl: HKL) -> Option<char> {
 +    typed(dead, 0, hkl).err()?;
-+    typed(key, 0, hkl).ok()?
++    typed(key, 0, hkl).unwrap_or_else(|()| {
++        typed(SPACE, 0, hkl).ok(); // another dead key: do not leave it waiting
++        None
++    })
 +}
 +
 +/// `c` in the code page Alt codes use, that of the layout's language.
@@ -10747,7 +10769,7 @@ index 0000000..f6fa472
 +        }
 +    }
 +
-+    fn layout(rows: Rows, altgr: &[(u8, char)], dead: &[Stroke]) -> Layout {
++    fn layout(rows: Rows, altgr: &[(u8, char)], dead: &[Stroke], compose: fn(Stroke, Stroke) -> Option<char>) -> Layout {
 +        let row = |shift: bool| {
 +            rows.iter().flat_map(move |(first, plain, shifted)| {
 +                let row = if shift { shifted } else { plain }.chars();
@@ -10755,10 +10777,7 @@ index 0000000..f6fa472
 +            })
 +        };
 +        let altgr = altgr.iter().map(|(scan, c)| (*c, key(*scan, false, true)));
-+        Layout {
-+            keys: row(false).chain(row(true)).chain(altgr).collect(),
-+            dead: dead.to_vec(),
-+        }
++        Layout::new(row(false).chain(row(true)).chain(altgr).collect(), dead, compose)
 +    }
 +
 +    const CIRCUMFLEX: Stroke = Stroke { vk: 0, scan: 0x29, shift: false, altgr: false };
@@ -10766,7 +10785,7 @@ index 0000000..f6fa472
 +    const GRAVE: Stroke = Stroke { vk: 0, scan: 0x0D, shift: true, altgr: false };
 +
 +    fn german() -> Layout {
-+        layout(GERMAN, GERMAN_ALTGR, &[ACUTE, CIRCUMFLEX, GRAVE])
++        layout(GERMAN, GERMAN_ALTGR, &[ACUTE, CIRCUMFLEX, GRAVE], german_compose)
 +    }
 +
 +    /// The German dead keys with Space and with "e".
@@ -10783,7 +10802,7 @@ index 0000000..f6fa472
 +    #[test]
 +    fn types_with_a_german_keyboard() {
 +        let layout = german();
-+        let of = |c| strokes(c, &layout, german_compose);
++        let of = |c| strokes(c, &layout);
 +        assert_eq!(of('z'), Some(vec![key(0x15, false, false)]));
 +        assert_eq!(of('Y'), Some(vec![key(0x2C, true, false)]));
 +        assert_eq!(of('@'), Some(vec![key(0x10, false, true)]));
@@ -10800,8 +10819,8 @@ index 0000000..f6fa472
 +
 +    #[test]
 +    fn types_with_an_english_keyboard() {
-+        let layout = layout(US, &[], &[]);
-+        let of = |c| strokes(c, &layout, |_, _| None);
++        let layout = layout(US, &[], &[], |_, _| None);
++        let of = |c| strokes(c, &layout);
 +        assert_eq!(of('z'), Some(vec![key(0x2C, false, false)]));
 +        assert_eq!(of('@'), Some(vec![key(0x03, true, false)]));
 +        assert_eq!(of('^'), Some(vec![key(0x07, true, false)]));
@@ -10833,23 +10852,23 @@ index 0000000..f6fa472
 +            // Language and layout: the plain German and US keyboards, not a variant of them.
 +            let known = match *hkl as usize as u32 {
 +                0x0407_0407 => german(),
-+                0x0409_0409 => layout(US, &[], &[]),
++                0x0409_0409 => layout(US, &[], &[], |_, _| None),
 +                _ => continue,
 +            };
 +            let real = read_layout(*hkl);
 +            for (c, _) in &known.keys {
-+                let want = strokes(*c, &known, |_, _| None).unwrap();
-+                let found = strokes(*c, &real, |d, k| compose(d, k, *hkl)).unwrap();
++                let want = strokes(*c, &known).unwrap();
++                let found = strokes(*c, &real).unwrap();
 +                assert_eq!(want, plain(&found), "{c}");
 +            }
-+            assert_eq!(plain(&real.dead), known.dead);
-+            if known.dead.is_empty() {
++            assert_eq!(real.composed.is_empty(), known.composed.is_empty());
++            if known.composed.is_empty() {
 +                assert_eq!(ansi('ä', *hkl), Some(228));
 +                assert_eq!(ansi('€', *hkl), Some(128));
 +                assert_eq!(ansi('ł', *hkl), None);
 +            }
-+            for c in "^´`éèêâ".chars().filter(|_| !known.dead.is_empty()) {
-+                let found = strokes(c, &real, |d, k| compose(d, k, *hkl)).unwrap();
++            for c in "^´`éèêâ".chars().filter(|_| !known.composed.is_empty()) {
++                let found = strokes(c, &real).unwrap();
 +                assert_eq!(found.len(), 2, "{c}");
 +                assert_eq!(compose(found[0], found[1], *hkl), Some(c));
 +            }
