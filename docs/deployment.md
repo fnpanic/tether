@@ -275,6 +275,10 @@ all the same, for its audit log, device status and settings.
 `scripts/test-relay-restore.sh` runs this on empty folders with the real hbbs and tether-api: an existing
 host is accepted by the restored relay, another computer that claims its ID is refused.
 
+Run on two empty Ubuntu 24.04 machines (WSL, real systemd) on 2026-12-25: installed and backed up on one,
+restored on the other. Same server key and settings, all services up, the known host accepted, another
+computer with its ID refused, and a second `restore` over the live relay refused.
+
 ## Update: the agent through Tether (0.7.0)
 
 Tether 0.7.0 can install the health monitoring agent itself ([health.md](health.md#installing-the-agent-through-tether)).
