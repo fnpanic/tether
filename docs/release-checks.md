@@ -23,6 +23,7 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
 | `vm-two-users-e2e` (on its own, see its header) | Two Windows users of one PC run TetherQS at the same time, each with its own ID; a session to one does not reach the other |
 | `qs-update-e2e` (on its own, on this PC, no VM) | A TetherQS update that does not start: the previous version comes back and says so, also when the window is closed or Windows signs out |
+| `invite-real-e2e` (on its own, on this PC with WSL, no VM; needs debug builds with test keys, see its header, so it says nothing about the release files) | Invitation links with the real programs: off by default, link, page and download, code from the file name (also started again, or while TetherQS is open) and typed, connect and **Accept**, a second computer refused, **Withdraw**; ID and one-time password work with the feature on and off |
 | `mac-pointer-e2e` (on its own, see its header) | A Mac host: its mouse pointer is not in the picture |
 
 `--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
