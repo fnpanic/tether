@@ -102,7 +102,7 @@ async function windowsSessions(browser, name) {
     check(tag("Enter shows the current session"), (await shows(1)) && !(await dialog.isVisible()) && String(await chosen()) === "1", String(await chosen()));
 
     await open();
-    await until(() => other.isVisible(), 5000);
+    await until(() => current.evaluate((b) => b === document.activeElement), 5000); // Tab starts from there
     await p.keyboard.press("Tab");
     await p.keyboard.press("Enter");
     check(tag("Tab, Enter: the host restarts in the other session, which then shows, asked once"), (await shows(3)) && !(await dialog.isVisible()) && String(await chosen()) === "3,3", String(await chosen()));
@@ -198,10 +198,10 @@ async function recordingAndTyping(browser, name) {
   const rec = p.getByText("REC", { exact: true });
   check(tag("policy recording always, nobody answered: the session says it is not recorded"), await until(() => not.isVisible(), 5000));
   await emit("record_status", { start: true });
-  check(tag("recording: REC instead"), (await until(() => rec.isVisible(), 2000)) && !(await not.isVisible()));
+  check(tag("recording: REC instead"), await until(async () => (await rec.isVisible()) && !(await not.isVisible()), 2000));
   await emit("record_error", { text: "the file could not be written (disk full or folder not available)" });
   await emit("record_status", { start: false });
-  check(tag("a recording that cannot be written ends and says why"), (await until(() => p.getByText(/^Recording stopped: the file could not be written/).isVisible(), 2000)) && (await not.isVisible()) && !(await rec.isVisible()));
+  check(tag("a recording that cannot be written ends and says why"), await until(async () => (await p.getByText(/^Recording stopped: the file could not be written/).isVisible()) && (await not.isVisible()) && !(await rec.isVisible()), 2000));
 
   const menu = p.getByRole("button", { name: "Keyboard", exact: true });
   const open = async () => {
