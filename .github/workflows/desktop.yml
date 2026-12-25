@@ -176,10 +176,12 @@ jobs:
         run: |
           VCPKG_ROOT="$PWD/.tools/vcpkg" LIBCLANG_PATH="$(brew --prefix llvm)/lib" PATH="$PWD/.tools/bin:$PATH"
           export VCPKG_ROOT LIBCLANG_PATH PATH
+          rc=0 # both apps, also when the first one fails
           for app in desktop quick; do
             echo "== $app"
-            (cd "apps/$app/src-tauri" && cargo test --target aarch64-apple-darwin)
+            (cd "apps/$app/src-tauri" && cargo test --no-fail-fast --target aarch64-apple-darwin) || rc=1
           done
+          exit $rc
 
   # Tether Manage. It needs none of the four values: a new organisation creates its keys with it first.
   manage:
