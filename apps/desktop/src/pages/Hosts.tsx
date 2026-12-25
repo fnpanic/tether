@@ -40,7 +40,7 @@ import { healthAlerts, type Sent } from "../lib/hosts/notify";
 import { applyRules } from "../lib/hosts/rules";
 import { parse, search } from "../lib/hosts/query";
 import { asOf, chipLines, faultsHint, lookupFor, NEGATED_NOTE, negatedSoftware, runnable, searcher, softwareTerms, termsKey, type SwState } from "../lib/hosts/software";
-import { actions, flush, useHosts, useReadOnly } from "../lib/hosts/store";
+import { actions, flush, removeText, useHosts, useReadOnly } from "../lib/hosts/store";
 import { PERM_TEXT, usePerms } from "../lib/signin";
 import { HostTable, smartOrder, sortHosts, type Sort } from "../components/hosts/HostTable";
 import { Detail } from "../components/hosts/Detail";
@@ -693,9 +693,10 @@ export function Hosts() {
       {dlg === "remove" && (
         <Modal onClose={() => setDlg(null)}>
           <h2 className="text-headline font-semibold">Remove {targets.length === 1 ? label(byId.get(targets[0]) ?? { id: targets[0], name: "", hostname: "", user: "" }) : `${targets.length.toLocaleString()} hosts`}?</h2>
-          <p className="mt-2 text-caption text-muted">Removes names, tags, notes and the recent entry on this PC. Organisation devices stay listed while Team shows them.</p>
+          <p className="mt-2 text-caption text-muted">{removeText(!!st.store.team?.enabled, ro)}</p>
           <div className="mt-6 flex justify-end gap-2">
-            <Button variant="pearl" onClick={() => setDlg(null)}>
+            {/* A second key press must not remove. */}
+            <Button variant="pearl" data-autofocus onClick={() => setDlg(null)}>
               Cancel
             </Button>
             <Button

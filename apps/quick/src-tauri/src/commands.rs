@@ -200,6 +200,10 @@ fn cm_chat(id: i32, text: String) -> R<()> {
 
 #[tauri::command]
 fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
+    // Allowed only by the answer to the technician's question; it can be taken back here.
+    if name == "recording" && !enabled {
+        return cm_record_consent(id, false);
+    }
     let (_, feature, _) = PERMS.iter().find(|(n, _, _)| *n == name).ok_or("unknown permission")?;
     if enabled && denied(&policy::current(), feature) {
         return Err("Your administrator does not allow this.".into());
@@ -251,6 +255,7 @@ pub fn revoke(e: &tether_trust::policy::Effective, clients: &[Value]) {
 fn cm_record_consent(connId: i32, allow: bool) -> R<()> {
     hbb_common::log::info!("record consent for {connId}: {allow}");
     librustdesk::ui::cm::record_consent(connId, allow);
+    sink::set_field(connId, "recording", allow);
     Ok(())
 }
 
@@ -429,6 +434,12 @@ mod tests {
     fn proxy_url_without_credentials() {
         assert_eq!(without_credentials("http://alice:s3cret@proxy.corp:8080"), "http://proxy.corp:8080/");
         assert_eq!(without_credentials("alice:s3cret@proxy"), "(not a URL)");
+    }
+
+    #[test]
+    fn recording_can_be_taken_back_but_not_switched_on() {
+        assert!(cm_permission(1, "recording".into(), true).is_err());
+        assert!(cm_permission(1, "recording".into(), false).is_ok());
     }
 
     #[test]

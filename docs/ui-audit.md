@@ -28,7 +28,7 @@ Each state in light and dark, at every size of its window:
 | Tether main, Advanced | 1280×800 (default), 1000×600 (min), 1280×672, 1093×566, 911×464 | 5,000 hosts, no hosts, no match, detail panel, selection bar, palette, tag rules, tag colours, Team, open sessions, keyboard help, Settings |
 | Tether connection window | 380×560 (fixed), 380×464 | two clients, second tab |
 | Tether session | 1280×800 (default), 640×400 (min), 1280×672, 1093×566, 911×464 | toolbar, remote actions menu, lock confirmation, quality menu, statistics, chat; file transfer |
-| TetherQS | 420×560 (fixed), 420×464 | idle, click-only, long branding and logo, update and macOS banners, update required, request (long name), request with banners, session, chat with long messages, two sessions, two sessions with chat, Help/Diagnostics, recording consent |
+| TetherQS | 420×560 (fixed), 420×464 | idle, click-only, long branding and logo, update and macOS banners, update required, request (long name), request with banners, session, chat with long messages, two sessions, two sessions with chat, recording allowed, Help/Diagnostics, recording consent |
 | Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, signed in with a work account, all 11 pages, a rewritten team activity list, 10,000 devices, 4,500 session events, new group, add technician, new custom app, diagnostics ticket, policy publish sheet |
 
 Window chrome that only a real window has (reasoned from code): the Windows title bar controls

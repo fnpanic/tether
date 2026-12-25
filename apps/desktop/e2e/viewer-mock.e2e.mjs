@@ -186,6 +186,41 @@ async function windowsSessions(browser, name) {
   }
 }
 
+/** What the session says about its recording, and typing the clipboard. */
+async function recordingAndTyping(browser, name) {
+  const tag = (s) => `[${name}] ${s}`;
+  const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await p.addInitScript(() => (window.__mockCalls = []));
+  await p.goto(`http://localhost:${PORT}/?rec=always#/session/mock?peer=184392571`, { timeout: 120000 });
+  const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+  const not = p.getByTestId("not-recorded");
+  const rec = p.getByText("REC", { exact: true });
+  check(tag("policy recording always, nobody answered: the session says it is not recorded"), await until(() => not.isVisible(), 5000));
+  await emit("record_status", { start: true });
+  check(tag("recording: REC instead"), (await until(() => rec.isVisible(), 2000)) && !(await not.isVisible()));
+  await emit("record_error", { text: "the file could not be written (disk full or folder not available)" });
+  await emit("record_status", { start: false });
+  check(tag("a recording that cannot be written ends and says why"), (await until(() => p.getByText(/^Recording stopped: the file could not be written/).isVisible(), 2000)) && (await not.isVisible()) && !(await rec.isVisible()));
+
+  const menu = p.getByRole("button", { name: "Keyboard", exact: true });
+  const open = async () => {
+    if (!(await menu.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click();
+    await menu.click();
+  };
+  const type = p.getByRole("menuitem", { name: /^Type clipboard text/ });
+  await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000);
+  await open();
+  check(tag("Type clipboard text names its limit"), /Does not work in console windows/.test(await type.innerText()));
+  await type.click();
+  check(tag("Type clipboard text asks the backend for it"), await until(async () => (await calls("session_type_clipboard")).length === 1, 2000));
+  await emit("permission", { name: "keyboard", value: false });
+  await sleep(200);
+  await open();
+  check(tag("not offered while the host takes no input"), (await p.getByRole("menuitemcheckbox").first().isVisible()) && !(await type.isVisible()));
+  await p.close();
+}
+
 /** The file transfer window: how jobs end, a lost connection, overwrite answers, deletes, big folders. */
 async function fileTransfers(browser, name) {
   const tag = (s) => `[${name}] file transfer: ${s}`;
@@ -355,6 +390,7 @@ async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
   await windowsSessions(browser, name);
+  await recordingAndTyping(browser, name);
   await fileTransfers(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));

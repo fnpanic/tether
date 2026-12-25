@@ -64,6 +64,14 @@ async function run(name) {
   check(tag("window asked to fit the inventory"), (await calls("main_window_fit")).some((c) => c.advanced === true));
   await p.getByRole("button", { name: "Simple view" }).click();
   check(tag("Simple view switches back"), await until(() => p.getByRole("textbox", { name: "Remote device ID" }).isVisible()));
+  // Remove from recents: at once, with an Undo that brings the device back to its place.
+  const recent = () => p.getByRole("button", { name: /^Connect to / }).allInnerTexts();
+  const cards = await recent();
+  await p.getByRole("button", { name: "More" }).first().click({ force: true });
+  await p.getByRole("button", { name: "Remove from recents" }).click();
+  check(tag("a removed recent device is gone, and it says what went with it"), (await until(async () => (await recent()).length === cards.length - 1, 2000)) && (await p.getByText(/removed, with its settings and saved password/).isVisible()));
+  await p.getByRole("button", { name: "Undo" }).click();
+  check(tag("Undo brings it back"), (await until(async () => String(await recent()) === String(cards), 2000)) && (await calls("restore_peer")).length === 1, String(await recent()));
   await p.goto(`${base}?hosts=50&ui=off#/`);
   await p.evaluate(() => localStorage.setItem("tether.mode", "advanced"));
   await p.reload();
@@ -210,6 +218,15 @@ async function run(name) {
   await p.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   await setQuery("#campaign:q4");
   check(tag("bulk remove"), (await p.getByText("No host matches").isVisible()));
+
+  // Remove hosts starts on Cancel: Delete, Enter removes nothing.
+  await setQuery("");
+  const before = await shown();
+  await rows().first().click();
+  await p.keyboard.press("Delete");
+  check(tag("Remove hosts starts on Cancel"), await until(() => p.evaluate(() => document.activeElement?.textContent?.trim() === "Cancel"), 2000));
+  await p.keyboard.press("Enter");
+  check(tag("Delete, Enter removes nothing"), (await until(async () => !(await p.getByRole("dialog").isVisible()), 2000)) && (await shown()) === before);
 
   // ---- Persistence (debounced save, survives a reload).
   await setQuery("");

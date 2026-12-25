@@ -44,6 +44,17 @@ pub fn primary_host() -> &'static str {
 
 /// API hosts, best first: the last one that answered, then compiled-in and policy servers.
 pub fn api_hosts() -> Vec<String> {
+    let mut v = configured_hosts();
+    let last = LAST_API_HOST.read().unwrap().clone();
+    if let Some(i) = v.iter().position(|h| *h == last) {
+        let h = v.remove(i);
+        v.insert(0, h);
+    }
+    v
+}
+
+/// API hosts in their configured order: compiled-in, then policy servers.
+fn configured_hosts() -> Vec<String> {
     if SERVER.is_none() {
         return Vec::new(); // never the upstream public servers
     }
@@ -53,12 +64,14 @@ pub fn api_hosts() -> Vec<String> {
         .filter(|h| !h.is_empty())
         .collect();
     v.dedup();
-    let last = LAST_API_HOST.read().unwrap().clone();
-    if let Some(i) = v.iter().position(|h| *h == last) {
-        let h = v.remove(i);
-        v.insert(0, h);
-    }
     v
+}
+
+/// The relays for the team's shared tags: always in the configured order, whichever answered
+/// another request last, so that everybody edits the document on the same relay.
+pub(crate) fn tag_relays() -> Vec<String> {
+    let dev = dev_apis();
+    if dev.is_empty() { configured_hosts() } else { dev }
 }
 
 static LAST_API_HOST: RwLock<String> = RwLock::new(String::new());
@@ -226,15 +239,7 @@ fn last_serial() -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn write_atomic(path: &PathBuf, data: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // The UI and `--server` processes write the same cache files: one temp file each.
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)
-}
+pub(crate) use tether_trust::write_atomic;
 
 /// Serial of the applied server key list (heartbeat `server_keys_serial`; 0 = none).
 static SERVER_KEYS_SERIAL: AtomicU64 = AtomicU64::new(0);

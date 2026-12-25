@@ -141,10 +141,12 @@ export function TextField({ className = "", ...rest }: React.InputHTMLAttributes
 /** Transient message at the bottom of the window. */
 export function useToast() {
   const [msg, setMsg] = useState<string | null>(null);
+  const [action, setAction] = useState<{ label: string; run: () => void }>();
   const t = useRef<number>(0);
   // Long messages stay long enough to read: about 60 ms per character, at least 1.8 s.
-  const show = (m: string, ms = Math.max(1800, m.length * 60)) => {
+  const show = (m: string, ms = Math.max(1800, m.length * 60), act?: { label: string; run: () => void }) => {
     setMsg(m);
+    setAction(act);
     clearTimeout(t.current);
     t.current = window.setTimeout(() => setMsg(null), ms);
   };
@@ -153,7 +155,8 @@ export function useToast() {
   // a dialog opened later would cover it (the top layer is ordered by time of showing). Without
   // popover support (older WKWebView) it stays a fixed layer of the page.
   const raise = (el: HTMLDivElement | null) => {
-    if (!el?.showPopover) return;
+    // Not while its button has the keyboard: hiding takes the focus away.
+    if (!el?.showPopover || el.contains(document.activeElement)) return;
     try {
       if (el.matches(":popover-open")) el.hidePopover();
       el.showPopover();
@@ -163,7 +166,20 @@ export function useToast() {
   };
   const node = msg ? (
     <div ref={raise} popover="manual" role="status" className="pointer-events-none fixed inset-x-0 bottom-8 top-auto z-50 m-0 flex h-auto w-auto justify-center overflow-visible border-0 bg-transparent p-0">
-      <div className="animate-rise rounded-full bg-ink px-5 py-2.5 text-caption text-canvas shadow-float">{msg}</div>
+      <div className="animate-rise rounded-full bg-ink px-5 py-2.5 text-caption text-canvas shadow-float">
+        {msg}
+        {action && (
+          <button
+            className="pointer-events-auto ml-3 font-semibold underline underline-offset-2"
+            onClick={() => {
+              setMsg(null);
+              action.run();
+            }}
+          >
+            {action.label}
+          </button>
+        )}
+      </div>
     </div>
   ) : null;
   return { show, node };

@@ -58,17 +58,35 @@ function fakeTauri(state) {
   let n = 0;
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
-    transformCallback: () => ++n,
+    transformCallback: (cb) => ((window.__cbs ??= {})[++n] = cb, n),
     unregisterCallback: () => {},
     convertFileSrc: (s) => s,
     invoke: async (cmd, args) => {
       window.__calls.push({ cmd, args });
       if (cmd === "state") return state;
       if (cmd === "cm_permission") state.clients.find((c) => c.id === args.id)[args.name] = args.enabled;
+      if (cmd === "plugin:event|listen") (window.__listeners ??= {})[args.event] = args.handler;
       return cmd.startsWith("plugin:") ? (cmd.endsWith("listen") ? ++n : false) : null;
     },
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+}
+
+/** Two technicians ask to record, the first one twice; a double click on Allow answers only the first. */
+async function questions(p, tag, cmd, ask) {
+  for (const id of [1, 2, 1]) await ask({ conn_id: id, peer_name: `Technician ${id}`, text: "" });
+  await sleep(700);
+  const dlg = p.getByRole("dialog");
+  check(tag("asked again: the question on screen stays the first technician's"), /Technician 1/.test(await dlg.innerText()));
+  await p.evaluate(() => ((window.__calls ?? window.__mockCalls).length = 0));
+  const answers = async () => JSON.stringify((await calls(p)).filter((c) => c.cmd === cmd).map((c) => [c.args.connId ?? c.args.id, c.args.allow]));
+  await dlg.getByRole("button", { name: "Allow", exact: true }).dblclick();
+  await sleep(200);
+  check(tag("a double click on Allow answers one question"), (await answers()) === "[[1,true]]" && /Technician 2/.test(await dlg.innerText()), await answers());
+  await sleep(500);
+  await dlg.getByRole("button", { name: "Allow", exact: true }).click();
+  await sleep(200);
+  check(tag("the next question can be answered after a moment"), (await answers()) === "[[1,true],[2,true]]" && !(await dlg.isVisible()), await answers());
 }
 
 const calls = (p) => p.evaluate(() => window.__calls ?? window.__mockCalls);
@@ -119,6 +137,7 @@ async function quick(name, port) {
   const c2 = await lastSw.click({ timeout: 3000 }).then(() => true, (e) => String(e.message).split("\n")[0]);
   const got = (await calls(p)).filter((c) => c.cmd === "cm_permission");
   check(tag("card 2: last switch (block input) sends cm_permission for connection 2"), c2 === true && got.length === 1 && got[0].args.id === 2 && got[0].args.name === "block_input" && got[0].args.enabled === true, c2 === true ? JSON.stringify(got) : c2);
+  await questions(p, tag, "cm_record_consent", (payload) => p.evaluate((payload) => window.__cbs[window.__listeners.cm]({ event: "cm", id: 1, payload: { name: "record_consent_request", payload } }), payload));
   await browser.close();
 }
 
@@ -140,6 +159,7 @@ async function cm(name, port) {
     const got = (await calls(p)).filter((c) => c.cmd === "cm_permission");
     check(tag(`connection ${id}: cm_permission for connection ${id}`), got.length === 1 && got[0].args.id === id && got[0].args.name === "clipboard" && got[0].args.enabled === false, JSON.stringify(got));
   }
+  await questions(p, tag, "cm_record_consent", (payload) => p.evaluate(async (payload) => (await import("/src/lib/mock.ts")).emit("cm", "record_consent_request", payload), payload));
   await browser.close();
 }
 

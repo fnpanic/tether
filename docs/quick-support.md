@@ -307,7 +307,9 @@ that build only) and zips it as `dist/macos/TetherQS-<version>-universal.zip`; s
 
 - Recording consent works like in the technician app: the request arrives as
   `record_consent_request`, the customer's answer goes to the core via `cm_record_consent`
-  (verified end to end: Deny → nothing recorded, Allow → playable file).
+  (verified end to end: Deny → nothing recorded, Allow → playable file). While recording is allowed
+  the card shows "Recording allowed" and the switch "Record the session", which only switches off.
+  Questions of several technicians are shown one after the other.
 - A release's `minimumVersion` and the policy key `update.minimum-version` block sessions also
   while `update.enabled` is off (the check still runs; nothing is offered or downloaded).
 - Starting TetherQS twice: the second instance finds the first one's IPC and exits.

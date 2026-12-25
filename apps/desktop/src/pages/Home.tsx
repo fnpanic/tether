@@ -294,6 +294,10 @@ export function Home() {
                   onRemove={async () => {
                     await api.removePeer(p.id);
                     loadPeers();
+                    toast.show(`${p.hostname || formatId(p.id)} removed, with its settings and saved password.`, 10_000, {
+                      label: "Undo",
+                      run: () => api.restorePeer(p.id).then(loadPeers, (e) => toast.show(errorText(e))),
+                    });
                   }}
                 />
               ))}

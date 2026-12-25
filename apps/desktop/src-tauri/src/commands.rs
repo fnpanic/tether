@@ -158,8 +158,14 @@ fn recent_peers() -> Vec<Value> {
 #[tauri::command]
 fn remove_peer(id: String) -> R<()> {
     security::check_peer_id(&id)?;
-    api::remove_peer(&id);
+    hosts::remove_peer(&id);
     Ok(())
+}
+
+/// Undo of the last `remove_peer`.
+#[tauri::command]
+fn restore_peer(id: String) -> R<()> {
+    hosts::restore_peer(&id)
 }
 
 #[tauri::command]
@@ -349,12 +355,48 @@ fn session_mac_force_quit(key: String) -> R<()> {
     with_session(&key, |_| keys::mac_force_quit(&key))
 }
 
+/// Most characters typed at once.
+const TYPE_MAX: usize = 4096;
+
 #[tauri::command]
 fn session_type_text(key: String, text: String) -> R<()> {
-    if text.len() > 4096 {
-        return Err("text too long".to_owned());
+    let n = text.chars().count();
+    if n > TYPE_MAX {
+        return Err(format!("The text is too long to type: {n} characters, at most {TYPE_MAX}."));
     }
-    with_session(&key, |s| s.input_string(&text))
+    with_session(&key, |s| {
+        for part in typed_parts(&text) {
+            match part {
+                Some(line) => s.input_string(line),
+                None => s.input_key("VK_RETURN", false, true, false, false, false, false),
+            }
+        }
+    })
+}
+
+/// Types this computer's clipboard text into the session (sign-in screen, UAC prompt, fields that
+/// refuse a paste). The text goes neither to the page nor into a log.
+#[tauri::command]
+async fn session_type_clipboard(key: String) -> R<()> {
+    let text = blocking(api::clipboard_text).await?.unwrap_or_default();
+    let text = typed_text(&text);
+    if text.is_empty() {
+        return Err("There is no text in the clipboard.".to_owned());
+    }
+    session_type_text(key, text)
+}
+
+/// One line break per line, and none at the end: a copied password must not press Enter.
+fn typed_text(s: &str) -> String {
+    let s = s.replace("\r\n", "\n");
+    s.strip_suffix('\n').unwrap_or(&s).to_owned()
+}
+
+/// The text of each line, and `None` for the Enter key between two lines: programs wait for the
+/// key, not for a line break character.
+fn typed_parts(s: &str) -> Vec<Option<&str>> {
+    let lines = s.split('\n').flat_map(|l| [None, Some(l)]).skip(1);
+    lines.filter(|p| *p != Some("")).collect()
 }
 
 #[tauri::command]
@@ -830,6 +872,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         tfa_disable,
         recent_peers,
         remove_peer,
+        restore_peer,
         install_service,
         open_session,
         session_start,
@@ -843,6 +886,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_release_keys,
         session_mac_force_quit,
         session_type_text,
+        session_type_clipboard,
         session_ctrl_alt_del,
         session_lock_screen,
         session_elevate,
@@ -950,7 +994,7 @@ fn hosts_peers() -> Vec<Value> {
 }
 
 #[tauri::command]
-async fn hosts_store_load() -> R<String> {
+async fn hosts_store_load() -> R<Option<String>> {
     blocking(hosts::load_store).await?
 }
 
@@ -1064,9 +1108,9 @@ async fn team_tags_get() -> R<Value> {
 }
 
 #[tauri::command]
-async fn team_tags_put(window: tauri::WebviewWindow, rev: u64, doc: String) -> R<Value> {
+async fn team_tags_put(window: tauri::WebviewWindow, relay: String, rev: u64, doc: String) -> R<Value> {
     main_only(&window)?;
-    blocking(move || team::tags_put(rev, &doc)).await?
+    blocking(move || team::tags_put(&relay, rev, &doc)).await?
 }
 
 #[tauri::command]
@@ -1166,14 +1210,14 @@ fn session_policy_get(id: String) -> R<String> {
 }
 
 /// Start/stop recording. Starting without the host's permission asks the host user first.
+/// The folder can be on a slow share: not on the UI thread. The page sends one call at a time.
 #[tauri::command]
-fn session_record(key: String, start: bool) -> R<()> {
+async fn session_record(key: String, start: bool) -> R<()> {
     if start {
         if crate::policy::get("recording.mode") == "off" {
             return Err("Recording is disabled by policy.".to_owned());
         }
-        recording::apply_folder();
-        recording::started();
+        blocking(|| recording::apply_folder().map(|_| recording::started())).await??;
     }
     with_session(&key, |s| s.record_screen(start))
 }
@@ -1289,6 +1333,10 @@ mod tests {
         assert!(super::check_chat(&"x".repeat(super::CHAT_MAX + 1)).is_err());
         assert!(super::session_login("k".into(), "p".repeat(129), false).unwrap_err().contains("too long"));
         assert!(super::session_type_text("k".into(), "t".repeat(4097)).unwrap_err().contains("too long"));
+        // Characters, not bytes: this one only fails for the missing session.
+        assert!(!super::session_type_text("k".into(), "ä".repeat(4096)).unwrap_err().contains("too long"));
+        assert_eq!(super::typed_text("a\r\nb\r\n"), "a\nb");
+        assert_eq!(super::typed_parts("a\n\nb"), [Some("a"), None, None, Some("b")]);
         assert!(super::session_webcodecs_failed("k".into(), 8, 0).is_err());
         assert!(super::session_webcodecs_failed("k".into(), 255, 0).is_err());
         assert!(super::session_key("k".into(), "KeyA".into(), true, 0, Some("x".repeat(33))).is_err());

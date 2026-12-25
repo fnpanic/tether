@@ -67,6 +67,20 @@ the context-menu key, and Alt+Tab if **Send Alt+Tab** is on.
   **Remote actions → Send Ctrl+Alt+Del**.
 - Caps Lock and Num Lock also toggle locally; their state goes with every key.
 
+## Type clipboard text
+
+**Keyboard → Type clipboard text** types this computer's clipboard into the remote computer, for
+places that refuse a paste: the sign-in screen, an administrator prompt, some password fields.
+
+- At most 4,096 characters; a longer text is refused with a message and nothing is typed.
+- Between two lines the Enter key is pressed. One line break at the very end is left out, so a copied password
+  is not sent off by itself.
+- It does not work in console windows (Command Prompt, PowerShell) yet
+  ([unattended.md](unattended.md#open)).
+- The entry is missing in a View only session and while the other person has turned control off.
+- The app reads the clipboard itself (`session_type_clipboard`); the text goes neither to the page
+  nor into a log.
+
 ## Local keyboard (Ctrl+Alt+Home)
 
 Every key typed in a session window goes to the remote computer, so the toolbar could only be

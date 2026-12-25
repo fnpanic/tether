@@ -70,6 +70,8 @@ function wtsShow() {
 /** What `session_parent` says about the session a file transfer was opened from. */
 export const ft = { parent: "none" };
 
+let removed: [number, (typeof state.peers)[number]?] = [-1];
+
 export const mock = {
   async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
     const a = args ?? {};
@@ -86,7 +88,11 @@ export const mock = {
         if (new URLSearchParams(location.search).get("recent") === "0") return [] as T;
         return (new URLSearchParams(location.search).has("hosts") ? [...state.peers, ...(await fleet()).peers.slice(0, 40)] : state.peers) as T;
       case "remove_peer":
+        removed = [state.peers.findIndex((p) => p.id === a.id), state.peers.find((p) => p.id === a.id)];
         state.peers = state.peers.filter((p) => p.id !== a.id);
+        return undefined as T;
+      case "restore_peer":
+        if (removed[1]) state.peers.splice(removed[0], 0, removed[1]);
         return undefined as T;
       case "tfa_enabled":
         return (state.options["2fa"] === "on") as T;
@@ -166,9 +172,9 @@ export const mock = {
       case "hosts_store_load":
         try {
           const f = await fleet();
-          return (localStorage.getItem("tether.mock.hostsStore") ?? (f.peers.length ? f.store : "")) as T;
+          return (localStorage.getItem("tether.mock.hostsStore") ?? (f.peers.length ? f.store : null)) as T;
         } catch {
-          return "" as T;
+          return null as T;
         }
       case "hosts_store_save":
         if (String(a.doc).length > 16 * 1024 * 1024) throw "The host list is too large to save (16 MB).";
@@ -243,7 +249,7 @@ export const mock = {
       case "team_status_remove":
         return (await fleet()).remove(String(a.uuid)) as T;
       case "team_tags_get":
-        return { rev: team.rev, doc: team.doc, updated_by: team.by, updated_at: team.at } as T;
+        return { relay: "relay.example.com", only: true, rev: team.rev, doc: team.doc, updated_by: team.by, updated_at: team.at } as T;
       case "team_tags_put":
         if (a.rev !== team.rev) return { ok: false, conflict: { rev: team.rev, doc: team.doc } } as T;
         team.rev++;

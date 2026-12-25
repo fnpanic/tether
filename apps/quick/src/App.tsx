@@ -2,10 +2,9 @@
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
-import { filesOffCloses } from "./perms";
-import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type State } from "./ipc";
+import { consentsAfter, filesOffCloses } from "./perms";
+import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type RecordConsent, type State } from "./ipc";
 
-type Consent = { conn_id: number; peer_name: string; text: string };
 type Msg = { me: boolean; text: string };
 
 async function win() {
@@ -16,9 +15,9 @@ async function win() {
 export function App() {
   const [s, setS] = useState<State | null>(null);
   const [help, setHelp] = useState(false);
-  const [consent, setConsent] = useState<Consent | null>(null);
+  const [consents, setConsents] = useState<RecordConsent[]>([]);
+  const consent = consents[0];
   const [agentAsk, setAgentAsk] = useState<AgentConsent | null>(null);
-  const [rec, setRec] = useState<Set<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
   const [chat, setChat] = useState<Record<number, Msg[]>>({});
   const addMsg = (id: number, m: Msg) => setChat((c) => ({ ...c, [id]: [...(c[id] ?? []), m] }));
@@ -39,8 +38,8 @@ export function App() {
     refresh();
     const t = setInterval(refresh, 1000);
     const un = onCm((name, p) => {
-      if (name === "record_consent_request") setConsent(p);
-      else if (name === "chat") {
+      setConsents((cs) => consentsAfter(cs, name, p));
+      if (name === "chat") {
         addMsg(p.id, { me: false, text: p.text });
         say("New message from your technician");
       }
@@ -120,13 +119,12 @@ export function App() {
                   files={companions(c)}
                   s={s}
                   since={since.current.get(c.id)!}
-                  rec={rec.has(c.id)}
                   onError={say}
                   msgs={chat[c.id] ?? []}
                   onSend={(text) =>
                     api.chat(c.id, text).then(
-                      () => addMsg(c.id, { me: true, text }),
-                      (e) => say(String(e)),
+                      () => (addMsg(c.id, { me: true, text }), true),
+                      (e) => (say(String(e)), false),
                     )
                   }
                 />
@@ -140,13 +138,14 @@ export function App() {
       </div>
       {consent && (
         <ConsentDialog
+          key={consent.conn_id}
           c={consent}
           fallback={s.branding.consent_text}
           onAnswer={async (allow) => {
-            setConsent(null);
+            setConsents((cs) => cs.filter((c) => c.conn_id !== consent.conn_id));
             try {
               await api.recordConsent(consent.conn_id, allow);
-              if (allow) setRec((r) => new Set(r).add(consent.conn_id));
+              refresh();
             } catch (e) {
               say(String(e));
             }
@@ -306,6 +305,13 @@ function Avatar({ c }: { c: Client }) {
 function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m: string) => void; also?: Client[] }) {
   return (
     <div className="mt-3 space-y-0.5">
+      {/* Only to take it back: recording is allowed by answering the technician's question. */}
+      {!!c.recording && (
+        <div className="flex h-9 items-center gap-3 rounded-md px-1">
+          <span className="flex-1 text-caption">Record the session</span>
+          <Toggle label="Record the session" checked onChange={() => api.permission(c.id, "recording", false).catch((e) => onError(String(e)))} />
+        </div>
+      )}
       {s.branding.perms.map((p) => {
         // What the connection has, not what policy defaults to. Locked off by policy: no switching
         // on, but one that is on all the same can still be switched off.
@@ -405,7 +411,7 @@ function Indicator({ on, icon, label, tone = "accent" }: { on: boolean; icon?: R
   );
 }
 
-function InSession({ c, files, s, since, rec, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; s: State; since: number; rec: boolean; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => void; stacked: boolean }) {
+function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; s: State; since: number; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => Promise<boolean>; stacked: boolean }) {
   const elapsed = useElapsed(since);
   const [view, setView] = useState<"perm" | "chat">("perm");
   const [seen, setSeen] = useState(0);
@@ -436,7 +442,7 @@ function InSession({ c, files, s, since, rec, onError, msgs, onSend, stacked }: 
         <Indicator on={!!c.keyboard && !c.is_file_transfer} icon={<Keyboard size={12} />} label="Control" />
         <Indicator on={files.length > 0 || c.is_file_transfer} icon={<FolderSync size={12} />} label="Transferring files" />
         {/* Set once the user allowed it; the technician may record from then on. */}
-        <Indicator on={rec} label="Recording allowed" tone="danger" />
+        <Indicator on={!!c.recording} label="Recording allowed" tone="danger" />
       </div>
       {chat && <div className="mt-3 flex gap-1 rounded-full bg-parchment p-1">
         {(["perm", "chat"] as const).map((v) => (
@@ -472,7 +478,7 @@ function InSession({ c, files, s, since, rec, onError, msgs, onSend, stacked }: 
   );
 }
 
-function Chat({ msgs, onSend }: { msgs: Msg[]; onSend: (t: string) => void }) {
+function Chat({ msgs, onSend }: { msgs: Msg[]; onSend: (t: string) => Promise<boolean> }) {
   const [v, setV] = useState("");
   const end = useRef<HTMLDivElement>(null);
   // Braces: scrollIntoView may return a Promise, which React would call as cleanup.
@@ -496,8 +502,8 @@ function Chat({ msgs, onSend }: { msgs: Msg[]; onSend: (t: string) => void }) {
         className="mt-2 flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (v.trim()) onSend(v.trim());
-          setV("");
+          // Cleared only once it was sent (too long, or chat turned off meanwhile: the text stays).
+          if (v.trim()) onSend(v.trim()).then((ok) => ok && setV(""));
         }}
       >
         <input
@@ -776,8 +782,16 @@ function plainText(s: string): string {
 
 /** The health agent's pre-dialog (spec 11.2): only the person here answers it (remote input never
  *  reaches this window). Like the recording consent: Escape and the first, focused button decline. */
+/** False in the first half second a question is on screen: the second click of a double click on the
+ *  question before it must not answer this one. */
+function useSettled() {
+  const [since] = useState(() => performance.now());
+  return () => performance.now() - since > 500;
+}
+
 function AgentConsentDialog({ d, onAnswer }: { d: AgentConsent; onAnswer: (yes: boolean) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const settled = useSettled();
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
   }, []);
@@ -807,7 +821,7 @@ function AgentConsentDialog({ d, onAnswer }: { d: AgentConsent; onAnswer: (yes: 
         <Button className="flex-1" autoFocus onClick={() => onAnswer(false)}>
           {plainText(d.no)}
         </Button>
-        <Button variant="primary" className="flex-1" onClick={() => onAnswer(true)}>
+        <Button variant="primary" className="flex-1" onClick={() => settled() && onAnswer(true)}>
           {plainText(d.yes)}
         </Button>
       </div>
@@ -815,8 +829,9 @@ function AgentConsentDialog({ d, onAnswer }: { d: AgentConsent; onAnswer: (yes: 
   );
 }
 
-function ConsentDialog({ c, fallback, onAnswer }: { c: Consent; fallback: string; onAnswer: (allow: boolean) => void }) {
+function ConsentDialog({ c, fallback, onAnswer }: { c: RecordConsent; fallback: string; onAnswer: (allow: boolean) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const settled = useSettled();
   // Native modal: focus moves in and stays in, the page behind is inert.
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
@@ -844,7 +859,7 @@ function ConsentDialog({ c, fallback, onAnswer }: { c: Consent; fallback: string
         <Button className="flex-1" autoFocus onClick={() => onAnswer(false)}>
           Don't allow
         </Button>
-        <Button variant="primary" className="flex-1" onClick={() => onAnswer(true)}>
+        <Button variant="primary" className="flex-1" onClick={() => settled() && onAnswer(true)}>
           Allow
         </Button>
       </div>

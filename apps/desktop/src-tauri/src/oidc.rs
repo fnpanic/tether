@@ -157,6 +157,11 @@ pub fn sends_kid(base: &str) -> bool {
     KID_RELAYS.lock().unwrap().contains(&tether_trust::reqauth::host_of(base))
 }
 
+/// The relay at `base` refused `kid` (an older version again): true if it was known to take it.
+pub(crate) fn forget_kid(base: &str) -> bool {
+    KID_RELAYS.lock().unwrap().remove(&tether_trust::reqauth::host_of(base))
+}
+
 /// The signed-in person's permissions (the relay's session answer), if signed in.
 pub fn me() -> Option<Value> {
     state().live.as_ref().map(|l| l.me.clone())
@@ -428,6 +433,10 @@ pub fn check() -> R<Option<Oidc>> {
     let r = agree(&answers, &admin_keys(), &mut floors);
     if floors != before {
         let _ = crate::policy::write_atomic(&floors_path(), &serde_json::to_vec(&floors).unwrap_or_default());
+    }
+    // A relay that no longer has the route went back to an older version.
+    for (relay, _) in answers.iter().filter(|(_, a)| matches!(a, Ok((404, b)) if !b.starts_with(b"no sign-in configured"))) {
+        forget_kid(relay);
     }
     if let Ok((_, kid)) = &r {
         KID_RELAYS.lock().unwrap().extend(kid.iter().map(|h| tether_trust::reqauth::host_of(h)));
@@ -1224,6 +1233,81 @@ pub(crate) mod tests {
         // Signed in: still no kid to an old relay (it refuses the header).
         assert!(sends_kid("https://new.example") && !sends_kid("https://old.example"));
         state().live = None;
+    }
+
+    /// Answers each request in turn; the request heads (lower-case) it received.
+    fn scripted(answers: Vec<(u16, &'static str)>) -> (String, std::sync::mpsc::Receiver<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (code, body) in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let n = head.lines().find_map(|x| x.strip_prefix("content-length:")).and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+                let _ = s.read_exact(&mut vec![0u8; n]);
+                let _ = tx.send(head);
+                let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn a_relay_that_went_back_to_an_older_version_is_asked_without_kid() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tether-kid-test-{}", std::process::id()));
+        *crate::team::TEST_DIR.lock().unwrap() = Some(dir.clone());
+        let (a, seen) = scripted(vec![(200, "{}"), (401, "malformed signature header"), (200, r#"{"name":"x"}"#), (404, "not found")]);
+        std::env::set_var("TETHER_DEV_API", &a);
+        KID_RELAYS.lock().unwrap().insert(tether_trust::reqauth::host_of(&a));
+        crate::team::me().unwrap();
+        assert!(seen.recv().unwrap().contains("kid="));
+        let me = crate::team::me();
+        assert_eq!(me.unwrap()["name"], "x", "asked again without kid");
+        assert!(seen.recv().unwrap().contains("kid="));
+        assert!(!seen.recv().unwrap().contains("kid="));
+        // The check of the sign-in settings notices it too.
+        KID_RELAYS.lock().unwrap().insert(tether_trust::reqauth::host_of(&a));
+        let _ = check();
+        assert!(!sends_kid(&a));
+        std::env::remove_var("TETHER_DEV_API");
+        state().offered = None;
+        *crate::team::ME.lock().unwrap() = None;
+        *crate::team::TEST_DIR.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_tags_stay_on_one_relay() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tether-tags-test-{}", std::process::id()));
+        *crate::team::TEST_DIR.lock().unwrap() = Some(dir.clone());
+        // The first relay answers twice and is then gone.
+        let (a, seen_a) = scripted(vec![(200, r#"{"rev":7,"doc":{}}"#), (409, r#"{"rev":8,"doc":{"v":1}}"#)]);
+        let (b, seen_b) = scripted(vec![(200, r#"{"rev":2,"doc":null}"#), (200, r#"{"rev":3}"#)]);
+        std::env::set_var("TETHER_DEV_API", format!("{a},{b}"));
+        let first = crate::team::tags_get();
+        let conflict = crate::team::tags_put(&a, 7, "{}");
+        let second = crate::team::tags_get();
+        // Read from the second: written to the second, whatever the first does.
+        let put = crate::team::tags_put(&b, 2, "{}");
+        let unknown = crate::team::tags_put("http://127.0.0.1:9", 2, "{}");
+        std::env::remove_var("TETHER_DEV_API");
+        *crate::team::TEST_DIR.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first.unwrap(), json!({"relay": a, "only": false, "rev": 7, "doc": {}}));
+        assert_eq!(conflict.unwrap()["conflict"]["rev"], 8);
+        assert_eq!(second.unwrap(), json!({"relay": b, "only": false, "rev": 2, "doc": null}));
+        assert_eq!(put.unwrap(), json!({"ok": true, "rev": 3}));
+        assert!(unknown.is_err());
+        let methods = |r: std::sync::mpsc::Receiver<String>| r.try_iter().map(|h| h.split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!((methods(seen_a), methods(seen_b)), (vec!["get".to_owned(), "put".into()], vec!["get".to_owned(), "put".into()]));
     }
 
     type Log = std::sync::Arc<Mutex<Vec<(String, String, String)>>>;

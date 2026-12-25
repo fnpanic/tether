@@ -20,6 +20,8 @@ export interface Client {
   is_terminal: boolean;
   /** Port forwarding target, "" = none. */
   port_forward: string;
+  /** The user allowed recording (the core also keeps it over a reconnect). */
+  recording?: boolean;
   [perm: string]: unknown;
 }
 
@@ -104,6 +106,13 @@ export interface AgentConsent {
   paragraphs: string[];
   yes: string;
   no: string;
+}
+
+/** A technician's question to record connection `conn_id`. */
+export interface RecordConsent {
+  conn_id: number;
+  peer_name: string;
+  text: string;
 }
 
 /** A pre-dialog is waiting: fetch it with `api.agentConsent`. */

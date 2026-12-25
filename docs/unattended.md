@@ -167,7 +167,8 @@ Added after the runs above (not part of them; unit tests in `apps/desktop/src-ta
   `KEYEVENTF_UNICODE` (VK_PACKET), which conhost ignores; GUI fields (the logon password field included) accept
   them, and key events (keys typed one by one, Enter) reach consoles too (`c05-console-text-vs-keys.png`).
   A fix would map characters to virtual keys of the foreground window's layout (`VkKeyScanEx`) when the target
-  is a console; not small enough to do here. Workaround: type the keys, or paste through the shared clipboard.
+  is a console; not small enough to do here. **Keyboard → Type clipboard text** has the same limit and
+  its menu entry says so. Workaround: type the keys, or paste through the shared clipboard.
 - The Tether window (and its native message boxes) cannot be clicked by the remote technician by design
   (`own_ui_guard`), so only the person at the PC (or an admin tool) can enable unattended access.
 - Test harness only: a Tether window started with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`

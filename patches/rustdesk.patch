@@ -2676,6 +2676,215 @@ index b6a63e8..3584c06 100644
                  }
              }
  
+diff --git a/libs/scrap/src/common/record.rs b/libs/scrap/src/common/record.rs
+index 08a086e..824e735 100644
+--- a/libs/scrap/src/common/record.rs
++++ b/libs/scrap/src/common/record.rs
+@@ -106,6 +106,12 @@ pub struct Recorder {
+     ctx2: Option<RecorderContext2>,
+     pts: Option<i64>,
+     check_failed: bool,
++    /// Tether: why this recording ended early, until `take_error`.
++    error: Option<String>,
++    /// Tether: an exclusive lock on the open file, so that others can see it is still written
++    /// (Windows: the open handle itself). After `inner`: released once the file is finalised.
++    #[cfg(unix)]
++    mark: Option<File>,
+ }
+ 
+ impl Deref for Recorder {
+@@ -130,9 +136,30 @@ impl Recorder {
+             ctx2: None,
+             pts: None,
+             check_failed: false,
++            error: None,
++            #[cfg(unix)]
++            mark: None,
+         })
+     }
+ 
++    /// Tether: the reason nothing more is written, once.
++    pub fn take_error(&mut self) -> Option<String> {
++        self.error.take()
++    }
++
++    fn fail(&mut self, error: String) {
++        self.check_failed = true;
++        self.error = Some(error);
++    }
++
++    fn write_video(&mut self, f: &EncodedVideoFrame) -> ResultType<()> {
++        if self.inner.as_mut().map_or(true, |x| x.write_video(f)) {
++            return Ok(());
++        }
++        self.fail("the file could not be written (disk full or folder not available)".to_owned());
++        bail!("frame not written");
++    }
++
+     fn check(&mut self, w: usize, h: usize, format: CodecFormat) -> ResultType<()> {
+         match self.ctx2 {
+             Some(ref ctx2) => {
+@@ -178,6 +205,11 @@ impl Recorder {
+             };
+             // pts is None when new inner is created
+             self.pts = None;
++            // shortcut: no lock on a share without lock support, such a file counts as closed; track paths if Mac users record to shares.
++            #[cfg(unix)]
++            {
++                self.mark = File::open(&ctx2.filename).ok().filter(|f| f.try_lock().is_ok());
++            }
+             self.send_state(RecordState::NewFile(ctx2.filename.clone()));
+         }
+         Ok(())
+@@ -205,8 +237,8 @@ impl Recorder {
+             bail!("unsupported frame type");
+         }
+         let res = self.check(w, h, format);
+-        if res.is_err() {
+-            self.check_failed = true;
++        if let Err(e) = &res {
++            self.fail(e.to_string());
+             log::error!("check failed: {:?}", res);
+             res?;
+         }
+@@ -214,33 +246,33 @@ impl Recorder {
+             video_frame::Union::Vp8s(vp8s) => {
+                 for f in vp8s.frames.iter() {
+                     self.check_pts(f.pts, f.key, w, h, format)?;
+-                    self.as_mut().map(|x| x.write_video(f));
++                    self.write_video(f)?;
+                 }
+             }
+             video_frame::Union::Vp9s(vp9s) => {
+                 for f in vp9s.frames.iter() {
+                     self.check_pts(f.pts, f.key, w, h, format)?;
+-                    self.as_mut().map(|x| x.write_video(f));
++                    self.write_video(f)?;
+                 }
+             }
+             video_frame::Union::Av1s(av1s) => {
+                 for f in av1s.frames.iter() {
+                     self.check_pts(f.pts, f.key, w, h, format)?;
+-                    self.as_mut().map(|x| x.write_video(f));
++                    self.write_video(f)?;
+                 }
+             }
+             #[cfg(feature = "hwcodec")]
+             video_frame::Union::H264s(h264s) => {
+                 for f in h264s.frames.iter() {
+                     self.check_pts(f.pts, f.key, w, h, format)?;
+-                    self.as_mut().map(|x| x.write_video(f));
++                    self.write_video(f)?;
+                 }
+             }
+             #[cfg(feature = "hwcodec")]
+             video_frame::Union::H265s(h265s) => {
+                 for f in h265s.frames.iter() {
+                     self.check_pts(f.pts, f.key, w, h, format)?;
+-                    self.as_mut().map(|x| x.write_video(f));
++                    self.write_video(f)?;
+                 }
+             }
+             _ => bail!("unsupported frame type"),
+@@ -268,11 +300,15 @@ impl Recorder {
+             self.inner = None;
+             self.ctx2 = None;
+             let res = self.check(w, h, format);
+-            if res.is_err() {
+-                self.check_failed = true;
++            if let Err(e) = &res {
++                self.fail(e.to_string());
+                 log::error!("check failed: {:?}", res);
+                 res?;
+             }
++            // The new file starts with a key frame too: pts stays None until one comes.
++            if !key {
++                bail!("first frame is not key frame");
++            }
+             self.pts = Some(pts);
+         }
+         Ok(())
+@@ -437,7 +473,79 @@ impl Drop for HwRecorder {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::sanitize_filename_component;
++    use super::*;
++    use base::message_proto::EncodedVideoFrames;
++
++    fn frame(pts: i64, key: bool) -> video_frame::Union {
++        let f = EncodedVideoFrame { data: vec![0x82, 0x49, 0x83, 0x42].into(), key, pts, ..Default::default() };
++        video_frame::Union::Vp9s(EncodedVideoFrames { frames: vec![f], ..Default::default() })
++    }
++
++    fn recorder(dir: &std::path::Path) -> Recorder {
++        Recorder::new(RecorderContext {
++            server: false,
++            id: "1".to_owned(),
++            dir: dir.to_string_lossy().into_owned(),
++            display_idx: 0,
++            camera: false,
++            tx: None,
++        })
++        .unwrap()
++    }
++
++    struct Full(bool);
++    impl RecorderApi for Full {
++        fn new(_: RecorderContext, _: RecorderContext2) -> ResultType<Self> {
++            Ok(Full(true))
++        }
++        fn write_video(&mut self, _: &EncodedVideoFrame) -> bool {
++            self.0
++        }
++    }
++
++    #[test]
++    fn a_recording_that_cannot_be_written_says_so_once() {
++        let d = std::env::temp_dir().join(format!("tether-recorder-{}", std::process::id()));
++        std::fs::create_dir_all(&d).unwrap();
++        // The folder is not one.
++        let file = d.join("file");
++        std::fs::write(&file, b"x").unwrap();
++        let mut r = recorder(&file);
++        assert!(r.write_frame(&frame(0, true), 64, 64).is_err());
++        assert!(r.take_error().is_some());
++        assert!(r.write_frame(&frame(1, true), 64, 64).is_err());
++        assert!(r.take_error().is_none(), "reported once");
++        // Waiting for a key frame is no failure, neither at the start nor in a later file.
++        let mut r = recorder(&d);
++        assert!(r.write_frame(&frame(5, false), 64, 64).is_err());
++        r.write_frame(&frame(6, true), 64, 64).unwrap();
++        assert!(r.write_frame(&frame(1, false), 64, 64).is_err());
++        assert!(r.write_frame(&frame(2, false), 64, 64).is_err());
++        assert!(r.take_error().is_none());
++        r.write_frame(&frame(3, true), 64, 64).unwrap();
++        // The disk is full: the frame is refused after the first key frame.
++        r.inner = Some(Box::new(Full(false)));
++        assert!(r.write_frame(&frame(4, false), 64, 64).is_err());
++        assert!(r.take_error().unwrap().contains("disk full"));
++        drop(r);
++        std::fs::remove_dir_all(&d).ok();
++    }
++
++    /// What the app checks before it collects or deletes a recording (recording.rs `in_use`).
++    #[cfg(unix)]
++    #[test]
++    fn the_open_file_is_locked_until_the_recorder_is_gone() {
++        let d = std::env::temp_dir().join(format!("tether-recorder-lock-{}", std::process::id()));
++        std::fs::create_dir_all(&d).unwrap();
++        let mut r = recorder(&d);
++        r.write_frame(&frame(0, true), 64, 64).unwrap();
++        std::thread::sleep(std::time::Duration::from_millis(1100));
++        let p = std::fs::read_dir(&d).unwrap().next().unwrap().unwrap().path();
++        assert!(File::open(&p).unwrap().try_lock_shared().is_err());
++        drop(r);
++        assert!(File::open(&p).unwrap().try_lock_shared().is_ok());
++        std::fs::remove_dir_all(&d).ok();
++    }
+ 
+     #[test]
+     fn sanitize_recording_filename_component() {
 diff --git a/libs/scrap/src/common/vpxcodec.rs b/libs/scrap/src/common/vpxcodec.rs
 index d7413cd..2a8c36b 100644
 --- a/libs/scrap/src/common/vpxcodec.rs
@@ -3254,7 +3463,7 @@ index c55bc8c..886fa49 100644
  
      pub fn IOSurfaceGetAllocSize(buffer: IOSurfaceRef) -> usize;
 diff --git a/src/client.rs b/src/client.rs
-index ea71ca4..83b102a 100644
+index ea71ca4..095ab4b 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -28,7 +28,7 @@ use uuid::Uuid;
@@ -3817,7 +4026,35 @@ index ea71ca4..83b102a 100644
                                  let mut msg_out = Message::new();
                                  msg_out.set_public_key(PublicKey {
                                      asymmetric_value: asymmetric_value.clone(),
-@@ -2855,6 +3182,8 @@ pub struct LoginConfigHandler {
+@@ -2646,6 +2973,8 @@ pub struct VideoHandler {
+     pub texture: ImageTexture,
+     recorder: Arc<Mutex<Option<Recorder>>>,
+     record: bool,
++    /// Tether: the recording ended early, until the video thread reports it.
++    record_error: Option<String>,
+     _display: usize, // useful for debug
+     fail_counter: usize,
+     first_frame: bool,
+@@ -2678,6 +3007,7 @@ impl VideoHandler {
+             texture: Default::default(),
+             recorder: Default::default(),
+             record: false,
++            record_error: None,
+             _display,
+             fail_counter: 0,
+             first_frame: true,
+@@ -2729,7 +3059,9 @@ impl VideoHandler {
+                         } else {
+                             (self.texture.w, self.texture.h)
+                         };
+-                        r.write_frame(frame, w, h).ok();
++                        if r.write_frame(frame, w, h).is_err() {
++                            self.record_error = r.take_error();
++                        }
+                     });
+                 }
+                 res
+@@ -2855,6 +3187,8 @@ pub struct LoginConfigHandler {
      pub version: i64,
      features: Option<Features>,
      pub session_id: u64, // used for local <-> server communication
@@ -3826,7 +4063,7 @@ index ea71ca4..83b102a 100644
      pub supported_encoding: SupportedEncoding,
      restarting_remote_device: bool,
      // Start time of the restart grace window. On Windows the peer may briefly
-@@ -2925,7 +3254,7 @@ impl LoginConfigHandler {
+@@ -2925,7 +3259,7 @@ impl LoginConfigHandler {
              let server = server_key.next().unwrap_or_default();
              let args = server_key.next().unwrap_or_default();
              let key = if server == PUBLIC_SERVER {
@@ -3835,7 +4072,7 @@ index ea71ca4..83b102a 100644
              } else {
                  let mut args_map: HashMap<String, &str> = HashMap::new();
                  for arg in args.split('&') {
-@@ -2981,6 +3310,7 @@ impl LoginConfigHandler {
+@@ -2981,6 +3315,7 @@ impl LoginConfigHandler {
              }
          }
          self.session_id = sid;
@@ -3843,7 +4080,7 @@ index ea71ca4..83b102a 100644
          self.supported_encoding = Default::default();
          self.clear_restarting_remote_device();
          // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
-@@ -2989,8 +3319,10 @@ impl LoginConfigHandler {
+@@ -2989,8 +3324,10 @@ impl LoginConfigHandler {
          self.peer_relay =
              config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
                  || force_relay;
@@ -3856,7 +4093,7 @@ index ea71ca4..83b102a 100644
          if let Some((real_id, server, key)) = &self.other_server {
              let other_server_key = self.get_option("other-server-key");
              if !other_server_key.is_empty() && key.is_empty() {
-@@ -3011,6 +3343,12 @@ impl LoginConfigHandler {
+@@ -3011,6 +3348,12 @@ impl LoginConfigHandler {
          self.shared_password = shared_password;
          self.record_state = false;
          self.record_permission = true;
@@ -3869,7 +4106,7 @@ index ea71ca4..83b102a 100644
  
          // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
          let is_terminal_admin = conn_type == ConnType::TERMINAL
-@@ -3864,6 +4202,7 @@ impl LoginConfigHandler {
+@@ -3864,6 +4207,7 @@ impl LoginConfigHandler {
              my_platform,
              option: self.get_option_message(true).into(),
              session_id: self.session_id,
@@ -3877,7 +4114,7 @@ index ea71ca4..83b102a 100644
              version: crate::VERSION.to_string(),
              os_login,
              hwid,
-@@ -3964,6 +4303,17 @@ impl LoginConfigHandler {
+@@ -3964,6 +4308,17 @@ impl LoginConfigHandler {
          &self.id
      }
  
@@ -3895,7 +4132,17 @@ index ea71ca4..83b102a 100644
      pub fn get_key_terminal_service_id(&self) -> &'static str {
          if self.is_terminal_admin {
              "terminal-admin-service-id"
-@@ -4523,8 +4873,22 @@ pub fn handle_login_error(
+@@ -4103,6 +4458,9 @@ pub fn start_video_thread<F, T>(
+                         // check invalid decoders
+                         let mut should_update_supported = false;
+                         if let Some(handler) = video_handler.as_mut() {
++                            if let Some(e) = handler.record_error.take() {
++                                session.record_failed(e);
++                            }
+                             if !handler.decoder.valid()
+                                 || handler.fail_counter >= MAX_DECODE_FAIL_COUNTER
+                             {
+@@ -4523,8 +4881,22 @@ pub fn handle_login_error(
          interface.msgbox("input-password", "Password Required", "", "");
          true
      } else if err == LOGIN_MSG_PASSWORD_WRONG {
@@ -3920,7 +4167,7 @@ index ea71ca4..83b102a 100644
          true
      } else if err == LOGIN_MSG_2FA_WRONG || err == REQUIRE_2FA {
          let enabled = lc.read().unwrap().get_option("trust-this-device") == "Y";
-@@ -5035,6 +5399,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
+@@ -5035,6 +5407,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
  #[derive(Clone)]
  pub enum Data {
      Close,
@@ -3935,7 +4182,7 @@ index ea71ca4..83b102a 100644
      RejectInsecureConnection,
      Login((String, String, String, bool)),
      Message(Message),
-@@ -5071,6 +5443,19 @@ pub async fn confirm_insecure_connection(
+@@ -5071,6 +5451,19 @@ pub async fn confirm_insecure_connection(
      interface: &impl Interface,
      receiver: &mut UnboundedReceiver<Data>,
  ) -> bool {
@@ -3955,7 +4202,7 @@ index ea71ca4..83b102a 100644
      interface.msgbox(
          "insecure-connection-nocancel-hasclose",
          "Insecure Connection",
-@@ -5082,6 +5467,8 @@ pub async fn confirm_insecure_connection(
+@@ -5082,6 +5475,8 @@ pub async fn confirm_insecure_connection(
              Data::ContinueInsecureConnection => return true,
              Data::RejectInsecureConnection => return false,
              Data::Close => return false,
@@ -3964,7 +4211,7 @@ index ea71ca4..83b102a 100644
              _ => {}
          }
      }
-@@ -5590,6 +5977,69 @@ async fn udp_nat_connect(
+@@ -5590,6 +5985,69 @@ async fn udp_nat_connect(
      Ok((res.1, Some(res.0), typ))
  }
  
@@ -4034,7 +4281,7 @@ index ea71ca4..83b102a 100644
  #[cfg(test)]
  mod webrtc_race_tests {
      use super::race_transports_prefer_webrtc;
-@@ -5628,6 +6078,7 @@ mod webrtc_race_tests {
+@@ -5628,6 +6086,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "relay")],
              60_000,
              |result| *result == "direct",
@@ -4042,7 +4289,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5641,6 +6092,7 @@ mod webrtc_race_tests {
+@@ -5641,6 +6100,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4050,7 +4297,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5656,6 +6108,7 @@ mod webrtc_race_tests {
+@@ -5656,6 +6116,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "direct")],
              60_000,
              |tag| *tag == "direct",
@@ -4058,7 +4305,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5670,6 +6123,7 @@ mod webrtc_race_tests {
+@@ -5670,6 +6131,7 @@ mod webrtc_race_tests {
              vec![err_after(50, "punch failed")],
              60_000,
              NOT_P2P,
@@ -4066,7 +4313,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5684,6 +6138,7 @@ mod webrtc_race_tests {
+@@ -5684,6 +6146,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              1_000,
              |t| *t == "ipv6",
@@ -4074,7 +4321,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5700,6 +6155,7 @@ mod webrtc_race_tests {
+@@ -5700,6 +6163,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4082,7 +4329,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5714,6 +6170,7 @@ mod webrtc_race_tests {
+@@ -5714,6 +6178,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              150,
              NOT_P2P,
@@ -4090,7 +4337,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5729,6 +6186,7 @@ mod webrtc_race_tests {
+@@ -5729,6 +6194,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4098,7 +4345,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5743,6 +6201,7 @@ mod webrtc_race_tests {
+@@ -5743,6 +6209,7 @@ mod webrtc_race_tests {
              vec![ok_after(100, "relay")],
              60_000,
              NOT_P2P,
@@ -4106,7 +4353,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5756,12 +6215,31 @@ mod webrtc_race_tests {
+@@ -5756,12 +6223,31 @@ mod webrtc_race_tests {
              vec![err_after(10, "relay dead")],
              50,
              NOT_P2P,
@@ -4138,7 +4385,7 @@ index ea71ca4..83b102a 100644
      #[tokio::test]
      async fn p2p_transport_committed_immediately() {
          let start = Instant::now();
-@@ -5770,6 +6248,7 @@ mod webrtc_race_tests {
+@@ -5770,6 +6256,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4146,7 +4393,7 @@ index ea71ca4..83b102a 100644
          )
          .await
          .unwrap();
-@@ -5787,6 +6266,7 @@ mod webrtc_race_tests {
+@@ -5787,6 +6274,7 @@ mod webrtc_race_tests {
                  vec![err_after(fallback_ms, "Remote desktop is offline")],
                  60_000,
                  NOT_P2P,
@@ -4154,7 +4401,7 @@ index ea71ca4..83b102a 100644
              )
              .await
              .unwrap_err();
-@@ -5921,6 +6401,7 @@ mod kx_tests {
+@@ -5921,6 +6409,7 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4162,7 +4409,7 @@ index ea71ca4..83b102a 100644
      #[tokio::test]
      async fn test_a_peer_without_versions_gets_version_0() {
          let (seen, decrypted) = handshake(0, Some(0)).await;
-@@ -5928,6 +6409,23 @@ mod kx_tests {
+@@ -5928,6 +6417,23 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4186,7 +4433,7 @@ index ea71ca4..83b102a 100644
      #[tokio::test]
      async fn test_a_pick_lowered_in_transit_decrypts_nothing() {
          // The controlled side takes 0 from a controller without versions, so a lowered pick is
-@@ -5937,3 +6435,21 @@ mod kx_tests {
+@@ -5937,3 +6443,21 @@ mod kx_tests {
          assert!(!seen.decrypted && !decrypted);
      }
  }
@@ -11533,10 +11780,10 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..caafc72
+index 0000000..2dc0a0f
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,511 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -11945,6 +12192,11 @@ index 0000000..caafc72
 +            .collect()
 +    }
 +
++    /// This computer's clipboard, if it holds text.
++    pub fn clipboard_text() -> Option<String> {
++        arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
++    }
++
 +    pub fn remove_peer(id: &str) {
 +        hbb_common::config::PeerConfig::remove(id);
 +    }
@@ -12045,10 +12297,10 @@ index 0000000..caafc72
 +}
 diff --git a/src/tauri_ui/remote.rs b/src/tauri_ui/remote.rs
 new file mode 100644
-index 0000000..af2215b
+index 0000000..5322829
 --- /dev/null
 +++ b/src/tauri_ui/remote.rs
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,479 @@
 +use std::{
 +    collections::HashMap,
 +    sync::{
@@ -12121,7 +12373,13 @@ index 0000000..af2215b
 +        }
 +        if let Some(rec) = r.recorders.get_mut(&display) {
 +            // Frames before the first key frame are rejected; that only skips them.
-+            rec.write_frame(frame, w, h).ok();
++            if rec.write_frame(frame, w, h).is_err() {
++                if let Some(e) = rec.take_error() {
++                    r.on = false;
++                    drop(r);
++                    self.record_failed(e);
++                }
++            }
 +        }
 +    }
 +
@@ -12451,6 +12709,15 @@ index 0000000..af2215b
 +        r.recorders.clear();
 +        drop(r);
 +        self.emit("record_status", json!({ "start": start }));
++    }
++
++    /// The window says why, then the recording stops like with the Record button.
++    fn record_failed(&self, error: String) {
++        log::error!("recording stopped: {error}");
++        self.emit("record_error", json!({ "text": error }));
++        if let Some(s) = super::session(&self.key()) {
++            s.record_screen(false);
++        }
 +    }
 +
 +    fn printer_request(&self, _id: i32, _path: String) {}
@@ -12807,7 +13074,7 @@ index 64e1370..48d950f 100644
      #[cfg(not(any(target_os = "ios")))]
      fn read_dir_reports_success_and_error() {
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
-index d9146f2..c692659 100644
+index d9146f2..80d51e4 100644
 --- a/src/ui_session_interface.rs
 +++ b/src/ui_session_interface.rs
 @@ -1337,6 +1337,17 @@ impl<T: InvokeUiSession> Session<T> {
@@ -12828,7 +13095,13 @@ index d9146f2..c692659 100644
          self.reconnect_count.fetch_add(1, Ordering::SeqCst);
          let mut lock = self.thread.lock().unwrap();
          // No need to join the previous thread, because it will exit automatically.
-@@ -1767,6 +1778,8 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
+@@ -1763,10 +1774,14 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
+     #[cfg(feature = "flutter")]
+     fn is_multi_ui_session(&self) -> bool;
+     fn update_record_status(&self, start: bool);
++    /// Tether: nothing more can be written to the recording (disk full, folder gone).
++    fn record_failed(&self, _error: String) {}
+     fn update_empty_dirs(&self, _res: ReadEmptyDirsResponse) {}
      fn printer_request(&self, id: i32, path: String);
      fn handle_screenshot_resp(&self, sid: String, msg: String);
      fn handle_terminal_response(&self, response: TerminalResponse);
@@ -12837,7 +13110,7 @@ index d9146f2..c692659 100644
  }
  
  impl<T: InvokeUiSession> Deref for Session<T> {
-@@ -1884,6 +1897,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
+@@ -1884,6 +1899,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                  crate::platform::windows::add_recent_document(&path);
              }
          }

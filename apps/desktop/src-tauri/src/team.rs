@@ -186,10 +186,19 @@ fn call_signed(kid: bool, hosts: Option<&[String]>, method: &str, path: &str, bo
         headers.iter().fold(rq.header(reqauth::HEADER, sig), |rq, (n, v)| rq.header(*n, v))
     };
     let r = match hosts {
-        Some(h) => crate::policy::api_via(h, build),
-        None => crate::policy::api(build),
+        Some(h) => crate::policy::api_via(h, &build),
+        None => crate::policy::api(&build),
     }?;
-    answer(r, limit, want)
+    let at = r.url().to_string();
+    let a = answer(r, limit, want)?;
+    // The relay went back to a version without `kid`: once more without it, to the same relay.
+    if !kid && a.0 == 401 && a.2.starts_with(b"malformed signature header") && crate::oidc::forget_kid(&at) {
+        let host = reqauth::host_of(&at);
+        if let Some((relay, _)) = crate::policy::relay_bases().into_iter().find(|(_, base)| reqauth::host_of(base) == host) {
+            return answer(crate::policy::api_via(&[relay], &build)?, limit, want);
+        }
+    }
+    Ok(a)
 }
 
 /// Status, the header `want` (the ETag) and body of `r`, at most `limit` bytes after decoding. The relay API clients
@@ -329,21 +338,38 @@ pub fn devices() -> R<Value> {
     json_ok(c, &b)
 }
 
+/// `{relay, only, rev, doc}` (`only`: no other relay is configured) from the first relay in the configured order that can be reached (each relay
+/// keeps its own document). `tags_put` writes to the relay named here.
 pub fn tags_get() -> R<Value> {
-    let (c, b) = call("GET", "/api/team/tags", None, &[], TAGS_MAX)?;
-    json_ok(c, &b)
+    let mut last = "offline: no server compiled into this build".to_owned();
+    let relays = crate::policy::tag_relays();
+    let only = relays.len() == 1;
+    for relay in relays {
+        match call_via(Some(std::slice::from_ref(&relay)), "GET", "/api/team/tags", None, &[], TAGS_MAX) {
+            Ok((c, _, b)) => {
+                let v = json_ok(c, &b)?;
+                return Ok(serde_json::json!({ "relay": relay, "only": only, "rev": v["rev"], "doc": v["doc"] }));
+            }
+            Err(e) if e.starts_with("offline:") => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
 }
 
 /// `{ok:true, rev}` when stored, `{ok:false, conflict:{rev, doc, …}}` when someone else saved
 /// first (the webview merges and retries).
-pub fn tags_put(rev: u64, doc: &str) -> R<Value> {
+pub fn tags_put(relay: &str, rev: u64, doc: &str) -> R<Value> {
+    if !crate::policy::tag_relays().iter().any(|r| r == relay) {
+        return Err("unknown server".into());
+    }
     if doc.len() > TAGS_PUT_MAX {
         return Err(status_error(413, ""));
     }
     if !matches!(serde_json::from_str::<Value>(doc), Ok(Value::Object(_))) {
         return Err("invalid tag document".into());
     }
-    let (c, b) = call("PUT", "/api/team/tags", Some(doc.as_bytes()), &[("If-Match", rev.to_string())], TAGS_MAX)?;
+    let (c, _, b) = call_via(Some(&[relay.to_owned()]), "PUT", "/api/team/tags", Some(doc.as_bytes()), &[("If-Match", rev.to_string())], TAGS_MAX)?;
     match c {
         409 => Ok(serde_json::json!({ "ok": false, "conflict": json_ok(200, &b)? })),
         _ => {

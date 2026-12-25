@@ -56,10 +56,10 @@ const set = (p: Partial<S>) => useHosts.setState(p);
 // The backend does not tell its path; docs/advanced.md names the file the same way.
 const FILE = "hosts.json in Tether's config folder";
 
-/** The store in a file's text. `block`: why this run must not write over that file (only a missing
- *  or empty file is a fresh store; a damaged or newer one would be lost at the first save). */
-export function readStore(raw: string): { store: Store; block?: string } {
-  if (!raw.trim()) return { store: emptyStore() };
+/** The store in a file's text (null: no file). `block`: why this run must not write over that file
+ *  (only a missing file is a fresh store; an empty, damaged or newer one would be lost at the first save). */
+export function readStore(raw: string | null): { store: Store; block?: string } {
+  if (raw === null) return { store: emptyStore() };
   let d: Partial<Store> | null = null;
   try {
     d = JSON.parse(raw);
@@ -76,6 +76,15 @@ export function readStore(raw: string): { store: Store; block?: string } {
 /** Team members without write permission cannot change what the team shares: the next sync would drop it. */
 export const readOnly = (s: Pick<S, "store" | "team"> = get()) => !!s.store.team?.enabled && s.team.me?.write === false;
 export const useReadOnly = () => useHosts(readOnly);
+
+/** What "Remove hosts" takes away, for its dialog. Permissions not known yet count as writing:
+ *  the removal is kept and sent with the next sync. */
+export function removeText(teamOn: boolean, ro: boolean): string {
+  const org = "Organisation devices stay listed while Team shows them.";
+  if (ro) return `Removes notes, pin, session history, the recent entry and a saved password on this PC. Names and tags are managed by your team and stay. ${org}`;
+  if (teamOn) return `Removes names and tags for your whole team. Notes, pin, session history, the recent entry and a saved password go on this PC only. ${org}`;
+  return `Removes names, tags, notes, session history, the recent entry and a saved password on this PC. ${org}`;
+}
 
 // Set by load: the file on disk could not be read as this version's store, so it is never written.
 let blocked = false;
@@ -149,8 +158,8 @@ async function signInCall(cmd: "team_sign_in" | "team_sign_out" | "team_signin_c
 export const actions = {
   async load() {
     const [file, peers] = await Promise.all([
-      invoke<string>("hosts_store_load").then(
-        (raw) => readStore(raw ?? ""),
+      invoke<string | null>("hosts_store_load").then(
+        (raw) => readStore(raw ?? null),
         (e) => ({ store: emptyStore(), block: `The host list (${FILE}) could not be read just now: ${errorText(e)} Changes are not saved. Close this window and open it again, or restart Tether, to try again.` }),
       ),
       invoke<Peer[]>("hosts_peers").catch(() => []),
@@ -220,20 +229,23 @@ export const actions = {
   signInCancel: () => signInCall("team_signin_cancel"),
   /** Identity, membership and org devices; then a tag sync. */
   async teamRefresh() {
-    const team: TeamInfo = { ...get().team, error: undefined };
+    // Only what is asked here goes back into `team`: a sync can start or end meanwhile (`syncing`).
+    const team: Partial<TeamInfo> = { error: undefined };
+    const keep = () => ({ ...get().team, ...team });
     try {
-      team.identity ??= await invoke<{ key: string; fingerprint: string }>("team_identity");
+      team.identity = get().team.identity ?? (await invoke<{ key: string; fingerprint: string }>("team_identity"));
       // The relays' sign-in settings first (also takes up a stored sign-in), then who this app is.
-      team.signin = (await invoke<SignIn>("team_signin_status", { check: true }).catch(() => undefined)) ?? team.signin;
+      const signin = await invoke<SignIn>("team_signin_status", { check: true }).catch(() => undefined);
+      if (signin) team.signin = signin;
       team.me = await invoke<TeamInfo["me"]>("team_me");
     } catch (e) {
       team.me = null;
       team.error = errorText(e).replace(/^(not-member|unsupported|expired): /, "");
-      set({ team, org: [], status: [], statusRelays: [], statusError: undefined });
+      set({ team: keep(), org: [], status: [], statusRelays: [], statusError: undefined });
       void loadPerms();
       return;
     }
-    set({ team });
+    set({ team: keep() });
     void loadPerms();
     if (get().store.team?.showOrg !== false) {
       const org = await invoke<OrgDevice[]>("team_devices").catch(() => null);
@@ -251,31 +263,51 @@ export const actions = {
 
 const sameDoc = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Pull, merge, push (on a conflict: merge again with what won, up to 3 times). */
+/** The merge base for `relay`'s document. None when nothing was synced there yet, or when its document
+ *  is older than that (restored from a backup): the merge is then a union and deletes nothing.
+ *  The base of 0.6 does not name its relay: it counts when there is `only` this one.
+ *  shortcut: a restored relay whose revision has caught up is not noticed; a document id would show it. */
+function baseFor(s: Store, relay: string, rev: number, only?: boolean): SharedDoc | null {
+  const t = s.team;
+  const b = t?.bases?.[relay] ?? (only && !t?.bases && t?.base ? { rev: t.rev ?? 0, doc: t.base } : null);
+  return b && b.rev <= rev ? b.doc : null;
+}
+
+function synced(s: Store, relay: string, rev: number, doc: SharedDoc): Store {
+  const { base: _base, rev: _rev, ...team } = s.team!;
+  return { ...s, team: { ...team, bases: { ...team.bases, [relay]: { rev, doc } }, synced: Date.now() } };
+}
+
+/** Pull, merge, push (on a conflict: merge again with what won, up to 3 times), all with the one
+ *  relay that answered the pull. */
 export async function teamSync(): Promise<void> {
   const st = get();
   if (!st.store.team?.enabled || st.team.syncing || !st.team.me) return;
   set({ team: { ...st.team, syncing: true } });
   try {
-    let cur = (await invoke<{ rev: number; doc: unknown }>("team_tags_get")) ?? { rev: 0, doc: null };
+    let cur = await invoke<{ relay: string; only?: boolean; rev: number; doc: unknown }>("team_tags_get");
+    const { relay, only } = cur;
     for (let attempt = 0; attempt < 3; attempt++) {
       const remote = readShared(cur.doc);
       const store = get().store;
-      const merged: SharedDoc = merge3(store.team?.base ?? null, shared(store), remote);
+      const base = baseFor(store, relay, cur.rev, only);
+      // Never synced as far as this file tells: what is here can be old, so the team's names win.
+      const merged: SharedDoc = merge3(base, shared(store), remote, !base && !store.team?.bases);
       const canWrite = !!get().team.me?.write;
       if (!canWrite || sameDoc(merged, remote)) {
         // Read-only members take the team's doc as it is.
         const doc = canWrite ? merged : (remote ?? merged);
-        commit({ ...applyShared(store, doc), team: { ...store.team!, base: doc, rev: cur.rev, synced: Date.now() } }, false);
+        commit(synced(applyShared(store, doc), relay, cur.rev, doc), false);
         break;
       }
-      const r = await invoke<{ ok: boolean; rev?: number; conflict?: { rev: number; doc: unknown } }>("team_tags_put", { rev: cur.rev, doc: JSON.stringify(merged) });
+      const r = await invoke<{ ok: boolean; rev?: number; conflict?: { rev: number; doc: unknown } }>("team_tags_put", { relay, rev: cur.rev, doc: JSON.stringify(merged) });
       if (r.ok) {
         const now = get().store;
-        commit({ ...applyShared(now, merge3(store.team?.base ?? null, shared(now), merged)), team: { ...now.team!, base: merged, rev: r.rev ?? cur.rev + 1, synced: Date.now() } }, false);
+        // What was edited here during the push is kept on top of what was sent.
+        commit(synced(applyShared(now, merge3(shared(store), shared(now), merged)), relay, r.rev ?? cur.rev + 1, merged), false);
         break;
       }
-      cur = r.conflict ?? cur;
+      if (r.conflict) cur = { relay, ...r.conflict };
     }
     set({ team: { ...get().team, syncing: false, error: undefined } });
   } catch (e) {

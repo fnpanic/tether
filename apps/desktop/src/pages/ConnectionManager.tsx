@@ -61,7 +61,8 @@ export function ConnectionManager() {
         setCm((s) => cmRemove(s, p.id));
         setConsents((cs) => cs.filter((c) => c.conn_id !== p.id));
       } else if (e.name === "record_consent_request") {
-        setConsents((cs) => [...cs.filter((c) => c.conn_id !== p.conn_id), p]);
+        // Asked again: in its place, so that the question on screen stays the same technician's.
+        setConsents((cs) => (cs.some((c) => c.conn_id === p.conn_id) ? cs.map((c) => (c.conn_id === p.conn_id ? p : c)) : [...cs, p]));
       } else if (e.name === "chat") {
         // The backend sink restores the window and flashes the taskbar (no focus change).
         setChat((c) => ({ ...c, [p.id]: [...(c[p.id] ?? []), { me: false, text: p.text }] }));
@@ -123,7 +124,7 @@ export function ConnectionManager() {
         // The shown connection ended and only requests are left: none is put under the pointer.
         <div className="grid flex-1 place-items-center px-6 text-center text-caption text-muted">The connection ended. Choose a waiting request above.</div>
       )}
-      {consents[0] && <RecordConsent r={consents[0]} onAnswer={(allow) => answerConsent(consents[0], allow)} />}
+      {consents[0] && <RecordConsent key={consents[0].conn_id} r={consents[0]} onAnswer={(allow) => answerConsent(consents[0], allow)} />}
     </div>
   );
 }
@@ -137,6 +138,8 @@ interface ConsentRequest {
 
 /** Nothing is recorded until the user answers; there is no way to dismiss it without answering. */
 function RecordConsent({ r, onAnswer }: { r: ConsentRequest; onAnswer: (allow: boolean) => void }) {
+  // The second click of a double click on the question before this one must not answer it.
+  const [since] = useState(() => performance.now());
   return (
     <Modal width={340}>
       <div className="flex flex-col items-center text-center">
@@ -150,7 +153,7 @@ function RecordConsent({ r, onAnswer }: { r: ConsentRequest; onAnswer: (allow: b
           <Button className="flex-1" onClick={() => onAnswer(false)}>
             Deny
           </Button>
-          <Button variant="primary" className="flex-1" onClick={() => onAnswer(true)}>
+          <Button variant="primary" className="flex-1" onClick={() => performance.now() - since > 500 && onAnswer(true)}>
             Allow
           </Button>
         </div>
