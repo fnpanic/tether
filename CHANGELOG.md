@@ -9,6 +9,23 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ### 0.7.1
 
+Update the relays first, then the apps. Publish a policy with `connect.invitations` only after that: an older
+relay does not accept it.
+
+#### Invitation links (optional, off by default)
+- ID and one-time password stay the way to connect and work as before. A technician who switches on
+  Settings > Security > **Invitation links** also gets **Invite customer**: a link that works for one computer and
+  a limited time (1, 4 or 24 hours). The customer opens it, starts TetherQS and reads out no numbers; Tether shows
+  when that computer is ready. The customer still accepts every connection. See
+  [docs/invitations.md](docs/invitations.md).
+- Policy "Invitation links" (`connect.invitations`): not set, each technician decides; Locked, on for everybody;
+  Off, not available, and the relay refuses new invitations and ends open ones.
+- A session opened from an invitation is held to the computer that used it. If another computer answers, Tether
+  ends the session and says so.
+- TetherQS takes the code from the name of the downloaded file (Windows) or typed under **I have an invitation
+  code**, in German and English.
+- Relay: the invitation page `/q/i`, its API, audit events and metrics. Only a hash of a code is stored.
+
 #### Connection and messages
 - Tether and TetherQS show Ready only while the computer is registered at a relay. Without a connection they
   say Offline within seconds and come back by themselves; when the app's own background process does not
