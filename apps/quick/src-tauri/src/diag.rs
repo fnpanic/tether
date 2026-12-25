@@ -37,16 +37,6 @@ pub fn export_to(path: &Path) -> Result<(), String> {
     std::fs::write(path, diag_bundle::bundle(&info(), &Config::log_path(), &Config::path(""))?).map_err(|e| e.to_string())
 }
 
-/// Relay base URLs and the client for them. Debug builds: `TETHER_DEV_API` (comma-separated
-/// `http://` stand-ins) replaces the compiled-in servers, for the end-to-end test.
-fn targets() -> Result<(Vec<String>, reqwest::blocking::Client), String> {
-    #[cfg(debug_assertions)]
-    if let Ok(v) = std::env::var("TETHER_DEV_API") {
-        let c = reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
-        return Ok((v.split(',').map(|b| b.trim().trim_end_matches('/').to_owned()).filter(|b| !b.is_empty()).collect(), c));
-    }
-    Ok((policy::base_urls(), policy::http()?))
-}
 
 /// `POST /api/diag/<ticket>` (blocking), to each server until one takes it.
 pub fn upload(ticket: &str) -> Result<(), Both> {
@@ -55,15 +45,11 @@ pub fn upload(ticket: &str) -> Result<(), Both> {
     }
     let ticket = diag_bundle::ticket(ticket).map_err(|en| Both { en, de: "Bitte geben Sie den 8-stelligen Code ein, den Sie vom Support erhalten haben.".into() })?;
     let data = diag_bundle::for_upload(&info(), &Config::log_path(), &Config::path(""))?;
-    let (relays, client) = targets()?;
-    let r = diag_bundle::upload_each(&relays, |base| {
+    let client = policy::http();
+    let r = diag_bundle::upload_each(&policy::base_urls(), |base| {
         client
-            .post(format!("{base}/api/diag/{ticket}"))
-            .header("Content-Type", "application/zip")
-            .body(data.clone())
-            .send()
+            .api(&format!("{base}/api/diag/{ticket}"), |c, u| c.post(u).header("Content-Type", "application/zip").body(data.clone()))
             .map(|r| (r.status().as_u16(), tether_trust::read_limited(r, 256).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()))
-            .map_err(|e| commands::with_causes(&e))
     });
     match &r {
         Ok(()) => hbb_common::log::info!("diagnostics sent with ticket {ticket} ({} bytes)", data.len()),

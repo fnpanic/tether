@@ -3,7 +3,7 @@ import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState 
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
 import { setLang, t } from "./lang";
-import { consentsAfter, filesOffCloses } from "./perms";
+import { agentLine, consentsAfter, filesOffCloses } from "./perms";
 import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type RecordConsent, type State } from "./ipc";
 
 type Msg = { me: boolean; text: string };
@@ -19,6 +19,8 @@ export function App() {
   const [consents, setConsents] = useState<RecordConsent[]>([]);
   const consent = consents[0];
   const [agentAsk, setAgentAsk] = useState<AgentConsent | null>(null);
+  // Per connection: what became of the technician's health agent request.
+  const [agentLines, setAgentLines] = useState<Record<number, ReturnType<typeof agentLine>>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [chat, setChat] = useState<Record<number, Msg[]>>({});
   const addMsg = (id: number, m: Msg) => setChat((c) => ({ ...c, [id]: [...(c[id] ?? []), m] }));
@@ -40,6 +42,7 @@ export function App() {
     const poll = setInterval(refresh, 1000);
     const un = onCm((name, p) => {
       setConsents((cs) => consentsAfter(cs, name, p));
+      if (name === "health_agent" && agentLine(p)) setAgentLines((x) => ({ ...x, [p.id]: agentLine(p) }));
       if (name === "chat") {
         addMsg(p.id, { me: false, text: p.text });
         say(t("chat.new"));
@@ -103,6 +106,11 @@ export function App() {
           <Help customApp={s.branding.custom_app} upload={s.branding.diagnostics_upload} status={s.status} lastCheck={s.update.last_check} checkFailed={s.update.check_failed} stale={s.update.stale} onBack={() => setHelp(false)} />
         ) : (
           <>
+            {s.incoming_off && (
+              <div data-testid="qs-incoming-off" className="mb-2 flex items-center gap-3 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
+                <Dot tone="warn" /> {t("refused.off")}
+              </div>
+            )}
             <UpdateBanner s={s} onError={say} />
             <MacBanner s={s} onError={say} />
             {/* Above the sessions, never instead of them: their Disconnect stays reachable. */}
@@ -118,6 +126,7 @@ export function App() {
                   stacked={active.length > 1 || !!pending}
                   c={c}
                   files={companions(c)}
+                  agent={[c, ...companions(c)].map((x) => agentLines[x.id]).find(Boolean)}
                   s={s}
                   since={since.current.get(c.id)!}
                   onError={say}
@@ -412,7 +421,7 @@ function Indicator({ on, icon, label, tone = "accent" }: { on: boolean; icon?: R
   );
 }
 
-function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; s: State; since: number; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => Promise<boolean>; stacked: boolean }) {
+function InSession({ c, files, agent, s, since, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; agent?: ReturnType<typeof agentLine>; s: State; since: number; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => Promise<boolean>; stacked: boolean }) {
   const elapsed = useElapsed(since);
   const [view, setView] = useState<"perm" | "chat">("perm");
   const [seen, setSeen] = useState(0);
@@ -445,6 +454,11 @@ function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: 
         {/* Set once the user allowed it; the technician may record from then on. */}
         <Indicator on={!!c.recording} label={t("session.recording")} tone="danger" />
       </div>
+      {agent && (
+        <p data-testid="qs-agent-line" role="status" className="mt-2 text-footnote text-ink-80">
+          {t(agent)}
+        </p>
+      )}
       {chat && <div className="mt-3 flex gap-1 rounded-full bg-parchment p-1">
         {(["perm", "chat"] as const).map((v) => (
           <button
@@ -585,6 +599,11 @@ function UpdateBanner({ s, onError }: { s: State; onError: (m: string) => void }
 function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
   const pill =
     s.clients.some((c) => c.authorized) ? (["ok", t("status.active")] as const) : s.status === 1 ? (["ok", t("status.ready")] as const) : s.status === 0 ? (["warn", t("status.connecting")] as const) : (["danger", t("status.offline")] as const);
+  const [elevating, setElevating] = useState(false);
+  const elevate = () => {
+    setElevating(true);
+    api.elevate().catch((e) => onError(String(e))).finally(() => setElevating(false));
+  };
   return (
     <div className="mt-auto flex items-center gap-3 pt-4">
       <div data-testid="qs-status" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-parchment px-3 py-1.5 text-footnote">
@@ -599,7 +618,7 @@ function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
           </span>
         ) : (
           <div className="flex min-w-0 flex-col items-end gap-0.5 text-right">
-            <button className="inline-flex items-center gap-1.5 text-caption text-accent" onClick={() => api.elevate().catch((e) => onError(String(e)))}>
+            <button className="inline-flex items-center gap-1.5 text-caption text-accent disabled:opacity-40" disabled={elevating} onClick={elevate}>
               <ShieldCheck size={14} /> {t("admin.allow")}
             </button>
             <span className="text-footnote text-muted">{t("admin.hint")}</span>

@@ -1,6 +1,7 @@
 //! Receives connection-manager events from the core and forwards them to the single window.
 //! Also enforces, in the backend, what the UI only displays: required updates and a disabled
-//! `connect.incoming` refuse sessions, `customer.close-after-session` quits.
+//! `connect.incoming` refuse sessions (the core does before the login, `policy::apply_incoming`; here
+//! for one that was let in as the policy changed), `customer.close-after-session` quits.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -9,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{policy, update};
+use crate::policy;
 
 #[derive(Serialize, Clone)]
 struct Evt<'a> {
@@ -90,17 +91,26 @@ impl UiSink for TauriSink {
     fn video(&self, _session: &str, _packet: Vec<u8>) {}
 
     fn cm_event(&self, name: &str, payload: Value) {
+        // Before the core ends this process: another program holds the name of the pipe.
+        if name == "listener_failed" {
+            #[cfg(windows)]
+            if std::env::args().len() == 1 {
+                crate::message_box(&crate::lang::both!(
+                    "TetherQS cannot start: another program uses its connection name. Restart the computer and try again. ({e})",
+                    "TetherQS kann nicht starten: Ein anderes Programm belegt den Verbindungsnamen. Bitte starten Sie den Computer neu und versuchen Sie es noch einmal. ({e})",
+                    e = payload["error"].as_str().unwrap_or_default(),
+                ));
+            }
+            return;
+        }
+        // Only a build with the health agent has a line for it (`agentLine` in the window).
+        if name == "health_agent" && !crate::agent_elevated::BUILD {
+            return;
+        }
         let id = id_of(&payload);
         if name == "add_connection" {
             if let Some(id) = id {
-                let reason = if update::blocked() {
-                    Some("update-required")
-                } else if !policy::current().on("connect.incoming") {
-                    Some("incoming-disabled")
-                } else {
-                    None
-                };
-                if let Some(reason) = reason {
+                if let Some((reason, _)) = policy::refusal() {
                     hbb_common::log::warn!("refusing incoming connection {id}: {reason}");
                     // Not from inside the core's callback (it may hold its client lock).
                     std::thread::spawn(move || cm::close(id));

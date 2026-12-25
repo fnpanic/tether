@@ -46,6 +46,7 @@ function fakeTauri(state) {
       if (cmd === "diag_upload") throw state.uploadError;
       if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
       if (cmd === "diagnostics_probe") return args.server.includes("us") ? { reachable: false, ms: null, error: "connection timed out after 5 s (tcp connect to 203.0.113.9:21116)" } : { reachable: true, ms: 23, error: null };
+      if (cmd === "elevate") return new Promise(() => {}); // the restart is running
       if (cmd === "update_check") return "TetherQS 0.5.26 is up to date";
       return cmd.startsWith("plugin:") ? (cmd.endsWith("listen") ? ++n : false) : null;
     },
@@ -123,8 +124,12 @@ const APPS = {
         ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); } }],
         ["consent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: LONG, text: LONG + ". " + LONG + ". " + LONG } }] }],
         ["idle-elevated", "quick", "/", { state: qstate({ elevated: true }, {}, { available: "0.5.27", waiting_idle: true }) }],
+        ["idle-elevating", "quick", "/", { state: qstate(), act: (p) => btn(p, /^(Allow admin access|Adminzugriff erlauben)$/) }],
         ["idle-copied", "quick", "/", { state: qstate(), act: async (p) => { await btn(p, /^(Show password|Passwort anzeigen)$/); await btn(p, /^(Copy ID|ID kopieren)$/); } }],
         ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`request-${n}`, "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "", ...c })] }, { approve_mode: "click" }) }]),
+        ["idle-incoming-off", "quick", "/", { state: qstate({ incoming_off: true }) }],
+        ["idle-update-failed", "quick", "/", { state: qstate({ blocked: true }, {}, { available: "0.5.27", error: tr("Version 0.5.27 did not start, so version 0.5.26 stays in use: could not restart: no answer within 45 s", "Version 0.5.27 ist nicht gestartet. Version 0.5.26 bleibt in Betrieb: TetherQS konnte nicht neu starten: keine Antwort innerhalb von 45 s") }) }],
+        ["session-agent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "health_agent", payload: { id: 1, action: "install", outcome: "installed" } }] }],
         ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }] }],
         ["session-files", "quick", "/", { state: qstate({ clients: [qclient(1, { recording: true }), qclient(2, { is_file_transfer: true, peer_id: "100000001" })] }) }],
         ["session-chat-empty", "quick", "/", { state: qstate({ clients: [qclient(1)] }), act: (p) => p.getByTestId("qs-tab-chat").click() }],

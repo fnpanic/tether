@@ -12,6 +12,8 @@ mod custom;
 mod diag;
 #[path = "../../../desktop/src-tauri/src/diag_bundle.rs"]
 mod diag_bundle;
+#[cfg(windows)]
+mod instance;
 mod lang;
 mod netpolicy;
 mod policy;
@@ -19,7 +21,15 @@ mod security;
 mod sink;
 mod update;
 
-use std::{path::Path, process::ExitCode};
+use std::{
+    path::Path,
+    process::ExitCode,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Mutex, MutexGuard,
+    },
+    time::{Duration, Instant},
+};
 
 use hbb_common::config::{Config, LocalConfig};
 use librustdesk::core_main::{core_main, CoreMainAction};
@@ -35,7 +45,8 @@ const ORG: &str = "app.tether";
 const HANDOFF: &str = "handoff.json";
 /// Read by the core at startup: start the elevated portable service (UAC prompt).
 const PRE_ELEVATE: &str = "pre-elevate-service";
-/// Mixed into the MAC-derived ID (hbb_common `Config::auto_id_from_mac`); never change it.
+/// Mixed into the MAC-derived ID (hbb_common `Config::auto_id_from_mac`), on Windows together with the
+/// user (instance.rs); never change it.
 const ID_SALT: u64 = u64::from_le_bytes(*b"TetherQS");
 
 /// Windows: libraries loaded later by name also come from System32 only, not from the folder of the
@@ -66,10 +77,13 @@ fn main() -> ExitCode {
     }
     // Its own ID: the technician app on the same machine derives the same one from the MAC address,
     // and two apps registering one ID take it from each other (docs/quick-support.md).
-    hbb_common::config::AUTO_ID_SALT.store(ID_SALT, std::sync::atomic::Ordering::Relaxed);
-    // Not on a relaunch (update, admin access): that one promises the ID the customer already gave
-    // out, and the old process may still write the config. The next plain start moves it.
-    let moved_from = if Config::path(HANDOFF).exists() { None } else { Config::separate_auto_id() };
+    #[cfg(windows)]
+    let salt = instance::scope(ID_SALT);
+    // shortcut: two users of one Mac still get the same ID, as before; mix in the user there too when
+    // somebody runs TetherQS in two accounts at once.
+    #[cfg(not(windows))]
+    let salt = ID_SALT;
+    hbb_common::config::AUTO_ID_SALT.store(salt, std::sync::atomic::Ordering::Relaxed);
     custom::load();
     if std::env::args().nth(1).as_deref() == Some("--print-custom-profile") {
         return if custom::print_status() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
@@ -77,6 +91,7 @@ fn main() -> ExitCode {
     security::apply_policy();
     netpolicy::apply();
     policy::load_cached();
+    update::load_cached();
     // A technician's health agent request in a session: the elevated path (spec 11). Without a
     // handler the core answers "not-supported".
     if agent_elevated::BUILD {
@@ -118,20 +133,35 @@ fn main() -> ExitCode {
         };
     }
 
-    let ui_start = std::env::args().len() == 1;
-    if ui_start {
+    let mut moved_from = None;
+    if std::env::args().len() == 1 {
         #[cfg(windows)]
         if tauri::webview_version().is_err() {
             webview2_missing();
             return ExitCode::FAILURE;
         }
+        // Not on a relaunch (update, admin access): that one promises the ID the customer already
+        // gave out, unless another user has it too. The next plain start moves it.
+        let relaunched = Config::path(HANDOFF).exists();
         take_handoff();
+        #[cfg(windows)]
+        {
+            let (go, old) = instance::start(relaunched);
+            if !go {
+                return ExitCode::FAILURE;
+            }
+            moved_from = old;
+        }
+        #[cfg(not(windows))]
+        if !relaunched {
+            moved_from = Config::separate_auto_id(false);
+        }
     }
 
     let code = match core_main() {
         Some(CoreMainAction::StartUi(args)) => {
             if let Some(old) = moved_from {
-                hbb_common::log::info!("id {old} is the technician app's on this machine, moved to {}", Config::get_id());
+                hbb_common::log::info!("id {old} is the technician app's or another user's on this machine, moved to {}", Config::get_id());
             }
             // The core has read it; a later normal start must not prompt for UAC again.
             if LocalConfig::get_option(PRE_ELEVATE) == "Y" {
@@ -150,25 +180,74 @@ fn main() -> ExitCode {
     code
 }
 
+/// One restart at a time (update, admin access), held from the file swap until it is undone.
+static RELAUNCH: Mutex<()> = Mutex::new(());
+/// The window is closing: no restart begins, and one that waits for the new program gives up.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+pub fn one_relaunch() -> Result<MutexGuard<'static, ()>, Both> {
+    RELAUNCH.try_lock().ok().filter(|_| !LEAVING.load(SeqCst)).ok_or_else(|| both!("TetherQS is already restarting.", "TetherQS startet bereits neu."))
+}
+
+/// Before this process ends (window closed, Windows signs off): a restart that still waits for the new
+/// program is undone, so the customer keeps the program that works.
+/// shortcut: a killed process or a power cut in these seconds leaves the working one as `.old`, record the swap on disk when that happens in practice.
+pub fn leave() {
+    LEAVING.store(true, SeqCst);
+    drop(RELAUNCH.lock());
+}
+
 /// Start a new instance of `exe` that takes over from this one (same one-time password, so the
 /// technician reconnects with what they have), optionally elevating via the core's portable
-/// service. Exits this process on success.
-pub fn relaunch(exe: &Path, elevate: bool) -> Result<(), Both> {
+/// service. Exits this process once the new one took over; until then this one keeps running, so a
+/// program that is blocked, damaged or crashes at its start leaves the customer with a working one.
+/// `_one`: from [`one_relaunch`].
+pub fn relaunch(exe: &Path, elevate: bool, _one: &MutexGuard<()>) -> Result<(), Both> {
+    let handoff = Config::path(HANDOFF);
     let h = serde_json::json!({
         "pid": std::process::id(),
         "password": hbb_common::password_security::temporary_password(),
         "at": unix_now(),
     });
-    std::fs::write(Config::path(HANDOFF), h.to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(&handoff, h.to_string()).map_err(|e| e.to_string())?;
     if elevate {
         LocalConfig::set_option(PRE_ELEVATE.into(), "Y".into());
     }
-    if let Err(e) = std::process::Command::new(exe).spawn() {
-        let _ = std::fs::remove_file(Config::path(HANDOFF));
+    let started = std::process::Command::new(exe).spawn().map_err(|e| Both::from(e.to_string())).and_then(|c| took_over(c, &handoff, TAKE_OVER, &LEAVING));
+    if let Err(e) = started {
+        let _ = std::fs::remove_file(&handoff);
         LocalConfig::set_option(PRE_ELEVATE.into(), String::new());
         return Err(both!("could not restart: {e}", "TetherQS konnte nicht neu starten: {e}", e = e));
     }
     std::process::exit(0);
+}
+
+/// A virus scanner may hold a new exe back for a while. Below the 60 s a hand-over is valid.
+const TAKE_OVER: Duration = Duration::from_secs(45);
+
+/// Wait until `child` took the hand-over: [`take_handoff`] of every version deletes the file first,
+/// before it waits for this process to end. One that ends or hangs before that is stopped, also when
+/// this process is `leaving`.
+fn took_over(mut child: std::process::Child, handoff: &Path, limit: Duration, leaving: &AtomicBool) -> Result<(), Both> {
+    let end = Instant::now() + limit;
+    loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            return Err(both!("the program ended at once ({s})", "das Programm wurde sofort wieder beendet ({s})", s = s));
+        }
+        if !handoff.exists() {
+            return Ok(());
+        }
+        let left = leaving.load(SeqCst);
+        if left || Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            if left {
+                return Err(both!("TetherQS was closed", "TetherQS wurde geschlossen"));
+            }
+            return Err(both!("no answer within {n} s", "keine Antwort innerhalb von {n} s", n = limit.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Second half of [`relaunch`]: wait for the old process to release the IPC names, keep its password.
@@ -212,6 +291,14 @@ fn wait_for_exit(_pid: u32) {
     std::thread::sleep(std::time::Duration::from_secs(2));
 }
 
+/// Before there is a window, or when it cannot go on.
+#[cfg(windows)]
+pub fn message_box(text: &Both) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_SETFOREGROUND};
+    let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    unsafe { MessageBoxW(std::ptr::null_mut(), w(text.shown()).as_ptr(), w("TetherQS").as_ptr(), MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
 /// Portable exe, no installer to bring the runtime: explain instead of crashing.
 #[cfg(windows)]
 fn webview2_missing() {
@@ -235,5 +322,46 @@ fn webview2_missing() {
             let url = w("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
             ShellExecuteW(std::ptr::null_mut(), w("open").as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// The new program must take the hand-over; one that ends or hangs before is reported and stopped.
+    #[test]
+    fn a_new_program_that_does_not_take_over_is_reported() {
+        let file = std::env::temp_dir().join(format!("tetherqs-handoff-test-{}", std::process::id()));
+        std::fs::write(&file, b"{}").unwrap();
+        let cmd = |args: &[&str]| std::process::Command::new("cmd").arg("/c").args(args).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let (stay, leaving) = (AtomicBool::new(false), AtomicBool::new(true));
+        let e = took_over(cmd(&["exit", "3"]), &file, Duration::from_secs(20), &stay).unwrap_err();
+        assert!(e.en.contains("ended at once"), "{e}");
+        let t = Instant::now();
+        let e = took_over(cmd(&["ping", "-n", "5", "127.0.0.1"]), &file, Duration::from_millis(300), &stay).unwrap_err();
+        assert!(e.en.contains("no answer") && t.elapsed() < Duration::from_secs(10), "{e}");
+        let t = Instant::now();
+        let e = took_over(cmd(&["ping", "-n", "30", "127.0.0.1"]), &file, Duration::from_secs(25), &leaving).unwrap_err();
+        assert!(e.en.contains("was closed") && t.elapsed() < Duration::from_secs(10), "{e}");
+        std::fs::remove_file(&file).unwrap();
+        let mut c = cmd(&["ping", "-n", "3", "127.0.0.1"]);
+        assert!(c.try_wait().unwrap().is_none());
+        assert_eq!(took_over(c, &file, Duration::from_secs(20), &stay), Ok(()));
+    }
+
+    /// A second click starts no second program, and the end of this one waits until a restart is undone.
+    #[test]
+    fn one_restart_at_a_time_and_none_while_closing() {
+        let one = one_relaunch().unwrap();
+        assert!(one_relaunch().is_err());
+        let end = std::thread::spawn(leave);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(LEAVING.load(SeqCst) && !end.is_finished());
+        drop(one);
+        end.join().unwrap();
+        assert!(one_relaunch().is_err());
+        LEAVING.store(false, SeqCst);
+        assert!(one_relaunch().is_ok());
     }
 }

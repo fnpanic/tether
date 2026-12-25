@@ -10309,6 +10309,22 @@ index 0000000..09bfe82
 +        assert!(!holds_protected(&s(build), false));
 +    }
 +}
+diff --git a/src/server/portable_service.rs b/src/server/portable_service.rs
+index 5940c6a..77a0e93 100644
+--- a/src/server/portable_service.rs
++++ b/src/server/portable_service.rs
+@@ -74,6 +74,11 @@ fn is_valid_portable_service_shmem_name(name: &str) -> bool {
+ 
+ #[inline]
+ pub fn portable_service_shmem_arg(name: &str) -> String {
++    // Tether: the helper ends as SYSTEM and must connect to the pipe of the user who started it.
++    let scope = hbb_common::config::IPC_SCOPE.read().unwrap();
++    if !scope.is_empty() {
++        return format!("{SHMEM_ARG_PREFIX}{name} {}{scope}", hbb_common::config::IPC_SCOPE_ARG);
++    }
+     format!("{SHMEM_ARG_PREFIX}{name}")
+ }
+ 
 diff --git a/src/server/service.rs b/src/server/service.rs
 index dac9754..ca2fdcb 100644
 --- a/src/server/service.rs
@@ -12210,10 +12226,10 @@ index 0000000..782f762
 +}
 diff --git a/src/tauri_ui/cm.rs b/src/tauri_ui/cm.rs
 new file mode 100644
-index 0000000..9ed77d5
+index 0000000..17f5987
 --- /dev/null
 +++ b/src/tauri_ui/cm.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,110 @@
 +//! Host-side connection manager: incoming connection requests, permissions, chat.
 +
 +use serde_json::{json, Value};
@@ -12259,6 +12275,11 @@ index 0000000..9ed77d5
 +    fn file_transfer_log(&self, action: &str, log: &str) {
 +        emit("file_log", json!({ "action": action, "log": log }));
 +    }
++}
++
++/// The `_cm` listener could not start; the process ends when this returns.
++pub(crate) fn listener_failed(error: &str) {
++    emit("listener_failed", json!({ "error": error }));
 +}
 +
 +/// Start listening for connections from the local `--server` process. Call once in `--cm` mode.
@@ -13464,7 +13485,7 @@ index 109b3ad..6324ea5 100644
      configuration::malformed_host_field_preserves_authentication();
      configuration::legacy_settings_survive_saving().await;
 diff --git a/src/ui_cm_interface.rs b/src/ui_cm_interface.rs
-index 64e1370..48d950f 100644
+index 64e1370..8d40171 100644
 --- a/src/ui_cm_interface.rs
 +++ b/src/ui_cm_interface.rs
 @@ -584,6 +584,17 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
@@ -13485,7 +13506,17 @@ index 64e1370..48d950f 100644
                                  Data::SwitchPermission { name, enabled } => {
                                      // Keep this branch scoped to privacy mode rollback.
                                      // Other CM permission toggles are updated optimistically by the UI itself.
-@@ -1136,9 +1147,18 @@ async fn handle_fs(
+@@ -873,6 +884,9 @@ pub async fn start_ipc<T: InvokeUiCM>(cm: ConnectionManager<T>) {
+         }
+         Err(err) => {
+             log::error!("Failed to start cm ipc server: {}", err);
++            // Tether: `quit_cm` ends the process; the app may tell the user why first.
++            #[cfg(feature = "tauri")]
++            crate::ui::cm::listener_failed(&err.to_string());
+         }
+     }
+     quit_cm();
+@@ -1136,9 +1150,18 @@ async fn handle_fs(
                      send_raw(fs::new_error(id, error, file_num), tx);
                      return;
                  }
@@ -13507,7 +13538,7 @@ index 64e1370..48d950f 100644
              }
          }
          ipc::FS::WriteError { id, file_num, err } => {
-@@ -1157,6 +1177,13 @@ async fn handle_fs(
+@@ -1157,6 +1180,13 @@ async fn handle_fs(
                          error
                      );
                  }
@@ -13521,7 +13552,7 @@ index 64e1370..48d950f 100644
                  tx_log.map(|tx| tx.send(serialize_transfer_job(&job, false, false, &err)));
                  send_raw(fs::new_error(job.id(), err, file_num), tx);
              }
-@@ -1178,6 +1205,11 @@ async fn handle_fs(
+@@ -1178,6 +1208,11 @@ async fn handle_fs(
                      })
                      .await
                  {
@@ -13533,7 +13564,7 @@ index 64e1370..48d950f 100644
                      send_raw(fs::new_error(id, err, file_num), &tx);
                  }
              }
-@@ -1191,6 +1223,9 @@ async fn handle_fs(
+@@ -1191,6 +1226,9 @@ async fn handle_fs(
              is_resume,
          } => {
              if let Some(job) = fs::get_job(id, write_jobs) {
@@ -13543,7 +13574,7 @@ index 64e1370..48d950f 100644
                  let mut req = FileTransferSendConfirmRequest {
                      id,
                      file_num,
-@@ -1255,6 +1290,9 @@ async fn handle_fs(
+@@ -1255,6 +1293,9 @@ async fn handle_fs(
          ipc::FS::SendConfirm(bytes) => {
              if let Ok(r) = FileTransferSendConfirmRequest::parse_from_bytes(&bytes) {
                  if let Some(job) = fs::get_job(r.id, write_jobs) {
@@ -13553,7 +13584,7 @@ index 64e1370..48d950f 100644
                      job.confirm(&r).await;
                  }
              }
-@@ -1269,6 +1307,7 @@ async fn handle_fs(
+@@ -1269,6 +1310,7 @@ async fn handle_fs(
              include_hidden,
              conn_id,
              overwrite_detection,
@@ -13561,7 +13592,7 @@ index 64e1370..48d950f 100644
          } => {
              start_read_job(
                  path,
-@@ -1281,6 +1320,9 @@ async fn handle_fs(
+@@ -1281,6 +1323,9 @@ async fn handle_fs(
                  tx,
              )
              .await;
@@ -13571,7 +13602,7 @@ index 64e1370..48d950f 100644
          }
          // Cancel an ongoing read job (file transfer from server to client).
          // Note: This only cancels jobs in `read_jobs`. It does NOT cancel `ReadAllFiles`
-@@ -1469,12 +1511,23 @@ async fn handle_read_jobs_tick(
+@@ -1469,12 +1514,23 @@ async fn handle_read_jobs_tick(
              continue;
          }
  
@@ -13596,7 +13627,7 @@ index 64e1370..48d950f 100644
                  conn_id,
              }) {
                  log::error!("error sending FileReadError via IPC: {}", e);
-@@ -1484,12 +1537,13 @@ async fn handle_read_jobs_tick(
+@@ -1484,12 +1540,13 @@ async fn handle_read_jobs_tick(
          }
  
          // Read a block from the file
@@ -13611,7 +13642,7 @@ index 64e1370..48d950f 100644
                      conn_id,
                  }) {
                      log::error!("error sending FileReadError via IPC: {}", e);
-@@ -1872,6 +1926,132 @@ mod tests {
+@@ -1872,6 +1929,132 @@ mod tests {
          });
      }
  

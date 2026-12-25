@@ -1,4 +1,5 @@
 import type { Client, RecordConsent } from "./ipc.ts";
+import type { TEXTS } from "./lang.ts";
 
 /** The open recording questions after a connection-manager event: one per connection, oldest first,
  * gone with the connection. */
@@ -13,3 +14,12 @@ export function consentsAfter(open: RecordConsent[], name: string, p: any): Reco
  * the switch): `c` itself if it is an accepted file transfer, and its companions. A request still
  * waiting for Accept is not closed. */
 export const filesOffCloses = (c: Client, also: Client[]): Client[] => [c, ...also].filter((x) => x.is_file_transfer && x.authorized);
+
+/** The text for a `health_agent` event (`{id, action, outcome}`, sent when a technician's install or
+ * remove ended; only in builds with the agent). Its fields are not shown: only a known action gives a
+ * line (desktop: lib/cm.ts `agentLine`). */
+export function agentLine(p: any): Extract<keyof typeof TEXTS, `agent.${string}`> | null {
+  if (p?.action === "install") return p.outcome === "installed" ? "agent.installed" : p.outcome === "failed" ? "agent.install.failed" : "agent.install.asked";
+  if (p?.action === "remove") return p.outcome === "removed-by-tether" ? "agent.removed" : p.outcome === "failed" ? "agent.remove.failed" : "agent.remove.asked";
+  return null;
+}

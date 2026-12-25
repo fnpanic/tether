@@ -5,7 +5,7 @@
 
 use tauri::{
     menu::{Menu, PredefinedMenuItem as Item, Submenu, WINDOW_SUBMENU_ID},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
 
 use crate::{commands, policy, sink, update};
@@ -57,9 +57,14 @@ pub fn run(args: Vec<String>) {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
+        .expect("failed to start TetherQS")
         // Closing the window ends support: the in-process server stops with the process.
-        .expect("failed to start TetherQS");
+        .run(|_, e| {
+            if let RunEvent::Exit = e {
+                crate::leave();
+            }
+        });
 }
 
 /// Tauri's default menu in German (the Edit items also carry the copy and paste shortcuts).
