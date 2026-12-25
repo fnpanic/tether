@@ -10,6 +10,10 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 ### 0.7.0 (in work)
 
 #### File transfer
+- Deleting a link to a folder on the remote device removes only the link, never the files it leads to
+  (before, those were deleted). The dialog says that it is a link. The remote device needs 0.7.0 for
+  viewers of older versions; a Windows device on 0.6.x answers such a delete with an error.
+- A delete applies to the folder that was shown when its dialog opened, also when another one loads.
 - A lost connection is shown and the window reconnects by itself. Interrupted transfers are queued
   again, and a file that arrived in part goes on where it stopped. A file that replaces an existing
   one starts again from its beginning. Overwrite answers are kept.
@@ -28,6 +32,8 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
 
 #### Unattended computers
+- `--set-password` warns when the computer, by policy or in its Settings, does not accept the
+  permanent password.
 - Windows computers with Tether's service install updates themselves while no session runs and nobody
   has Tether open (Macs follow later): same signed release index, staged rollout, halt and policy as the app.
   The old version comes back when the new one does not keep hosting. Computers with an older
@@ -49,6 +55,8 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   set the feature back to Default in Tether Manage.
 
 #### Recording
+- A recording that starts while another one is being collected for upload is uploaded too.
+- TetherQS always shows a consent question; with the policy text off or empty it is the built-in one.
 - Tether no longer freezes while a recording uploads, and a new recording can start meanwhile. Finished
   uploads are remembered after each file.
 - If the file cannot be written (folder not available, disk full), the session says so and the REC sign
@@ -69,6 +77,11 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   The log of a host is read from every relay, and names a relay whose records could not be read.
 
 #### Relay
+- Running `install.sh` again with `ADMIN_PUB_KEY` keeps the other settings in `/etc/tether/api.env`.
+- `tether-backup restore --replace-live` always saves the present state first, also when the server key
+  is missing or the peer database is damaged, and replaces nothing if that fails.
+- Helm chart: `api.env` passes more settings to tether-api. Values must be quoted (`"off"`).
+- A release proposal must name its files with their SHA-256.
 - Daily backup of the server key, settings and data (`tether-backup`, the newest 14 are kept) and a
   restore that refuses to replace a running relay without `--replace-live`
   ([docs/deployment.md](docs/deployment.md)). A restored relay offers no releases until they are
@@ -76,6 +89,12 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - `install.sh` works again on a machine that never had a relay, and keeps settings added to `server.env`.
 
 #### Tether Manage
+- When the relays went back to an older team document, the review also lists the changes against the
+  document they serve now, and publishing needs that review.
+- Local copies of team documents signed with another admin key are not used, and the Team page says so.
+- Nothing is signed for a release proposal that names no files.
+- Window title, welcome text and consent question may contain joined emoji and the joiners Persian and
+  Hindi need; the review marks a change that contains them.
 - A policy or team document that another key holder published since you reviewed yours is no longer
   replaced unseen: the review shows your changes against the new version. Relays with different
   documents are named.
