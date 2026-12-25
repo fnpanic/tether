@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, FolderSymlink, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
 import { WindowsSessions } from "../components/WindowsSessions";
@@ -13,7 +13,7 @@ import { CANCELLED_PART, cancelled, Deletes, ended, fail, finish, lose, Overwrit
 
 interface Entry {
   name: string;
-  type: number; // 0 dir-link? 1 dir, 2 drive, 3 file-link, 4 file (core FileType)
+  type: number;
   size: number;
   modified: number;
   is_hidden?: boolean;
@@ -21,7 +21,7 @@ interface Entry {
 
 // FileType of the core: Dir 0, DirLink 2, DirDrive 3 (a drive in the drive list), File 4, FileLink 5.
 const isDir = (e: Entry) => e.type < 4;
-
+const isLink = (e: Entry) => e.type === 2 || e.type === 5;
 
 function fmtSize(n: number) {
   if (!n) return "—";
@@ -69,7 +69,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const localSep = navigator.userAgent.includes("Windows") ? "\\" : "/";
   const [local, setLocal] = useState<{ path: string; entries: Entry[] }>({ path: "", entries: [] });
   const [remote, setRemote] = useState<{ path: string; entries: Entry[] }>({ path: "", entries: [] });
-  const [toDelete, setToDelete] = useState<Entry[] | null>(null);
+  const [toDelete, setToDelete] = useState<{ path: string; entries: Entry[] } | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
@@ -371,14 +371,16 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     override(x, overwrite);
   };
 
-  const removeRemote = (es: Entry[]) => {
+  const removeRemote = (dir: string, es: Entry[]) => {
     setToDelete(null);
     Promise.all(
       es.map((e) => {
         const id = nextJob++;
-        const path = join(remote.path, e.name, remoteSep);
-        deletes.add(id, e.name, isDir(e) ? [path, remoteSep] : undefined);
-        return invoke("fs_remove", { key, id, path, fileNum: 0, isRemote: true, isDir: isDir(e) });
+        const path = join(dir, e.name, remoteSep);
+        // A link is one entry: nothing behind it is listed or deleted.
+        const folder = isDir(e) && !isLink(e);
+        deletes.add(id, e.name, folder ? [path, remoteSep] : undefined);
+        return invoke("fs_remove", { key, id, path, fileNum: 0, isRemote: true, isDir: folder });
       }),
     ).catch((e) => setError(errorText(e)));
   };
@@ -464,7 +466,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           transferIcon={<ArrowDownToLine size={15} />}
           transferLabel="Download"
           onNewFolder={connected && remote.path && remote.path !== DRIVES ? () => setNewFolder({ remote: true, name: "" }) : undefined}
-          onDelete={connected ? setToDelete : undefined}
+          onDelete={connected ? (entries) => setToDelete({ path: remote.path, entries }) : undefined}
           onDropFrom="local"
           onDrop={(names) => transfer("local", named(local.entries, names))}
         />
@@ -508,18 +510,19 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
       {!winQuestion && existing[0] && <Overwrite key={`${existing[0].id}:${existing[0].file_num}`} x={existing[0]} onAnswer={(o, rest) => answerExisting(existing[0], o, rest)} />}
       {connected && toDelete && (
         <Modal width={360} onClose={() => setToDelete(null)}>
-          <h2 className="text-headline font-semibold">{toDelete.length === 1 ? `Delete "${toDelete[0].name}"?` : `Delete ${toDelete.length} items?`}</h2>
-          <p className="mt-2 break-all font-mono text-caption">{toDelete.length === 1 ? join(remote.path, toDelete[0].name, remoteSep) : remote.path}</p>
+          <h2 className="text-headline font-semibold">{toDelete.entries.length === 1 ? `Delete "${toDelete.entries[0].name}"?` : `Delete ${toDelete.entries.length} items?`}</h2>
+          <p className="mt-2 break-all font-mono text-caption">{toDelete.entries.length === 1 ? join(toDelete.path, toDelete.entries[0].name, remoteSep) : toDelete.path}</p>
           <p className="mt-2 text-callout text-muted">
-            {toDelete.length === 1 ? "It is" : "They are"} deleted on the remote device{hostname ? ` ${hostname}` : ""}
-            {toDelete.some(isDir) ? ", folders with everything in them" : ""}. This cannot be undone.
+            {toDelete.entries.length > 1 ? "They are" : isLink(toDelete.entries[0]) ? "It is a link: only the link is" : "It is"} deleted on the remote device{hostname ? ` ${hostname}` : ""}
+            {toDelete.entries.some((e) => isDir(e) && !isLink(e)) ? ", folders with everything in them" : ""}
+            {toDelete.entries.some(isLink) ? (toDelete.entries.length > 1 ? "; of a link only the link itself, not what it leads to" : ", not what it leads to") : ""}. This cannot be undone.
           </p>
           <div className="mt-6 flex gap-2">
             {/* First button: it has the focus, so Enter does not delete. */}
             <Button className="flex-1" onClick={() => setToDelete(null)}>
               Cancel
             </Button>
-            <Button variant="danger" className="flex-1" onClick={() => removeRemote(toDelete)}>
+            <Button variant="danger" className="flex-1" onClick={() => removeRemote(toDelete.path, toDelete.entries)}>
               Delete
             </Button>
           </div>
@@ -724,7 +727,7 @@ function Pane(p: PaneProps) {
                 onDoubleClick={() => (isDir(e) ? p.onOpen(e) : p.onTransfer([e]))}
                 className={`absolute inset-x-1 top-0 flex cursor-default items-center gap-2.5 rounded-lg px-2.5 text-caption ${chosen.has(e.name) ? "bg-accent/15" : "hover:bg-parchment"}`}
               >
-                {isDir(e) ? <Folder size={16} className="shrink-0 text-accent" /> : <File size={16} className="shrink-0 text-muted" />}
+                {isDir(e) && isLink(e) ? <FolderSymlink size={16} className="shrink-0 text-accent" /> : isDir(e) ? <Folder size={16} className="shrink-0 text-accent" /> : <File size={16} className="shrink-0 text-muted" />}
                 <span className="min-w-0 flex-1 truncate" title={e.name}>
                   {e.name}
                 </span>

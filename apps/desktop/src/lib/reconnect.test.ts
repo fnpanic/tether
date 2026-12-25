@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import unattended from "../../src-tauri/src/unattended.rs?raw";
 import { classify, delayMs, onFailure, reconnectMinutes, type Series } from "./reconnect";
 
 const err = (text: string, retry = true) => ({ type: "error", title: "Connection Error", text, retry });
@@ -74,6 +75,18 @@ describe("reconnect", () => {
     expect(onFailure({ attempt: 3, startedAt: 0 }, offline, 1000, 10).kind).toBe("retry");
     const blocked = classify({ type: "error", title: "Connection blocked", text: "This connection could not be end-to-end encrypted, so it was refused.", retry: false });
     expect(onFailure({ attempt: 3, startedAt: 0 }, blocked, 1000, 10).kind).toBe("retry");
+  });
+
+  it("a host that installs a release does not end a running series", () => {
+    const text = /then_some\("(This device is installing[^"]*)"\)/.exec(unattended)![1];
+    for (const retry of [true, false]) {
+      const k = classify({ type: "error", title: "Login Error", text, retry });
+      expect(k).toBe("transient");
+      expect(onFailure({ attempt: 3, startedAt: 0 }, k, 1000, 10).kind).toBe("retry");
+    }
+    // 0.6.x knows no special case: it goes on for "connect" and stops at words such as "update".
+    expect(text).toMatch(/connect/i);
+    expect(text).not.toMatch(/password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa/i);
   });
 
   it("parses the policy value", () => {

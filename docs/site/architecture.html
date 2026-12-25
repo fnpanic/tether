@@ -570,7 +570,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
   <li>Every incoming connection on a Tether host starts with its <code>recording</code> permission off, regardless of settings; the viewer's recorder is gated off before the first frame (<code>record_state &amp;&amp; record_permission</code>).</li>
   <li>Record sends <code>Misc.client_record_status = true</code> as a request; no frame is recorded yet.</li>
   <li>The host's connection manager emits <code>record_consent_request</code> <code>{conn_id, peer_name, text}</code>; the user answers via <code>cm_record_consent {connId, allow}</code>.</li>
-  <li>Allow turns the permission on and the viewer starts recording (REC pill); Deny sends it off again. The host can revoke at any time; a reconnect is a new connection and asks again.</li>
+  <li>Allow turns the permission on and the viewer starts recording (REC pill); Deny sends it off again. The host can revoke at any time. Once allowed, the permission holds for the session: a reconnect within 2 minutes keeps it without a new question, until the person switches &ldquo;Record the session&rdquo; off or the session ends. After Deny the question can come again: when the technician presses Record, or after a reconnect with <code>recording.mode=always</code>.</li>
 </ol>
 <p><code>recording.mode=always</code> only automates the request. An unattended host never answers, so it is never recorded. A modified viewer could still capture frames it receives; consent is enforced by Tether's own viewer.</p>
 

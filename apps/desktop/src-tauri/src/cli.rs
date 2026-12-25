@@ -207,6 +207,22 @@ fn set_password(admin: bool, input: impl std::io::BufRead, check: impl Fn() -> R
     Err(format!("no-host: Tether does not run on this computer: {last}"))
 }
 
+/// What the host goes by: a locked policy value, else its own option (the policy only sets the
+/// default there), else (no answer, or no policy there yet) the policy value.
+fn in_use(locked: bool, policy: String, host: Option<&String>) -> String {
+    host.filter(|v| !locked && !v.is_empty()).cloned().unwrap_or(policy)
+}
+
+/// The host's `approve-mode` and `verification-method` under which it keeps a permanent password
+/// but accepts nobody with it.
+fn password_unused(approve: &str, verify: &str) -> Option<&'static str> {
+    match (approve, verify) {
+        ("click", _) => Some("warning: \"How others get in\" is \"Accept only\" here (security.approve-mode = click): this computer does not accept passwords, somebody there must click Accept."),
+        (_, "use-temporary-password") => Some("warning: \"Accepted passwords\" is \"One-time\" here (security.verification-method = use-temporary-password): this computer does not accept the permanent password."),
+        _ => None,
+    }
+}
+
 fn read_password(p: &Password) -> Result<String, String> {
     let pw = match p {
         Password::Value(v) => v.clone(),
@@ -308,7 +324,13 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
         Cmd::GetId => Ok(librustdesk::ipc::get_id()),
         Cmd::Diagnostics(out) => diag::export_to(&out).map(|_| format!("wrote {}", out.display())),
         Cmd::DiagUpload(code) => diag::upload(&code).map(|()| "sent".to_owned()),
-        Cmd::SetPassword => set_password(librustdesk::ui::api::is_admin(), std::io::stdin().lock(), policy::refresh_or_cached, 20, librustdesk::ui::api::set_host_password),
+        Cmd::SetPassword => set_password(librustdesk::ui::api::is_admin(), std::io::stdin().lock(), policy::refresh_or_cached, 20, librustdesk::ui::api::set_host_password).inspect(|_| {
+            let (eff, host) = (policy::effective(), librustdesk::ui::api::host_options().unwrap_or_default());
+            let used = |id: &str, option: &str| in_use(eff.is_locked(id), eff.get(id).to_owned(), host.get(option));
+            if let Some(w) = password_unused(&used("security.approve-mode", "approve-mode"), &used("security.verification-method", "verification-method")) {
+                eprintln!("{w}");
+            }
+        }),
         Cmd::PolicyRefresh => policy::refresh().map(|_| {
             let e = policy::effective();
             format!("policy serial {} ({})", e.serial, e.sources.join(", "))
@@ -452,6 +474,18 @@ mod tests {
         assert_eq!(exit_for(&e), 3);
     }
 
+    #[test]
+    fn a_password_nobody_gets_in_with_is_warned_about() {
+        assert!(password_unused("click", "both").unwrap().contains("security.approve-mode"));
+        assert!(password_unused("both", "use-temporary-password").unwrap().contains("security.verification-method"));
+        assert_eq!(password_unused("both", "both").or(password_unused("password", "use-permanent-password")), None);
+        let (click, both, empty) = ("click".to_owned(), "both".to_owned(), String::new());
+        assert_eq!(in_use(false, click.clone(), Some(&both)), "both", "the user's choice beats an unlocked policy value");
+        assert_eq!(in_use(false, both.clone(), Some(&click)), "click");
+        assert_eq!(in_use(true, click.clone(), Some(&both)), "click", "the host does not have the new policy yet");
+        assert_eq!((in_use(false, click.clone(), None), in_use(false, click.clone(), Some(&empty))), (click.clone(), click));
+    }
+
     /// In a process of its own: the pipe's name comes from the app name, which is global.
     #[cfg(windows)]
     #[test]
@@ -477,15 +511,18 @@ mod tests {
                 ready.send(()).unwrap();
                 while let Some(Ok(s)) = incoming.next().await {
                     let mut s = Connection::new(s);
-                    // Saves the password, then ends before it hands out its configuration.
-                    if let Ok(Some(Data::Config((name, Some(_))))) = s.next().await {
-                        s.send(&Data::Config((name, Some("Y".into())))).await.unwrap();
+                    match s.next().await {
+                        // Saves the password, then ends before it hands out its configuration.
+                        Ok(Some(Data::Config((name, Some(_))))) => s.send(&Data::Config((name, Some("Y".into())))).await.unwrap(),
+                        Ok(Some(Data::Options(None))) => s.send(&Data::Options(Some([("approve-mode".to_owned(), "click".to_owned())].into()))).await.unwrap(),
+                        _ => {}
                     }
                 }
             })
         });
         started.recv().unwrap();
         assert_eq!(librustdesk::ui::api::set_host_password("Correct-horse-42"), Ok(true));
+        assert_eq!(librustdesk::ui::api::host_options().unwrap()["approve-mode"], "click");
     }
 
     #[test]

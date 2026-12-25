@@ -65,6 +65,14 @@ enum Step {
     Installed,
 }
 
+/// `wait`, but not past the next try: a restarted service would else look only at the next check.
+fn until_next_try(wait: Duration, st: &State, now: u64) -> Duration {
+    if st.installs >= MAX_INSTALLS || st.next_try <= now {
+        return wait;
+    }
+    wait.min(Duration::from_secs(st.next_try - now + 1))
+}
+
 /// What a round does to the computer and the network. Fakes in the tests.
 trait Machine {
     /// The release this computer may install now, from a relay's answer (never only a cached one).
@@ -126,9 +134,10 @@ fn round(m: &dyn Machine, st: &mut State, now: u64) -> Result<Step, String> {
 
 static HOLD: AtomicBool = AtomicBool::new(false);
 
-/// Why new sessions are refused for a moment (`policy::apply_incoming`).
+/// Why new sessions are refused for a moment (`policy::apply_incoming`). Worded so that a technician
+/// app that is reconnecting goes on, also a 0.6.x one (`reconnect.ts`: not "update", but "connect").
 pub fn refusal() -> Option<&'static str> {
-    HOLD.load(Ordering::Relaxed).then_some("This device is installing an update. Try again in a few minutes.")
+    HOLD.load(Ordering::Relaxed).then_some("This device is installing a new release. Connect again in a few minutes.")
 }
 
 /// A Tether process with this first argument means somebody uses Tether here. The host roles do
@@ -296,7 +305,7 @@ pub fn start() {
             if step == Step::Waiting {
                 log::info!("unattended update: {} waits until no session runs and Tether is closed", st.version);
             }
-            let end = Instant::now() + wait;
+            let end = Instant::now() + until_next_try(wait, &st, now());
             while Instant::now() < end && !update::wait_for_check(POLL) && !(step == Step::Waiting && os::idle()) {}
         }
     });
@@ -797,6 +806,19 @@ mod tests {
         *f.offers.borrow_mut() = vec![c("9.0.1")];
         assert!(round(&f, &mut st, 0).is_err());
         assert_eq!((st.version.as_str(), st.installs), ("9.0.1", 1));
+    }
+
+    #[test]
+    fn a_loaded_state_shortens_the_wait_to_its_next_try() {
+        let (hours, now) = (Duration::from_secs(6 * 3600), 1000);
+        let st = |installs, next_try| State { version: "9.0.0".into(), failures: 1, installs, next_try };
+        // Rolled back, the old version starts again and its first round does nothing yet.
+        let mut back = st(1, now + 3600);
+        assert_eq!(round(&fake(vec![c("9.0.0")], vec![true]), &mut back, now), Ok(Step::Nothing));
+        assert_eq!(until_next_try(hours, &back, now), Duration::from_secs(3601));
+        assert_eq!(until_next_try(hours, &st(2, now + 24 * 3600), now), hours);
+        assert_eq!(until_next_try(hours, &st(1, now), now), hours);
+        assert_eq!(until_next_try(hours, &st(MAX_INSTALLS, now + 3600), now), hours);
     }
 
     #[test]

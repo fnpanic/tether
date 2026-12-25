@@ -202,7 +202,7 @@ defaults and make no policy/heartbeat requests.
 | `security.verification-method`, `security.temporary-password-length` | Core options |
 | `connect.incoming` | Off: incoming connections are closed by the backend |
 | `connect.chat` | Off: no Chat tab, the technician's messages are not shown and do not restore the window, replies are refused |
-| `recording.consent-text` | Text of the recording consent dialog; applied as soon as the policy arrives |
+| `recording.consent-text` | Text of the recording consent dialog; applied as soon as the policy arrives. Off or empty: the built-in question |
 | `update.*` | See below |
 | `policy.refresh-minutes`, `policy.fast-apply` | Policy check interval |
 | `diagnostics.page` | Show the Help/diagnostics view |

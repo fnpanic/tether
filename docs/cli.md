@@ -88,7 +88,9 @@ running Tether without it. Right after an install it waits up to about 20 s for 
 - Exit code 0 means that the host has saved the password.
 - It replaces an existing password. It does not change which passwords are accepted: with *Accepted
   passwords* (policy `security.verification-method`, default `both`) on `use-temporary-password` the
-  computer keeps the password but does not accept it.
+  computer keeps the password but does not accept it. The same with the policy `security.approve-mode` on
+  `click`: no password is accepted, somebody must click Accept. When this computer uses one of these (a locked policy value, else its own
+  Settings, else the policy's value), the command prints a warning on standard error and still exits 0.
 
 The core's own `--password <pw>` as a command is refused with exit code 2 from 0.7.0: it took any
 password from the command line and always exited 0. (`--connect <id> --password <pw>` is unchanged.)

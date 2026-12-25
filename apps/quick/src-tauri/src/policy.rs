@@ -14,7 +14,7 @@ use std::{
 use hbb_common::config::{Config, LocalConfig, DEFAULT_SETTINGS, OVERWRITE_SETTINGS};
 use tether_trust::{
     envelope,
-    policy::{parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
+    policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
     serverkeys,
     VerifyingKey,
 };
@@ -174,13 +174,17 @@ fn set(bundle: Option<&Bundle>) {
 }
 
 /// A text shown to the customer: the organisation's own as it is, the built-in one in the system's
-/// language.
+/// language. Never empty for the recording question: without a wording of the organisation, also with
+/// the feature off, it is the built-in one.
 pub fn text(eff: &Effective, id: &str) -> String {
     text_in(eff, id, crate::lang::german())
 }
 
 fn text_in(eff: &Effective, id: &str, german: bool) -> String {
-    german_default(id).filter(|_| german && !eff.given.contains(id)).unwrap_or(eff.get(id)).to_owned()
+    let own = eff.get(id);
+    let missing = id == "recording.consent-text" && own.trim().is_empty();
+    let own = if missing { feature(id).map_or(own, |f| f.default) } else { own };
+    german_default(id).filter(|_| german && (missing || !eff.given.contains(id))).unwrap_or(own).to_owned()
 }
 
 fn german_default(id: &str) -> Option<&'static str> {
@@ -395,9 +399,14 @@ mod tests {
                 let same = rule(id, &format!(r#"{{"state":"{state}","value":"{}"}}"#, default.get(id)));
                 assert_eq!(text_in(&same, id, true), default.get(id), "{id} {state}");
             }
-            // No wording given: the built-in one; switched off: none.
+            // No wording given: the built-in one; switched off: none, but a question is always asked.
             assert_eq!(text_in(&rule(id, r#"{"state":"on"}"#), id, true), german_default(id).unwrap());
-            assert_eq!(text_in(&rule(id, r#"{"state":"off"}"#), id, true), "");
+            for state in ["off", "hidden"] {
+                let off = rule(id, &format!(r#"{{"state":"{state}"}}"#));
+                let question = id == "recording.consent-text";
+                assert_eq!(text_in(&off, id, true), if question { german_default(id).unwrap() } else { "" }, "{id} {state}");
+                assert_eq!(text_in(&off, id, false), if question { default.get(id) } else { "" }, "{id} {state}");
+            }
         }
         let mut eff = resolve(None, PROFILE_CUSTOMER, "u", None);
         let welcome = eff.get("customer.welcome").to_owned();

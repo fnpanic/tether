@@ -490,7 +490,7 @@ index 5f5bf8f..1228f95 100644
  ///
  /// Key: `file-transfer-max-files`.
 diff --git a/libs/base/src/fs.rs b/libs/base/src/fs.rs
-index 559cd13..a3e0b7b 100644
+index 559cd13..66b0486 100644
 --- a/libs/base/src/fs.rs
 +++ b/libs/base/src/fs.rs
 @@ -50,7 +50,62 @@ pub fn update_next_job_id(id: i32) {
@@ -637,11 +637,20 @@ index 559cd13..a3e0b7b 100644
              }
          }
          Ok(files)
-@@ -235,7 +302,32 @@ pub fn get_recursive_files(path: &str, include_hidden: bool) -> ResultType<Vec<F
+@@ -230,12 +297,41 @@ fn read_dir_recursive(
+     }
+ }
+ 
++/// The files of a folder that is going to be deleted; none for a link, which is deleted itself.
+ pub fn get_recursive_files(path: &str, include_hidden: bool) -> ResultType<Vec<FileEntry>> {
+     #[cfg(any(target_os = "android", test))]
      if android::is_path(Path::new(path)) {
          return android::recursive_files(path, include_hidden);
      }
 -    read_dir_recursive(&get_path(path), &get_path(""), include_hidden)
++    if is_link(Path::new(path)) {
++        return Ok(Vec::new());
++    }
 +    let mut left_out = LeftOut::default();
 +    read_dir_recursive(&get_path(path), &get_path(""), include_hidden, &mut left_out)
 +}
@@ -671,7 +680,7 @@ index 559cd13..a3e0b7b 100644
  }
  
  fn read_empty_dirs_recursive(
-@@ -247,8 +339,16 @@ fn read_empty_dirs_recursive(
+@@ -247,8 +343,16 @@ fn read_empty_dirs_recursive(
      if path.is_dir() {
          // to-do: symbol link handling, cp the link rather than the content
          // to-do: file mode, for unix
@@ -690,7 +699,7 @@ index 559cd13..a3e0b7b 100644
              dirs.push(fd);
          } else {
              for entry in fd.entries.iter() {
-@@ -458,6 +558,18 @@ pub struct TransferJob {
+@@ -458,6 +562,18 @@ pub struct TransferJob {
      digest: FileDigest,
      #[serde(skip)]
      download: Option<download::DownloadState>,
@@ -709,7 +718,7 @@ index 559cd13..a3e0b7b 100644
  }
  
  #[derive(Debug, Default, Serialize, Deserialize, Clone)]
-@@ -658,14 +770,16 @@ impl TransferJob {
+@@ -658,14 +774,16 @@ impl TransferJob {
          enable_overwrite_detection: bool,
      ) -> ResultType<Self> {
          log::info!("new read {}", data_source);
@@ -730,7 +739,7 @@ index 559cd13..a3e0b7b 100644
          };
          Ok(Self {
              id,
-@@ -676,12 +790,29 @@ impl TransferJob {
+@@ -676,12 +794,29 @@ impl TransferJob {
              show_hidden,
              is_remote,
              files,
@@ -760,7 +769,7 @@ index 559cd13..a3e0b7b 100644
      pub async fn get_buf_data(self) -> ResultType<Option<Vec<u8>>> {
          match self.data_stream {
              Some(DataStream::BufStream(mut bs)) => {
-@@ -771,31 +902,81 @@ impl TransferJob {
+@@ -771,31 +906,81 @@ impl TransferJob {
          }
      }
  
@@ -859,7 +868,7 @@ index 559cd13..a3e0b7b 100644
                  filetime::set_file_mtime(
                      &path,
                      filetime::FileTime::from_unix_time(entry.modified_time as _, 0),
-@@ -803,6 +984,7 @@ impl TransferJob {
+@@ -803,6 +988,7 @@ impl TransferJob {
                  .ok();
              }
          }
@@ -867,7 +876,7 @@ index 559cd13..a3e0b7b 100644
      }
  
      pub fn remove_download_file(&self) {
-@@ -810,7 +992,7 @@ impl TransferJob {
+@@ -810,7 +996,7 @@ impl TransferJob {
          if self.is_document() {
              return;
          }
@@ -876,7 +885,7 @@ index 559cd13..a3e0b7b 100644
              return;
          }
          if self.r#type == JobType::Printer {
-@@ -831,6 +1013,14 @@ impl TransferJob {
+@@ -831,6 +1017,14 @@ impl TransferJob {
          }
      }
  
@@ -891,7 +900,7 @@ index 559cd13..a3e0b7b 100644
      #[inline]
      pub fn set_finished_size_on_resume(&mut self) {
          if self.is_resume && self.file_num > 0 {
-@@ -855,17 +1045,15 @@ impl TransferJob {
+@@ -855,17 +1049,15 @@ impl TransferJob {
          if self.is_document() {
              return self.write_document(block).await;
          }
@@ -912,7 +921,7 @@ index 559cd13..a3e0b7b 100644
                      self.file_num = block.file_num;
                      let entry = &self.files[file_num];
                      let (path, digest_path) = if self.r#type == JobType::Printer {
-@@ -975,6 +1163,76 @@ impl TransferJob {
+@@ -975,6 +1167,76 @@ impl TransferJob {
          Ok(false)
      }
  
@@ -989,7 +998,7 @@ index 559cd13..a3e0b7b 100644
      /// Get current file's digest (last_modified, file_size) for overwrite detection.
      async fn get_current_digest(&self) -> ResultType<(u64, u64)> {
          #[cfg(any(target_os = "android", all(test, unix)))]
-@@ -1069,6 +1327,10 @@ impl TransferJob {
+@@ -1069,6 +1331,10 @@ impl TransferJob {
                  .await
              {
                  Err(err) => {
@@ -1000,7 +1009,7 @@ index 559cd13..a3e0b7b 100644
                      self.file_num += 1;
                      self.data_stream = None;
                      self.file_confirmed = false;
-@@ -1077,6 +1339,9 @@ impl TransferJob {
+@@ -1077,6 +1343,9 @@ impl TransferJob {
                      if self.is_document() {
                          self.fail_document_read(err.to_string());
                      }
@@ -1010,7 +1019,7 @@ index 559cd13..a3e0b7b 100644
                      return Err(err.into());
                  }
                  Ok(n) => {
-@@ -1112,6 +1377,7 @@ impl TransferJob {
+@@ -1112,6 +1381,7 @@ impl TransferJob {
              }
              self.transferred += buf.len() as u64;
          }
@@ -1018,7 +1027,7 @@ index 559cd13..a3e0b7b 100644
          Ok(Some(FileTransferBlock {
              id: self.id,
              file_num: file_num as _,
-@@ -1192,10 +1458,13 @@ impl TransferJob {
+@@ -1192,10 +1462,13 @@ impl TransferJob {
      /// [`Note`]
      /// Conditions:
      /// 1. Files are not waiting for confirmation by peers.
@@ -1033,7 +1042,7 @@ index 559cd13..a3e0b7b 100644
      }
  
      /// Get job error message, useful for getting status when job had finished
-@@ -1231,6 +1500,16 @@ impl TransferJob {
+@@ -1231,6 +1504,16 @@ impl TransferJob {
          if file_num >= self.files.len() {
              return;
          }
@@ -1050,7 +1059,7 @@ index 559cd13..a3e0b7b 100644
          if let DataSource::FilePath(p) = &self.data_source {
              let entry = &self.files[file_num];
              let Some(path) = self.resolve_entry_path(p, &entry.name) else {
-@@ -1338,13 +1617,18 @@ impl TransferJob {
+@@ -1338,13 +1621,18 @@ impl TransferJob {
  
  #[inline]
  pub fn new_error<T: std::string::ToString>(id: i32, err: T, file_num: i32) -> Message {
@@ -1072,7 +1081,7 @@ index 559cd13..a3e0b7b 100644
      let mut msg_out = Message::new();
      msg_out.set_file_response(resp);
      msg_out
-@@ -1421,6 +1705,7 @@ pub fn new_send(
+@@ -1421,6 +1709,7 @@ pub fn new_send(
          include_hidden,
          file_num,
          file_type: t.into(),
@@ -1080,7 +1089,7 @@ index 559cd13..a3e0b7b 100644
          ..Default::default()
      });
      let mut msg_out = Message::new();
-@@ -1459,16 +1744,27 @@ pub fn get_job_immutable(id: i32, jobs: &[TransferJob]) -> Option<&TransferJob>
+@@ -1459,16 +1748,27 @@ pub fn get_job_immutable(id: i32, jobs: &[TransferJob]) -> Option<&TransferJob>
  }
  
  async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hbb_common::Stream) -> ResultType<()> {
@@ -1108,7 +1117,7 @@ index 559cd13..a3e0b7b 100644
      Ok(())
  }
  
-@@ -1484,8 +1780,12 @@ pub async fn handle_read_jobs(
+@@ -1484,8 +1784,12 @@ pub async fn handle_read_jobs(
          if job.is_last_job {
              continue;
          }
@@ -1121,7 +1130,52 @@ index 559cd13..a3e0b7b 100644
                  stream
                      .send(&new_error(job.id(), err, job.file_num()))
                      .await?;
-@@ -1537,7 +1837,8 @@ pub fn remove_all_empty_dir(path: &Path) -> ResultType<()> {
+@@ -1520,11 +1824,38 @@ pub async fn handle_read_jobs(
+     Ok(job_log)
+ }
+ 
++/// A symbolic link or, on Windows, a junction, whatever it leads to.
++fn is_link(path: &Path) -> bool {
++    // `components` drops a separator at the end, which would name the target.
++    std::fs::symlink_metadata(path.components().as_path())
++        .map_or(false, |meta| meta.file_type().is_symlink())
++}
++
++/// Removes a file or a link, never what the link leads to.
++fn unlink(path: &Path) -> std::io::Result<()> {
++    if !is_link(path) {
++        return std::fs::remove_file(path);
++    }
++    let path = path.components().as_path();
++    // Windows removes a link to a folder only as a folder.
++    #[cfg(windows)]
++    if std::os::windows::fs::FileTypeExt::is_symlink_dir(
++        &std::fs::symlink_metadata(path)?.file_type(),
++    ) {
++        return std::fs::remove_dir(path);
++    }
++    std::fs::remove_file(path)
++}
++
+ pub fn remove_all_empty_dir(path: &Path) -> ResultType<()> {
+     #[cfg(any(target_os = "android", test))]
+     if android::is_path(path) {
+         return android::remove_empty_tree(&get_string(path));
+     }
++    if is_link(path) {
++        unlink(path)?;
++        return Ok(());
++    }
+     let fd = read_dir(path, true)?;
+     for entry in fd.entries.iter() {
+         match entry.entry_type.enum_value() {
+@@ -1532,12 +1863,13 @@ pub fn remove_all_empty_dir(path: &Path) -> ResultType<()> {
+                 remove_all_empty_dir(&path.join(&entry.name)).ok();
+             }
+             Ok(FileType::DirLink) | Ok(FileType::FileLink) => {
+-                std::fs::remove_file(path.join(&entry.name)).ok();
++                unlink(&path.join(&entry.name)).ok();
+             }
              _ => {}
          }
      }
@@ -1131,7 +1185,16 @@ index 559cd13..a3e0b7b 100644
      Ok(())
  }
  
-@@ -1594,6 +1895,17 @@ pub fn transform_windows_path(entries: &mut Vec<FileEntry>) {
+@@ -1548,7 +1880,7 @@ pub fn remove_file(file: &str) -> ResultType<()> {
+         return android::remove_file(file);
+     }
+     validate_fs_path_argument(file, "file path")?;
+-    std::fs::remove_file(get_path(file))?;
++    unlink(&get_path(file))?;
+     Ok(())
+ }
+ 
+@@ -1594,6 +1926,17 @@ pub fn transform_windows_path(entries: &mut Vec<FileEntry>) {
      }
  }
  
@@ -1149,7 +1212,7 @@ index 559cd13..a3e0b7b 100644
  pub enum DigestCheckResult {
      IsSame,
      NeedConfirm(FileTransferDigest),
-@@ -1629,7 +1941,12 @@ pub fn is_write_need_confirmation(
+@@ -1629,7 +1972,12 @@ pub fn is_write_need_confirmation(
      let path = Path::new(file_path);
      let digest_file = format!("{}.digest", file_path);
      let download_file = format!("{}.download", file_path);
@@ -1163,7 +1226,7 @@ index 559cd13..a3e0b7b 100644
          // If the digest file exists, it means the file was transferred before.
          // We can use the digest file to check whether the file is the same.
          if let Ok(content) = std::fs::read_to_string(digest_file) {
-@@ -1641,7 +1958,7 @@ pub fn is_write_need_confirmation(
+@@ -1641,7 +1989,7 @@ pub fn is_write_need_confirmation(
                          // Get the file size of the local file
                          // Only send confirmation if the file is not empty.
                          let transferred_size = download_metadata.len();
@@ -1172,7 +1235,7 @@ index 559cd13..a3e0b7b 100644
                              return Ok(DigestCheckResult::NeedConfirm(FileTransferDigest {
                                  id: digest.id,
                                  file_num: digest.file_num,
-@@ -1754,6 +2071,250 @@ mod tests {
+@@ -1754,6 +2102,291 @@ mod tests {
          )
      }
  
@@ -1215,6 +1278,47 @@ index 559cd13..a3e0b7b 100644
 +            union: Some(file_transfer_send_confirm_request::Union::OffsetBlk(offset)),
 +            ..Default::default()
 +        }
++    }
++
++    /// A link to a folder; on Windows a junction, which needs no privilege.
++    fn link_folder(target: &Path, link: &Path) {
++        #[cfg(windows)]
++        {
++            let (link, target) = (get_string(link), get_string(target));
++            let done = std::process::Command::new("cmd")
++                .args(["/c", "mklink", "/J", &link, &target])
++                .output()
++                .unwrap();
++            assert!(done.status.success(), "{:?}", done);
++        }
++        #[cfg(unix)]
++        std::os::unix::fs::symlink(target, link).unwrap();
++    }
++
++    #[test]
++    fn deleting_a_link_leaves_what_it_leads_to() {
++        let target = folder("tether_link_target", &["kept"]);
++        std::fs::create_dir_all(target.join("empty")).unwrap();
++        let root = folder("tether_link", &[]);
++        let link = root.join("link");
++        let left = || (link.exists(), target.join("kept").exists(), target.join("empty").exists());
++        // As a folder (what older viewers ask for), with and without a separator at the end.
++        for end in ["", std::path::MAIN_SEPARATOR_STR] {
++            link_folder(&target.path, &link);
++            let path = get_string(&link) + end;
++            assert!(get_recursive_files(&path, true).unwrap().is_empty());
++            remove_all_empty_dir(&get_path(&path)).unwrap();
++            assert_eq!(left(), (false, true, true), "{path}");
++        }
++        // As one entry.
++        link_folder(&target.path, &link);
++        remove_file(&get_string(&link)).unwrap();
++        assert_eq!(left(), (false, true, true));
++        // Below the folder that is deleted.
++        link_folder(&target.path, &link);
++        remove_all_empty_dir(&root.path).unwrap();
++        assert!(!root.path.exists());
++        assert_eq!(left(), (false, true, true));
 +    }
 +
 +    #[test]
@@ -5693,7 +5797,7 @@ index c934a79..0817458 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index cf60c1d..d1e3119 100644
+index cf60c1d..349f364 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -234,6 +234,8 @@ pub enum FS {
@@ -5766,7 +5870,25 @@ index cf60c1d..d1e3119 100644
      }
      if set_permanent_password_with_ack(v)? {
          Ok(())
-@@ -1864,6 +1891,9 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
+@@ -1851,6 +1878,17 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
+     }
+ }
+ 
++/// Tether: the options the hosting process uses now, without a copy in this user's config.
++#[tokio::main(flavor = "current_thread")]
++pub(crate) async fn host_options() -> ResultType<HashMap<String, String>> {
++    let mut c = connect(1_000, "").await?;
++    c.send(&Data::Options(None)).await?;
++    match c.next_timeout(1_000).await? {
++        Some(Data::Options(Some(v))) => Ok(v),
++        _ => bail!("no options from the host"),
++    }
++}
++
+ #[tokio::main(flavor = "current_thread")]
+ pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
+     set_permanent_password_with_ack_async(v).await
+@@ -1864,6 +1902,9 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
      if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
          if name2 == "permanent-password" {
              let v = v.trim();
@@ -5776,7 +5898,7 @@ index cf60c1d..d1e3119 100644
              let ok = v == "Y";
              if ok {
                  #[cfg(target_os = "windows")]
-@@ -1945,6 +1975,11 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
+@@ -1945,6 +1986,11 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
      Ok(response)
  }
  
@@ -5788,7 +5910,7 @@ index cf60c1d..d1e3119 100644
  #[cfg(target_os = "windows")]
  async fn sync_security_config_from_server(
      connection: &mut ConnectionTmpl<ConnClient>,
-@@ -1968,7 +2003,7 @@ async fn sync_security_config_from_server(
+@@ -1968,7 +2014,7 @@ async fn sync_security_config_from_server(
          }
      }
      .await
@@ -12286,10 +12408,10 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..84864a8
+index 0000000..c19300b
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,547 @@
+@@ -0,0 +1,554 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -12686,6 +12808,13 @@ index 0000000..84864a8
 +            }
 +            r => r.map_err(|e| e.to_string()),
 +        }
++    }
++
++    /// The options in use in the process [`set_host_password`] talks to; None: no answer.
++    pub fn host_options() -> Option<std::collections::HashMap<String, String>> {
++        #[cfg(any(target_os = "linux", target_os = "macos"))]
++        let _scope = crate::ipc::UserMainIpcScope::new();
++        crate::ipc::host_options().ok()
 +    }
 +
 +    /// Elevated administrator or SYSTEM; root.

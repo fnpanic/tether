@@ -66,6 +66,7 @@ export function ChangeList({ changes, empty = "No changes." }: { changes: Change
           ) : (
             <span className="min-w-0 flex-1">{visible(c.text).replace(`${c.scope} `, "").replace(/^./, (x) => x.toUpperCase())}</span>
           )}
+          {/[\u200c\u200d]/.test(`${c.from}${c.to}${c.text}`) && <span className="text-muted">(contains invisible joiners)</span>}
         </li>
       ))}
     </ul>
