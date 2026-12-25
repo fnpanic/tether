@@ -29,6 +29,8 @@ interface Ctx {
   draftReady: boolean;
   /** Why the draft could not be loaded. */
   draftError: string | null;
+  /** The last change is only in this window: it could not be saved. */
+  saveError: string | null;
   /** Start over from the live policy, or (`empty`) with nothing. */
   resetDraft: (empty?: boolean) => void;
   /** What the relays serve now; null while loading or when unreachable. */
@@ -98,6 +100,7 @@ export function App() {
   const [draftReady, setDraftReady] = useState(false);
   // An object: a retry that fails the same way arms the next one.
   const [draftError, setDraftError] = useState<{ message: string } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [{ changes, split, comparedWith }, setCompared] = useState<Pick<Ctx, "changes" | "split" | "comparedWith">>({ changes: [], split: [], comparedWith: [] });
@@ -187,8 +190,14 @@ export function App() {
     setDraftState(b);
     saveDraft(b);
   };
+  const saveSeq = useRef(0);
   const saveDraft = (b: Bundle) => {
-    invoke("policy_save_draft", { bundle: b }).catch((e) => show(`Could not save the draft: ${e.message}`));
+    // Only the newest save counts, as for the live check.
+    const n = ++saveSeq.current;
+    invoke("policy_save_draft", { bundle: b }).then(
+      () => void (n === saveSeq.current && setSaveError(null)),
+      (e) => void (n === saveSeq.current && setSaveError(e.message)),
+    );
   };
 
   const resetDraft = (empty = false) => {
@@ -227,6 +236,7 @@ export function App() {
     setDraft,
     draftReady,
     draftError: draftError?.message ?? null,
+    saveError,
     resetDraft,
     live,
     liveError,

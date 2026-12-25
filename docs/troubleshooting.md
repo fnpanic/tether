@@ -147,6 +147,14 @@ tether --policy-refresh                  # exit 3 offline, 4 signature rejected
 
 Exit codes: [cli.md](cli.md#exit-codes).
 
+## What the status means
+
+*Ready*: this computer is registered at one of its relays now. *Offline*: it lost all of them, or
+could not reach one; a cut connection shows within about five seconds and Tether and TetherQS keep
+trying, at most about 35 seconds apart, so *Ready* comes back by itself. *Connecting*: no answer yet
+after a start or a change of settings. When the network is not the cause because Tether's own
+background process does not answer, Tether and TetherQS say that instead and ask for a restart.
+
 ## Common problems
 
 | Symptom | Likely cause | Fix |

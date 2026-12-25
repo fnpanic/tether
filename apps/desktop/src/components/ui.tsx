@@ -139,16 +139,30 @@ export function TextField({ className = "", ...rest }: React.InputHTMLAttributes
 }
 
 /** Transient message at the bottom of the window. */
+/** Copies `text` and says so, or that it failed (another program can hold the clipboard). */
+export const copyText = (text: string, done: string, toast: (m: string) => void) => navigator.clipboard.writeText(text).then(() => toast(done), () => toast("Could not copy. Please try again."));
+
+/** A device key's fingerprint, the same in Settings and in a session: two people compare them
+ *  line by line, so TetherQS breaks the lines at the same place. */
+export function Fingerprint({ v }: { v: string }) {
+  return (
+    <span data-testid="fingerprint" className="inline-block w-[19ch] select-text text-left font-mono">
+      {v}
+    </span>
+  );
+}
+
 export function useToast() {
   const [msg, setMsg] = useState<string | null>(null);
   const [action, setAction] = useState<{ label: string; run: () => void }>();
   const t = useRef<number>(0);
-  // Long messages stay long enough to read: about 60 ms per character, at least 1.8 s.
-  const show = (m: string, ms = Math.max(1800, m.length * 60), act?: { label: string; run: () => void }) => {
+  // Long messages stay long enough to read: about 90 ms per character, at least 3 s (as in TetherQS and Manage).
+  // `ms`: longer still.
+  const show = (m: string, ms = 0, act?: { label: string; run: () => void }) => {
     setMsg(m);
     setAction(act);
     clearTimeout(t.current);
-    t.current = window.setTimeout(() => setMsg(null), ms);
+    t.current = window.setTimeout(() => setMsg(null), Math.max(ms, 3000, m.length * 90));
   };
   useEffect(() => () => clearTimeout(t.current), []);
   // A popover joins the top layer, above an open modal dialog; shown again on every render, because

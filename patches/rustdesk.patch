@@ -5797,7 +5797,7 @@ index c934a79..0817458 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index cf60c1d..349f364 100644
+index cf60c1d..d38f9e9 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -234,6 +234,8 @@ pub enum FS {
@@ -5919,6 +5919,38 @@ index cf60c1d..349f364 100644
  }
  
  pub fn get_id() -> String {
+@@ -2417,9 +2463,30 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
+ 
+ #[cfg(test)]
+ mod test {
+-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+     use super::*;
+ 
++    /// Tether: what a device shows as its own fingerprint is what a viewer shows for this host's key.
++    #[tokio::test]
++    async fn own_fingerprint_is_the_one_a_viewer_shows() {
++        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        let was = Config::get_key_confirmed();
++        Config::set_key_confirmed(true);
++        let postfix = "_fingerprint_test";
++        let incoming = new_listener(postfix).await.unwrap();
++        let host = tokio::spawn(start_with_listener(postfix, incoming));
++        let mut c = connect(1000, postfix).await.unwrap();
++        c.send(&Data::Config(("fingerprint".to_owned(), None))).await.unwrap();
++        let answer = c.next_timeout(3000).await;
++        host.abort();
++        Config::set_key_confirmed(was);
++        let Ok(Some(Data::Config((_, Some(own))))) = answer else {
++            panic!("no fingerprint: {answer:?}");
++        };
++        // client/io_loop.rs formats the key it verified with the same function.
++        assert_eq!(own, crate::common::pk_to_fingerprint(Config::get_key_pair().1));
++        assert_eq!(own.split(' ').map(str::len).collect::<Vec<_>>(), [4; 16]);
++    }
++
+     #[cfg(any(target_os = "linux", target_os = "macos"))]
+     #[test]
+     fn test_select_server_uid_uses_active_uid_when_no_server_found() {
 diff --git a/src/lan.rs b/src/lan.rs
 index 2a648aa..a5c5eb2 100644
 --- a/src/lan.rs
@@ -6599,7 +6631,7 @@ index 356ea4a..8f00048 100644
      fn a_probing_login_asks_for_the_tunnel() {
          let rt = tokio::runtime::Builder::new_current_thread()
 diff --git a/src/rendezvous_mediator.rs b/src/rendezvous_mediator.rs
-index 7e7ea5f..2a28996 100644
+index 7e7ea5f..ceabd13 100644
 --- a/src/rendezvous_mediator.rs
 +++ b/src/rendezvous_mediator.rs
 @@ -293,6 +293,18 @@ async fn wait_for_retry(delay: f32, restarted: tokio::sync::futures::Notified<'_
@@ -6647,7 +6679,7 @@ index 7e7ea5f..2a28996 100644
                      futs.push(tokio::spawn(async move {
                          if let Err(err) = Self::start(server, host).await {
                              let err = format!("rendezvous mediator error: {err}");
-@@ -391,7 +413,38 @@ impl RendezvousMediator {
+@@ -391,7 +413,41 @@ impl RendezvousMediator {
          }
      }
  
@@ -6662,6 +6694,9 @@ index 7e7ea5f..2a28996 100644
 +            if let Err(err) = Self::start(server.clone(), host.clone()).await {
 +                log::error!("rendezvous mediator error ({host}): {err}");
 +            }
++            // Not registered there until an answer comes again: without this the apps went on
++            // showing "Ready" (they show the best of all servers).
++            Config::update_latency(&check_port(&host, RENDEZVOUS_PORT), -1);
 +            let restarted = MANUAL_RESTART_NOTIFY.notified();
 +            if SHOULD_EXIT.load(Ordering::SeqCst) {
 +                return;
@@ -6686,7 +6721,7 @@ index 7e7ea5f..2a28996 100644
          host.split(".")
              .next()
              .map(|x| {
-@@ -621,6 +674,10 @@ impl RendezvousMediator {
+@@ -621,6 +677,10 @@ impl RendezvousMediator {
                      _ => {}
                  }
              }
@@ -6697,7 +6732,7 @@ index 7e7ea5f..2a28996 100644
              _ => {}
          }
          Ok(())
-@@ -672,6 +729,14 @@ impl RendezvousMediator {
+@@ -672,6 +732,14 @@ impl RendezvousMediator {
                      if last_recv_msg.elapsed().as_millis() as u64 > rz.keep_alive as u64 * 3 / 2 {
                          bail!("Rendezvous connection is timeout");
                      }
@@ -6712,7 +6747,7 @@ index 7e7ea5f..2a28996 100644
                      if (!Config::get_key_confirmed() ||
                          !Config::get_host_key_confirmed(&rz.host_prefix)) &&
                          last_register_sent.map(|x| x.elapsed().as_millis() as i64).unwrap_or(REG_INTERVAL) >= REG_INTERVAL {
-@@ -750,48 +815,63 @@ impl RendezvousMediator {
+@@ -750,48 +818,63 @@ impl RendezvousMediator {
              secure,
          );
  
@@ -6811,7 +6846,7 @@ index 7e7ea5f..2a28996 100644
      }
  
      async fn handle_intranet(&self, fla: FetchLocalAddr, server: ServerPtr) -> ResultType<()> {
-@@ -918,7 +998,8 @@ impl RendezvousMediator {
+@@ -918,7 +1001,8 @@ impl RendezvousMediator {
              return Ok(String::new());
          };
          let mut stream =
@@ -6821,7 +6856,7 @@ index 7e7ea5f..2a28996 100644
          let answer = stream.local_endpoint().to_owned();
          let session_key = stream.session_key().to_owned();
          let return_route = ph.socket_addr.clone();
-@@ -1078,7 +1159,9 @@ impl RendezvousMediator {
+@@ -1078,7 +1162,9 @@ impl RendezvousMediator {
              {
                  log::warn!("failed to create WebRTC server connection: {}", err);
              }
@@ -6832,7 +6867,7 @@ index 7e7ea5f..2a28996 100644
          });
  
          Ok(answer)
-@@ -1108,10 +1191,16 @@ impl RendezvousMediator {
+@@ -1108,10 +1194,16 @@ impl RendezvousMediator {
          // No enable-webrtc check here: it is LocalConfig, which the UI process writes and never
          // syncs over IPC, so this (server) process would read the private-server default of "N"
          // and refuse to answer in exactly the self-hosted deployments the transport is for.
@@ -6852,7 +6887,7 @@ index 7e7ea5f..2a28996 100644
          let webrtc_sdp_answer = if webrtc_viable {
              self.spawn_webrtc_answerer(
                  &ph,
-@@ -1390,7 +1479,7 @@ impl RendezvousMediator {
+@@ -1390,7 +1482,7 @@ impl RendezvousMediator {
      }
  }
  
@@ -6861,7 +6896,7 @@ index 7e7ea5f..2a28996 100644
      let mut port = Config::get_option("direct-access-port")
          .parse::<i32>()
          .unwrap_or(0);
-@@ -1453,7 +1542,8 @@ async fn direct_server(server: ServerPtr) {
+@@ -1453,7 +1545,8 @@ async fn direct_server(server: ServerPtr) {
                              server,
                              hbb_common::Stream::from(stream, local_addr),
                              addr,
@@ -6871,7 +6906,7 @@ index 7e7ea5f..2a28996 100644
                              ConnectionMeta::default(), // Direct connections don't have server-side user context.
                          )
                          .await
-@@ -1786,6 +1876,17 @@ mod tests {
+@@ -1786,6 +1879,36 @@ mod tests {
      };
      use hbb_common::protobuf::Message as _;
  
@@ -6886,10 +6921,29 @@ index 7e7ea5f..2a28996 100644
 +        assert_eq!(reregister_delay(100), 16.);
 +    }
 +
++    #[cfg(feature = "tauri")]
++    #[tokio::test]
++    async fn a_server_that_cannot_be_reached_counts_as_offline() {
++        use hbb_common::config::get_online_state;
++        // Port 99999 is refused before anything is sent.
++        let task = tokio::spawn(RendezvousMediator::keep_registered(
++            crate::server::new_for_test(),
++            "127.0.0.1:99999".to_owned(),
++        ));
++        for _ in 0..100 {
++            if get_online_state() < 0 {
++                break;
++            }
++            tokio::time::sleep(Duration::from_millis(50)).await;
++        }
++        task.abort();
++        assert!(get_online_state() < 0, "still {}", get_online_state());
++    }
++
      #[tokio::test]
      async fn manual_restart_interrupts_retry_wait() {
          const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
-@@ -1960,3 +2061,26 @@ mod tests {
+@@ -1960,3 +2083,26 @@ mod tests {
          ));
      }
  }
@@ -12408,7 +12462,7 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..c19300b
+index 0000000..74a47c0
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
 @@ -0,0 +1,554 @@
@@ -12737,7 +12791,7 @@ index 0000000..c19300b
 +
 +pub mod api {
 +    pub use crate::ui_interface::{
-+        generate2fa, get_async_job_status, get_connect_status, get_option, get_options,
++        generate2fa, get_async_job_status, get_connect_status, get_fingerprint, get_option, get_options,
 +        has_valid_2fa, verify2fa,
 +        get_local_option, set_local_option, is_installed, set_option, temporary_password,
 +        update_temporary_password, UiStatus,
@@ -13744,6 +13798,22 @@ index 64e1370..48d950f 100644
      #[test]
      #[cfg(not(any(target_os = "ios")))]
      fn read_dir_reports_success_and_error() {
+diff --git a/src/ui_interface.rs b/src/ui_interface.rs
+index 995d6d0..1284dd5 100644
+--- a/src/ui_interface.rs
++++ b/src/ui_interface.rs
+@@ -1446,6 +1446,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+                                 if x > 0 {
+                                     x = 1
+                                 }
++                                // Tether: not registered. -1 stays "no answer from the hosting
++                                // process", which the macOS app acts on.
++                                if x < 0 && cfg!(feature = "tauri") {
++                                    x = -2
++                                }
+                                 #[cfg(not(feature = "flutter"))]
+                                 {
+                                     key_confirmed = _c;
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
 index d9146f2..80d51e4 100644
 --- a/src/ui_session_interface.rs

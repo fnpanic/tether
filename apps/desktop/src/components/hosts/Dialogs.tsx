@@ -1,7 +1,7 @@
 // Advanced mode dialogs: bulk tags, rules, import/export, team, add host, sessions, help.
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Keyboard, Lock, Plus, Power, RefreshCw, Trash2, Users } from "lucide-react";
-import { Button, IconButton, Modal, Segmented, TextField, Toggle } from "../ui";
+import { Button, copyText, IconButton, Modal, Segmented, TextField, Toggle } from "../ui";
 import { formatId, inTauri, invoke } from "../../lib/ipc";
 import { label, newId, normTag, TAG_COLORS, tagColor, type Host, type Store, type TagColor } from "../../lib/hosts/model";
 import { exportCsv, exportFaultsCsv, exportJson, mergeImport, parseImport, type Imported } from "../../lib/hosts/io";
@@ -370,7 +370,7 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
         <div className="text-footnote text-muted">This app's key</div>
         <div className="mt-1 flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate font-mono text-footnote">{team.identity?.key ?? "…"}</code>
-          <IconButton label="Copy key" onClick={() => team.identity && navigator.clipboard.writeText(team.identity.key).then(() => onToast("Key copied"), () => {})}>
+          <IconButton label="Copy key" onClick={() => team.identity && copyText(team.identity.key, "Key copied", onToast)}>
             <Copy size={14} />
           </IconButton>
         </div>

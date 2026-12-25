@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Copy, Eye, EyeOff, FolderSync, LayoutList, Lock, MoreHorizontal, RefreshCw, Search, Settings as SettingsIcon, Trash2, Video } from "lucide-react";
 import { api, formatId, invoke, type Peer, type Status } from "../lib/ipc";
-import { Button, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, useToast } from "../components/ui";
+import { Button, copyText, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, useToast } from "../components/ui";
 import { Settings } from "./Settings";
 import { UpdateCard } from "../components/UpdateCard";
 import { AgentCard } from "../components/AgentHere";
@@ -12,7 +12,19 @@ import { RecordingSaved } from "../components/RecordingSaved";
 
 function useStatus() {
   const [s, setS] = useState<Status | null>(null);
-  const refresh = useCallback(() => api.status().then(setS).catch(() => {}), []);
+  const down = useRef(0);
+  const refresh = useCallback(
+    () =>
+      api.status().then(
+        (n) => {
+          // Right after the start the hosting process may not answer yet: a fault only the second time.
+          down.current = n.status === -1 ? down.current + 1 : 0;
+          setS(down.current === 1 ? { ...n, status: 0 } : n);
+        },
+        () => {},
+      ),
+    [],
+  );
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 1500);
@@ -21,12 +33,17 @@ function useStatus() {
   return { s, refresh };
 }
 
+const OFFLINE = "No connection to your server: others cannot reach this device. Check this computer's network connection; Settings › Diagnostics shows more.";
+const NO_HOST = "Tether's background process does not answer: others cannot reach this device. Restart Tether; if that does not help, restart this computer.";
+/** -2: not registered at a relay. -1: the hosting process of this computer does not answer. */
+const offlineText = (s: Status | null) => (s?.status === -1 ? NO_HOST : OFFLINE);
+const isOffline = (s: Status | null) => !!s && s.status < 0;
+
 function StatusPill({ s }: { s: Status | null }) {
   const ready = s && s.status === 1 && s.key_confirmed;
-  const connecting = s && s.status === 0;
-  const [tone, text] = ready ? (["ok", "Ready"] as const) : connecting ? (["warn", "Connecting"] as const) : (["danger", "Offline"] as const);
+  const [tone, text] = ready ? (["ok", "Ready"] as const) : isOffline(s) ? (["danger", "Offline"] as const) : (["warn", "Connecting"] as const);
   return (
-    <div className="no-drag flex items-center gap-2 rounded-full bg-parchment px-3 py-1 text-footnote text-muted" title={ready ? "Connected to your server. Others can reach this device." : undefined}>
+    <div data-testid="status" className="no-drag flex items-center gap-2 rounded-full bg-parchment px-3 py-1 text-footnote text-muted" title={ready ? "Connected to your server. Others can reach this device." : isOffline(s) ? offlineText(s) : undefined}>
       <StatusDot tone={tone} />
       {text}
     </div>
@@ -35,7 +52,7 @@ function StatusPill({ s }: { s: Status | null }) {
 
 function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: string) => void; onRefresh: () => void }) {
   const [reveal, setReveal] = useState(false);
-  const copy = (v: string, what: string) => navigator.clipboard.writeText(v).then(() => onToast(`${what} copied`));
+  const copy = (v: string, what: string) => copyText(v, `${what} copied`, onToast);
   return (
     <section className="flex flex-col rounded-2xl border border-hairline bg-tile p-8 short:p-6">
       <div className="text-caption text-muted">This device</div>
@@ -71,9 +88,15 @@ function ThisDevice({ s, onToast, onRefresh }: { s: Status | null; onToast: (m: 
         </IconButton>
       </div>
 
-      <div className="mt-auto flex items-center gap-2 pt-8 text-caption text-muted short:pt-4">
-        <Lock size={14} />
-        End-to-end encrypted. Nobody gets in without your approval.
+      <div role="status" className="mt-auto flex items-center gap-2 pt-8 text-caption text-muted short:pt-4">
+        {isOffline(s) ? (
+          <span className="text-danger">{offlineText(s)}</span>
+        ) : (
+          <>
+            <Lock size={14} />
+            End-to-end encrypted. Nobody gets in without your approval.
+          </>
+        )}
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import unattended from "../../src-tauri/src/unattended.rs?raw";
-import { classify, delayMs, onFailure, reconnectMinutes, type Series } from "./reconnect";
+import { canRetry, classify, delayMs, failureText, onFailure, reconnectMinutes, type Series } from "./reconnect";
 
 const err = (text: string, retry = true) => ({ type: "error", title: "Connection Error", text, retry });
 
@@ -87,6 +87,34 @@ describe("reconnect", () => {
     // 0.6.x knows no special case: it goes on for "connect" and stops at words such as "update".
     expect(text).toMatch(/connect/i);
     expect(text).not.toMatch(/password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa/i);
+  });
+
+  it("says whose side a failure is on, and offers Try again unless somebody decided", () => {
+    const server = /^Cannot reach your server\./;
+    const answer = /^The remote device did not answer\./;
+    const cases: [string, RegExp, boolean][] = [
+      ["Remote desktop is offline", /^The remote device is offline\./, true],
+      ["ID does not exist", /^No device with this ID\./, true],
+      ["Failed to connect via rendezvous server", answer, true],
+      ["Failed to make direct connection to remote desktop", answer, true],
+      ["Failed to connect via relay server: Timeout", answer, true],
+      ["deadline has elapsed", server, true],
+      ["Failed to connect via relay server: HTTP error: 502 Bad Gateway", server, true],
+      ["WebSocket error: IO error: Connection reset by peer (os error 10054)", server, true],
+      ["failed to lookup address information: could not resolve host", server, true],
+      ["No such host is known. (os error 11001)", server, true],
+      ["Timeout", /timed out/, true],
+      ["Reset by the peer", /^The connection was interrupted\.$/, true],
+      ["Connection closed", /^The connection was interrupted\.$/, true],
+      ["Closed manually by the peer", /^The remote side ended the session\.$/, false],
+      ["Connection rejected", /declined/, false],
+      ["Connection not allowed", /^Connection not allowed$/, false],
+      ["Update required", /^Update required$/, false],
+    ];
+    for (const [text, shown, retry] of cases) {
+      expect(failureText(text), text).toMatch(shown);
+      expect(canRetry(err(text, false)), text).toBe(retry);
+    }
   });
 
   it("parses the policy value", () => {

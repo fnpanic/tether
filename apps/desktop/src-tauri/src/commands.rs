@@ -57,7 +57,7 @@ fn conn_type(conn: Option<&str>) -> R<&'static str> {
 pub struct Status {
     id: String,
     password: String,
-    /// -1 not ready, 0 connecting, 1 ready
+    /// 1 registered at a relay, 0 connecting, -1 the hosting process does not answer, -2 offline
     status: i32,
     key_confirmed: bool,
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
@@ -79,6 +79,13 @@ fn status() -> Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         source: env!("TETHER_SOURCE_LINK"),
     }
+}
+
+/// This device's key fingerprint, as a technician's session window shows it for this host
+/// ("" until the first registration).
+#[tauri::command]
+async fn device_fingerprint() -> R<String> {
+    blocking(api::get_fingerprint).await
 }
 
 #[tauri::command]
@@ -436,6 +443,12 @@ fn session_windows_held(key: String, held: bool) {
 #[tauri::command]
 fn session_refresh(key: String, display: i32) -> R<()> {
     with_session(&key, |s| s.refresh_video(display))
+}
+
+/// The quality this session uses: the one saved for the computer.
+#[tauri::command]
+fn session_quality_get(key: String) -> R<String> {
+    with_session(&key, |s| s.get_image_quality())
 }
 
 /// `best` | `balanced` | `low` (speed)
@@ -871,6 +884,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mac_permissions,
         mac_fix,
         status,
+        device_fingerprint,
         refresh_password,
         set_permanent_password,
         get_option,
@@ -904,6 +918,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_windows_held,
         session_refresh,
         session_quality,
+        session_quality_get,
         session_fps,
         session_apply_fluxrt,
         session_toggle,

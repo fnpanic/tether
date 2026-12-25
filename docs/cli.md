@@ -69,7 +69,9 @@ the front instead of a second one (a password given with the second request is n
 it cannot connect to itself." on stderr and, since a link or shortcut has no console, also in the
 main window as a short message: the running Tether brings its main window up and shows it, or, when
 none runs, Tether starts and shows it there (Windows and macOS; on Linux the main window comes up
-without the message when Tether already runs).
+without the message when Tether already runs). The same happens when a `tether://` link or a Windows
+shortcut (`.lnk`) is refused for another reason: by policy, for a required update, because its
+password could not be read, or because it is not valid. A script gets those only on stderr, with the exit codes below.
 
 ### Setting the permanent password
 
@@ -131,8 +133,9 @@ An instance build registers its own scheme instead: `tether-north://connect/<id>
 opens only the default build. On a PC with both, a link reaches the build whose scheme it uses.
 
 On Windows, opening a link starts `tether.exe tether://connect/<id>` and opens a session window.
-On macOS the running app receives the link. A link that fails the policy check or names this
-device's own ID is refused, logged (`link refused: …`) and shown in the main window.
+On macOS the running app receives the link. A link that is not valid, fails the policy check, needs
+an update first or names this device's own ID is refused, logged (`refused: …`) and explained in the
+main window.
 
 ## Calling Tether from other applications
 

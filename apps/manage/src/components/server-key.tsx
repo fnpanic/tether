@@ -1,30 +1,20 @@
 // Keys › Server key: what the relays serve and the guided rotation (docs/key-rotation.md).
 import { useCallback, useEffect, useState } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { Check, Copy } from "lucide-react";
+import { Check } from "lucide-react";
 import { useApp } from "../App";
 import { api, host, inTauri, invoke, type Device, type RelayResult } from "../lib/ipc";
 import { announceList, confirmed, currentKey, fromProblem, HELM_RETIRE, helmSwitch, isKey, newest, notSwitched, retireList, retireCommands, step, switchCommands, type LiveKeys, type Rotation, type Step } from "../lib/serverkeys";
 import { PublishSheet } from "./publish";
-import { Badge, Button, CopyField, ErrorText, IconButton, Label, StatusDot, TextField } from "./ui";
+import { Badge, Button, CopyButton, CopyField, ErrorText, Label, StatusDot, TextField } from "./ui";
 
 const short = (k?: string) => (k ? `${k.slice(0, 8)}…` : "");
 
 function Commands({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false);
   return (
     <div className="flex items-start gap-2 rounded-xl border border-hairline bg-parchment py-2 pl-3 pr-1">
       <pre className="min-w-0 flex-1 select-text overflow-x-auto whitespace-pre font-mono text-footnote">{text}</pre>
-      <IconButton
-        label={`Copy ${label}`}
-        onClick={async () => {
-          await navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        }}
-      >
-        {done ? <Check size={16} /> : <Copy size={16} />}
-      </IconButton>
+      <CopyButton text={text} label={label} />
     </div>
   );
 }

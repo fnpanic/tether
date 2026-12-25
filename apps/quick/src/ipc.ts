@@ -30,6 +30,7 @@ export interface State {
   lang: Lang;
   id: string;
   password: string;
+  /** 1 registered at a relay, 0 connecting, below 0 offline. */
   status: number;
   version: string;
   elevated: boolean;
@@ -63,6 +64,8 @@ export interface Diagnostics {
   /** Where the source code of this build is. */
   source: string;
   id: string;
+  /** This device's key fingerprint as the technician's session window shows it; "" until the first registration. */
+  fingerprint: string;
   servers: string[];
   proxy: string;
   elevated: boolean;

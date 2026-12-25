@@ -7,7 +7,7 @@ import { errorText, isHidden, isLocked, isOn, usePolicy } from "../lib/policy";
 import { Diagnostics } from "./Diagnostics";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
 import { getThemePref, setThemePref, type ThemePref } from "../lib/theme";
-import { Button, IconButton, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
+import { Button, Fingerprint, IconButton, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
 import { useMode } from "../lib/mode";
 import { passwordStrength } from "../lib/security";
 import { recordingsApi, retentionText, uploadText, type RecordingsState } from "../lib/recordings";
@@ -107,8 +107,21 @@ function Security() {
       <BoolOption k="enable-clipboard" f="permission.clipboard" title="Allow clipboard" />
       <BoolOption k="enable-file-transfer" f="permission.file-transfer" title="Allow file transfer" />
       <BoolOption k="enable-audio" f="permission.audio" title="Share audio" />
+      <OwnFingerprint />
       <HealthAgentLine />
     </>
+  );
+}
+
+function OwnFingerprint() {
+  const [v, setV] = useState<string | null>(null);
+  useEffect(() => {
+    invoke<string>("device_fingerprint").then(setV, () => setV(""));
+  }, []);
+  return (
+    <Row title="Fingerprint of this device" desc="To make sure a session really reaches this device, compare it with the one the other person sees under Statistics in their session toolbar.">
+      <div className="text-footnote">{v ? <Fingerprint v={v} /> : v === "" && <span className="text-muted">Shown once this device has been Ready.</span>}</div>
+    </Row>
   );
 }
 

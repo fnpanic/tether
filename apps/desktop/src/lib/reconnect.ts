@@ -42,6 +42,24 @@ export function classify(m: { type: string; title: string; text: string; retry?:
   return "fatal";
 }
 
+/** Whether "Try again" makes sense: always, except after a decision by the other side or by policy. */
+export const canRetry = (m: { type: string; title: string; text: string }) => classify({ ...m, retry: true }) !== "fatal";
+
+/** The core's failure texts in words that say whose side it is on and what to do. */
+export function failureText(text: string): string {
+  const t = text.toLowerCase();
+  if (t.includes("offline")) return "The remote device is offline. Tether or TetherQS has to be open there and show Ready.";
+  if (t.includes("not exist")) return "No device with this ID. Check the number and try again.";
+  if (t.includes("manually")) return "The remote side ended the session.";
+  if (t.includes("rejected") || t.includes("denied")) return "The remote user declined the request.";
+  if (t.includes("via rendezvous server") || t.includes("direct connection to remote") || t.endsWith("via relay server: timeout"))
+    return "The remote device did not answer. It may be asleep or still starting: try again in a moment.";
+  if (/websocket|deadline|os error|resolve|via relay|http error|dns/.test(t)) return "Cannot reach your server. Check this computer's network connection; Settings › Diagnostics shows more.";
+  if (t.includes("timeout") || t.includes("timed out")) return "The connection timed out. Check both devices' internet connection.";
+  if (t.includes("reset by the peer") || t.includes("closed")) return "The connection was interrupted.";
+  return text;
+}
+
 export interface Series {
   attempt: number;
   startedAt: number;

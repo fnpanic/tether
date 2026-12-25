@@ -23,7 +23,16 @@ export const TEXTS = {
   "password.hide": { en: "Hide password", de: "Passwort verbergen" },
   "password.new": { en: "New password", de: "Neues Passwort" },
   "copy": { en: "Copy {what}", de: "{what} kopieren" },
+  "copy.failed": { en: "Could not copy. Please try again.", de: "Kopieren hat nicht geklappt. Bitte versuchen Sie es noch einmal." },
   "copied": { en: "{what} copied", de: "{what} kopiert" },
+  "offline": {
+    en: "No connection to the support server, so your technician cannot connect yet. Please check your internet connection.",
+    de: "Keine Verbindung zum Support-Server. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte prüfen Sie Ihre Internetverbindung.",
+  },
+  "offline.host": {
+    en: "TetherQS is not working properly, so your technician cannot connect yet. Please close TetherQS and open it again.",
+    de: "TetherQS arbeitet gerade nicht richtig. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte schließen Sie TetherQS und öffnen Sie es noch einmal.",
+  },
   "click.only": { en: "When your technician connects, you will be asked to accept here.", de: "Wenn Ihr Techniker sich verbindet, werden Sie hier um Erlaubnis gefragt." },
 
   // One per permission of commands.rs PERMS (its test checks that).
@@ -115,6 +124,8 @@ export const TEXTS = {
   "diag.app": { en: "Custom app", de: "Angepasste App" },
   "diag.version": { en: "Version", de: "Version" },
   "diag.updates": { en: "Updates", de: "Updates" },
+  "diag.fingerprint": { en: "Fingerprint", de: "Fingerabdruck" },
+  "diag.fingerprint.how": { en: "Your technician sees the same characters during a session.", de: "Ihr Techniker sieht während einer Sitzung dieselben Zeichen." },
   "diag.connection": { en: "Connection", de: "Verbindung" },
   "diag.connecting": { en: "Connecting to the server…", de: "Verbindung zum Server wird aufgebaut …" },
   "diag.server": { en: "Server", de: "Server" },
