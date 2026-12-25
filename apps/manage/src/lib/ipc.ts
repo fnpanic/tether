@@ -140,6 +140,8 @@ export interface Live {
   /** Relay hosts the policy's servers.list names that are not in this app's relay list. */
   unconfigured: string[];
   bundle: Bundle | null;
+  /** The hash of the signed document `bundle` is from: what a draft started from it is based on. */
+  hash: string | null;
   /** Relays that serve another policy than `bundle` with the same serial: two key holders published at once. */
   split: { server: string; doc: Bundle }[];
   /** `bundle` was signed with a previous admin key: publish it again with the present one. */
@@ -169,7 +171,7 @@ export const api = {
   sendHostKeys: () => invoke<RelayResult[]>("host_keys_send"),
   saveSettings: (settings: Record<string, unknown>) => invoke("settings_set", { settings }),
   /** `reviewed`: the live policies the changes were compared with; refused when the relays serve another one. */
-  publish: (bundle: Bundle, skip: string[], reviewed: Bundle[]) => invoke<{ serial: number; relays: RelayResult[] }>("policy_publish", { bundle, skip, reviewed }),
+  publish: (bundle: Bundle, skip: string[], reviewed: Bundle[]) => invoke<{ serial: number; hash: string; relays: RelayResult[] }>("policy_publish", { bundle, skip, reviewed }),
   live: () => invoke<Live>("policy_live"),
   relays: () => invoke<RelayResult[]>("relays_check"),
 };

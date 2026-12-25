@@ -133,7 +133,7 @@ for devices or staff until a key holder reviews, signs and publishes it."
 
 **Review.** On the Policy, Team and Releases pages, "Proposals waiting for a key holder" lists
 them with the author, the age, the serial they were based on and the note; "stale on <relays>"
-when what those relays serve changed since the proposal was made. **Review…** (a key holder) loads
+when those relays serve something else than what the proposal was started from. **Review…** (a key holder) loads
 the proposal as the draft; the publish sheet then lists its changes against what is live now, not
 against what the proposer saw. **Security-relevant changes come first**, marked "security": for a
 policy the relay servers (`servers.list`), `settings.server`, `security.*`, `health.*`,
@@ -148,6 +148,20 @@ KeyHolder mapping "I checked the sign-in settings and the KeyHolder mapping abov
 can sign in and who signs for the organisation." After the publish, Tether Manage removes the
 proposal from the relays. **Remove** deletes one (its author, a key holder, or the admin key).
 
+**Stale drafts and proposals.** A policy or team draft remembers which live document it was started
+from (from 0.7.2; for the policy also after a restart, `policy/draft-base.json`), and a proposal
+names that one, not what is live when **Propose…** is pressed. If somebody published in between, the
+proposal would undo that change: it is marked stale. The propose sheet reads what is live
+again when it opens and tells the proposer before the proposal is stored. Publishing a policy or team document that was not started from what is live now needs a
+tick, also when it is a key holder's own draft or **Stop reviewing** was pressed: "This proposal was
+not started from what is live now, so publishing it can undo a newer change. I checked every change
+above." A draft saved by an earlier version, one started empty and an older version loaded from
+History keep their content and count as stale. To start again from what is live, load the live
+version under **Policy → History**, or reload the Team page, and make the changes again. As soon as
+a draft has the same content as what is live, it counts as started from it. The mark only compares
+what the proposal states: the list of changes in the publish sheet is what counts. Proposals stored
+by an earlier version name what was live when they were sent.
+
 **The same person may propose and sign.** A key holder can publish directly anyway, so Tether
 Manage does not forbid it: it names the proposer and warns "you proposed it yourself (no second
 person checks it)", and the relay's `proposal-delete` record says whether the person removing it
@@ -158,8 +172,13 @@ without the keys.
 where the files are, and each file's name and SHA-256 (Tether Manage hashes the chosen files);
 staff sessions never write into the relays' download folder. The key holder's **Review…** fills in
 the release form and says "The proposal carries no files: choose them below. Tether Manage signs a
-file only if its SHA-256 is one the proposal names (…)"; then it signs, uploads and publishes as
-in [Releases](#releases). The relays refuse a release proposal that names no files, and Tether Manage
+file only if its SHA-256 is one the proposal names (…)". That shows only that it is the file the
+proposer means: the address and the SHA-256 values are the proposer's, and Tether Manage says that
+they are not verified. Take the files from the build run itself, not from an address in the
+proposal, and compare them with the run's `SHA256SUMS`
+([updates.md](updates.md)). The review asks for a tick that you did ("I took the file from the build run and
+compared it with the run's SHA256SUMS."); then Tether Manage signs, uploads and publishes as in
+[Releases](#releases). The relays refuse a release proposal that names no files, and Tether Manage
 signs nothing for one: ask for a new proposal, or press **Stop reviewing** to publish without it.
 
 ## Data folder
@@ -174,6 +193,7 @@ Keys, settings, the policy draft and local copies of published policies live in
 | `settings.json` | Relay list (empty until you add a relay), download page texts, CDN settings. When it is there but cannot be read, Status and relays says so and nothing overwrites it |
 | `keys-before-import-<time>.tmkeys` | The keys this PC had before an import, still encrypted with their own passphrase. Delete them once the imported keys are known to be the right ones |
 | `policy/draft.json` | The policy being edited |
+| `policy/draft-base.json` | The hash of the live policy that draft was started from ([Proposals](#proposals)) |
 | `policy/draft-unreadable-<time>.json` | A draft this version could not read, kept when a new draft was saved |
 | `policy/published/<serial>.json` | Every policy this PC published |
 | `team/published/<serial>.json` | Every team document this PC published, signed: the newest one of the current admin key (or without a signature, from an earlier version) is the floor below which a relay's document counts as rolled back (see [Team](#team)). A newer one signed with another admin key is ignored, and **Team** says so: after a change of the admin key, compare the members, roles and deny list before you publish ([Changing the admin key](#changing-the-admin-key)) |
@@ -562,7 +582,9 @@ the draft with an old version; nothing is published until you press **Publish**.
 
 Versions published from another PC can be loaded too: Tether Manage downloads the signed document
 from the server (`GET /api/admin/policy-history/<serial>`) and only uses it if its signature
-verifies with this PC's admin key. Both PCs must therefore use the same keys (import the backup).
+verifies with an admin key this app trusts: the vault's, or without the vault (a policy editor who
+is signed in) the ones compiled in and the one remembered on this PC. An older version loaded this
+way counts as a stale draft ([Proposals](#proposals)).
 
 On a new PC with no draft, the editor starts from the newest policy any relay serves, again only if
 this admin key signed it. It starts empty only when every relay answers that nothing is published.
@@ -1157,7 +1179,8 @@ edited (their settings are only on that PC).
    all relays, asked at once with a 10 s limit; a relay that does not answer is named above the
    table). The folder button next to an upload (**Open the upload**) downloads it from the relay
    that has it (it must start within 10 s and finish within 60 s), lists the files and shows
-   `diagnostics.json`; **Save zip…** stores the bundle.
+   `diagnostics.json` (indented; as it was sent when that would be more than 8 MiB of text);
+   **Save zip…** stores the bundle.
 5. **Close** when the case is done: no more uploads with that code, and the ticket moves to
    **Archived** (note, dates, size, **Open**), kept 90 days with its upload. **Delete** (asks
    first) removes a ticket and its upload from every relay for good, active or archived.

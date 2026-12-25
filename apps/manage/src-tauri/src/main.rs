@@ -549,12 +549,18 @@ fn server_ok(sv: &str) -> R<()> {
     }
 }
 
+/// An admin path as written: the URL parser and the relay must not read another one out of it.
+fn admin_path(path: &str) -> R<()> {
+    if !path.starts_with("/api/admin/") || path.contains("..") || path.contains(['%', '#', '\\']) {
+        return Err("only admin endpoints".into());
+    }
+    Ok(())
+}
+
 /// Generic signed admin call for the simple JSON endpoints (status, devices, releases, diag…).
 #[tauri::command]
 async fn admin(app: State<'_, App>, method: String, path: String, body: Option<Value>) -> R<Value> {
-    if !path.starts_with("/api/admin/") {
-        return Err("only admin endpoints".into());
-    }
+    admin_path(&path)?;
     app.call_json(&method, &path, body).await
 }
 
@@ -909,42 +915,58 @@ fn features_in(agent: bool) -> Vec<&'static tether_trust::policy::Feature> {
 
 /// `live`: start over from what the relays serve, whatever draft this PC has.
 #[tauri::command]
-async fn policy_draft(app: State<'_, App>, live: Option<bool>) -> R<Bundle> {
+async fn policy_draft(app: State<'_, App>, live: Option<bool>) -> R<(Bundle, String)> {
     load_draft(&app, live.unwrap_or(false)).await
 }
 
 /// This PC's draft, else (first run) the newest policy a relay serves that an admin key we trust
 /// signed. Empty only when every relay says that nothing is published: an empty draft after a read
-/// error would delete the whole policy with the next publish.
-async fn load_draft(app: &App, live: bool) -> R<Bundle> {
+/// error would delete the whole policy with the next publish. With it the hash of the live policy it
+/// was started from, as the relays hash it ("": none, or not known), which a proposal of it names.
+async fn load_draft(app: &App, live: bool) -> R<(Bundle, String)> {
     if !live {
         match fs::read(app.path(DRAFT)) {
-            Ok(b) => return serde_json::from_slice(&b).map_err(|e| format!("The policy draft on this PC is not readable: it is damaged or from a newer Tether Manage ({e}).")),
+            Ok(b) => {
+                let draft = serde_json::from_slice(&b).map_err(|e| format!("The policy draft on this PC is not readable: it is damaged or from a newer Tether Manage ({e})."))?;
+                return Ok((draft, draft_base(app, &b)));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("The policy draft on this PC could not be read: {e}")),
         }
     }
     let (keys, servers) = (app.verify_keys(), app.relays()?);
     let docs = futures_util::future::join_all(servers.iter().map(|sv| live_doc(sv, &keys))).await;
-    if let Some(b) = newest_policy(&docs) {
-        return Ok(b.clone());
+    if let Some((b, raw)) = newest_policy(&docs) {
+        return Ok((b.clone(), proposals::sha256_hex(raw)));
     }
     let unread: Vec<String> = servers.iter().zip(&docs).filter(|(_, d)| d.note.as_deref() != Some(NO_POLICY)).map(|(sv, d)| format!("{sv}: {}", d.note.as_deref().unwrap_or("no answer"))).collect();
-    if unread.is_empty() { Ok(Bundle::default()) } else { Err(format!("The live policy could not be read. {}", unread.join("; "))) }
+    if unread.is_empty() { Ok(Default::default()) } else { Err(format!("The live policy could not be read. {}", unread.join("; "))) }
 }
 
 #[tauri::command]
-fn policy_save_draft(app: State<App>, bundle: Bundle) -> R<()> {
-    save_draft(&app, &bundle)
+fn policy_save_draft(app: State<App>, bundle: Bundle, base: String) -> R<()> {
+    save_draft(&app, &bundle, &base)
 }
 
 const DRAFT: &str = "policy/draft.json";
+const DRAFT_BASE: &str = "policy/draft-base.json";
+
+/// The base of the saved draft `raw`; "" when it was saved without one (an earlier version, or a
+/// save that was interrupted): the hash of the draft beside it is then another one.
+fn draft_base(app: &App, raw: &[u8]) -> String {
+    let v: Value = fs::read(app.path(DRAFT_BASE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if v["draft"] == proposals::sha256_hex(raw) { v["base"].as_str().unwrap_or("").to_owned() } else { String::new() }
+}
+
+fn save_base(app: &App, draft: &[u8], base: &str) -> R<()> {
+    app.write(DRAFT_BASE, json!({ "base": base, "draft": proposals::sha256_hex(draft) }).to_string().as_bytes())
+}
 
 /// The draft, and in the grant journal: a replaced grant the draft carries again while it is revoked
 /// nowhere is current again (a Renew whose draft was discarded), and the grants of a group the draft
 /// no longer has are revoked (sent to every relay with the next publish). A damaged journal does not
 /// stop the save. A draft file this version cannot read is kept beside the new one.
-fn save_draft(app: &App, b: &Bundle) -> R<()> {
+fn save_draft(app: &App, b: &Bundle, base: &str) -> R<()> {
     let old = match fs::read(app.path(DRAFT)) {
         Ok(raw) => Some(raw),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -954,7 +976,8 @@ fn save_draft(app: &App, b: &Bundle) -> R<()> {
     if let (Some(raw), None) = (&old, &before) {
         app.write(&format!("policy/draft-unreadable-{}.json", api::now()), raw)?;
     }
-    app.write(DRAFT, &serde_json::to_vec_pretty(b).unwrap())?;
+    let draft = serde_json::to_vec_pretty(b).unwrap();
+    app.write(DRAFT, &draft)?;
     let _g = grants::LOCK.lock().unwrap();
     if let Ok(mut j) = grant_journal(app) {
         let mut changed = grants::restore(&mut j, b);
@@ -965,7 +988,7 @@ fn save_draft(app: &App, b: &Bundle) -> R<()> {
             app.write(grants::JOURNAL, &serde_json::to_vec_pretty(&j).unwrap())?;
         }
     }
-    Ok(())
+    save_base(app, &draft, base)
 }
 
 #[tauri::command]
@@ -1051,9 +1074,9 @@ async fn live_doc(server: &str, key: &[VerifyingKey]) -> LiveDoc {
     d
 }
 
-/// The policy that counts as live: the first with the highest serial.
-fn newest_policy(docs: &[LiveDoc]) -> Option<&Bundle> {
-    docs.iter().filter_map(|d| d.bundle.as_ref()).reduce(|a, b| if b.serial > a.serial { b } else { a })
+/// The policy that counts as live, and its signed document: the first with the highest serial.
+fn newest_policy(docs: &[LiveDoc]) -> Option<(&Bundle, &[u8])> {
+    docs.iter().filter_map(|d| Some((d.bundle.as_ref()?, d.raw.as_deref()?))).reduce(|a, b| if b.0.serial > a.0.serial { b } else { a })
 }
 
 /// Policy and team: refuses to publish over a live document the admin has not seen. `reviewed` is the
@@ -1105,8 +1128,8 @@ async fn load_live(app: &App) -> R<Value> {
             "note": d.note,
         }));
     }
-    let best = newest_policy(&docs);
-    let previous_key = docs.iter().find(|d| d.bundle.is_some() && d.bundle.as_ref() == best).and_then(|d| d.raw.as_deref()).is_some_and(|raw| app.previous_key(raw));
+    let (best, raw) = newest_policy(&docs).unzip();
+    let previous_key = raw.is_some_and(|raw| app.previous_key(raw));
     let split = best.map(|x| split((x.serial, x), servers.iter().zip(&docs).filter_map(|(sv, d)| d.bundle.as_ref().map(|b| (sv, b.serial, b))))).unwrap_or_default();
     let draft: Option<Bundle> = fs::read(app.path(DRAFT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let known: Vec<&Bundle> = best.into_iter().chain(draft.iter()).collect();
@@ -1120,6 +1143,7 @@ async fn load_live(app: &App) -> R<Value> {
         },
         "unconfigured": live::unconfigured_hosts(&servers, &known),
         "bundle": best,
+        "hash": raw.map(proposals::sha256_hex),
         "split": split,
         "previous_key": previous_key,
     }))
@@ -1201,8 +1225,10 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>, reviewed:
     results.extend(left);
     revoke_and_note(app, served, &mut results).await;
     app.write(&format!("policy/published/{}.json", b.serial), &payload)?;
-    app.write(DRAFT, &serde_json::to_vec_pretty(&b).unwrap())?;
-    Ok(json!({ "serial": b.serial, "relays": results }))
+    let (draft, hash) = (serde_json::to_vec_pretty(&b).unwrap(), proposals::sha256_hex(&doc));
+    app.write(DRAFT, &draft)?;
+    save_base(app, &draft, &hash)?;
+    Ok(json!({ "serial": b.serial, "relays": results, "hash": hash }))
 }
 
 /// PUT a signed policy document to `servers` and confirm each one serves `serial` afterwards.
@@ -1450,7 +1476,6 @@ async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
         return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
     }
     let doc = app.call("GET", &format!("/api/admin/policy-history/{serial}"), Vec::new(), "application/json").await?;
-    app.admin_key()?;
     let payload = envelope::open_json(&doc, &app.verify_keys())?;
     Bundle::from_json(&payload)
 }
@@ -3490,8 +3515,8 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
 }
 
 /// The team document of every relay (`GET /api/admin/team`): the newest one (a plain roster is
-/// shown as the first document it would become), the hash of what each relay serves (what a
-/// proposal is based on), the relays whose document differs (`split`: those of them that serve the
+/// shown as the first document it would become), its hash (`base`: what a draft started from it,
+/// and a proposal of that draft, is based on), the relays whose document differs (`split`: those of them that serve the
 /// newest live serial, with their document) and those that failed. When this PC
 /// published a higher serial than any relay serves (`team/published/`: a relay lost its document
 /// or was rolled back), this PC's copy is the base instead, with `rolled_back` saying so: edits
@@ -3514,21 +3539,21 @@ async fn load_team(app: &App) -> R<Value> {
         }
     }
     let best = docs.iter().max_by_key(|(_, d, ..)| d.serial).ok_or_else(|| failed.join("; "))?;
-    let hashes: BTreeMap<&String, &String> = docs.iter().map(|(sv, _, _, h, _)| (sv, h)).collect();
     let (copy, other) = app.team_copy();
-    let (base, signed, rolled_back) = match copy.filter(|(f, _)| *f > best.1.serial) {
+    let (base, signed, hash, rolled_back) = match copy.filter(|(f, _)| *f > best.1.serial) {
         Some((floor, mine)) => {
             let mine = mine?;
             let why = format!("The relays serve team document serial {} but this PC published serial {floor}: a relay lost its document or was rolled back to an older one (restored from a backup, or replaying a document signed earlier), and that one is in force there. Below is this PC's copy of serial {floor}; sign and publish it to put it back. Another key holder may have published serial {0} after the rollback: the review also lists what changes against that one.", best.1.serial);
-            (mine, true, Some(why))
+            let hash = proposals::sha256_hex(&fs::read(app.path(&format!("team/published/{floor}.json"))).map_err(err)?);
+            (mine, true, hash, Some(why))
         }
-        None => (best.1.clone(), best.2, None),
+        None => (best.1.clone(), best.2, best.3.clone(), None),
     };
     let differ: Vec<&String> = docs.iter().filter(|(_, d, ..)| d != &base).map(|(sv, ..)| sv).collect();
     let previous_key = rolled_back.is_none() && best.4;
     let ignored = other.filter(|o| *o > base.serial).map(|o| format!("This PC also holds a published copy of team document serial {o}, signed with another admin key. It is ignored. If you replaced the admin key, compare the members, roles and deny list below with that document before you publish."));
     let split = split((best.1.serial, &base), docs.iter().map(|(sv, d, ..)| (sv, d.serial, d)));
-    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "live": hashes, "rolled_back": rolled_back, "ignored": ignored, "previous_key": previous_key }))
+    Ok(json!({ "doc": base, "signed": signed, "differ": differ, "split": split, "failed": failed, "base": hash, "rolled_back": rolled_back, "ignored": ignored, "previous_key": previous_key }))
 }
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
@@ -3652,7 +3677,19 @@ async fn diag_open(app: State<'_, App>, ticket: String, relay: Option<String>) -
     Ok(json!({"files": files, "diagnostics": diagnostics, "size": size}))
 }
 
-/// The files of an upload and its diagnostics.json, indented; as it was sent if it is not valid JSON.
+/// The most text of an upload's diagnostics.json that is shown indented.
+const DIAG_TEXT: usize = 8 << 20;
+
+/// `v` indented, or `None` above [`DIAG_TEXT`]: deep nesting makes a small file many times larger.
+fn indented(v: &Value) -> Option<String> {
+    let mut out = Cursor::new(vec![0; DIAG_TEXT].into_boxed_slice());
+    serde_json::to_writer_pretty(&mut out, v).ok()?;
+    let n = out.position() as usize;
+    String::from_utf8(out.into_inner()[..n].to_vec()).ok()
+}
+
+/// The files of an upload and its diagnostics.json, indented; as it was sent if it is not valid
+/// JSON or too large indented.
 fn read_upload(zip: &[u8]) -> R<(Vec<DiagFile>, Option<String>)> {
     let mut ar = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| format!("The upload is not a valid zip: {e}"))?;
     let mut files = vec![];
@@ -3664,7 +3701,7 @@ fn read_upload(zip: &[u8]) -> R<(Vec<DiagFile>, Option<String>)> {
             let mut s = String::new();
             // Bounded read: a zip bomb must not blow up the app.
             (&mut f).take(4 << 20).read_to_string(&mut s).map_err(err)?;
-            diagnostics = Some(serde_json::from_str::<Value>(&s).map(|v| serde_json::to_string_pretty(&v).unwrap()).unwrap_or(s));
+            diagnostics = Some(serde_json::from_str::<Value>(&s).ok().and_then(|v| indented(&v)).unwrap_or(s));
         }
     }
     Ok((files, diagnostics))
@@ -4021,6 +4058,31 @@ mod tests {
         std::io::Write::write_all(&mut w, s.as_bytes()).unwrap();
         let (files, diagnostics) = read_upload(&w.finish().unwrap().into_inner()).unwrap();
         assert_eq!((files.len(), diagnostics), (1, Some(s)));
+    }
+
+    #[test]
+    fn small_diagnostics_do_not_become_huge_text() {
+        // 100 levels deep every "0" gets a line with 200 spaces: about 400 MiB indented.
+        let s = format!("{}{}0{}", "[".repeat(100), "0,".repeat((2 << 20) - 200), "]".repeat(100));
+        let zip = |s: &str| {
+            let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            w.start_file("diagnostics.json", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut w, s.as_bytes()).unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        let text = read_upload(&zip(&s)).unwrap().1.unwrap();
+        assert!(text.len() <= DIAG_TEXT && text == s, "shown as sent");
+        assert_eq!(read_upload(&zip("{\"a\":1}")).unwrap().1.unwrap(), "{\n  \"a\": 1\n}");
+    }
+
+    #[test]
+    fn an_admin_path_is_taken_as_written() {
+        for ok in ["/api/admin/releases", "/api/admin/release/stable/customer/windows/0.7.2/TetherQS.exe?force=1"] {
+            assert!(admin_path(ok).is_ok(), "{ok}");
+        }
+        for bad in ["/api/policy", "/api/admin/x/../status", "/api/admin/%2e%2e/status", "/api/admin/status#x", "/api/admin/x\\status"] {
+            assert!(admin_path(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -4500,17 +4562,18 @@ mod tests {
         let load = |live| tauri::async_runtime::block_on(load_draft(&b, live));
         assert!(load(false).unwrap_err().contains("could not be read"), "one relay is silent, the other has none");
         tauri::async_runtime::block_on(publish(&a, with_minimum("0.6.1"), None, vec![])).unwrap();
-        assert_eq!(load(false).unwrap().profiles, with_minimum("0.6.1").profiles, "from the second relay");
+        assert_eq!(load(false).unwrap().0.profiles, with_minimum("0.6.1").profiles, "from the second relay");
         // Nothing published anywhere is the one case that starts empty.
         let (fresh, ..) = fake_relay();
-        assert_eq!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-fresh", &[&fresh]), false)).unwrap(), Bundle::default());
+        assert_eq!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-fresh", &[&fresh]), false)).unwrap(), Default::default());
         // A policy signed by a key this Manage does not know is no empty policy.
         assert!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-foreign", &[&up]), false)).unwrap_err().contains("different admin key"));
         // A draft that cannot be read is an error, and is kept when another one is saved.
         b.write(DRAFT, b"{\"newer\":1}").unwrap();
         assert!(load(false).unwrap_err().contains("not readable"));
-        save_draft(&b, &load(true).unwrap()).unwrap();
-        assert_eq!(load(false).unwrap().profiles, with_minimum("0.6.1").profiles);
+        let (draft, base) = load(true).unwrap();
+        save_draft(&b, &draft, &base).unwrap();
+        assert_eq!(load(false).unwrap().0.profiles, with_minimum("0.6.1").profiles);
         let kept: Vec<PathBuf> = fs::read_dir(b.path("policy")).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains("unreadable")).collect();
         assert_eq!(kept.iter().map(|p| fs::read(p).unwrap()).collect::<Vec<_>>(), [b"{\"newer\":1}"]);
     }
@@ -4601,8 +4664,9 @@ mod tests {
         });
         let app = with_relays("propose-publish", &[&a]);
         let doc = TeamDoc { serial: u64::MAX, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: Vec::new() };
-        tauri::async_runtime::block_on(proposals::put(&app, "team", &serde_json::to_value(&doc).unwrap(), "why")).unwrap();
-        assert_eq!(stored.lock().unwrap()[0]["base"], json!(live), "based on what the relay serves");
+        let base = tauri::async_runtime::block_on(load_team(&app)).unwrap()["base"].as_str().unwrap().to_owned();
+        assert_eq!(base, live, "hashed as the relay hashes it");
+        tauri::async_runtime::block_on(proposals::put(&app, "team", &serde_json::to_value(&doc).unwrap(), "why", &base)).unwrap();
         let listed = tauri::async_runtime::block_on(proposals::list(&app, "team")).unwrap();
         let p = &listed["proposals"][0];
         assert_eq!((p["stale"].clone(), p["author"]["name"].clone()), (json!([]), json!("Ed")));
@@ -4898,7 +4962,7 @@ mod tests {
         let app = with_relays("restore", &[&"http://127.0.0.1:9".to_owned()]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
         let _new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
-        save_draft(&app, &with_grant(&old)).unwrap();
+        save_draft(&app, &with_grant(&old), "").unwrap();
         let j = grant_journal(&app).unwrap();
         assert_eq!((j[0].state, j[1].state), (grants::GrantState::Active, grants::GrantState::Replaced));
     }
@@ -4908,10 +4972,10 @@ mod tests {
         let app = with_relays("group-gone", &[&"http://127.0.0.1:9".to_owned()]);
         let token = grant_new(&app, "group:monitored", "", None).unwrap();
         grant_new(&app, "profile:technician", "", None).unwrap();
-        save_draft(&app, &with_grant(&token)).unwrap();
+        save_draft(&app, &with_grant(&token), "").unwrap();
         assert_eq!(grant_journal(&app).unwrap().iter().map(|e| e.state).collect::<Vec<_>>(), [grants::GrantState::Active, grants::GrantState::Active]);
         // The group leaves the draft: its grant is revoked (pending on every relay), the profile's one is not.
-        save_draft(&app, &Bundle::default()).unwrap();
+        save_draft(&app, &Bundle::default(), "").unwrap();
         let j = grant_journal(&app).unwrap();
         assert_eq!(j.iter().map(|e| e.state).collect::<Vec<_>>(), [grants::GrantState::Revoked, grants::GrantState::Active]);
         let p = grants::pending(&j, &app.servers(), api::now());

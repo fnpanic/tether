@@ -22,31 +22,22 @@ pub fn sha256_hex(b: &[u8]) -> String {
     sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// What `relay` serves now for `kind`, hashed as the relay hashes it (`live` of its list): the
-/// signed policy, or the team document (signed upload or plain roster). Empty: none, or a release.
-async fn base_on(app: &App, relay: &str, kind: &str) -> R<String> {
-    Ok(match kind {
-        "policy" => crate::api::public_quick(relay, "/api/policy").await?.map_or(String::new(), |b| sha256_hex(&b)),
-        "team" => sha256_hex(&app.call_on(relay, "GET", "/api/admin/team", Vec::new(), "application/json").await?),
-        _ => String::new(),
-    })
-}
-
-/// Stores `doc` as a proposal on every relay, each with the hash of what that relay serves now.
+/// Stores `doc` as a proposal on every relay. `base`: the hash of the live document its draft was
+/// started from (load_draft, load_team), not of what is live now: a publish in between makes it
+/// stale. "": not known, or a release.
 #[tauri::command]
-pub async fn proposal_put(app: State<'_, App>, kind: String, doc: Value, note: String) -> R<Vec<RelayResult>> {
-    put(&app, &kind, &doc, &note).await
+pub async fn proposal_put(app: State<'_, App>, kind: String, doc: Value, note: String, base: String) -> R<Vec<RelayResult>> {
+    put(&app, &kind, &doc, &note, &base).await
 }
 
-pub(crate) async fn put(app: &App, kind: &str, doc: &Value, note: &str) -> R<Vec<RelayResult>> {
+pub(crate) async fn put(app: &App, kind: &str, doc: &Value, note: &str, base: &str) -> R<Vec<RelayResult>> {
     kind_ok(kind)?;
     let servers = app.relays()?;
     let path = format!("/api/admin/proposals/{kind}");
     let path = &path;
+    let body = &serde_json::to_vec(&json!({"base": base, "note": note, "doc": doc})).map_err(|e| e.to_string())?;
     let got = futures_util::future::join_all(servers.iter().map(|sv| async move {
-        let base = base_on(app, sv, kind).await?;
-        let body = serde_json::to_vec(&json!({"base": base, "note": note, "doc": doc})).map_err(|e| e.to_string())?;
-        let out = app.call_on(sv, "PUT", path, body, "application/json").await?;
+        let out = app.call_on(sv, "PUT", path, body.clone(), "application/json").await?;
         Ok::<Value, String>(serde_json::from_slice(&out).unwrap_or(Value::Null))
     }))
     .await;

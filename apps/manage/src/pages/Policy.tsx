@@ -168,7 +168,8 @@ function History() {
   const load = async (serial: number) => {
     if (!(await ask(`Load the content of version ${serial} into the draft? Unpublished changes in the draft are replaced. Nothing is published until you press Publish.`, { title: "Load version" }))) return;
     try {
-      setDraft(await invoke<Bundle>("policy_local", { serial }));
+      // Not started from the live policy, unless it is the live one (App then takes its hash).
+      setDraft(await invoke<Bundle>("policy_local", { serial }), "");
       toast(`Version ${serial} loaded into the draft. Review and publish.`);
     } catch (e: any) {
       setError(e.message);
@@ -312,7 +313,7 @@ function Editor() {
           can("sign")
             ? (p) => {
                 // The draft becomes the proposal; the bar and the publish sheet show its exact difference against what is live.
-                setDraft({ ...p.doc, serial: draft.serial, issued_at: draft.issued_at });
+                setDraft({ ...p.doc, serial: draft.serial, issued_at: draft.issued_at }, p.base);
                 setReviewing(p);
                 toast(`Loaded the proposal of ${p.author.name}: review the changes, then publish from the bar.`);
               }
@@ -323,7 +324,7 @@ function Editor() {
         <p className="mb-4 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the proposal of {reviewing.author.name}
           {reviewing.author.upn ? ` (${reviewing.author.upn})` : ""}, {when(reviewing.created)}
-          {reviewing.stale.length > 0 && <span className="text-warn"> · the live policy changed since it was made: its changes are shown against what is live now</span>}
+          {reviewing.stale.length > 0 && <span className="text-warn"> · it was not started from what is live now: its changes are shown against what is live now</span>}
           {state.signin.upn && reviewing.author.upn === state.signin.upn && <span className="text-warn"> · you proposed it yourself (no second person checks it)</span>}
           {" "}
           <button className="text-accent" onClick={() => setReviewing(null)}>

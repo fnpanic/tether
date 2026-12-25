@@ -312,8 +312,8 @@ digits; Tether Manage puts `{channel, app, platform, version, notes, where, file
 the files). Stored unsigned in `proposals/<kind>/<id>.json` (`0600`) with the author (the session's
 person, or `admin` for an admin signature, which is accepted too), the time, `base` and the
 document's `serial`; at most 10 per kind. A proposal is never served as live and never applied.
-`base` is the SHA-256 of what the relay served when the proposal was made (`GET /api/policy`,
-`GET /api/admin/team`; empty: nothing); `live` in the `GET` answer is the same hash now, so a
+`base` is the SHA-256 of the live document the proposer's draft was started from (`GET /api/policy`,
+`GET /api/admin/team`; empty: nothing, or not known; stated by the proposer, not checked); `live` in the `GET` answer is the same hash now, so a
 proposal whose `base` differs is stale. `DELETE`: its author (by `oid`), a KeyHolder session or the
 admin signature. A file that cannot be read still counts toward the 10; the list names it by id
 and a key holder or the admin signature can delete it. Records: `proposal-put`
