@@ -473,7 +473,7 @@ dashboard("tether-hosts", "Tether · Hosts", "Host metrics of each relay node (n
   gauge("CPU busy", [[`1 - avg by (node) (rate(${nd("node_cpu_seconds_total", ',mode="idle"')}[5m]))`, "{{node}}"]], { w: 6, thresholds: pct(0.7, 0.9) });
   gauge("Memory used", [[`1 - max by (node) (${nd("node_memory_MemAvailable_bytes")} / ${nd("node_memory_MemTotal_bytes")})`, "{{node}}"]], { w: 6, thresholds: pct(0.8, 0.9) });
   gauge("Root disk used", [[`1 - max by (node) (${nd("node_filesystem_avail_bytes", ',mountpoint="/"')} / ${nd("node_filesystem_size_bytes", ',mountpoint="/"')})`, "{{node}}"]], { w: 6, thresholds: pct(0.75, 0.85) });
-  stat("Uptime", [[`min by (node) (time() - ${nd("node_boot_time_seconds")})`, "{{node}}"]], { unit: "s", decimals: 1, color: C.grey, w: 6, desc: "The Hetzner node reboots nightly at 04:00." });
+  stat("Uptime", [[`min by (node) (time() - ${nd("node_boot_time_seconds")})`, "{{node}}"]], { unit: "s", decimals: 1, color: C.grey, w: 6 });
   row("CPU and memory");
   ts("CPU by mode", [[`sum by (node, mode) (rate(${nd("node_cpu_seconds_total", ',mode!="idle"')}[$__rate_interval])) / on (node) group_left count by (node) (${nd("node_cpu_seconds_total", ',mode="idle"')})`, "{{node}} {{mode}}"]], { unit: "percentunit", stack: true, max: 1 });
   ts("Load (1 m) per CPU", [[`max by (node) (${nd("node_load1")}) / count by (node) (${nd("node_cpu_seconds_total", ',mode="idle"')})`, "{{node}}"]], { thresholds: { mode: "absolute", steps: [{ color: "transparent", value: null }, { color: C.red, value: 1 }] } });

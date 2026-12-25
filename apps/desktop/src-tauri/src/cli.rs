@@ -21,7 +21,6 @@ Usage: tether [command]
       --view-only                   do not send mouse or keyboard input
       --relay                       accepted for compatibility, no effect
       --fullscreen                  open the session window in full screen
-  --view-camera <id> / --terminal <id>   open the camera view / a terminal instead (same options)
   tether://connect/<id>             same as --connect <id> (links never carry passwords)
   --get-id                          print this device's ID
   --version                         print the version
@@ -48,7 +47,7 @@ pub enum Password {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Connect {
     pub peer: String,
-    /// `default`, `file-transfer`, `view-camera` or `terminal`.
+    /// `default` or `file-transfer`.
     pub conn: String,
     #[serde(skip)]
     pub password: Option<Password>,
@@ -135,7 +134,9 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
             [_, code] if !code.starts_with("--") => Ok(Cmd::DiagUpload(code.clone())),
             _ => Err("usage: --diag-upload <code>".into()),
         }),
-        "--connect" | "--file-transfer" | "--view-camera" | "--terminal" => Some(parse_connect(args).map(Cmd::Connect)),
+        "--connect" | "--file-transfer" => Some(parse_connect(args).map(Cmd::Connect)),
+        // RustDesk's: passed on to the core they would open the remote screen instead.
+        "--view-camera" | "--terminal" => Some(Err(format!("{first}: Tether has no camera view and no terminal"))),
         // The core's setter: shows the password in the process list, takes any, always exits 0.
         _ if args.iter().any(|a| a == "--password") => Some(Err("use --set-password: it reads the password from standard input".into())),
         _ => None,
@@ -329,7 +330,7 @@ pub fn decode_forward(hex: &str) -> Result<(Connect, Option<String>), String> {
     let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let c: Connect = serde_json::from_value(v["c"].clone()).map_err(|e| e.to_string())?;
     security::check_peer_id(&c.peer)?;
-    if !matches!(c.conn.as_str(), "default" | "file-transfer" | "view-camera" | "terminal") {
+    if !matches!(c.conn.as_str(), "default" | "file-transfer") {
         return Err("unsupported connection type".into());
     }
     let pw = v["pw"].as_str().map(str::to_owned);
@@ -483,6 +484,8 @@ mod tests {
             "--set-password Correct-horse-42",
             "--password Secret-1234",
             "--no-server --password Secret-1234",
+            "--view-camera 123456789",
+            "--terminal 123456789",
         ] {
             assert!(matches!(p(s), Some(Err(_))), "{s} accepted");
         }

@@ -115,7 +115,7 @@ Reading:
   A lower variance floor (5 ms) measured worse and was dropped. Partial reliability for video and
   FEC were not built (see options above): the remaining tail is the ordered-stream wait for one
   resend, which a video stream of dependent P-frames needs anyway.
-- Not measured: bursty loss, reordering, real Oracle paths; the evening Amsterdam-Telekom loss
+- Not measured: bursty loss, reordering, real Internet paths; the evening Amsterdam-Telekom loss
   has not been characterised.
 
 Production, 2026-11-05 (both relays on the TURN hbbs `c19db1d5…`): technician (this branch) on
@@ -139,19 +139,19 @@ after Disconnect, fails the same with the previous hbbs on both relays). hbbs RS
 | `TURN_BANDWIDTH_MBPS` | 32 | Per allocation and direction. |
 | `TURN_ALLOW_PRIVATE_PEERS` | off | `1` = lab only (relay to private addresses and to itself). |
 
-## Deploy (hbbs only; no port, firewall, OCI, key or `api.env` change)
+## Deploy (hbbs only; no key or `api.env` change)
 
-TURN uses UDP 21116, which firewalld and the OCI security list already open for STUN. Build with
+TURN uses UDP 21116, like STUN; it must be open in the firewalls. Build with
 `scripts/build-relay.sh` (WSL; the build needs the patched `turn` crate in `server/patched/turn`,
 which the script, `server/Dockerfile` and `scripts/bootstrap.sh` copy beside the hbbs sources),
 then per relay, one at a time:
 
 ```bash
-ip=158.101.205.185   # then 92.5.231.71
-scp -i ~/.ssh/tether_oracle hbbs opc@$ip:/tmp/hbbs.new
-ssh -i ~/.ssh/tether_oracle opc@$ip 'set -e
+ip=<relay's IP address>
+scp hbbs <user>@$ip:hbbs.new
+ssh <user>@$ip 'set -e
   sudo cp -p /usr/local/bin/hbbs /usr/local/bin/hbbs.bak-p2p
-  sudo install -m 0755 /tmp/hbbs.new /usr/local/bin/hbbs && rm /tmp/hbbs.new
+  sudo install -m 0755 hbbs.new /usr/local/bin/hbbs && rm hbbs.new
   sudo restorecon /usr/local/bin/hbbs
   sudo systemctl restart tether-hbbs
   sleep 3; systemctl is-active tether-hbbs; curl -s localhost:21122/readyz

@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `checks` | every pull request, pushes to `main` and `release/**`, by hand | everything below, then the job **checks** that sums it up |
 | `desktop` | inside `checks`, or by hand | Tether and TetherQS: Rust tests on Windows and macOS, Windows setup, macOS bundles, macOS smoke test. By hand also all files of a release ([below](#a-release-build)) |
-| `server` | inside `checks`, or by hand | relay build and tests, the relay against the last release, SCTP and TURN crates, tools, Helm chart, alert rules, Docker image |
+| `server` | inside `checks`, or by hand | relay build and tests, the relay against the last release, SCTP and TURN crates, tools, Helm chart, alert rules, monitoring installer, TLS on port 80, Docker image |
 | `scheduled` | Mondays; first of the month; by hand | known advisories in the locked dependencies; what moved upstream. Not required |
 | `macos-smoke` | by hand | the smoke test again on the Mac apps of an earlier run |
 
@@ -32,14 +32,14 @@ for a check that never comes: push a commit without it.
 ## A release build
 
 `desktop`, started by hand on a branch or a tag, builds every file of a release from that one commit.
-Besides its usual work it builds `TetherQS.exe` and Tether Manage. The job `release-files` runs only when
-all the others passed. It gives the files their release names, in the folders of `dist/`, and uploads them
+Besides its usual work it builds `TetherQS.exe`, Tether Manage and the relay's download. The job `release-files` runs only when
+all the others passed. It gives the files their release names, in the folders of `dist/` (the relay in `relay/`), and uploads them
 with `SHA256SUMS` as the artifact `tether-release` (GitHub keeps it 90 days by default).
 `checks` started by hand does this too.
 
 The run stops at the start when one of the four values is missing, when the three apps do not have the same
 version, or when it runs on a tag that is not `v<version>` (`scripts/release-files.mjs`). Only Tether Manage
-builds without the values.
+and the relay build without the values.
 
 It publishes nothing: no GitHub release, nothing on a relay, no signing key. A person checks the files and
 publishes them in Tether Manage, which signs the release index ([updates.md](updates.md#building-a-release-on-github)).
@@ -54,7 +54,10 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | Browser tests | `npx playwright-core install chromium-headless-shell webkit && npm run test:ui` in `apps/desktop` (needs `npm ci` in `apps/quick` too) |
 | Layout | `node tools/ui-audit.mjs <desktop\|quick\|manage> <label>` ([ui-audit.md](ui-audit.md)) |
 | SCTP and TURN | `cargo test --locked --lib` in `crates/webrtc-sctp` and `server/patched/turn` |
-| Chart and alert rules | `scripts/test-deploy-files.sh` (needs `helm` and `promtool`) |
+| Chart and alert rules | `scripts/fetch-monitoring-tools.sh <tools> files`, then `scripts/test-deploy-files.sh <tools>` (needs `helm` too) |
+| Monitoring installer | `scripts/test-monitoring-install.sh <tools>` (Linux, no root; installs nothing) |
+| TLS on port 80 | `scripts/test-port80.sh <caddy> [nginx]` (Linux, no root) |
+| Licence notices | `node --test scripts/third-party.test.mjs`; `npm run licenses` in an app after `npm run build` |
 | Relay | `scripts/build-relay.sh <dir>`, then `scripts/test-relay.sh <dir>` (Linux) |
 | Relay against the last release | then `scripts/test-version-skew.sh <dir> <dir for the old build>` (Linux) |
 | Invitation links, relay with both apps' own code | `scripts/test-invitations.sh` (Git Bash on Windows with WSL; not on GitHub) |

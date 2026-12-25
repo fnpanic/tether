@@ -23,12 +23,14 @@ encrypted between the two devices (X25519 + XSalsa20-Poly1305) inside the TLS tu
 Zscaler-style proxy that terminates TLS sees only ciphertext there.
 
 Tether also races port 443 against port 80, and proxy against direct, so the first route that
-works wins. See [connection-resilience.md](connection-resilience.md).
+works wins. A relay answers on port 80 only when that was switched on
+([deployment.md](deployment.md#port-80)). See [connection-resilience.md](connection-resilience.md).
 
 ## Requirements for IT
 
-- Allow `https://tether-desk.duckdns.org` and `https://tether-desk2.duckdns.org` (TCP 443, WebSocket upgrade on `/ws/id` and `/ws/relay`; the second relay node, see [relay-ha.md](relay-ha.md)).
-  With more servers (`TETHER_SERVER` list, policy `servers.list`) allow each of them.
+- Allow `https://relay.example.com`, with your organisation's own relay name in its place (TCP 443, WebSocket
+  upgrade on `/ws/id` and `/ws/relay`). With several relays (`TETHER_SERVER` list, policy `servers.list`)
+  allow each of them.
 - If WebSockets are inspected, allow long-lived connections. Hosts keep one open permanently and
   send a heartbeat every 20 s.
 - Nothing else is needed: no UDP, no inbound rules, no other ports.
@@ -37,7 +39,7 @@ works wins. See [connection-resilience.md](connection-resilience.md).
 
 | Test | Setup | Result |
 | --- | --- | --- |
-| Direct, 443-only | User's PC, host + viewer, `tools/bench/netaudit.ps1` sampling every socket of `tether.exe` | E2E 4/4: registration, login with first frame, 64 MB file transfer with SHA-256 verified, end-to-end encryption reported. Sockets seen: only `158.101.205.185:443`, **no UDP**. |
+| Direct, 443-only | User's PC, host + viewer, `tools/bench/netaudit.ps1` sampling every socket of `tether.exe` | E2E 4/4: registration, login with first frame, 64 MB file transfer with SHA-256 verified, end-to-end encryption reported. Sockets seen: only the relay's port 443, **no UDP**. |
 | Strict proxy | Same, through `HTTPS_PROXY` to a CONNECT proxy that rejects every port except 443 (`tools/bench/corp_proxy.py`) | E2E 4/4, 22 CONNECTs to `:443`, 0 blocked, no UDP, no direct connection. |
 | **Zscaler-style corporate PC** | Hyper-V VM: Windows Firewall **blocks all outbound** except the proxy and DNS. The system proxy (WinINet) points to a **TLS-inspecting** mitmproxy whose CA is in `LocalMachine\Root`. Direct TCP 443 and 21116 to the relay are blocked (checked). Your PC is the viewer, the VM is the host. | The VM host registered through the inspecting proxy and the session ran. Glass-to-glass latency **62.8 ms mean** (median 62, p95 87), **27.9 fps**. The proxy saw 1,454 relay frames; their byte statistics look like random data (printable-byte ratio 0.37 ≈ uniform random), meaning ciphertext. |
 

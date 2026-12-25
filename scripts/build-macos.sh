@@ -40,14 +40,14 @@ done
 if [ ${#missing[@]} -gt 0 ]; then
   cat >&2 <<EOF
 error: missing ${missing[*]}.
-Release builds compile these into the apps. For the production relay:
+Release builds compile these into the apps, the same values as in your Windows builds:
 
-  export TETHER_SERVER=tether-desk.duckdns.org
-  export TETHER_PUB_KEY=fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=
-  export TETHER_ADMIN_PUB_KEY=LdVr9FeDLNbgO6T8PPHddPsicLPr5Hkly1MXqmaLwKI=
-  export TETHER_UPDATER_PUB_KEY=dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFBRDBDM0ZCRENBM0I0RUEKUldUcXRLUGMrOFBRR3ZGdVZuSXp2QlBUTGRmUVl1bkVDWjk4Ymh6c0w2YnJBK0tVWm82YXZteFAK
+  export TETHER_SERVER=relay.example.com
+  export TETHER_PUB_KEY=<https://relay.example.com/rendezvous/pubkey>
+  export TETHER_ADMIN_PUB_KEY=<Tether Manage › Keys>
+  export TETHER_UPDATER_PUB_KEY=<Tether Manage › Keys>
 
-(other relays: server/install.sh output and Tether Manage -> Keys), then run this script again.
+Then run this script again (docs/getting-started.md, "The four values").
 EOF
   exit 1
 fi
@@ -167,6 +167,7 @@ tauri_build() {
   if [ -z "$fe" ]; then npm ci; npx tauri build "$@"; return; fi
   fe=$(cd "$fe" && pwd)
   [ -f "$fe/index.html" ] || die "prebuilt UI $fe has no index.html"
+  [ -f "$fe/third-party.html" ] || die "prebuilt UI $fe has no third-party.html (npm run licenses)"
   local cli
   cli=$(node -p "require('./package-lock.json').packages['node_modules/@tauri-apps/cli'].version")
   cargo tauri --version 2>/dev/null | grep -qx "tauri-cli $cli" || cargo install tauri-cli --version "=$cli" --locked

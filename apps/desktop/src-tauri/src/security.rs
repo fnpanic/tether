@@ -24,6 +24,8 @@ pub(crate) const ENFORCED: &[(&str, &str)] = &[
     // No blank screen: on Windows it needs a driver or a library Tether does not ship, and nothing
     // here shows it to the person at the computer.
     ("enable-privacy-mode", "N"),
+    // No TCP tunnels: no Tether app can open one, so only other RustDesk viewers could use it.
+    ("enable-tunnel", "N"),
     // Tether has no "stop service" control. The core's --uninstall-service (run by every
     // upgrade's old uninstaller) writes stop-service=Y, which would keep the app offline for good.
     ("stop-service", "N"),
@@ -191,7 +193,7 @@ mod tests {
         apply_policy();
         assert_eq!(OVERWRITE_SETTINGS.read().unwrap().get("enable-check-update").map(String::as_str), Some("N"));
         assert_eq!(DEFAULT_SETTINGS.read().unwrap().get("temporary-password-length").map(String::as_str), Some("10"));
-        for k in ["enable-camera", "enable-terminal"] {
+        for k in ["enable-camera", "enable-terminal", "enable-tunnel"] {
             assert_eq!(OVERWRITE_SETTINGS.read().unwrap().get(k).map(String::as_str), Some("N"), "{k}");
             assert_eq!(hbb_common::config::Config::get_option(k), "N");
         }

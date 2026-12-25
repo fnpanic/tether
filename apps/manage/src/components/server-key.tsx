@@ -277,6 +277,7 @@ export function ServerKey() {
                       Save key files…
                     </Button>
                   </div>
+                  <p className="text-caption text-muted">Put your login name on the relays for USER.</p>
                   <Commands label="relay commands" text={switchCommands(state.servers)} />
                   <p className="text-footnote text-muted">Kubernetes (Helm):</p>
                   <Commands label="Helm command" text={helmSwitch(rot.from ?? "")} />
@@ -310,6 +311,7 @@ export function ServerKey() {
                 <div className="mt-3 flex flex-col gap-3">
                   <Confirmations serial={live.serial} />
                   <p className="text-caption text-muted">When enough devices have this list, stop accepting the old key on every relay. Devices that still present it get "Server key mismatch" until they fetch the list.</p>
+                  <p className="text-caption text-muted">Put your login name on the relays for USER.</p>
                   <Commands label="relay commands" text={retireCommands(state.servers)} />
                   <Commands label="Helm command" text={HELM_RETIRE} />
                   <div>

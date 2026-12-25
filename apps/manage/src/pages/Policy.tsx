@@ -253,7 +253,7 @@ function Editor() {
   const liveRule = (id: string): Rule | null => liveLayer[id] ?? null;
 
   const areas = useMemo(
-    () => byArea(features, profile, only === "all" ? undefined : only === "set" ? (f) => !!layer[f.id] : (f) => !sameRule(layer[f.id], liveLayer[f.id])),
+    () => byArea(features, profile, only === "all" ? (f) => f.id !== "permission.tunnel" || !!layer[f.id] : only === "set" ? (f) => !!layer[f.id] : (f) => !sameRule(layer[f.id], liveLayer[f.id])),
     [features, profile, only, layer, liveLayer],
   );
   const known = features.filter((f) => layer[f.id]);

@@ -41,6 +41,7 @@ from it:
 | All fail with a timeout or `connection refused`, DNS OK | Firewall or proxy blocks the relay host |
 | DNS failed | No name resolution for the relay; nothing else can work |
 | Port 80 OK, 443 fails | Port 443 to the relay is blocked; Tether keeps working over 80 |
+| Port 80 fails, 443 OK | Normal: a relay serves port 80 only when that was switched on ([deployment.md](deployment.md#port-80)) |
 
 ## Verbose logging
 
@@ -91,7 +92,7 @@ The proxy is shown without user name and password. Device ID, options and the pr
 
 **Not redacted:** the log files themselves. They can contain device IDs, peer IDs, IP addresses,
 host names and file names. The line `using system proxy …` shows the proxy without user name and
-password (`diag::without_credentials`; before the next release a proxy from `HTTPS_PROXY` /
+password (`diag::without_credentials`; before 0.6.0 a proxy from `HTTPS_PROXY` /
 `ALL_PROXY` was logged with them, so bundles from older versions can contain proxy credentials). Tell the user before they send a bundle outside the organisation.
 
 ## Send to support
@@ -131,8 +132,7 @@ or closed does. Without the window: `tether --diag-upload <code>` / `TetherQS --
 Up to 0.5.26 the apps sent only to the relay they had used last (after an update check: the last
 relay of the list) and stopped at its answer, and Tether Manage listed the tickets of its first
 relay only: with two relays an upload went to relay 2 and stayed "Waiting" in Manage, or a code
-one relay did not know was "not valid". TetherQS had no upload at all. Fixed in the next release
-of the apps and Tether Manage.
+one relay did not know was "not valid". TetherQS had no upload at all. Fixed in 0.5.27.
 
 Verified 2026-11-03 (Hyper-V VM in corporate mode, TLS-inspecting proxy): ticket created in
 Tether Manage, upload and open in about 7 s, config secrets redacted.

@@ -202,10 +202,27 @@ jobs:
           path: apps/manage/src-tauri/target/release/tether-manage.exe
           if-no-files-found: error
 
+  # The relay for a server without a compiler: static binaries and the installer. server.yml tests them.
+  relay:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update && rustup target add x86_64-unknown-linux-musl
+      - run: sudo apt-get install -y musl-tools
+      - run: bash scripts/bootstrap.sh
+      - run: bash scripts/build-relay.sh "$RUNNER_TEMP/relay"
+      - run: bash scripts/package-relay.sh "$RUNNER_TEMP/relay" tether-server.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tether-relay
+          path: tether-server.tar.gz
+          if-no-files-found: error
+
   # The files of a release under their final names, all from this run, with their SHA-256 sums.
   release-files:
     if: github.event_name == 'workflow_dispatch'
-    needs: [build, macos, manage]
+    needs: [build, macos, manage, relay]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

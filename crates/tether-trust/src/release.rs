@@ -1289,8 +1289,8 @@ mod tests {
 
     #[test]
     fn hint_parsing_and_throttle() {
-        let h = parse_hints("tether-desk.duckdns.org=7/60; wss://r2.example/ws/id=9/5000;bad;x=notanumber/1;=3/1");
-        assert_eq!(h["tether-desk.duckdns.org"], (7, 60));
+        let h = parse_hints("relay1.example.com=7/60; wss://r2.example/ws/id=9/5000;bad;x=notanumber/1;=3/1");
+        assert_eq!(h["relay1.example.com"], (7, 60));
         assert_eq!(h["r2.example"], (9, MAX_SPREAD_SECS));
         assert_eq!(h.len(), 2);
         assert_eq!(parse_hints("a=5")["a"], (5, 60));

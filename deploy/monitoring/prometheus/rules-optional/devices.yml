@@ -1,0 +1,28 @@
+# Optional alerts about the devices' health reports (docs/health.md), installed with DEVICE_ALERTS=1
+# (docs/monitoring.md). They count devices and name none: the host list in Tether shows which ones.
+groups:
+  - name: tether-devices
+    rules:
+      - alert: DevicesCritical
+        expr: tether_api_status_hosts{state="crit"} > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} devices in critical state"
+          description: "Reported to {{ $labels.node }} for 15 minutes. Tether › host list › Needs attention shows which ones."
+      - alert: DevicesSilent
+        # Five devices at least: in a small fleet a few computers are always switched off.
+        expr: |
+          tether_api_status_hosts{state="stale"} >= 5
+            and on (node) tether_api_status_hosts{state="stale"} > on (node) 0.2 * sum by (node) (tether_api_status_hosts)
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} devices stopped reporting"
+          description: "More than a fifth of the devices that report to {{ $labels.node }}, for an hour: usually their network or the relay, not the devices. Offices that switch off at night need a higher share."
+      - alert: DeviceStatusWriteErrors
+        expr: increase(tether_api_status_write_errors[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "tether-api on {{ $labels.node }} cannot store device status"
+          description: "Check the disk and journalctl -u tether-api."

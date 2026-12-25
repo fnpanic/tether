@@ -23,6 +23,14 @@ groups:
         annotations:
           summary: "{{ $labels.probe }} on {{ $labels.node }} fails from {{ $labels.probe_from }}"
           description: "{{ $labels.instance }} has failed for 3 minutes, probed from {{ $labels.probe_from }}."
+      - alert: ProbeNotRunning
+        # A prober that is down leaves no probe_success and no certificate series: nothing else notices.
+        expr: label_replace(max by (probe_from) (up{job="probe"}) == 0, "node", "$1", "probe_from", "(.*)")
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "no outside checks from {{ $labels.probe_from }}"
+          description: "blackbox_exporter on {{ $labels.probe_from }} has not answered for 5 minutes: the relay it probes is not checked from outside, its certificate included. Check systemctl status blackbox_exporter there."
       - alert: RelayUnhealthy
         expr: hbbs_relay_healthy == 0
         for: 1m
@@ -113,9 +121,12 @@ groups:
   - name: tether-headroom
     rules:
       - alert: CapacityEgress
+        # Virtual network cards report no speed, or -1: 1.25e8 bytes/s (1 Gbit/s) then, or what
+        # install.sh writes here for PORT_MBIT.
         expr: |
           max by (node) (rate(node_network_transmit_bytes_total{device!~"lo|veth.*|docker.*|br-.*|wg.*"}[10m])
-            / (node_network_speed_bytes > 0)) > 0.40
+            / on (node, device) (max by (node, device) (node_network_speed_bytes) > 0
+              or on (node, device) max by (node, device) (node_network_transmit_bytes_total) * 0 + 1.25e8)) > 0.40
         for: 15m
         labels: { severity: warning }
         annotations:
@@ -129,7 +140,8 @@ groups:
           summary: "CPU on {{ $labels.node }} {{ $value | humanizePercentage }} busy"
           description: "Over 40 % for 30 minutes: no headroom left for a failover (x1.6). Add a node (docs/scaling.md)."
       - alert: CapacityMemory
-        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.40
+        # Nodes of 8 GB and more: on a small one the system alone uses 40 % (MemoryLow watches it).
+        expr: 1 - node_memory_MemAvailable_bytes / (node_memory_MemTotal_bytes > 7e9) > 0.40
         for: 30m
         labels: { severity: warning }
         annotations:

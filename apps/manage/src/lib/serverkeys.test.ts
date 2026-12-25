@@ -51,12 +51,12 @@ test("relay commands and key format", () => {
   // is removed also when the switch fails, and the script's exit code is kept.
   assert.equal(
     switchCommands(["https://r1.example.org"]),
-    "ssh opc@r1.example.org 'install -d -m 0700 ~/tether-key'\n" +
-      "scp id_ed25519 id_ed25519.pub rotate-key.sh opc@r1.example.org:tether-key/\n" +
-      "ssh opc@r1.example.org 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'",
+    "ssh USER@r1.example.org 'install -d -m 0700 ~/tether-key'\n" +
+      "scp id_ed25519 id_ed25519.pub rotate-key.sh USER@r1.example.org:tether-key/\n" +
+      "ssh USER@r1.example.org 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'",
   );
-  assert.match(c, /ssh opc@127\.0\.0\.1 'sudo bash ~\/tether-key\/rotate-key\.sh switch /);
-  assert.equal(retireCommands(["https://r1.example.org"]), "ssh opc@r1.example.org 'sudo bash ~/tether-key/rotate-key.sh retire'");
+  assert.match(c, /ssh USER@127\.0\.0\.1 'sudo bash ~\/tether-key\/rotate-key\.sh switch /);
+  assert.equal(retireCommands(["https://r1.example.org"]), "ssh USER@r1.example.org 'sudo bash ~/tether-key/rotate-key.sh retire'");
   assert.ok(!c.includes("/tmp") && !c.includes("&& rm"));
   assert.ok(isKey(A) && !isKey("abc") && !isKey(A + "x"));
 });

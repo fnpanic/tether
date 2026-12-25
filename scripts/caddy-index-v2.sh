@@ -1,7 +1,7 @@
 #!/bin/bash
 # On a relay: let Caddy route releases-v2.json to tether-api like releases.json (where the index
 # route exists; without it Caddy serves both as files). Validated before reload, else restored.
-#   scp scripts/caddy-index-v2.sh opc@<relay>:/tmp/ && ssh opc@<relay> bash /tmp/caddy-index-v2.sh
+#   scp scripts/caddy-index-v2.sh <user>@<relay>:/tmp/ && ssh <user>@<relay> bash /tmp/caddy-index-v2.sh
 set -e
 C=/etc/tether/Caddyfile
 if ! sudo grep -q '@index path_regexp .*releases\\\.json\$' "$C"; then

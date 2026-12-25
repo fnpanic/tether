@@ -27,8 +27,8 @@ const FEATURES: Feature[] = [
   f("customer.elevate", "customer", "Admin access for UAC prompts (Elevate button, technician requests)", "bool", "Y", ["customer"]),
 ];
 
-const R1 = "https://tether-desk.duckdns.org";
-const R2 = "https://tether-desk2.duckdns.org";
+const R1 = "https://relay1.example.com";
+const R2 = "https://relay2.example.com";
 // `?norelay`: a new vault without a relay. `?previouskey`: what is live was signed with a previous admin key.
 const param = (name: string) => typeof location !== "undefined" && new URLSearchParams(location.search).has(name);
 let servers = param("norelay") ? [] : [R1, R2];
@@ -39,7 +39,7 @@ let unlocked = false;
 let liveBundle: Bundle = {
   serial: 4, issued_at: 1793700000,
   profiles: {
-    technician: { "permission.clipboard": { state: "off" }, "video.quality": { state: "on", value: "best" }, "servers.list": { state: "locked", value: "tether-desk.duckdns.org, tether-desk2.duckdns.org, tether-desk3.duckdns.org" } },
+    technician: { "permission.clipboard": { state: "off" }, "video.quality": { state: "on", value: "best" }, "servers.list": { state: "locked", value: "relay1.example.com, relay2.example.com, relay4.example.com" } },
   },
   groups: { "front-desk": { profile: "technician", overrides: { "permission.file-transfer": { state: "hidden" } } } },
   assignments: { "a1b2c3d4-0001": "front-desk" },
@@ -217,10 +217,10 @@ let customSynced = false;
 
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
-const TEAM_B = { name: "Ben Kraus", key: "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=", write: false, audit: false };
+const TEAM_B = { name: "Ben Kraus", key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=", write: false, audit: false };
 
 // Server key rotation: relay 2 still serves the previous list.
-const SK_OLD = "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=";
+const SK_OLD = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=";
 let skRotation: Record<string, unknown> = {};
 let skList: { serial: number; keys: { key: string; expires?: number }[] } = { serial: 1, keys: [{ key: SK_OLD }] };
 // hbbs signs with the new key on R1 once its list was announced; R2 stays on the old key.
@@ -352,7 +352,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
         relays: servers.map((s) => ({ server: s, reachable: true, error: null, serial: relaySerial[s] ?? null, issued_at: liveBundle.issued_at - (relaySerial[s] === liveBundle.serial ? 0 : 86400), verified: true, note: null })),
         serial: liveBundle.serial, issued_at: liveBundle.issued_at,
         effective: { technician: eff("technician"), customer: eff("customer") },
-        unconfigured: ["tether-desk3.duckdns.org"].filter((h) => !servers.includes(`https://${h}`)),
+        unconfigured: ["relay4.example.com"].filter((h) => !servers.includes(`https://${h}`)),
         bundle: liveBundle,
         hash: policyHash(),
         split: [],

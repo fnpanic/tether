@@ -10,7 +10,7 @@ moved on the VM.
   Video, 1920×1080), TetherQS for the standard user `customer`. Software encoding only.
 - **Viewer:** technician app (release build, profile `perf-viewer`) on the Hyper-V host PC, RTX 3080
   (WebCodecs hardware decode).
-- **Network:** both sides go through the production relay `tether-desk.duckdns.org`.
+- **Network:** both sides go through a relay on the Internet.
   - *corp-proxy*: the VM's egress is blocked except for the TLS-inspecting mitmproxy
     (`tools/bench/corp_proxy.py`).
   - *direct*: temporarily allowed egress and no proxy (`C:\vms\perf\direct.ps1`, restored afterwards).
@@ -519,8 +519,8 @@ frames of a connection, counts the rest and keeps none. That was not the whole s
 reconnects. The per-minute host line new in 0.5.18 showed where the time goes: AV1 encode avg
 4-10 ms (p95 10-55 ms), 4.8 Mbit/s, and `video backlog: frame not taken by the connection for
 1246 ms` - the host waits for the network, not for the encoder. The session runs over the
-internet relays (`wss://tether-desk2.duckdns.org/ws/relay` on both sides; the proxy stayed at 1 %
-CPU, so it was not the limit either): VM upload to the Oracle relay and back down to the viewer
+internet relays (`wss://relay2.example.com/ws/relay` on both sides; the proxy stayed at 1 %
+CPU, so it was not the limit either): VM upload to the relay and back down to the viewer
 on the same home line, which that evening also carried a Teams test call and the MirrorMagic
 camera stream. Every Tether version is limited the same way on that path (the 0.5.16 host was
 no better), and the backlog cut keeps the stream alive instead of queueing. To compare versions,
@@ -788,7 +788,7 @@ the viewer decodes in 0.5 ms. The picture rate is the VM's own (software composi
 gets 18). So neither the encoder nor the QoS controller holds frames back.
 
 **Latency varies by session.** The same build read 131 / 168 ms in one session and 95 / 125 and
-102 / 139 ms in the next (same VM boot; the fast one ran through the Hetzner relay, the relay of
+102 / 139 ms in the next (same VM boot; the fast one ran through the primary relay, the relay of
 the slow one was not recorded). AnyDesk in that boot: 67 / 84 and 68 / 83 ms (the clock
 reference moves with every VM restart: compare within a boot only). The gap to AnyDesk is
 therefore about 30 ms at best and 60 ms at worst, and which relay a session gets is the first

@@ -69,10 +69,22 @@ data:
         }
       }
       handle /download/* {
-        root * /data
-        @manifest path */latest.json
-        header @manifest Cache-Control "no-cache"
-        file_server
+        # The release indexes come from tether-api, with the serial as ETag (server/caddy/Caddyfile).
+        @index path_regexp ^/download/[a-z0-9-]+/(releases(-v2)?|monitor)\.json$
+        handle @index {
+          reverse_proxy 127.0.0.1:21120 {
+            request_buffers 600KiB
+            transport http {
+              keepalive 20s
+            }
+          }
+        }
+        handle {
+          root * /data
+          @manifest path */latest.json
+          header @manifest Cache-Control "no-cache"
+          file_server
+        }
       }
       handle / {
         root * /data/download
@@ -116,6 +128,9 @@ spec:
             - { name: ADMIN_PUB_KEY, value: {{ .Values.api.adminPubKey | quote }} }
             # The host name signed requests must name (tether-api takes the host of the URL).
             - { name: RELAY_HOST, value: {{ .Values.publicUrl | quote }} }
+            {{- if not (hasKey .Values.api.env "HBBS_PEER_URL") }}
+            - { name: HBBS_PEER_URL, value: {{ include "tr.peerUrls" . | quote }} }
+            {{- end }}
             {{- range $k, $val := .Values.api.env }}
             {{- /* YAML reads an unquoted off as false, which tether-api would ignore without a word. */}}
             {{- if not (kindIs "string" $val) }}{{ fail (printf "api.env.%s must be a quoted string, e.g. \"off\"" $k) }}{{ end }}

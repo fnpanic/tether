@@ -4,7 +4,7 @@ The contract between the technician app (`apps/desktop`), the customer module (`
 management app (`apps/manage`) and the relay service (`server/api`). Shared types and crypto live
 in `crates/tether-trust`; do not reimplement them.
 
-Base URL: `https://<relay>` (production `https://tether-desk.duckdns.org`). With several servers
+Base URL: `https://<relay>`. With several servers
 (compiled-in `TETHER_SERVER` list plus policy `servers.list`) clients use the first one that answers,
 the last one that answered first; every server must serve the same API and releases. Caddy routes:
 - `/api/*` → `tether-api` on `127.0.0.1:21120`
@@ -1237,7 +1237,7 @@ Payload (≤ 64 KiB):
    "signature":"<base64 of the .sig, as in latest.json>",
    "urls":["https://{relay}/download/stable/customer/windows-x86_64/TetherQS-0.5.24.exe"],
    "packed":{"encoding":"gzip","size":14600000,"sha256":"<64 hex>","urls":[
-     "https://tether-dl.thomas-schend.workers.dev/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz",
+     "https://cdn.example.workers.dev/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz",
      "https://{relay}/download/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz"]},
    "notes":"…","mandatory":false,"minimumVersion":"","forced":false,"security":false,
    "rollout":{"start":1762527600,"steps":[[0,1],[3600,10],[21600,50],[86400,100]]},"halted":false}}}

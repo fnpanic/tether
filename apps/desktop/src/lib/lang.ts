@@ -292,8 +292,8 @@ export const TEXTS = {
     de: "Tether ist auf dem entfernten PC nicht als Dienst installiert (TetherQS): Sie sehen den Sperrbildschirm nicht und können sich nicht wieder anmelden. Nur die Person am Computer kann ihn entsperren.",
   },
   "lock.other": {
-    en: "You may not be able to see the lock screen or sign back in remotely. The person at the computer may have to unlock it.",
-    de: "Vielleicht sehen Sie den Sperrbildschirm nicht oder können sich nicht wieder anmelden. Dann muss die Person am Computer ihn entsperren.",
+    en: "With unattended access installed there, you see the lock screen and can type the password if you know it. Without it, only the person at the Mac can unlock it.",
+    de: "Ist dort der unbeaufsichtigte Zugriff installiert, sehen Sie den Sperrbildschirm und können das Passwort eingeben, wenn Sie es kennen. Sonst kann nur die Person am Mac ihn entsperren.",
   },
   "lock.do": { en: "Lock", de: "Sperren" },
   "lock.anyway": { en: "Lock anyway", de: "Trotzdem sperren" },
@@ -305,6 +305,10 @@ export const TEXTS = {
   "restart.qs": {
     en: "The session ends. TetherQS opens again with the same ID only if the person at the computer switched that on (from version 0.8.0, on Windows) and signs in again. Otherwise they have to start it. Either way they let you in again: with Accept or the new password.",
     de: "Die Sitzung wird beendet. TetherQS öffnet sich nur dann wieder mit derselben ID, wenn die Person am Computer das eingeschaltet hat (ab Version 0.8.0, unter Windows) und sich wieder anmeldet. Sonst muss sie es starten. In jedem Fall lässt sie Sie neu herein: mit „Zugriff erlauben“ oder dem neuen Passwort.",
+  },
+  "restart.other": {
+    en: "The session ends. With FileVault nobody can connect until the disk password was typed at the Mac. Without FileVault it comes back by itself only if unattended access is installed there; otherwise the person at the Mac has to start the app again.",
+    de: "Die Sitzung wird beendet. Mit FileVault kann sich niemand verbinden, bis am Mac das Festplattenpasswort eingegeben wurde. Ohne FileVault ist er nur dann von selbst wieder erreichbar, wenn dort der unbeaufsichtigte Zugriff installiert ist; sonst muss die Person am Mac die App wieder starten.",
   },
   "restart.do": { en: "Restart", de: "Neu starten" },
   "restart.anyway": { en: "Restart anyway", de: "Trotzdem neu starten" },

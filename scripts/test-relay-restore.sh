@@ -24,7 +24,7 @@ fake systemctl 'case $1 in is-active) grep -qw -- "${@: -1}" /var/lib/running 2>
 fake runuser '[ ! -e /var/lib/nouser ] || exit 1; shift 3; exec "$@"'
 fake chown 'echo "$*" >> /var/lib/calls'
 fake install 'args=(); while [ $# -gt 0 ]; do case $1 in -o | -g) [ ! -e /var/lib/nouser ] || exit 1; shift 2;; *) args+=("$1"); shift;; esac; done; exec /usr/bin/install "${args[@]}"'
-for c in useradd usermod sysctl restorecon firewall-cmd ufw iptables; do fake $c :; done
+for c in useradd usermod sysctl modprobe restorecon firewall-cmd ufw iptables; do fake $c :; done
 
 machine() { # name: an empty machine
   local d m
@@ -133,6 +133,16 @@ echo "ok: the restored relay accepts the existing host and nobody else under its
 relay_down
 ADMIN_PUB_KEY=key-1,key-2 install_sh
 [ "$(sort /etc/tether/api.env)" = "$(printf 'ADMIN_PUB_KEY=key-1,key-2\nTETHER_SIG_V1=off')" ] || fail "install.sh with ADMIN_PUB_KEY: $(cat /etc/tether/api.env)"
+grep -qx tether-hbbr /var/lib/running || fail "install.sh restarts hbbr together with the front end"
+grep -qx nf_conntrack /etc/modules-load.d/tether.conf || fail "the connection-tracking limit is lost at a restart"
+
+# TLS on port 80: only when asked, kept by a later run, and gone when switched off.
+port80() { echo "$(grep -c '^TLS_PORT_80=on$' /etc/tether/server.env) $(ls /etc/tether/caddy.d/port80.* 2>/dev/null | wc -l)"; }
+[ "$(port80)" = "0 0" ] || fail "TLS on port 80 without being asked: $(port80)"
+TLS_PORT_80=on install_sh; install_sh
+[ "$(port80)" = "1 2" ] || fail "a later run dropped TLS on port 80: $(port80)"
+TLS_PORT_80=off install_sh
+[ "$(port80)" = "0 0" ] && grep -qx TURN=0 /etc/tether/server.env || fail "TLS on port 80 stays, or other settings are gone: $(port80)"
 
 # The only relay takes the indexes from the archive (docs/deployment.md, step 8).
 tar -xzp --no-same-owner -C / --wildcards 'var/lib/tether-api/download/*.json' --exclude=latest.json < "$W/offsite.tar.gz" || fail "no release indexes in the archive"

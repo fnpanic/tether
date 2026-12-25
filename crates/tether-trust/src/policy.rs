@@ -120,7 +120,8 @@ pub const FEATURES: &[Feature] = &[
     b!("permission.file-transfer", "permissions", "Allow file transfer", "Dateiübertragung erlauben", "Y", Some("enable-file-transfer"), BOTH),
     b!("permission.audio", "permissions", "Share audio", "Ton übertragen", "N", Some("enable-audio"), BOTH),
     b!("permission.restart", "permissions", "Allow remote restart", "Neustart aus der Ferne erlauben", "Y", Some("enable-remote-restart"), BOTH),
-    b!("permission.tunnel", "permissions", "Allow TCP tunnels", "TCP-Tunnel erlauben", "N", Some("enable-tunnel"), BOTH),
+    // No option any more; Tether Manage shows it only in a layer that already sets it.
+    b!("permission.tunnel", "permissions", "Allow TCP tunnels (only Tether before 0.8.0)", "TCP-Tunnel erlauben (nur Tether vor 0.8.0)", "N", None, BOTH),
     b!("permission.block-input", "permissions", "Let technicians block the mouse and keyboard of this PC (Windows, installed)", "Techniker dürfen Maus und Tastatur dieses PCs sperren (Windows, installiert)", "N", Some("enable-block-input"), TECH),
     // Access to this device.
     c!("security.approve-mode", "security", "How incoming sessions are approved", "Wie eingehende Sitzungen freigegeben werden", "both", &["both", "click", "password"], "click", Some("approve-mode"), BOTH),
@@ -193,6 +194,7 @@ pub const FLOOR: &[&str] = &[
     "enable-camera",
     "enable-terminal",
     "enable-privacy-mode",
+    "enable-tunnel",
     "allow-websocket",
     "disable-udp",
     "enable-lan-discovery",
@@ -544,15 +546,15 @@ mod tests {
     fn server_list_accepts_host_names_only() {
         assert_eq!(parse_servers("").unwrap(), Vec::<String>::new());
         assert_eq!(
-            parse_servers(" Tether-Desk2.duckdns.org, relay.example.com ,tether-desk2.duckdns.org,").unwrap(),
-            ["tether-desk2.duckdns.org", "relay.example.com"]
+            parse_servers(" Relay2.example.com, relay.example.com ,relay2.example.com,").unwrap(),
+            ["relay2.example.com", "relay.example.com"]
         );
         for bad in [
             "ws://relay.example.com",
             "https://relay.example.com",
             "relay.example.com:21116",
             "relay.example.com/ws/id",
-            "158.101.205.185",
+            "192.0.2.7",
             "[::1]",
             "localhost",
             "-bad.example.com",
@@ -615,7 +617,7 @@ mod tests {
                 assert!(f.choices.contains(&f.off_value), "bad off value for {}", f.id);
             }
         }
-        for o in ["enable-camera", "enable-terminal"] {
+        for o in ["enable-camera", "enable-terminal", "enable-tunnel"] {
             assert!(FLOOR.contains(&o), "{o} must be a floor option");
         }
     }

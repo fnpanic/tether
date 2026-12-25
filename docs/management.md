@@ -7,7 +7,8 @@ signed requests. Each signature names the relay it is for (`Tether-Sig: v2 host=
 the error "The server redirects to another address, which this app does not follow. Enter the
 server's own https:// address." Nothing in it is needed by technicians or customers.
 
-**Update order (request signatures).** A relay accepts a v2 signature only for its own name, and
+**Update order (request signatures; the whole order:
+[updates.md](updates.md#mixed-versions-and-the-order-of-updates)).** A relay accepts a v2 signature only for its own name, and
 no app falls back to v1 by itself. So:
 
 1. First every relay: the new tether-api with `RELAY_HOST` set to the host name(s) entered for it

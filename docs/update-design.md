@@ -62,7 +62,7 @@ a newer bundle wakes the update check. A policy publish therefore reaches every 
 
 ### 1.3 Measured today (2026-11-07, against the live relays, read-only)
 
-| | tether-desk | tether-desk2 |
+| | relay1 | relay2 |
 | --- | --- | --- |
 | TLS handshake (TLS 1.3, ECDSA P-256), server → client | 4 866 B | 4 871 B |
 | `latest.json` body | 771 B | 772 B |
@@ -403,7 +403,7 @@ B and C it is only the last resort.
 The index can list several URLs, so the binaries can live anywhere without trusting the host.
 
 **Decided and built (2026-11-07): Cloudflare Workers Static Assets** on
-`https://tether-dl.thomas-schend.workers.dev/<channel>/<app>/<platform>/<file>`. Free plan, no
+`https://<your worker>.workers.dev/<channel>/<app>/<platform>/<file>`. Free plan, no
 domain and no billing details (R2 needs them; the owner declined). Requests answered by a static
 asset are free and unlimited and do not count against the 100 000 Worker requests per day, as long
 as the script is not run first (no `run_worker_first`; the script only answers misses with 404).
@@ -607,11 +607,11 @@ closed), then 2 → 3 (W9 fixed, safe rollouts), then 4 (seconds), 6, and 7 if d
   relay URL. Every binary is verified against sha256 + size + minisign signature + signed
   trusted-comment version from the signed index, so the CDN is untrusted. **Revised the same day:**
   no R2 (enabling it needs billing details, which the owner refuses): Workers Static Assets on
-  `tether-dl.thomas-schend.workers.dev`, free plan, 25 MiB per file, TetherQS.exe as a gzip copy
+  `<your worker>.workers.dev`, free plan, 25 MiB per file, TetherQS.exe as a gzip copy
   (§5.6).
-- **D2**: clients from this release verify the signed index whenever present; once a device has
+- **D2**: clients from 0.5.24 verify the signed index whenever present; once a device has
   accepted one it never accepts an unsigned manifest again (the highest serial is persisted); from
-  the next release the signed index is required (`tether_trust::release::REQUIRE_SIGNED_INDEX`, on since 0.5.25).
+  0.5.25 the signed index is required (`tether_trust::release::REQUIRE_SIGNED_INDEX`).
 - **D3**: expiry 30 days, warn only ("Update information is out of date" in Diagnostics/Settings),
   never refuse.
 - **D4**: staged rollout default 1 % → 10 % → 50 % → 100 % over 24 h (signed ramp), stable

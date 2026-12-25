@@ -75,7 +75,7 @@ export function selection(plan: PrunePlan, ticked: Set<string>): { delete: Prune
   return out;
 }
 
-/** Relays that keep a version while others drop it ("kept on hetzner…"), for the per-relay note. */
+/** Relays that keep a version while others drop it ("kept on relay1…"), for the per-relay note. */
 export function keptOn(v: PruneVersion): string[] {
   const states = Object.values(v.relays);
   return states.includes("drop") ? Object.entries(v.relays).filter(([, s]) => s === "keep").map(([sv]) => sv) : [];

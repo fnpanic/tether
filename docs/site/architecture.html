@@ -187,7 +187,7 @@ footer{margin-top:80px;padding-top:24px;border-top:1px solid var(--hairline);fon
 <p class="lead">Tether is a self-hosted remote desktop for Windows and macOS with Linux relays. It is built on a lightly patched RustDesk core (1.5.3) inside Tauri 2 apps. All a client needs is TLS WebSockets on port 443 to its relays; without a proxy in the way, direct LAN, P2P and UDP-relay paths are raced beside them. Every session is end-to-end encrypted. Policies, release indexes, server key lists and branded customer apps are signed on the administrator's PC, so a compromised relay can push neither settings nor code, and cannot read sessions by watching the traffic. A relay node also holds the server key that vouches for device keys: with it, whoever controls the ID server could impersonate a host (<code>docs/encryption.md</code>).</p>
 
 <div class="stats">
-  <div class="stat"><b>443 only</b><span>All a client needs: TCP 443 out, port 80 fallback, no listening ports. Without a proxy, LAN, P2P and UDP relay paths race beside it.</span></div>
+  <div class="stat"><b>443 only</b><span>All a client needs: TCP 443 out (port 80 where the relay offers it), no listening ports. Without a proxy, LAN, P2P and UDP relay paths race beside it.</span></div>
   <div class="stat"><b>3 keys</b><span>Server key (pinned, rotatable by signed list), admin key (policies, release index, API), updater key (release files).</span></div>
   <div class="stat"><b>~0.9 s</b><span>Picture back after a relay restart (median of 3 production runs, 0.4.0).</span></div>
   <div class="stat"><b>0 / 30</b><span>Sessions dropped during Kubernetes rolling updates of hbbr and hbbs.</span></div>
@@ -205,10 +205,10 @@ footer{margin-top:80px;padding-top:24px;border-top:1px solid var(--hairline);fon
 <tr><td><strong>tether-trust</strong></td><td><code>crates/tether-trust</code></td><td>Shared Rust crate: signed envelopes, policy bundle and resolution, admin request signatures, version ordering, release index, server key list, team roster, custom-app profiles and trailer.</td></tr>
 <tr><td><strong>hbbs</strong></td><td>relay node</td><td>RustDesk rendezvous server (1.1.16), patched so hosts register over WebSocket, with least-loaded relay choice and backup relays, health endpoints, drain, WebRTC signalling, STUN and TURN on UDP 21116, and release hints to hosts.</td></tr>
 <tr><td><strong>hbbr</strong></td><td>relay node</td><td>Relay: pairs the two halves of a session by uuid and forwards ciphertext. Drains on stop.</td></tr>
-<tr><td><strong>Caddy</strong></td><td>relay node</td><td>TLS front end on 443 (Let's Encrypt, TLS-ALPN-01). Port 80 answers with a redirect to HTTPS, or carries TLS as the fallback route where it is forwarded to 443 (production). Routes WebSockets, API, release indexes and static downloads. nginx is an alternative (<code>PROXY=nginx</code>).</td></tr>
+<tr><td><strong>Caddy</strong></td><td>relay node</td><td>TLS front end on 443 (Let's Encrypt, TLS-ALPN-01). Port 80 answers with a redirect to HTTPS, or carries TLS as the fallback route where the relay was installed with <code>TLS_PORT_80=on</code>. Routes WebSockets, API, release indexes and static downloads. nginx is an alternative (<code>PROXY=nginx</code>).</td></tr>
 <tr><td><strong>tether-api</strong></td><td><code>server/api</code></td><td><code>tiny_http</code> service (<code>MemoryMax=64M</code>, up to 32 requests at once). Serves signed policy and server key list, heartbeats, the session audit log, team endpoints, diagnostics uploads, release files and indexes, the download page and custom-app links from flat files; Prometheus metrics. No database.</td></tr>
 <tr><td><strong>DuckDNS</strong></td><td><code>tether-ddns.timer</code></td><td>Free permanent names that follow the nodes' IPs (refresh every 5 min and at boot). Clients are built against names, never IPs.</td></tr>
-<tr><td><strong>Relay hosts</strong></td><td>Hetzner, OCI</td><td>Primary: Hetzner Cloud CX23 (AlmaLinux 9). Backup: an Oracle Always Free <code>VM.Standard.E2.1.Micro</code> (1/8 OCPU, 1 GB, Oracle Linux 9). Same server key pair on both.</td></tr>
+<tr><td><strong>Relay hosts</strong></td><td>two small cloud servers</td><td>A primary (2 vCPUs, 4 GB) and a backup (1 GB) at another provider. Same server key pair on both.</td></tr>
 </tbody></table></div>
 
 <figure>
@@ -230,7 +230,7 @@ footer{margin-top:80px;padding-top:24px;border-top:1px solid var(--hairline);fon
     <rect class="g" x="315" y="60" width="270" height="290" rx="18"/>
     <text class="h" x="331" y="86">Relay node</text><text class="s" x="331" y="104">Linux VM · systemd (or Kubernetes)</text>
     <rect class="ba" x="331" y="118" width="238" height="52" rx="11"/>
-    <text class="h" x="345" y="140">Caddy :443 (:80 → 443)</text><text class="s" x="345" y="158">/ws/id · /ws/relay · /api · /download</text>
+    <text class="h" x="345" y="140">Caddy :443 (:80 optional)</text><text class="s" x="345" y="158">/ws/id · /ws/relay · /api · /download</text>
     <rect class="b" x="331" y="184" width="114" height="62" rx="11"/>
     <text class="h" x="343" y="206">hbbs</text><text class="s" x="343" y="223">rendezvous</text><text class="s" x="343" y="238">WS :21118</text>
     <rect class="b" x="455" y="184" width="114" height="62" rx="11"/>
@@ -304,7 +304,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <figure>
   <div class="fig wide">
   <svg class="d" viewBox="0 0 900 520" role="img" aria-labelledby="c2t">
-    <title id="c2t">Deployment: technician PC, admin PC and a customer network behind a TLS-inspecting proxy connect to two independent relay nodes, a Hetzner primary and an Oracle backup; DuckDNS keeps their names current.</title>
+    <title id="c2t">Deployment: technician PC, admin PC and a customer network behind a TLS-inspecting proxy connect to two independent relay nodes, a primary and a backup; DuckDNS keeps their names current.</title>
     <rect class="b" x="20" y="20" width="240" height="80" rx="18"/>
     <text class="h" x="36" y="46">Technician PC</text><text class="s" x="36" y="66">Tether app (viewer and host)</text><text class="s" x="36" y="84">races requests over both relays</text>
     <rect class="b" x="330" y="20" width="240" height="80" rx="18"/>
@@ -319,7 +319,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
     <!-- region -->
     <rect class="g" x="20" y="210" width="740" height="230" rx="18"/>
     <text class="h" x="36" y="414">Two providers, no shared state</text>
-    <text class="s" x="36" y="432">Relay 1: Hetzner Cloud CX23, AlmaLinux 9 · Relay 2: Oracle Always Free E2.1.Micro, 1 GB RAM, Oracle Linux 9</text>
+    <text class="s" x="36" y="432">Relay 1: 2 vCPUs, 4 GB · Relay 2: another provider, 1 GB</text>
     <g transform="translate(0 -38)">
     <rect class="b" x="36" y="264" width="340" height="160" rx="18"/>
     <text class="h" x="52" y="288">Relay 1 · relay.example.com · primary</text>
@@ -355,18 +355,18 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
     <path class="l dash" d="M690 494H730"/><text class="s" x="738" y="498">signed admin API</text>
   </svg>
   </div>
-  <figcaption>Production: two independent nodes that share no state except the server key pair. Availability comes from the clients, which register with and race across all nodes, and from each hbbs being able to hand out any node's relay. Since 2026-11-06 a Hetzner node is the primary and an Oracle free-tier node the backup (the Oracle route delivered only 4–7 Mbit/s); the first Oracle node was retired.</figcaption>
+  <figcaption>Two independent nodes that share no state except the server key pair. Availability comes from the clients, which register with and race across all nodes, and from each hbbs being able to hand out any node's relay.</figcaption>
 </figure>
 <div class="tw"><table>
 <thead><tr><th>Item</th><th>Relay 1 (primary)</th><th>Relay 2 (backup)</th></tr></thead>
 <tbody>
 <tr><td>Name</td><td><a href="https://relay.example.com">relay.example.com</a></td><td><a href="https://relay2.example.com">relay2.example.com</a></td></tr>
-<tr><td>Host</td><td>Hetzner Cloud CX23, AlmaLinux 9, SELinux enforcing, nightly updates and reboot (the backup takes the sessions meanwhile)</td><td>Oracle Always Free <code>VM.Standard.E2.1.Micro</code>, Oracle Linux 9; kdump off and <code>crashkernel</code> removed (it reserved 448 MB of the 1 GB), 2 GB swap file</td></tr>
+<tr><td>Host (example)</td><td>2 vCPUs, 4 GB, AlmaLinux 9, SELinux enforcing, nightly updates and reboot (the backup takes the sessions meanwhile)</td><td>1 GB, RHEL family; kdump off and <code>crashkernel</code> removed (it reserved 448 MB of the 1 GB), 2 GB swap file</td></tr>
 <tr><td>Services</td><td colspan="2"><code>tether-hbbs</code>, <code>tether-hbbr</code>, <code>tether-https</code> (Caddy), <code>tether-api</code>, <code>tether-ddns.timer</code>; unprivileged users, systemd sandboxing (<code>ProtectSystem=strict</code>, <code>ProtectHome</code>, <code>NoNewPrivileges</code>, <code>PrivateTmp</code>)</td></tr>
 <tr><td>Data</td><td colspan="2"><code>/var/lib/tether</code> (key pair <code>id_ed25519</code> and peer DB; back it up), <code>/var/lib/tether-api</code> (policy, server key list, devices, audit log, team, releases, tickets, custom apps)</td></tr>
 <tr><td>Relay list (<code>RELAY_SERVERS</code>, same order on both hbbs)</td><td colspan="2"><code>relay.example.com|https://relay.example.com/readyz/relay,relay2.example.com|https://relay2.example.com/readyz/relay|backup</code>; a node may check its own hbbr at <code>http://127.0.0.1:21121/readyz</code></td></tr>
 </tbody></table></div>
-<p>A complete node is set up by <code>server/install.sh &lt;name&gt;</code> (hbbs, hbbr, Caddy or nginx, tether-api, firewall ports 443, 80, 21115–21117/tcp and 21116/udp, DuckDNS), or with Docker (<code>server/docker-compose.yml</code>, host networking, uid 65532). <code>install.sh</code> only opens port 80; the TLS fallback route on 80 is a firewalld forward to 443 added by hand on the production relays. Updates roll out relay by relay with <code>scripts/deploy-relay-update.sh</code>, backup first. Prometheus, alert rules and Grafana dashboards: <code>docs/monitoring.md</code>.</p>
+<p>A complete node is set up by <code>server/install.sh &lt;name&gt;</code> (hbbs, hbbr, Caddy or nginx, tether-api, firewall ports 443, 80, 21115–21117/tcp and 21116/udp, DuckDNS), or with Docker (<code>server/docker-compose.yml</code>, host networking, uid 65532). Port 80 only redirects to HTTPS; with <code>TLS_PORT_80=on</code> the front end also serves TLS there, the fallback route for networks that block 443 (<code>docs/deployment.md</code>). Updates roll out relay by relay with <code>scripts/deploy-relay-update.sh</code>, backup first. Prometheus, alert rules and Grafana dashboards: <code>docs/monitoring.md</code>.</p>
 
 <!-- ============================ NETWORK ============================ -->
 <h2 id="network">Network</h2>
@@ -388,7 +388,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <p>The WebRTC offer, answer and ICE candidates travel inside the TLS WebSocket to hbbs. A ready relay waits at most 0.4 s for a direct attempt (0.8 s more when the host offered a TURN candidate), so a network that drops UDP costs at most that. Behind a proxy, WebRTC runs <strong>LAN-only</strong>: no STUN or TURN server, only private addresses, public candidates dropped, so nothing bypasses the proxy towards the internet. Every path runs the same end-to-end handshake, password, Accept and permission checks; WebRTC is protected by DTLS bound to the host's signed identity (<a href="#sec-crypto">Encryption</a>). Under packet loss the UDP paths keep latency near the path delay where TCP stalls (<code>docs/stun-turn.md</code>).</p>
 
 <h3 id="net-racing">Route racing</h3>
-<p>To its own relays, Tether tries up to four routes, Happy-Eyeballs style: <code>wss://relay</code> on 443 and on 80, each through the detected proxy and directly. They start <strong>300 ms apart</strong>; the first completed TLS + WebSocket handshake wins and the rest are dropped. The winner is cached per relay host and tried first next time, for <code>/ws/id</code> and <code>/ws/relay</code>. Because direct routes run alongside proxy routes, a dead proxy setting cannot keep Tether offline. Port 80 is TLS too where firewalld forwards it to Caddy's 443 listener (same certificate, same endpoints; set up by hand on the production relays, not by <code>install.sh</code>). The API, heartbeats, policy and update checks use the same racer.</p>
+<p>To its own relays, Tether tries up to four routes, Happy-Eyeballs style: <code>wss://relay</code> on 443 and on 80, each through the detected proxy and directly. They start <strong>300 ms apart</strong>; the first completed TLS + WebSocket handshake wins and the rest are dropped. The winner is cached per relay host and tried first next time, for <code>/ws/id</code> and <code>/ws/relay</code>. Because direct routes run alongside proxy routes, a dead proxy setting cannot keep Tether offline. Port 80 carries TLS where the relay was installed with <code>TLS_PORT_80=on</code> (same certificate, same endpoints); elsewhere the routes on 80 fail and those on 443 decide. The API, heartbeats, policy and update checks use the same racer.</p>
 <div class="tw"><table>
 <thead><tr><th>Scenario (2026-11-03)</th><th>AnyDesk</th><th>Tether</th></tr></thead>
 <tbody>
@@ -415,7 +415,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <tr><td><code>/</code></td><td><code>download/index.html</code></td><td>download page, else <code>200 Tether relay</code></td></tr>
 <tr><td><code>/readyz/relay</code></td><td>hbbr <code>:21121/readyz</code></td><td>health of this node's relay for other nodes</td></tr>
 <tr><td><code>/rendezvous/pubkey</code></td><td>hbbs <code>:21122/pubkey</code></td><td>the server key hbbs signs with (key rotation check)</td></tr>
-<tr><td>TCP 80</td><td>forwarded to 443 (production) or redirect</td><td>fallback route</td></tr>
+<tr><td>TCP 80</td><td>redirect to HTTPS, or TLS with <code>TLS_PORT_80=on</code></td><td>with TLS: fallback route</td></tr>
 <tr><td>UDP 21116</td><td>hbbs</td><td>STUN and TURN for the direct paths; also rendezvous for stock RustDesk clients</td></tr>
 <tr><td>21118 / 21119</td><td>hbbs / hbbr WebSocket</td><td>bound to <code>127.0.0.1</code> (<code>WS_BIND</code>), reached only through Caddy</td></tr>
 <tr><td>21121 / 21122</td><td>hbbr / hbbs health</td><td>bound to all interfaces; <code>install.sh</code> does not open them in the firewall</td></tr>
@@ -662,7 +662,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <tbody>
 <tr><td>Session's hbbr crashes (production, viewer behind the proxy)</td><td>Session re-pairs on another relay</td><td>0.6–0.8 s</td></tr>
 <tr><td>Whole relay node down (production)</td><td>Session continues through the other relay</td><td>0.6–1.6 s</td></tr>
-<tr><td>Primary hbbr killed and kept down (production, Hetzner + Oracle backup)</td><td>Backup used for new sessions; running session came back over the backup</td><td>failover logged after 4 s; session back after 22 s; new session first frame 1.0 s</td></tr>
+<tr><td>Primary hbbr killed and kept down (with a backup in another data centre)</td><td>Backup used for new sessions; running session came back over the backup</td><td>failover logged after 4 s; session back after 22 s; new session first frame 1.0 s</td></tr>
 <tr><td>hbbs or node dies</td><td>Hosts stay registered elsewhere; relayed sessions do not use hbbs and continue</td><td>no interruption</td></tr>
 <tr><td>Dead relay leaves every hbbs's healthy set</td><td>A pick that lands on it before fails fast and the client asks again</td><td>within 3 s + 2.5 s</td></tr>
 <tr><td>Caddy restart</td><td>WebSockets through it are cut; clients reconnect</td><td>kind: 20–40 ms</td></tr>
@@ -845,7 +845,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
   <li>macOS unattended access (0.6.3): after a restart with FileVault nothing can connect until the disk is unlocked at the Mac; an <code>admin</code>-group user can replace <code>/Applications/Tether.app</code>, which the root daemon then runs; installing needs a person at the Mac. Not checked: the login window, a restart, an Intel Mac.</li>
   <li>Update downloads try only TLS on 443 (proxy or direct), without the port-80 and proxy-to-direct fallbacks.</li>
   <li>The Windows background service refuses new sessions below the policy's minimum version itself, but a release's mandatory or minimum version is enforced by the app and the connection window, not at the logon screen.</li>
-  <li>Known weaknesses still open include the server-key MITM of new sessions (W6), key exchange version 0 with non-Tether peers (W1), legacy TCP tunnels (W2) and the public recording upload token (W15): <code>docs/encryption.md</code>.</li>
+  <li>Known weaknesses still open include the server-key MITM of new sessions (W6) and the public recording upload token (W15): <code>docs/encryption.md</code>.</li>
   <li>A whole Kubernetes node freezing silently with a proxy pod on it stalls sessions until the node is NotReady (~40 s).</li>
   <li>Installer: after an interactive upgrade Tether comes back via “Run Tether”; automatic reopening is guaranteed only for the in-app updater (<code>/R</code>).</li>
   <li>Relay load is sampled every 3 s, so a burst within one interval goes to the same relay.</li>

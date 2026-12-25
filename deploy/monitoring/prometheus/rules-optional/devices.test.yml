@@ -1,0 +1,44 @@
+# promtool test rules deploy/monitoring/prometheus/rules-optional/devices.test.yml
+rule_files: [devices.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'tether_api_status_hosts{job="api",node="relay1",state="ok"}'
+        values: '15x120'
+      - series: 'tether_api_status_hosts{job="api",node="relay1",state="stale"}'
+        values: '6x120'
+      - series: 'tether_api_status_hosts{job="api",node="relay1",state="crit"}'
+        values: '0 0 1 0 0 2x40 0x80'
+      # A small fleet, most of it switched off.
+      - series: 'tether_api_status_hosts{job="api",node="relay2",state="ok"}'
+        values: '1x120'
+      - series: 'tether_api_status_hosts{job="api",node="relay2",state="stale"}'
+        values: '3x120'
+      - series: 'tether_api_status_write_errors{job="api",node="relay2"}'
+        values: '0x9 1x110'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: DevicesCritical
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: DevicesCritical
+        exp_alerts:
+          - exp_labels: { severity: warning, job: api, node: relay1, state: crit }
+            exp_annotations:
+              summary: "2 devices in critical state"
+              description: "Reported to relay1 for 15 minutes. Tether › host list › Needs attention shows which ones."
+      - eval_time: 61m
+        alertname: DevicesSilent
+        exp_alerts:
+          - exp_labels: { severity: warning, job: api, node: relay1, state: stale }
+            exp_annotations:
+              summary: "6 devices stopped reporting"
+              description: "More than a fifth of the devices that report to relay1, for an hour: usually their network or the relay, not the devices. Offices that switch off at night need a higher share."
+      - eval_time: 12m
+        alertname: DeviceStatusWriteErrors
+        exp_alerts:
+          - exp_labels: { severity: warning, job: api, node: relay2 }
+            exp_annotations:
+              summary: "tether-api on relay2 cannot store device status"
+              description: "Check the disk and journalctl -u tether-api."

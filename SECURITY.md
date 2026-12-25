@@ -639,8 +639,9 @@ in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
 
 - `allow-remote-config-modification = N`: set as a precaution. No code in this build reads the
   option, and the build has no remote path that changes a host's settings.
-- `enable-camera = N`, `enable-terminal = N`: no camera view and no remote terminal on any Tether
-  host.
+- `enable-camera = N`, `enable-terminal = N`, `enable-tunnel = N`: no camera view, no remote
+  terminal and no TCP tunnel on any Tether host. The policy feature `permission.tunnel` only
+  concerns hosts before 0.8.0.
 - `enable-lan-discovery = N`: the device is not discoverable on the local network.
 - `enable-check-update = N`, `allow-auto-update = N`: no requests to third-party update servers.
 - `allow-insecure-tls-fallback = N`: HTTPS never downgrades.
@@ -782,9 +783,9 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   (stock RustDesk clients; UDP 21116 is also STUN/TURN for WebRTC), not 21118/21119 and not the
   health ports.
   Port 80: `install.sh` only opens it, on every firewall type; the front end answers it with a
-  redirect to https (nginx: `return 301`). `install.sh` adds no forward of 80 to 443. TLS on port
-  80, the clients' fallback route, therefore works only where such a forward was added by hand,
-  as [docs/deployment.md](docs/deployment.md) records for the production relays.
+  redirect to https. TLS on port 80, the clients' fallback route, works only on a relay installed with
+  `TLS_PORT_80=on` ([docs/deployment.md](docs/deployment.md#port-80)): the same service and
+  certificate as on 443.
 - Client IPs behind Caddy: hbbs takes the last `X-Forwarded-For` hop, which Caddy sets to the
   peer it saw; Caddy overwrites `X-Real-IP` (read by hbbr) the same way. A client that goes through
   Caddy/nginx cannot choose the IP the brute-force and IP-change checks see. Since 21118/21119
@@ -897,20 +898,20 @@ Update the status here and there together.
 
 | ID | Weakness | Status |
 | --- | --- | --- |
-| W1 | Key exchange version 0 (one key, same nonces both ways) is accepted from and used with non-Tether peers; the shield still shows | fixed in the next release |
-| W2 | Legacy (non-multiplexed) TCP tunnels switch to raw mode: no inner encryption (needs `permission.tunnel`, default N) | fixed in the next release |
-| W3 | The trusted server key and custom server are local options (UI only with `settings.server`; a machine admin always) | fixed in the next release |
-| W4 | Rendezvous/relay endpoints given as IP addresses use plain `ws://` | fixed in the next release |
+| W1 | Key exchange version 0 (one key, same nonces both ways) was accepted from and used with non-Tether peers | fixed in 0.5.23: refused outside WebRTC |
+| W2 | Legacy (non-multiplexed) TCP tunnels had no inner encryption (needed `permission.tunnel`, default N) | fixed in 0.5.23: refused; from 0.8.0 a host refuses every tunnel |
+| W3 | The trusted server key and custom server are local options (UI only with `settings.server`; a machine admin always) | fixed in 0.5.23 |
+| W4 | Rendezvous/relay endpoints given as IP addresses used plain `ws://` | fixed in 0.5.23 |
 | W5 | hbbs/hbbr WebSocket ports 21118/21119 bound all interfaces; reached directly (no host firewall) they took client-sent IP headers and had no TLS | fixed, deployed 2026-11-07 |
 | W6 | Host authenticity rests on hbbs and the server key (no pinning, no viewer key); fingerprints can be compared by hand | open — by design today |
-| W7 | Connecting by IP address skips the handshake and the refusal (plaintext against a stock host) | fixed in the next release |
+| W7 | Connecting by IP address skipped the handshake and the refusal | fixed in 0.5.23: refused |
 | W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule); with the replaced key a Tether proof for that ID passes too ([Device status](#device-status-health-reports)) | over UDP a registered key is never changed; over TCP/WebSocket closed by `HOST_KEYS=enforce` (0.7.2: a changed key needs an approval signed with the admin key); open while a relay runs the default `count`, which accepts and reports it |
-| W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in the next release (trusted-comment check, signed release index with serial floor) |
+| W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in 0.5.24 (trusted-comment check, signed release index with serial floor); 0.5.25 accepts nothing else |
 | W10 | macOS direct listener is not limited to the local subnet | open |
 | W11 | Traffic analysis: frame sizes and keystroke timing visible to relay and proxy | open |
 | W12 | A captured challenge response allows offline password guessing | open |
 | W13 | Audit records are unauthenticated and can be forged | open — by design today |
-| W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from the next release; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
+| W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from 0.6.0; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
 | W15 | The recording upload token travels in the public policy bundle (`GET /api/policy` needs no authentication): anyone who reaches the relay can read it | open — by design today: the token must be write-only (PUT/create; no list, read or overwrite) |
 | W16 | A release upload slot was granted on an unverified `Tether-Sig` header (the signature covers the body), so made-up uploads could hold the 4 release slots | fixed in 0.7.2: the signature is checked before the body, over the hash the upload names; uploads of older Tether Manage versions share one separate slot |
 | W17 | A forged UDP `RegisterPk` (an ID's uuid and its unchanged key) or `RegisterPeer` (from the host's IP) moves the address hbbs stores for a host registered over UDP until it registers again. Hosts registered over TCP/WebSocket (all Tether hosts) are not affected while their connection is open | fixed for TCP/WebSocket hosts, deployed 2026-11-10; open for UDP hosts (stock clients) |
