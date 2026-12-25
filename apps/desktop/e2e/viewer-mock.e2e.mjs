@@ -238,7 +238,8 @@ async function inputAndErrors(browser, name) {
   const shown = () => until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"));
   const tool = async (label) => {
     const b = p.getByRole("button", { name: label });
-    if (!(await b.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click();
+    // The toolbar may open by itself between the look and the click; its handle is gone then.
+    if (!(await b.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click({ timeout: 2000 }).catch(() => {});
     await b.click();
   };
   const paused = async () => (await calls("session_keyboard")).map((c) => c.pause).filter((v) => v !== undefined).at(-1);
