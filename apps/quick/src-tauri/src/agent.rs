@@ -122,13 +122,13 @@ mod win {
             win::open_locked(path)
         }
         fn pipe_name(&self) -> Result<String, String> {
-            win::pipe_name()
+            win::pipe_name(crate::agent_elevated::AGENT_PIPE)
         }
         fn create_pipe(&self, name: &str) -> Result<Box<dyn el::Pipe>, String> {
             win::create_pipe(name)
         }
         fn launch(&self, exe: &Path, args: &[&str], owner: usize) -> Result<Box<dyn el::Child>, el::Launch> {
-            win::launch(exe, args, owner)
+            win::launch(exe, args, owner, crate::agent_elevated::win::NO_WINDOW)
         }
         fn consent(&self, d: &el::Dialog) -> el::Consent {
             el::ask_window(d.clone(), crate::sink::show_agent_consent, el::CONSENT_WAIT)

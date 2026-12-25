@@ -69,6 +69,8 @@ export interface Status {
   status: number;
   key_confirmed: boolean;
   installed: boolean;
+  /** Windows asks for an administrator before protected settings change. */
+  needs_admin: boolean;
   version: string;
   /** Where the source code of this build is. */
   source: string;

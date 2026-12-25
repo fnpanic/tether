@@ -8,7 +8,7 @@ use tauri::{
     AppHandle,
 };
 
-use crate::{app, fluxrt, keys, security, sink};
+use crate::{admin_settings::{self, Request}, app, fluxrt, keys, security, sink};
 
 type R<T> = Result<T, String>;
 
@@ -62,6 +62,8 @@ pub struct Status {
     key_confirmed: bool,
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
     installed: bool,
+    /// Windows asks for an administrator before protected settings change.
+    needs_admin: bool,
     version: String,
     /// Where the source code of this build is.
     source: &'static str,
@@ -76,6 +78,7 @@ fn status() -> Status {
         status: s.status_num,
         key_confirmed: s.key_confirmed,
         installed: api::is_service_installed(),
+        needs_admin: crate::admin_settings::needs_administrator(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         source: env!("TETHER_SOURCE_LINK"),
     }
@@ -94,15 +97,10 @@ fn refresh_password() {
 }
 
 #[tauri::command]
-fn set_permanent_password(window: tauri::WebviewWindow, password: String) -> R<()> {
+async fn set_permanent_password(window: tauri::WebviewWindow, password: String) -> R<()> {
     main_only(&window)?;
     crate::policy::require("security.permanent-password", "Your organisation does not allow a permanent password.")?;
-    security::check_password_strength(&password)?;
-    if api::set_permanent_password(password) {
-        Ok(())
-    } else {
-        Err("The password could not be saved.".to_owned())
-    }
+    blocking(|| admin_settings::change(Request::Password(password))).await?
 }
 
 #[tauri::command]
@@ -112,15 +110,16 @@ fn get_option(key: String) -> R<String> {
 }
 
 #[tauri::command]
-fn set_option(window: tauri::WebviewWindow, key: String, value: String) -> R<()> {
+async fn set_option(window: tauri::WebviewWindow, key: String, value: String) -> R<()> {
     main_only(&window)?;
     security::check_option(&key)?;
     security::check_option_write(&key)?;
-    if value.len() > 512 {
-        return Err("value too long".to_owned());
-    }
-    api::set_option(key, value);
-    Ok(())
+    change_option(&key, value).await
+}
+
+async fn change_option(key: &str, value: String) -> R<()> {
+    let key = key.to_owned();
+    blocking(|| admin_settings::change(Request::Option { key, value })).await?
 }
 
 // ----------------------------------------------------------------------------- 2FA (TOTP)
@@ -138,23 +137,19 @@ fn tfa_begin(window: tauri::WebviewWindow) -> R<String> {
 }
 
 #[tauri::command]
-fn tfa_confirm(window: tauri::WebviewWindow, code: String) -> R<()> {
+async fn tfa_confirm(window: tauri::WebviewWindow, code: String) -> R<()> {
     main_only(&window)?;
     if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
         return Err("Enter the 6-digit code.".to_owned());
     }
-    if api::verify2fa(code) {
-        Ok(())
-    } else {
-        Err("That code is not valid. Check the time on your phone and try again.".to_owned())
-    }
+    let value = api::checked_2fa(&code).ok_or("That code is not valid. Check the time on your phone and try again.")?;
+    change_option("2fa", value).await
 }
 
 #[tauri::command]
-fn tfa_disable(window: tauri::WebviewWindow) -> R<()> {
+async fn tfa_disable(window: tauri::WebviewWindow) -> R<()> {
     main_only(&window)?;
-    api::disable_2fa();
-    Ok(())
+    change_option("2fa", String::new()).await
 }
 
 #[tauri::command]

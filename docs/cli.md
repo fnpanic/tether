@@ -88,6 +88,9 @@ running Tether without it. Right after an install it waits up to about 20 s for 
   again later.
 - Where the policy `security.permanent-password` is off: exit code 5. The host itself refuses too.
 - Exit code 0 means that the host has saved the password.
+- Where the Windows service is installed, a window without administrator rights cannot change the
+  password without a UAC prompt (from 0.7.2, [unattended.md](unattended.md#who-may-change-the-settings-windows));
+  this command needs an elevated prompt as before and does not ask.
 - It replaces an existing password. It does not change which passwords are accepted: with *Accepted
   passwords* (policy `security.verification-method`, default `both`) on `use-temporary-password` the
   computer keeps the password but does not accept it. The same with the policy `security.approve-mode` on

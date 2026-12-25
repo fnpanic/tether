@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod admin_settings;
 mod agent;
 mod agent_elevated;
 mod app;
@@ -99,6 +100,10 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     if args.first().map(String::as_str) == Some(unattended::APPLY_ARG) {
         return unattended::apply();
+    }
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(admin_settings::win::ARG) {
+        return admin_settings::win::helper(&args[1..]);
     }
     if let Some(code) = cli::run(&args) {
         return code;

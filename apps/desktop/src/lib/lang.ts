@@ -670,7 +670,7 @@ export const TEXTS = {
   "core.a.refused": { en: "the agent refused: {why}", de: "Das Programm hat abgelehnt: {why}" },
   "core.a.refused.code": { en: "the agent refused (exit code {code}); nothing was installed as the agent", de: "Das Programm hat abgelehnt (Exitcode {code}); es wurde nichts installiert" },
   "core.a.uninstall": { en: "the agent's uninstall failed (exit code {code})", de: "Die Deinstallation des Programms ist fehlgeschlagen (Exitcode {code})" },
-  "core.a.nostart": { en: "Windows could not start the agent with administrator rights: {e}", de: "Windows konnte das Programm nicht mit Administratorrechten starten: {e}" },
+  "core.a.nostart": { en: "Windows could not start the program with administrator rights: {e}", de: "Windows konnte das Programm nicht mit Administratorrechten starten: {e}" },
   "core.a.noindex": { en: "no relay answered with the agent's index", de: "Kein Server hat das Verzeichnis des Programms geliefert" },
   "core.a.expired": { en: "the agent's index has expired", de: "Das Verzeichnis des Programms ist abgelaufen" },
   "core.a.halted": { en: "the agent {v} is halted", de: "Die Version {v} des Programms ist angehalten" },

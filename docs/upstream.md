@@ -21,7 +21,22 @@ On top of 1.5.3 the patch carries three upstream changes that are not in the tag
 | 16240 | open, by the maintainer | file sizes declared in the Windows clipboard file list |
 | 16974 | open, by the maintainer | `sodium_init()` at the start of `global_init` (`src/common.rs` part only) |
 
-Drop each of them from the patch when a later pin contains it.
+and, from 0.7.2, three merged ones about TetherQS's admin helper on Windows (the *portable service*):
+
+| Upstream PR | Commit | First release with it | What it is |
+| --- | --- | --- | --- |
+| 17455 | `95d37867` | 1.5.5 | the helper checks who serves the pipe before it sends its token |
+| 17516 | `aeb98a2b` | after 1.5.5 | a named mapping instead of a shared-memory file in ProgramData |
+| 17534 | `471555e8` | after 1.5.5 | an integrity label on that mapping |
+
+They were ported by hand with three differences: Tether's `--ipc-scope` argument stays, the helper is
+started from the original program and no folder's access list is changed for the login with another
+account (`StartPara::Logon`), and the check of the program that started the helper also accepts the
+same file under another path.
+
+Drop each of them from the patch when a later pin contains it. The pin stayed at 1.5.3 for 0.7.2:
+no release contains the last two, and a full move would have mixed a large re-test with changes to
+the local security boundary.
 
 `scripts/check-upstream.sh` lists newer releases and the last month's commits; the workflow `scheduled`
 runs it on the first of every month and fails while a newer release exists ([ci.md](ci.md)).

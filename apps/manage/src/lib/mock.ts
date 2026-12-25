@@ -12,6 +12,7 @@ const FEATURES: Feature[] = [
   f("permission.file-transfer", "permissions", "Allow file transfer", "bool", "Y"),
   f("security.approve-mode", "security", "How incoming sessions are approved", "choice", "both", undefined, ["both", "click", "password"]),
   f("security.unattended", "security", "Allow unattended access (background service)", "bool", "Y", ["technician"]),
+  f("security.user-settings", "security", "Standard users may change the password and security settings (PCs with one user; not through a group alone)", "bool", "N", ["technician"]),
   f("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "number", "10"),
   f("servers.list", "connections", "Additional relay servers (host names or wss:// URLs, comma-separated)", "text", ""),
   f("video.quality", "video", "Default image quality", "choice", "balanced", ["technician"], ["best", "balanced", "low"]),

@@ -360,6 +360,25 @@ async function inputAndErrors(browser, name) {
   await p.goto("about:blank");
   await p.goto(`http://localhost:${PORT}/?status=-1#/`);
   check(tag("hosting process gone: said, the network is not blamed"), await until(async () => (await p.getByText(/^Tether's background process does not answer/).isVisible()) && !(await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  // ---- Settings of the installed service, with a standard user: Windows asks for an administrator.
+  for (const [admin, says, after] of [["1", null, "true"], ["no", /^This change needs an administrator/, "false"]]) {
+    await p.goto("about:blank");
+    await p.goto(`http://localhost:${PORT}/?admin=${admin}#/`);
+    await p.getByRole("button", { name: "Settings" }).click();
+    const click = p.getByRole("radio", { name: "Accept only" });
+    await click.click();
+    check(tag(`administrator prompt (${admin}): the control waits for it`), await click.isDisabled());
+    check(tag(`administrator prompt (${admin}): the hint is there`), await p.getByTestId("admin-hint").isVisible());
+    check(
+      tag(`administrator prompt (${admin}): the value in force is shown${says ? ", with the reason" : ""}`),
+      await until(async () => (await click.isEnabled()) && (await click.getAttribute("aria-checked")) === after && (!says || (await p.getByText(says).isVisible())), 3000),
+    );
+  }
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/#/`);
+  await p.getByRole("button", { name: "Settings" }).click();
+  await p.getByRole("radio", { name: "Accept only" }).waitFor();
+  check(tag("no administrator hint without the service"), (await p.getByTestId("admin-hint").count()) === 0);
   await ctx.close();
 }
 

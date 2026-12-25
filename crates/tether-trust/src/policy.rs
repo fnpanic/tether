@@ -128,6 +128,8 @@ pub const FEATURES: &[Feature] = &[
     c!("security.temporary-password-length", "security", "One-time password length", "Länge des Einmalpassworts", "10", &["6", "8", "10"], "10", Some("temporary-password-length"), BOTH),
     b!("security.permanent-password", "security", "Allow setting a permanent password", "Dauerhaftes Passwort erlauben", "Y", None, TECH),
     b!("security.unattended", "security", "Allow unattended access (background service)", "Unbeaufsichtigten Zugriff erlauben (Dienst)", "Y", None, TECH),
+    // Windows with the service. A group alone does not turn it on (apps/desktop policy.rs).
+    b!("security.user-settings", "security", "Standard users may change the password and security settings (PCs with one user; not through a group alone)", "Standardbenutzer dürfen Passwort und Sicherheitseinstellungen ändern (PCs mit einem Benutzer; nicht allein über eine Gruppe)", "N", None, TECH),
     // Connections.
     b!("connect.outgoing", "connections", "Allow connecting to other devices", "Verbindungen zu anderen Geräten erlauben", "Y", None, TECH),
     b!("connect.incoming", "connections", "Allow incoming sessions", "Eingehende Sitzungen erlauben", "Y", None, BOTH),
