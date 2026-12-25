@@ -39,6 +39,15 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
   program asks.
 - A forced update opens the main window for its countdown when Tether is closed to the tray.
 
+- Installing the service from a deployment script no longer leaves an invisible Tether window behind.
+
+#### TetherQS in German
+- TetherQS speaks German on a German system and English on any other: the window, the Accept card,
+  recording and administrator prompts, errors, update messages and the macOS permission questions.
+- Texts your organisation has set (title, welcome text, recording question) are shown exactly as
+  written, also when they repeat the built-in wording. To get the German version of a built-in text,
+  set the feature back to Default in Tether Manage.
+
 #### Recording
 - Tether no longer freezes while a recording uploads, and a new recording can start meanwhile. Finished
   uploads are remembered after each file.
@@ -77,7 +86,23 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 - Importing a key backup keeps the previous keys as a file and says first what the backup lacks.
 - The recording setting says that "always" still asks and does not cover unattended sessions.
 
+#### Health monitoring
+- Installing, upgrading, enrolling and removing a health agent **through** Tether, TetherQS and Tether
+  Manage is only in builds made with `TETHER_HEALTH_AGENT=1` and is off in the normal ones: it has not
+  run on a real Windows machine yet. Health data in the host list does not need it.
+- No agent is supplied; [docs/health.md](docs/health.md) says so and describes what an agent of your
+  own must do.
+- `monitor-publish halt` and `resume` stop and continue one published agent or check-pack version. A
+  halt goes to every relay that answers within 20 seconds and names the others.
+- A computer that stops reporting is left out of **Needs attention** and the notifications when all
+  products found on it are clients (most likely it was switched off).
+- Notifications held back by the one-hour limit are shown after the hour if the state is still there.
+- New alert `MonitorIndexExpiringSoon`, 7 days before `monitor.json` expires.
+
 #### Development
+- The `desktop` workflow, started by hand, builds every file of a release from one commit and offers
+  them with their SHA-256 sums. It publishes and signs nothing.
+- Getting started: a route without a build PC, with GitHub Actions in a fork.
 - One result, `checks`, for every pull request; new: browser tests, layout audit, Rust tests on macOS,
   SCTP and TURN crates, Helm chart, alert rules, and the relay against the last release
   ([docs/ci.md](docs/ci.md)). A weekly check for known advisories, a monthly one for upstream releases.
@@ -416,7 +441,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   real browser; no load run with signed-in sessions. The list of checks a real tenant must pass:
   [docs/sign-in.md](docs/sign-in.md#what-was-checked).
 
-### The health monitoring agent through Tether (for 0.7.0; not in a numbered version yet)
+### The health monitoring agent through Tether (only in builds with `TETHER_HEALTH_AGENT=1`)
 
 - **Tether installs, upgrades and removes the agent (Windows).** Two new policy features:
   `health.agent` (`manual` default and exactly as before, `on-request`, `install`, `remove`) and
