@@ -9606,7 +9606,7 @@ dependencies = [
 
 [[package]]
 name = "tether-quick"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "flate2",
  "hbb_common",
