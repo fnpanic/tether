@@ -1,4 +1,5 @@
 // Device health from the team summary (`team_status`, one answer per relay): pure helpers.
+import { t } from "../lang";
 import type { CheckState, HealthState, Host, ReportCheck, StatusHostReply, StatusSummary, Text2 } from "./model";
 
 type RelayAnswer = { relay: string; hosts?: Omit<StatusSummary, "relay">[]; error?: string };
@@ -62,8 +63,8 @@ export const healthRank = (h: Judged): number => (quietStale(h) ? 2.5 : RANK[h.h
 export function notSince(s: StatusSummary): number | null {
   let min: number | null = null;
   for (const f of s.faults) {
-    const t = f.state !== "unknown" && f.since ? Date.parse(f.since) / 1000 : NaN;
-    if (!Number.isNaN(t) && (min === null || t < min)) min = t;
+    const at = f.state !== "unknown" && f.since ? Date.parse(f.since) / 1000 : NaN;
+    if (!Number.isNaN(at) && (min === null || at < min)) min = at;
   }
   return min === null ? null : Math.floor(min);
 }
@@ -71,7 +72,7 @@ export function notSince(s: StatusSummary): number | null {
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** A report text in `lang`, else English, else German. */
-export const pick = (t: Text2 | undefined, lang: "de" | "en"): string => str(t?.[lang]) || str(t?.en) || str(t?.de);
+export const pick = (x: Text2 | undefined, lang: "de" | "en"): string => str(x?.[lang]) || str(x?.en) || str(x?.de);
 
 export const uiLang = (): "de" | "en" => (navigator.language.toLowerCase().startsWith("de") ? "de" : "en");
 
@@ -108,7 +109,7 @@ export function groupChecks(checks: ReportCheck[]): { faults: CheckGroup[]; setu
       continue;
     }
     const m = c.state === "ok" ? ok : bad;
-    const name = str(c.group) || "Other";
+    const name = str(c.group) || t("health.other");
     m.set(name, [...(m.get(name) ?? []), c]);
   }
   const crit = (l: ReportCheck[]) => l.some((c) => c.state === "crit");
@@ -118,8 +119,8 @@ export function groupChecks(checks: ReportCheck[]): { faults: CheckGroup[]; setu
   return { faults, setup, unknown, passed };
 }
 
-const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-const dur = (s: number) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`);
+const n = (n: number, what: "crit" | "warn") => t(`health.${what}.${n === 1 ? "1" : "n"}`, { n });
+const dur = (s: number) => (s < 5400 ? t("min", { n: Math.max(1, Math.round(s / 60)) }) : s < 2 * 86400 ? t("h", { n: Math.round(s / 3600) }) : t("d", { n: Math.round(s / 86400) }));
 
 /** The Health column's words (spec 10.1), so a state never rests on colour alone. */
 export function healthText(h: Pick<Host, "health" | "status">, now: number): string {
@@ -127,17 +128,17 @@ export function healthText(h: Pick<Host, "health" | "status">, now: number): str
   switch (h.health) {
     case "crit":
     case "warn":
-      return [c?.crit ? n(c.crit, "critical") : "", c?.warn ? n(c.warn, "warning") : ""].filter(Boolean).join(", ") || (h.health === "crit" ? "Critical" : "Warning");
+      return [c?.crit ? n(c.crit, "crit") : "", c?.warn ? n(c.warn, "warn") : ""].filter(Boolean).join(", ") || (h.health === "crit" ? t("health.crit") : t("health.warn"));
     case "stale":
-      return `No health report for ${dur(now - (h.status?.last_seen ?? now))}`;
+      return t("health.silent", { time: dur(now - (h.status?.last_seen ?? now)) });
     case "setup":
-      return "Setup needed";
+      return t("health.setup");
     case "ok":
-      return "OK";
+      return t("health.ok");
     case "none":
-      return "No agent";
+      return t("health.none");
     case "conflict":
-      return "Link conflict";
+      return t("health.conflict");
   }
 }
 
@@ -172,8 +173,8 @@ export function linkedText(h: Pick<Host, "status">, rep: StatusHostReply | null,
   const l = st.linked;
   if (!l) return "";
   const at = l.at ? `, ${day(l.at)}` : "";
-  if (st.conflict) return `Linked to ${clip(h.status?.tether_id ?? "", 32)} on its relay${at}`;
-  if (l.by) return `Health linked by ${clip(l.by, 64)}, ${day(l.at)}`;
-  if (rep?.linked_proof === true || h.status?.linked_proof === true) return `Health linked by Tether on that computer${at}`;
-  return `Health linked by the enrolment token issued for this host${at}`;
+  if (st.conflict) return t("health.linked.relay", { id: clip(h.status?.tether_id ?? "", 32), at });
+  if (l.by) return t("health.linked.by", { name: clip(l.by, 64), day: day(l.at) });
+  if (rep?.linked_proof === true || h.status?.linked_proof === true) return t("health.linked.proof", { at });
+  return t("health.linked.token", { at });
 }

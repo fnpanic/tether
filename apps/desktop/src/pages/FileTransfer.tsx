@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, FolderSymlink, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
+import { decimal, t } from "../lib/lang";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
@@ -9,7 +10,7 @@ import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from 
 import { clickSelect, emptySelection, moveSelect, selectAll } from "../lib/selection";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { DRIVES, join, parent } from "../lib/paths";
-import { CANCELLED_PART, cancelled, Deletes, ended, fail, finish, lose, Overwrites, requeue, some, type Existing, type Job } from "../lib/transfers";
+import { CANCELLED, CANCELLED_PART, cancelled, Deletes, ended, fail, finish, lose, Overwrites, requeue, SKIPPED, some, type Existing, type Job } from "../lib/transfers";
 
 interface Entry {
   name: string;
@@ -31,7 +32,7 @@ function fmtSize(n: number) {
     n /= 1024;
     i++;
   }
-  return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+  return `${decimal(n.toFixed(i ? 1 : 0))} ${u[i]}`;
 }
 
 let nextJob = 1;
@@ -42,7 +43,7 @@ const RELOAD_MS = 300;
 /** How often a lost file transfer looks whether the session it was opened from is back. */
 const PARENT_MS = 1000;
 
-const LOST = "The connection to the remote device was lost.";
+const LOST = t("ft.lost");
 
 /** `lost`: reconnecting; `down`: given up, `failed`: never started (policy, update required). */
 type Link = "connecting" | "up" | "lost" | "down" | "failed";
@@ -165,7 +166,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     setNewFolder(null);
     creates.current.clear();
     clearTimeout(reloads.current.remote);
-    if (deletes.lose()) setError("The connection was lost while deleting. Check what is left in the folder.");
+    if (deletes.lose()) setError(t("ft.deleting.lost"));
     // The host also ends the connection to start again in the chosen Windows session.
     const limit = (everConnected.current && limitMin.current) || (gate.held === "switching" ? SWITCH_LIMIT_MIN : 0);
     // Nobody answered: no reconnecting only to ask again.
@@ -282,7 +283,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
         }
         case "msgbox":
           if (p.type === "input-password" || p.type === "re-input-password") {
-            const why = passwordWhy(p.text, everConnected.current) ?? (p.type === "re-input-password" && !typed.current ? "The password of your session does not work here any more (a one-time password changes after each login)." : null);
+            const why = passwordWhy(p.text, everConnected.current) ?? (p.type === "re-input-password" && !typed.current ? t("login.why.session") : null);
             const show = () => {
               series.current = null;
               asking.current = true;
@@ -401,17 +402,17 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
             setPw("");
           }}
         >
-          <div className="text-callout font-semibold">Password required</div>
-          <div className={`mt-1 text-caption ${password.wrong ? "text-danger" : "text-muted"}`}>{password.wrong ? "Wrong password, try again" : "Enter the one-time password shown on the remote device"}</div>
+          <div className="text-callout font-semibold">{t("login.required")}</div>
+          <div className={`mt-1 text-caption ${password.wrong ? "text-danger" : "text-muted"}`}>{password.wrong ? t("login.wrong") : t("login.enter")}</div>
           {password.why && <div className="mt-1 text-footnote">{password.why}</div>}
-          <div className="mt-1 text-footnote text-muted">Or ask the person there to click Accept: this window then continues by itself.</div>
-          <input type="password" autoFocus aria-label="Password" value={pw} onChange={(e) => setPw(e.target.value)} className="mt-3 h-10 w-full rounded-xl border border-hairline bg-parchment px-3.5 text-caption outline-none focus-visible:border-focus" />
+          <div className="mt-1 text-footnote text-muted">{t("login.click.files")}</div>
+          <input type="password" autoFocus aria-label={t("login.password")} value={pw} onChange={(e) => setPw(e.target.value)} className="mt-3 h-10 w-full rounded-xl border border-hairline bg-parchment px-3.5 text-caption outline-none focus-visible:border-focus" />
           <label className="mt-3 flex items-center gap-2 text-caption text-muted">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-[var(--accent)]" />
-            Remember password for this device
+            {t("login.remember")}
           </label>
           <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!pw}>
-            Connect
+            {t("login.connect")}
           </Button>
         </form>
       </Shell>
@@ -424,23 +425,23 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
         <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
           <XCircle size={15} /> {error}
           <button className="ml-auto text-footnote underline" onClick={() => setError(null)}>
-            Dismiss
+            {t("dismiss")}
           </button>
         </div>
       )}
       {(link === "lost" || link === "down") && (
         <div role="status" className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
-          <XCircle size={15} className="shrink-0" /> {link === "lost" ? `${LOST} Reconnecting…` : linkText}
+          <XCircle size={15} className="shrink-0" /> {link === "lost" ? `${LOST} ${t("ft.reconnecting")}` : linkText}
           {link === "down" && (
             <Button size="sm" className="ml-auto shrink-0" onClick={reconnect}>
-              {everConnected.current ? "Reconnect" : "Try again"}
+              {everConnected.current ? t("ft.reconnect") : t("again")}
             </Button>
           )}
         </div>
       )}
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 px-4">
         <Pane
-          title="This computer"
+          title={t("ft.this")}
           icon={<HardDrive size={15} />}
           path={local.path}
           entries={local.entries}
@@ -450,23 +451,23 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           onNewFolder={connected && local.path && local.path !== DRIVES ? () => setNewFolder({ remote: false, name: "" }) : undefined}
           onTransfer={(es) => transfer("local", es)}
           transferIcon={<ArrowUpFromLine size={15} />}
-          transferLabel="Upload"
+          transferLabel={t("ft.upload")}
           onDropFrom="remote"
           onDrop={(names) => transfer("remote", named(remote.entries, names))}
         />
         <Pane
-          title={hostname || "Remote"}
+          title={hostname || t("ft.remote")}
           icon={<HardDrive size={15} />}
           path={remote.path}
           entries={remote.entries}
           loading={!connected}
-          loadingText={link === "failed" || link === "down" ? "Not connected." : link === "lost" ? "Reconnecting…" : waiting ? "Waiting for the person at the remote computer to click Accept…" : "Connecting…"}
+          loadingText={link === "failed" || link === "down" ? t("ft.notconnected") : link === "lost" ? t("ft.reconnecting") : waiting ? t("waiting") : t("connecting")}
           onOpen={(e) => loadRemote(join(remote.path, e.name, remoteSep))}
           onUp={() => loadRemote(parent(remote.path, remoteSep))}
           onRefresh={() => loadRemote(remote.path)}
           onTransfer={(es) => transfer("remote", es)}
           transferIcon={<ArrowDownToLine size={15} />}
-          transferLabel="Download"
+          transferLabel={t("ft.download")}
           onNewFolder={connected && remote.path && remote.path !== DRIVES ? () => setNewFolder({ remote: true, name: "" }) : undefined}
           onDelete={connected ? (entries) => setToDelete({ path: remote.path, entries }) : undefined}
           onDropFrom="local"
@@ -485,8 +486,8 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
               // One folder in this folder: the core would create a whole path, and reports an
               // existing folder as created.
               const here = newFolder.remote ? remote.entries : local.entries;
-              if (/[\\/]/.test(n) || n === "." || n === "..") return setError("A folder name cannot contain / or \\.");
-              if (here.some((e) => e.name.toLowerCase() === n.toLowerCase())) return setError(`"${n}" already exists here.`);
+              if (/[\\/]/.test(n) || n === "." || n === "..") return setError(t("ft.newfolder.slash"));
+              if (here.some((e) => e.name.toLowerCase() === n.toLowerCase())) return setError(t("ft.newfolder.exists", { name: n }));
               const id = nextJob++;
               creates.current.set(id, newFolder.remote);
               const path = newFolder.remote ? join(remote.path, n, remoteSep) : join(local.path, n, localSep);
@@ -494,15 +495,15 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
               invoke("fs_create_dir", { key, id, path, isRemote: newFolder.remote }).catch((e) => setError(errorText(e)));
             }}
           >
-            <h2 className="text-headline font-semibold">New folder</h2>
-            <p className="mt-2 text-callout text-muted">Created on {newFolder.remote ? "the remote device" : "this computer"} in {(newFolder.remote ? remote.path : local.path) || "the current folder"}.</p>
-            <TextField className="mt-4" aria-label="Folder name" placeholder="Folder name" value={newFolder.name} onChange={(e) => setNewFolder({ ...newFolder, name: e.target.value.slice(0, 255) })} />
+            <h2 className="text-headline font-semibold">{t("ft.newfolder")}</h2>
+            <p className="mt-2 text-callout text-muted">{t("ft.newfolder.where", { where: newFolder.remote ? t("remote") : t("local"), path: (newFolder.remote ? remote.path : local.path) || t("ft.newfolder.here") })}</p>
+            <TextField className="mt-4" aria-label={t("ft.newfolder.name")} placeholder={t("ft.newfolder.name")} value={newFolder.name} onChange={(e) => setNewFolder({ ...newFolder, name: e.target.value.slice(0, 255) })} />
             <div className="mt-6 flex gap-2">
               <Button type="button" className="flex-1" onClick={() => setNewFolder(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button type="submit" variant="primary" className="flex-1" disabled={!newFolder.name.trim()}>
-                Create
+                {t("ft.newfolder.create")}
               </Button>
             </div>
           </form>
@@ -512,20 +513,16 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
       {!winQuestion && existing[0] && <Overwrite key={`${existing[0].id}:${existing[0].file_num}`} x={existing[0]} onAnswer={(o, rest) => answerExisting(existing[0], o, rest)} />}
       {connected && toDelete && (
         <Modal width={360} onClose={() => setToDelete(null)}>
-          <h2 className="text-headline font-semibold">{toDelete.entries.length === 1 ? `Delete "${toDelete.entries[0].name}"?` : `Delete ${toDelete.entries.length} items?`}</h2>
+          <h2 className="text-headline font-semibold">{toDelete.entries.length === 1 ? t("ft.delete.ask", { name: toDelete.entries[0].name }) : t("ft.delete.ask.n", { n: toDelete.entries.length })}</h2>
           <p className="mt-2 break-all font-mono text-caption">{toDelete.entries.length === 1 ? join(toDelete.path, toDelete.entries[0].name, remoteSep) : toDelete.path}</p>
-          <p className="mt-2 text-callout text-muted">
-            {toDelete.entries.length > 1 ? "They are" : isLink(toDelete.entries[0]) ? "It is a link: only the link is" : "It is"} deleted on the remote device{hostname ? ` ${hostname}` : ""}
-            {toDelete.entries.some((e) => isDir(e) && !isLink(e)) ? ", folders with everything in them" : ""}
-            {toDelete.entries.some(isLink) ? (toDelete.entries.length > 1 ? "; of a link only the link itself, not what it leads to" : ", not what it leads to") : ""}. This cannot be undone.
-          </p>
+          <p className="mt-2 text-callout text-muted">{deleteText(toDelete.entries, hostname)}</p>
           <div className="mt-6 flex gap-2">
             {/* First button: it has the focus, so Enter does not delete. */}
             <Button className="flex-1" onClick={() => setToDelete(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button variant="danger" className="flex-1" onClick={() => removeRemote(toDelete.path, toDelete.entries)}>
-              Delete
+              {t("ft.delete")}
             </Button>
           </div>
         </Modal>
@@ -534,27 +531,32 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   );
 }
 
+/** What a delete takes with it: a folder with its content, of a link only the link itself. */
+function deleteText(es: Entry[], hostname: string): string {
+  const host = hostname && ` ${hostname}`;
+  const folders = es.some((e) => isDir(e) && !isLink(e)) ? t("ft.delete.folders") : "";
+  if (es.length > 1) return t("ft.delete.many", { host, folders, links: es.some(isLink) ? t("ft.delete.links") : "" });
+  return isLink(es[0]) ? t("ft.delete.link", { host }) : t("ft.delete.one", { host, folders });
+}
+
 /** A file with this name exists at the destination: overwrite or skip, for this file or the rest of the job. Escape skips. */
 function Overwrite({ x, onAnswer }: { x: Existing; onAnswer: (overwrite: boolean, rest: boolean) => void }) {
   const [rest, setRest] = useState(false);
   return (
     <Modal width={400} onClose={() => onAnswer(false, false)}>
-      <h2 className="text-headline font-semibold">Replace the existing file?</h2>
+      <h2 className="text-headline font-semibold">{t("ft.exists")}</h2>
       <p className="mt-2 break-all font-mono text-caption">{x.to}</p>
-      <p className="mt-2 text-callout text-muted">
-        A file with this name already exists on {x.is_upload ? "the remote device" : "this computer"}
-        {x.is_identical ? " and has the same content" : ""}. Overwriting replaces it; this cannot be undone.
-      </p>
+      <p className="mt-2 text-callout text-muted">{t(x.is_identical ? "ft.exists.same" : "ft.exists.text", { where: x.is_upload ? t("remote") : t("local") })}</p>
       <label className="mt-4 flex items-center gap-2 text-caption">
         <input type="checkbox" checked={rest} onChange={(e) => setRest(e.target.checked)} className="accent-[var(--accent)]" />
-        Do the same for the rest of this transfer
+        {t("ft.exists.rest")}
       </label>
       <div className="mt-6 flex gap-2">
         <Button className="flex-1" onClick={() => onAnswer(false, rest)}>
-          Skip
+          {t("ft.skip")}
         </Button>
         <Button variant="danger" className="flex-1" onClick={() => onAnswer(true, rest)}>
-          Overwrite
+          {t("ft.overwrite")}
         </Button>
       </div>
     </Modal>
@@ -576,7 +578,7 @@ function Shell({ title, children }: { title: string; children: React.ReactNode }
     <div className="flex h-full flex-col">
       <TitleBar>
         <Logo size={20} />
-        <span className="text-caption font-semibold">File transfer</span>
+        <span className="text-caption font-semibold">{t("ft.title")}</span>
         <span className="truncate text-caption text-muted">{title}</span>
       </TitleBar>
       {children}
@@ -664,34 +666,34 @@ function Pane(p: PaneProps) {
         if (d) p.onDrop(JSON.parse(d));
       }}
     >
-      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
+      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2 max-[800px]:gap-1">
         <span className="shrink-0 text-muted">{p.icon}</span>
         <span className="min-w-0 truncate text-caption font-semibold" title={p.title}>{p.title}</span>
         <div className="flex-1" />
         {p.onNewFolder && (
-          <IconButton label="New folder" onClick={p.onNewFolder}>
+          <IconButton label={t("ft.newfolder")} onClick={p.onNewFolder}>
             <FolderPlus size={15} />
           </IconButton>
         )}
         {p.onDelete && n > 0 && (
-          <IconButton label={n > 1 ? `Delete ${n} items` : "Delete"} onClick={() => p.onDelete!(selected)}>
+          <IconButton label={n > 1 ? t("ft.delete.n", { n }) : t("ft.delete")} onClick={() => p.onDelete!(selected)}>
             <Trash2 size={15} />
           </IconButton>
         )}
-        <IconButton label="Refresh" onClick={p.onRefresh}>
+        <IconButton label={t("ft.refresh")} onClick={p.onRefresh}>
           <RefreshCw size={15} />
         </IconButton>
-        <Button size="sm" variant="primary" disabled={!n} onClick={() => p.onTransfer(selected)}>
+        <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" disabled={!n} onClick={() => p.onTransfer(selected)}>
           {p.transferIcon} {p.transferLabel}
-          {n > 1 ? ` ${n} items` : ""}
+          {n > 1 && <span className="max-[800px]:hidden">{t("ft.items", { n })}</span>}
         </Button>
       </div>
       <div className="flex items-center gap-1 border-b border-hairline px-2 py-1.5">
-        <IconButton label="Up" onClick={p.onUp}>
+        <IconButton label={t("ft.up")} onClick={p.onUp}>
           <ArrowLeft size={15} />
         </IconButton>
         <div className="truncate font-mono text-footnote text-muted" title={p.path}>
-          {p.path || "Drives"}
+          {p.path || t("ft.drives")}
         </div>
       </div>
       <div
@@ -705,9 +707,9 @@ function Pane(p: PaneProps) {
         className="min-h-0 flex-1 select-none overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/30"
       >
         {p.loading ? (
-          <div className="grid h-full place-items-center px-4 text-center text-caption text-muted">{p.loadingText ?? "Connecting…"}</div>
+          <div className="grid h-full place-items-center px-4 text-center text-caption text-muted">{p.loadingText ?? t("connecting")}</div>
         ) : p.entries.length === 0 ? (
-          <div className="grid h-full place-items-center text-caption text-muted">Empty folder</div>
+          <div className="grid h-full place-items-center text-caption text-muted">{t("ft.empty")}</div>
         ) : (
           <div role="presentation" className="relative" style={{ height: names.length * ROW }}>
             {p.entries.slice(first, last).map((e, i) => (
@@ -752,18 +754,18 @@ function Jobs({ jobs, onCancel, onClear }: { jobs: Job[]; onCancel: (j: Job) => 
     <div className="m-4 mt-3 max-h-40 overflow-y-auto rounded-2xl border border-hairline bg-tile">
       <div className="flex items-center justify-between px-3 py-2">
         <span className="text-caption">
-          <span className="font-semibold">Transfers</span>
+          <span className="font-semibold">{t("ft.transfers")}</span>
           <span className="ml-2 text-muted" data-testid="ft-overall">
-            {finished} of {jobs.length} finished{total && finished < jobs.length ? ` · ${Math.floor((done / total) * 100)}%` : ""}
+            {t("ft.finished", { n: finished, all: jobs.length })}{total && finished < jobs.length ? ` · ${Math.floor((done / total) * 100)}%` : ""}
           </span>
         </span>
         <button className="text-footnote text-muted hover:text-ink" onClick={onClear}>
-          Clear finished
+          {t("ft.clear")}
         </button>
       </div>
       {jobs.map((j) => {
         const pct = j.total ? Math.min(100, (j.done / j.total) * 100) : j.state === "done" ? 100 : 0;
-        const short = j.err === "Cancelled" || j.err === "Skipped";
+        const short = j.err === CANCELLED || j.err === SKIPPED;
         const kept = j.state === "done" ? (j.skipped ?? []) : [];
         return (
           <div key={j.id} data-testid="ft-job" className="flex flex-wrap items-center gap-x-3 border-t border-hairline px-3 py-2 text-caption">
@@ -775,15 +777,15 @@ function Jobs({ jobs, onCancel, onClear }: { jobs: Job[]; onCancel: (j: Job) => 
               <div className={`h-full origin-left transition-transform ${j.state === "error" ? "bg-danger" : "bg-accent"}`} style={{ transform: `scaleX(${pct / 100})` }} />
             </div>
             <span className="w-32 text-right font-mono text-footnote text-muted">
-              {j.state === "queued" ? "Queued" : j.state === "running" ? `${fmtSize(j.speed)}/s` : j.state === "lost" ? <span className="text-danger">Connection lost</span> : j.state === "error" ? <span className="text-danger">{short ? j.err : j.err === CANCELLED_PART ? "Cancelled" : "Failed"}</span> : kept.length ? `Done, ${kept.length} skipped` : <CheckCircle2 size={15} aria-label="Done" className="ml-auto text-ok" />}
+              {j.state === "queued" ? t("ft.queued") : j.state === "running" ? `${fmtSize(j.speed)}/s` : j.state === "lost" ? <span className="text-danger">{t("ft.joblost")}</span> : j.state === "error" ? <span className="text-danger">{short ? j.err : j.err === CANCELLED_PART ? CANCELLED : t("ft.failed")}</span> : kept.length ? t("ft.done.skipped", { n: kept.length }) : <CheckCircle2 size={15} aria-label={t("ft.done")} className="ml-auto text-ok" />}
             </span>
             {!ended(j) && (
-              <button aria-label={`Cancel ${j.name}`} className="text-muted hover:text-danger" onClick={() => onCancel(j)}>
+              <button aria-label={t("ft.cancel", { name: j.name })} className="text-muted hover:text-danger" onClick={() => onCancel(j)}>
                 <XCircle size={15} />
               </button>
             )}
             {j.state === "error" && !short && <p className="w-full select-text break-words text-footnote text-danger">{j.err}</p>}
-            {kept.length > 0 && <p className="w-full select-text break-words text-footnote text-muted">Skipped: {some(kept)}</p>}
+            {kept.length > 0 && <p className="w-full select-text break-words text-footnote text-muted">{t("ft.skipped.list", { list: some(kept) })}</p>}
           </div>
         );
       })}

@@ -10,6 +10,7 @@
 import { createRequire } from "module";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 const PORT = process.env.PORT || "9397";

@@ -1052,13 +1052,15 @@ fn session_focus_window(app: AppHandle, key: String) -> bool {
 
 /// Save an export where the user picks (native dialog); false when cancelled.
 #[tauri::command]
-async fn hosts_export(app: AppHandle, name: String, content: String) -> R<bool> {
+async fn hosts_export(app: AppHandle, window: tauri::WebviewWindow, name: String, content: String) -> R<bool> {
     use tauri_plugin_dialog::DialogExt;
     let ext = hosts::export_ext(&name)?;
     if content.len() > hosts::STORE_MAX * 2 {
         return Err("The export is too large.".into());
     }
-    let picked = blocking(move || app.dialog().file().set_title("Export hosts").set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file()).await?;
+    // A session window (its health panel) exports a software list, in its own language.
+    let title = if window.label() != "main" && crate::lang::german() { "Softwareliste exportieren" } else { "Export hosts" };
+    let picked = blocking(move || app.dialog().file().set_title(title).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file()).await?;
     let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(false) };
     blocking(move || std::fs::write(p, content).map(|_| true).map_err(|e| format!("The file could not be written: {e}"))).await?
 }

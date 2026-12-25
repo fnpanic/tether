@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const TECH = process.env.TECH_EXE || "C:\\cargo-target\\direct\\release\\tether.exe";
 const VM_IP = process.env.VM_IP || "172.30.252.30";

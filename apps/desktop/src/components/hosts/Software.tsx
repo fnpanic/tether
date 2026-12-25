@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "../ui";
 import { invoke } from "../../lib/ipc";
+import { fromCore, t } from "../../lib/lang";
 import { errorText } from "../../lib/policy";
 import { clip } from "../../lib/hosts/health";
 import type { Host } from "../../lib/hosts/model";
@@ -40,7 +41,7 @@ export function SoftwarePart({ h }: { h: Host }) {
       (text) => live && setLoad({ sha, raw: text }),
       (e) => {
         const m = errorText(e);
-        if (live) setLoad({ sha, note: m.startsWith("none: ") ? "No software list on the server." : m.startsWith("too-large: ") ? "The software list is too large to show." : clip(m.replace(/^[a-z-]+: /, ""), 300) });
+        if (live) setLoad({ sha, note: m.startsWith("none: ") ? t("software.none") : m.startsWith("too-large: ") ? t("software.large") : clip(fromCore(m.replace(/^[a-z-]+: /, "")), 300) });
       },
     );
     return () => {
@@ -52,36 +53,36 @@ export function SoftwarePart({ h }: { h: Host }) {
   const shown = visibleRows(rows, all);
   const d = doc?.device;
   const gb = d?.memory ? Math.max(1, Math.round(d.memory / 2 ** 30)) : 0;
-  const device = d ? [[d.manufacturer, d.model].filter(Boolean).join(" "), d.serial && `serial ${d.serial}`, gb && `${gb} GB`].filter(Boolean).join(", ") : "";
+  const device = d ? [[d.manufacturer, d.model].filter(Boolean).join(" "), d.serial && t("software.serial", { v: d.serial }), gb && `${gb} GB`].filter(Boolean).join(", ") : "";
   const n = doc?.programs.length ?? 0;
   const save = () => {
     setSaved("");
     saveFile(exportName(s.host, new Date().toISOString().slice(0, 10)), raw!, "application/vnd.cyclonedx+json").then(
       (ok) => {
         if (!ok) return;
-        setSaved("Exported.");
+        setSaved(t("software.exported"));
         void invoke("team_audit_export", { what: "sbom", rows: n, uuid: s.uuid }).catch(() => {});
       },
       (e) => setSaved(clip(errorText(e), 200)),
     );
   };
   return (
-    <section aria-label="Software" className="mt-3 border-t border-hairline pt-2" data-testid="software-section">
+    <section aria-label={t("software")} className="mt-3 border-t border-hairline pt-2" data-testid="software-section">
       <div className="flex flex-wrap items-center justify-end gap-2">
         <h3 className="min-w-0 basis-full">
-          <Fold label="Software" open={open} onToggle={() => setOpen((o) => !o)} extra={<span className="shrink-0 pl-2">{doc?.readable ? `${n} ${n === 1 ? "program" : "programs"}, as of ${day(sb.at)}` : `as of ${day(sb.at)}`}</span>} />
+          <Fold label={t("software")} open={open} onToggle={() => setOpen((o) => !o)} extra={<span className="shrink-0 pl-2">{doc?.readable ? t(n === 1 ? "software.1" : "software.n", { n, day: day(sb.at) }) : t("software.date", { day: day(sb.at) })}</span>} />
         </h3>
         {raw !== null && (
           <Button size="sm" variant="secondary" className="shrink-0" onClick={save}>
-            <Download size={14} /> Export SBOM
+            <Download size={14} /> {t("software.export")}
           </Button>
         )}
       </div>
       {open && (
         <div className="pb-2">
-          {cur === null && <div className="text-footnote text-muted">Loading software list…</div>}
+          {cur === null && <div className="text-footnote text-muted">{t("software.loading")}</div>}
           {cur && "note" in cur && <div className="text-footnote text-warn">{cur.note}</div>}
-          {doc && !doc.readable && <div className="text-footnote text-warn">The software list could not be read. It can still be exported.</div>}
+          {doc && !doc.readable && <div className="text-footnote text-warn">{t("software.unreadable")}</div>}
           {saved && (
             <div role="status" className="text-footnote text-muted">
               {saved}
@@ -93,26 +94,26 @@ export function SoftwarePart({ h }: { h: Host }) {
                 value={filter}
                 onChange={(e) => setFilter(e.target.value.slice(0, 64))}
                 onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Filter by name or publisher"
-                aria-label="Filter software by name or publisher"
+                placeholder={t("software.filter")}
+                aria-label={t("software.filter.label")}
                 spellCheck={false}
                 className="mt-1 h-8 w-full rounded-xl border border-hairline bg-parchment px-3 text-footnote text-ink outline-none placeholder:text-faint focus-visible:border-focus"
               />
-              {rows.length === 0 && <div className="mt-1 text-footnote text-muted">{filter.trim() ? "No program matches." : "The list is empty."}</div>}
+              {rows.length === 0 && <div className="mt-1 text-footnote text-muted">{filter.trim() ? t("software.nomatch") : t("software.empty")}</div>}
               {rows.length > 0 && (
-                <div role="region" aria-label="Programs" tabIndex={0} className="mt-1 max-h-[320px] overflow-auto rounded-xl border border-hairline">
+                <div role="region" aria-label={t("software.programs")} tabIndex={0} className="mt-1 max-h-[320px] overflow-auto rounded-xl border border-hairline">
                   <table className="w-full table-fixed text-left text-footnote">
-                    <caption className="sr-only">Installed programs</caption>
+                    <caption className="sr-only">{t("software.installed")}</caption>
                     <thead className="sticky top-0 bg-parchment text-muted">
                       <tr>
                         <th scope="col" className="w-[44%] px-2 py-1 font-semibold">
-                          Name
+                          {t("software.name")}
                         </th>
                         <th scope="col" className="w-[20%] px-2 py-1 font-semibold">
-                          Version
+                          {t("software.version")}
                         </th>
                         <th scope="col" className="w-[36%] px-2 py-1 font-semibold">
-                          Publisher
+                          {t("software.publisher")}
                         </th>
                       </tr>
                     </thead>
@@ -121,7 +122,7 @@ export function SoftwarePart({ h }: { h: Host }) {
                         <tr key={i} className="border-t border-hairline align-top">
                           <td className="break-words px-2 py-1 text-ink">
                             {p.name}
-                            {p.product && <span className="ml-1 rounded bg-parchment px-1 text-muted">product{p.role ? `: ${p.role}` : ""}</span>}
+                            {p.product && <span className="ml-1 rounded bg-parchment px-1 text-muted">{p.role ? t("software.product.role", { role: p.role }) : t("software.product")}</span>}
                           </td>
                           <td className="break-words px-2 py-1 text-ink-80">{p.version}</td>
                           <td className="break-words px-2 py-1 text-ink-80">{p.publisher}</td>
@@ -133,18 +134,18 @@ export function SoftwarePart({ h }: { h: Host }) {
               )}
               {rows.length > shown.length && (
                 <Button size="sm" variant="ghost" className="mt-1" onClick={() => setAll(true)}>
-                  Show all {rows.length}
+                  {t("software.all", { n: rows.length })}
                 </Button>
               )}
-              {doc.capped && <div className="mt-1 text-footnote text-muted">Only the first {MAX_PROGRAMS} programs are shown.</div>}
+              {doc.capped && <div className="mt-1 text-footnote text-muted">{t("software.capped", { n: MAX_PROGRAMS })}</div>}
               {doc.truncated && (
                 <div className="mt-1 text-footnote text-muted">
-                  {doc.omitted} more {doc.omitted === 1 ? "program is" : "programs are"} not in the list
+                  {t(doc.omitted === 1 ? "software.omitted.1" : "software.omitted.n", { n: doc.omitted })}
                 </div>
               )}
               {device && (
                 <div className="mt-1 break-words text-footnote text-ink-80">
-                  <span className="font-semibold text-muted">Device</span> {device}
+                  <span className="font-semibold text-muted">{t("software.device")}</span> {device}
                 </div>
               )}
             </>

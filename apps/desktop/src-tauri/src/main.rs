@@ -12,6 +12,7 @@ mod hosts;
 #[cfg(test)]
 mod instance;
 mod keys;
+mod lang;
 mod netpolicy;
 mod oidc;
 mod policy;

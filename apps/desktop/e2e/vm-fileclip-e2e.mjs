@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const { TECH_EXE: TECH, VM_IP, QS_CDP = 9334 } = process.env;
 if (!TECH || !VM_IP) throw new Error("TECH_EXE and VM_IP are needed");

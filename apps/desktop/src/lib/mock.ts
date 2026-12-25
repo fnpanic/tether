@@ -1,5 +1,6 @@
 // In-browser stand-in for the Rust backend, used by `npm run dev` outside Tauri and UI screenshots.
 import type { Evt } from "./ipc";
+import { lang } from "./lang";
 
 type Cb = (e: Evt) => void;
 const listeners: Record<string, Cb[]> = { session: [], cm: [] };
@@ -125,7 +126,7 @@ export const mock = {
         if (String(a.password).length < 12) throw "Use at least 12 characters.";
         return undefined as T;
       case "open_session":
-        window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}`, "_blank");
+        window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}${lang === "de" ? "&lang=de" : ""}`, "_blank");
         return "mock" as T;
       case "session_policy_get":
         // `?rec=always`: policy recording.mode.
@@ -293,14 +294,14 @@ export const mock = {
         if (cmd === "health_agent_status" && !want) throw "unknown command";
         const t = Math.floor(Date.now() / 1000);
         await new Promise((r) => setTimeout(r, a.action === "status" || !a.action ? 300 : 1200));
-        if (a.action === "install") return { state: "installed", version: "0.2.0", installed_by: "session", detail: "installed 0.2.0, service running, linked to Tether ID 731204986 by proof", at: t } as T;
-        if (a.action === "remove") return { state: "removed-by-tether", version: "", installed_by: "session", detail: "removed", at: t } as T;
+        if (a.action === "install") return { state: "installed", version: "0.2.0", installed_by: "session", detail: "Installed 0.2.0, linked to 731204986; first report within five minutes.", at: t } as T;
+        if (a.action === "remove") return { state: "removed-by-tether", version: "", installed_by: "session", detail: "Removed: the agent's service, folders and enrolment are gone.", at: t } as T;
         const st = want ?? "not-installed";
-        // The host's own reasons (agent_elevated.rs) for the states whose detail the dialog shows as its added line.
+        // The host's own reasons (agent_elevated.rs, agent.rs) for the states whose detail the dialog shows as its added line.
         const detail: Record<string, string> = {
-          failed: "download refused: the file does not match the signed index",
+          failed: "no relay answered with the agent's index",
           "not-allowed": "Windows would not ask for confirmation on this computer; the person at the computer can install it there.",
-          busy: "The person at the computer said no a moment ago; ask again in 7 minutes.",
+          busy: "Tether is installing the agent; ask for the status later",
         };
         return { state: st, version: st.startsWith("installed") ? "0.2.0" : "", installed_by: st === "installed" ? "policy" : "", detail: Object.hasOwn(detail, st) ? detail[st] : "", at: st === "not-installed" ? 0 : t - 3 * 86400 } as T;
       }
