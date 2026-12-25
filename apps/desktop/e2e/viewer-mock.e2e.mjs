@@ -203,6 +203,10 @@ async function recordingAndTyping(browser, name) {
   await emit("record_status", { start: false });
   check(tag("a recording that cannot be written ends and says why"), await until(async () => (await p.getByText(/^Recording stopped: the file could not be written/).isVisible()) && (await not.isVisible()) && !(await rec.isVisible()), 2000));
 
+  const large = { type: "info", title: "tether-clipboard-large", text: "What was copied is too large.", retry: false };
+  await emit("msgbox", large);
+  check(tag("a copy too large to send is reported, the session goes on"), await until(async () => (await p.getByText(large.text).isVisible()) && (await p.locator("canvas").isVisible()), 2000));
+
   const menu = p.getByRole("button", { name: "Keyboard", exact: true });
   const open = async () => {
     if (!(await menu.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click();
@@ -211,7 +215,7 @@ async function recordingAndTyping(browser, name) {
   const type = p.getByRole("menuitem", { name: /^Type clipboard text/ });
   await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000);
   await open();
-  check(tag("Type clipboard text names its limit"), /Does not work in console windows/.test(await type.innerText()));
+  check(tag("Type clipboard text names its limit"), /For console windows .* needs version 0\.7\.1/.test(await type.innerText()));
   await type.click();
   check(tag("Type clipboard text asks the backend for it"), await until(async () => (await calls("session_type_clipboard")).length === 1, 2000));
   await emit("permission", { name: "keyboard", value: false });

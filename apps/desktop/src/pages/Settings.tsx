@@ -7,7 +7,7 @@ import { errorText, isHidden, isLocked, isOn, usePolicy } from "../lib/policy";
 import { Diagnostics } from "./Diagnostics";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
 import { getThemePref, setThemePref, type ThemePref } from "../lib/theme";
-import { Button, IconButton, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
+import { Button, IconButton, isMac, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
 import { useMode } from "../lib/mode";
 import { passwordStrength } from "../lib/security";
 import { recordingsApi, retentionText, uploadText, type RecordingsState } from "../lib/recordings";
@@ -106,7 +106,7 @@ function Security() {
       <BoolOption k="enable-keyboard" f="permission.control" title="Allow control" desc="Remote users can use mouse and keyboard." />
       <BoolOption k="enable-clipboard" f="permission.clipboard" title="Allow clipboard" />
       <BoolOption k="enable-file-transfer" f="permission.file-transfer" title="Allow file transfer" />
-      <BoolOption k="enable-audio" f="permission.audio" title="Share audio" />
+      <BoolOption k="enable-audio" f="permission.audio" title={isMac ? "Microphone" : "Share audio"} desc={isMac ? "Remote users hear this Mac's microphone. The sound it plays is not sent." : undefined} />
       <HealthAgentLine />
     </>
   );

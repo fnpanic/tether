@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Clipboard, FolderSync, Keyboard, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, Video } from "lucide-react";
 import { formatId, invoke, subscribe } from "../lib/ipc";
-import { Button, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
+import { Button, isMac, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { agentLine, cmAdd, cmEmpty, cmNote, cmRemove, cmShow, requestText, type CmClient, type CmState } from "../lib/cm";
 
@@ -20,7 +20,8 @@ const PERMS: { key: keyof Client; perm: string; label: string; icon: typeof Keyb
   { key: "keyboard", perm: "keyboard", label: "Control mouse and keyboard", icon: Keyboard },
   { key: "clipboard", perm: "clipboard", label: "Use clipboard", icon: Clipboard },
   { key: "file", perm: "file", label: "Transfer files", icon: FolderSync },
-  { key: "audio", perm: "audio", label: "Hear this computer's audio", icon: Mic },
+  // macOS gives apps no recording of what the speakers play: there the microphone is sent.
+  { key: "audio", perm: "audio", label: isMac ? "Microphone" : "Hear this computer's audio", icon: Mic },
   { key: "restart", perm: "restart", label: "Restart this computer", icon: RotateCcw },
   { key: "recording", perm: "recording", label: "Record the session", icon: Video },
 ];

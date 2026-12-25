@@ -288,12 +288,9 @@ Run as SYSTEM in the test VM (2026-12-25), the session 0 of such a script keeps 
 
 ## Open
 
-- `session_type_text` does not reach **console windows** (PowerShell/cmd, conhost): it injects characters as
-  `KEYEVENTF_UNICODE` (VK_PACKET), which conhost ignores; GUI fields (the logon password field included) accept
-  them, and key events (keys typed one by one, Enter) reach consoles too (`c05-console-text-vs-keys.png`).
-  A fix would map characters to virtual keys of the foreground window's layout (`VkKeyScanEx`) when the target
-  is a console; not small enough to do here. **Keyboard → Type clipboard text** has the same limit and
-  its menu entry says so. Workaround: type the keys, or paste through the shared clipboard.
+- Console windows (Command Prompt, PowerShell, Windows Terminal) get typed text as key presses since 0.7.1; what is
+  not covered is listed in [keyboard.md](keyboard.md#type-clipboard-text). Before, `session_type_text` did not reach
+  them (`c05-console-text-vs-keys.png`).
 - The Tether window (and its native message boxes) cannot be clicked by the remote technician by design
   (`own_ui_guard`), so only the person at the PC (or an admin tool) can enable unattended access.
 - Test harness only: a Tether window started with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`

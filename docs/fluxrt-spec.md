@@ -30,7 +30,7 @@ Remote-desktop vendors, including AnyDesk for its DeskRT codec, publicly describ
 | Local cursor | Remote cursor shape becomes the local CSS cursor, so pointer motion has zero network latency | `Session.tsx` |
 | Input batching | Pointer moves coalesced to one per animation frame; clicks/keys sent immediately | `Session.tsx` |
 | Idle = no traffic | Unchanged frames are not encoded (RustDesk frame comparison) | `scrap` capturer |
-| Adaptive rate | RustDesk `video_qos` lowers FPS first, then bitrate, based on RTT and decode feedback | `server/video_qos.rs` |
+| Adaptive rate | RustDesk `video_qos` lowers FPS first, then bitrate, based on RTT and decode feedback; a viewer whose decoder falls behind asks for fewer frames (`Pace`) | `server/video_qos.rs`, `lib/video.ts` |
 | Sharp text mode | "Sharp text" quality = highest bitrate ratio; 4:4:4 chroma where both sides support it | `session_quality` |
 | Relay always | Sessions go through the relay (`hbbr`) over WebSocket/443 since 0.2; no UDP hole punching | rendezvous |
 

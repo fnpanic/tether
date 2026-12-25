@@ -316,7 +316,7 @@ index 56cbcae..41bf7d7 100644
 +version = "0.12.0"
 +source = "git+https://github.com/rustdesk-org/webrtc?rev=4d90f48a4531dbb78a05709949c1377422c9b83f#4d90f48a4531dbb78a05709949c1377422c9b83f"
 diff --git a/Cargo.toml b/Cargo.toml
-index 625f45d..aee79a2 100644
+index 625f45d..2a10618 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -26,6 +26,7 @@ use_samplerate = ["samplerate", "libsamplerate-sys"]
@@ -336,7 +336,16 @@ index 625f45d..aee79a2 100644
  wol-rs = "1.0"
  flutter_rust_bridge = { version = "=1.80", features = ["uuid"], optional = true}
  errno = "0.3"
-@@ -254,9 +255,9 @@ tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "e
+@@ -125,6 +126,8 @@ winapi = { version = "0.3", features = [
+     "cfgmgr32",
+     "ioapiset",
+     "winspool",
++    "winnls",
++    "stringapiset",
+ ] }
+ windows = { version = "0.61", features = [
+     "Wdk_Foundation",
+@@ -254,9 +257,9 @@ tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "e
  # Pinned by rev, not branch: a fork branch can be rewritten out from under the lockfile.
  # webrtc: SettingEngine cannot reach the ICE agent's max_binding_requests, which decides how
  # long the answerer keeps checking a pair that has not answered yet.
@@ -349,7 +358,7 @@ index 625f45d..aee79a2 100644
  
  [package.metadata.winres]
  LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
-@@ -300,3 +301,7 @@ debug = 1
+@@ -300,3 +303,7 @@ debug = 1
  # enum check aborts on them (release builds never had the check).
  [profile.dev.package.sciter-rs]
  debug-assertions = false
@@ -3567,7 +3576,7 @@ index c55bc8c..886fa49 100644
  
      pub fn IOSurfaceGetAllocSize(buffer: IOSurfaceRef) -> usize;
 diff --git a/src/client.rs b/src/client.rs
-index ea71ca4..095ab4b 100644
+index ea71ca4..ac53a8f 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -28,7 +28,7 @@ use uuid::Uuid;
@@ -3588,7 +3597,28 @@ index ea71ca4..095ab4b 100644
  pub const LOGIN_MSG_2FA_WRONG: &str = "Wrong 2FA Code";
  pub const REQUIRE_2FA: &'static str = "2FA Required";
  pub const LOGIN_MSG_NO_PASSWORD_ACCESS: &str = "No Password Access";
-@@ -177,6 +179,14 @@ lazy_static::lazy_static! {
+@@ -141,6 +143,7 @@ pub(crate) struct ClientClipboardContext;
+ 
+ #[cfg(not(feature = "flutter"))]
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
++#[derive(Clone)]
+ pub(crate) struct ClientClipboardContext {
+     pub cfg: SessionPermissionConfig,
+     pub tx: UnboundedSender<Data>,
+@@ -157,7 +160,12 @@ struct ClipboardState {
+     is_text_required: bool,
+     #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
+     is_file_required: bool,
++    /// Every connected session of this process; one listener serves them all.
++    #[cfg(not(any(feature = "flutter", target_os = "android")))]
++    sessions: Vec<ClientClipboardContext>,
+     running: bool,
++    /// Counts the listener loops: one that ends late must not switch off its successor.
++    generation: u32,
+ }
+ 
+ #[cfg(not(target_os = "linux"))]
+@@ -177,6 +185,14 @@ lazy_static::lazy_static! {
  
  const PUBLIC_SERVER: &str = "public";
  
@@ -3603,7 +3633,7 @@ index ea71ca4..095ab4b 100644
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
  pub fn get_key_state(key: enigo::Key) -> bool {
      use enigo::KeyboardControllable;
-@@ -214,17 +224,179 @@ impl Drop for OffererGuard {
+@@ -214,17 +230,179 @@ impl Drop for OffererGuard {
      }
  }
  
@@ -3783,7 +3813,7 @@ index ea71ca4..095ab4b 100644
  ) -> ResultType<T> {
      let mut webrtc_fut = Some(webrtc_fut);
      let mut others_fut = Some(select_ok(others));
-@@ -234,6 +406,7 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
+@@ -234,6 +412,7 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
      let window = tokio::time::sleep(Duration::from_millis(window_ms));
      tokio::pin!(window);
      let mut window_started = false;
@@ -3791,7 +3821,7 @@ index ea71ca4..095ab4b 100644
      loop {
          tokio::select! {
              res = async {
-@@ -330,6 +503,13 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
+@@ -330,6 +509,13 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
                  }
              }
              _ = &mut window, if window_started => {
@@ -3805,7 +3835,7 @@ index ea71ca4..095ab4b 100644
                  if let Some(conn) = held.take() {
                      return Ok(conn);
                  }
-@@ -436,6 +616,10 @@ impl Client {
+@@ -436,6 +622,10 @@ impl Client {
          if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
              bail!("Incoming only mode");
          }
@@ -3816,7 +3846,7 @@ index ea71ca4..095ab4b 100644
          // to-do: remember the port for each peer, so that we can retry easier
          if hbb_common::is_ip_str(peer) {
              return Ok((
-@@ -489,6 +673,67 @@ impl Client {
+@@ -489,6 +679,67 @@ impl Client {
              }
          };
  
@@ -3884,7 +3914,7 @@ index ea71ca4..095ab4b 100644
          // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
          // be used, so probing v6 reachability is wasted work on every such connection.
          if crate::get_ipv6_punch_enabled() && !interface.is_force_relay() {
-@@ -540,6 +785,7 @@ impl Client {
+@@ -540,6 +791,7 @@ impl Client {
              None
          };
          let has_webrtc_offerer = webrtc_offerer.is_some();
@@ -3892,7 +3922,7 @@ index ea71ca4..095ab4b 100644
          let fut = Self::_start_inner(
              peer.to_owned(),
              key.to_owned(),
-@@ -589,6 +835,7 @@ impl Client {
+@@ -589,6 +841,7 @@ impl Client {
                  vec![fallback_fut],
                  Self::relay_fallback_delay_ms(),
                  |result| result.0 .1,
@@ -3900,7 +3930,7 @@ index ea71ca4..095ab4b 100644
              )
              .await;
          }
-@@ -605,17 +852,15 @@ impl Client {
+@@ -605,17 +858,15 @@ impl Client {
  
      /// Whether to build a WebRTC offerer for this connection.
      ///
@@ -3923,7 +3953,7 @@ index ea71ca4..095ab4b 100644
          if interface.is_policy_relay() && !WebRTCStream::has_turn_server() {
              return false;
          }
-@@ -1014,6 +1259,9 @@ impl Client {
+@@ -1014,6 +1265,9 @@ impl Client {
                                      bail!("Remote desktop is offline");
                                  }
                                  Ok(punch_hole_response::Failure::LICENSE_MISMATCH) => {
@@ -3933,7 +3963,7 @@ index ea71ca4..095ab4b 100644
                                      bail!("Key mismatch");
                                  }
                                  Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => {
-@@ -1074,6 +1322,7 @@ impl Client {
+@@ -1074,6 +1328,7 @@ impl Client {
                              }
                          }
                          signed_id_pk = rr.pk().into();
@@ -3941,7 +3971,7 @@ index ea71ca4..095ab4b 100644
                          let mut webrtc_bridge_stop = None;
                          let mut webrtc_for_connect = None;
                          if !rr.webrtc_sdp_answer.is_empty() {
-@@ -1153,6 +1402,7 @@ impl Client {
+@@ -1153,6 +1408,7 @@ impl Client {
                          let mut webrtc_guard = None;
                          let race_result = if let Some(webrtc) = webrtc_for_connect {
                              webrtc_guard = Some(OffererGuard::new(webrtc.clone()));
@@ -3949,7 +3979,7 @@ index ea71ca4..095ab4b 100644
                              let mut raced = webrtc;
                              let webrtc_fut = async move {
                                  raced.wait_connected(CONNECT_TIMEOUT).await?;
-@@ -1174,20 +1424,71 @@ impl Client {
+@@ -1174,20 +1430,71 @@ impl Client {
                                  connect_futures.push(webrtc_fut);
                                  select_ok(connect_futures).await.map(|r| r.0)
                              } else {
@@ -4024,7 +4054,7 @@ index ea71ca4..095ab4b 100644
                          };
                          if let Some(stop) = webrtc_bridge_stop {
                              let _ = stop.send(());
-@@ -1197,7 +1498,12 @@ impl Client {
+@@ -1197,7 +1504,12 @@ impl Client {
                          let (mut conn, kcp, mut typ, mut direct) = race_result?;
                          feedback = rr.feedback;
                          log::info!("{:?} used to establish {typ} connection", start.elapsed());
@@ -4038,7 +4068,7 @@ index ea71ca4..095ab4b 100644
                              &peer,
                              signed_id_pk.clone(),
                              &key,
-@@ -1251,6 +1557,7 @@ impl Client {
+@@ -1251,6 +1563,7 @@ impl Client {
                                  pk
                              }
                              Err(e) => return Err(e),
@@ -4046,7 +4076,7 @@ index ea71ca4..095ab4b 100644
                          };
                          // `direct` came from the winning future, which resolved it while the pc was
                          // definitely alive — the race needed it to pick a winner at all.
-@@ -1528,6 +1835,12 @@ impl Client {
+@@ -1528,6 +1841,12 @@ impl Client {
                      direct_futures,
                      Self::relay_fallback_delay_ms(),
                      |r| r.3,
@@ -4059,7 +4089,7 @@ index ea71ca4..095ab4b 100644
                  )
                  .await
              }
-@@ -1658,11 +1971,8 @@ impl Client {
+@@ -1658,11 +1977,8 @@ impl Client {
          key: &str,
          conn: &mut Stream,
      ) -> ResultType<Option<Vec<u8>>> {
@@ -4073,7 +4103,7 @@ index ea71ca4..095ab4b 100644
          // A WebRTC channel is peer-authenticated only once its DTLS fingerprint is bound to the
          // verified peer identity below. Once a trusted identity IS established, every binding
          // failure fails closed: any peer able to answer WebRTC also signs its fingerprint, so a
-@@ -1675,17 +1985,23 @@ impl Client {
+@@ -1675,17 +1991,23 @@ impl Client {
          let mut sign_pk = None;
          let mut option_pk = None;
          if !signed_id_pk.is_empty() {
@@ -4103,7 +4133,7 @@ index ea71ca4..095ab4b 100644
          }
          let sign_pk = match sign_pk {
              Some(v) => v,
-@@ -1699,7 +2015,14 @@ impl Client {
+@@ -1699,7 +2021,14 @@ impl Client {
                  return Ok(option_pk);
              }
          };
@@ -4119,7 +4149,7 @@ index ea71ca4..095ab4b 100644
              Some(res) => {
                  let bytes = res?;
                  if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
-@@ -1729,6 +2052,10 @@ impl Client {
+@@ -1729,6 +2058,10 @@ impl Client {
                                  } else {
                                      hbb_common::tcp::kx_version_for(kx_version)
                                  };
@@ -4130,7 +4160,293 @@ index ea71ca4..095ab4b 100644
                                  let mut msg_out = Message::new();
                                  msg_out.set_public_key(PublicKey {
                                      asymmetric_value: asymmetric_value.clone(),
-@@ -2646,6 +2973,8 @@ pub struct VideoHandler {
+@@ -1895,17 +2228,25 @@ impl Client {
+         CLIPBOARD_STATE.lock().unwrap().is_file_required = b;
+     }
+ 
++    /// `_tx`: the channel of the connection that ended.
+     #[cfg(not(target_os = "ios"))]
+-    fn try_stop_clipboard() {
++    fn try_stop_clipboard(_tx: &UnboundedSender<Data>) {
+         // Disconnected Flutter sessions may keep UI handlers alive, so only connected sessions
+         // should block clipboard cleanup.
+         #[cfg(feature = "flutter")]
+         if crate::flutter::sessions::has_connected_sessions_running(ConnType::DEFAULT_CONN) {
+             return;
+         }
++        // Locked until the listener is gone: a session that starts meanwhile subscribes after it.
++        let mut state = CLIPBOARD_STATE.lock().unwrap();
++        #[cfg(not(any(feature = "flutter", target_os = "android")))]
++        if state.remove_session(_tx) {
++            return;
++        }
+         #[cfg(not(target_os = "android"))]
+         clipboard_listener::unsubscribe(Self::CLIENT_CLIPBOARD_NAME);
+-        CLIPBOARD_STATE.lock().unwrap().running = false;
++        state.running = false;
++        drop(state);
+         #[cfg(all(feature = "unix-file-copy-paste", target_os = "linux"))]
+         if let Err(e) = crate::clipboard::try_empty_clipboard_files_sync(
+             crate::clipboard::ClipboardSide::Client,
+@@ -1927,6 +2268,10 @@ impl Client {
+         _client_clip_ctx: Option<ClientClipboardContext>,
+     ) -> Option<UnboundedReceiver<()>> {
+         let mut clipboard_lock = CLIPBOARD_STATE.lock().unwrap();
++        #[cfg(not(feature = "flutter"))]
++        if let Some(ctx) = _client_clip_ctx {
++            clipboard_lock.add_session(ctx);
++        }
+         if clipboard_lock.running {
+             return None;
+         }
+@@ -1940,23 +2285,31 @@ impl Client {
+         }
+ 
+         clipboard_lock.running = true;
++        clipboard_lock.generation += 1;
++        let generation = clipboard_lock.generation;
+         let (tx_started, rx_started) = unbounded_channel();
+ 
+         log::info!("Start client clipboard loop");
+         std::thread::spawn(move || {
+-            let mut handler = ClientClipboardHandler {
+-                ctx: None,
+-                #[cfg(not(feature = "flutter"))]
+-                client_clip_ctx: _client_clip_ctx,
+-            };
++            let mut handler = ClientClipboardHandler { ctx: None };
+ 
+             tx_started.send(()).ok();
++            #[cfg(target_os = "windows")]
++            let mut last_read = 0;
+             loop {
+-                if !CLIPBOARD_STATE.lock().unwrap().running {
++                if !CLIPBOARD_STATE.lock().unwrap().is_current(generation) {
+                     break;
+                 }
+                 match rx_cb_result.recv_timeout(Duration::from_millis(CLIPBOARD_INTERVAL)) {
+                     Ok(ClipboardEvent::Changed) => {
++                        #[cfg(target_os = "windows")]
++                        {
++                            let Some(seq) = crate::clipboard::settled_clipboard_seq(last_read)
++                            else {
++                                continue;
++                            };
++                            last_read = seq;
++                        }
+                         handler.check_clipboard(true);
+                     }
+                     #[cfg(all(target_os = "linux", feature = "unix-file-copy-paste"))]
+@@ -1980,7 +2333,10 @@ impl Client {
+                 }
+             }
+             log::info!("Stop client clipboard loop");
+-            CLIPBOARD_STATE.lock().unwrap().running = false;
++            let mut state = CLIPBOARD_STATE.lock().unwrap();
++            if state.is_current(generation) {
++                state.running = false;
++            }
+         });
+ 
+         Some(rx_started)
+@@ -2027,16 +2383,65 @@ impl ClipboardState {
+             is_text_required: true,
+             #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
+             is_file_required: true,
++            #[cfg(not(any(feature = "flutter", target_os = "android")))]
++            sessions: Vec::new(),
+             running: false,
++            generation: 0,
+         }
+     }
++
++    #[cfg(not(target_os = "android"))]
++    fn is_current(&self, generation: u32) -> bool {
++        self.running && self.generation == generation
++    }
++}
++
++#[cfg(not(any(feature = "flutter", target_os = "android", target_os = "ios")))]
++impl ClipboardState {
++    /// A reconnected session replaces the entry of its connection before.
++    fn add_session(&mut self, ctx: ClientClipboardContext) {
++        self.sessions
++            .retain(|s| !Arc::ptr_eq(&s.cfg.lc, &ctx.cfg.lc));
++        self.sessions.push(ctx);
++    }
++
++    /// Whether other sessions remain. By channel, not by session: a connection that ends late
++    /// must not take out the one that replaced it.
++    fn remove_session(&mut self, tx: &UnboundedSender<Data>) -> bool {
++        self.sessions.retain(|s| !s.tx.same_channel(tx));
++        !self.sessions.is_empty()
++    }
++}
++
++#[cfg(not(any(feature = "flutter", target_os = "android", target_os = "ios")))]
++impl ClientClipboardContext {
++    fn send(&self, msg: &Message, _is_file: bool) {
++        #[cfg(feature = "unix-file-copy-paste")]
++        if _is_file {
++            if self.is_file_supported && self.cfg.is_file_clipboard_required() {
++                let _ = self.tx.send(Data::Message(msg.clone()));
++            }
++            return;
++        }
++        if !self.cfg.is_text_clipboard_required() {
++            return;
++        }
++        let pi = self.cfg.lc.read().unwrap().peer_info.clone();
++        let old_peer = match (&pi, &msg.union) {
++            (Some(pi), Some(message::Union::MultiClipboards(m))) => {
++                crate::clipboard::get_msg_if_not_support_multi_clip(&pi.version, &pi.platform, m)
++            }
++            _ => None,
++        };
++        let _ = self
++            .tx
++            .send(Data::Message(old_peer.unwrap_or_else(|| msg.clone())));
++    }
+ }
+ 
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ struct ClientClipboardHandler {
+     ctx: Option<crate::clipboard::ClipboardContext>,
+-    #[cfg(not(feature = "flutter"))]
+-    client_clip_ctx: Option<ClientClipboardContext>,
+ }
+ 
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+@@ -2048,10 +2453,8 @@ impl ClientClipboardHandler {
+         }
+         #[cfg(not(feature = "flutter"))]
+         {
+-            self.client_clip_ctx
+-                .as_ref()
+-                .map(|ctx| ctx.cfg.is_text_clipboard_required())
+-                .unwrap_or(false)
++            let sessions = CLIPBOARD_STATE.lock().unwrap().sessions.clone();
++            sessions.iter().any(|s| s.cfg.is_text_clipboard_required())
+         }
+     }
+ 
+@@ -2063,10 +2466,8 @@ impl ClientClipboardHandler {
+         }
+         #[cfg(not(feature = "flutter"))]
+         {
+-            self.client_clip_ctx
+-                .as_ref()
+-                .map(|ctx| ctx.cfg.is_file_clipboard_required())
+-                .unwrap_or(false)
++            let sessions = CLIPBOARD_STATE.lock().unwrap().sessions.clone();
++            sessions.iter().any(|s| s.cfg.is_file_clipboard_required())
+         }
+     }
+ 
+@@ -2111,32 +2512,80 @@ impl ClientClipboardHandler {
+     }
+ 
+     #[cfg(not(feature = "flutter"))]
+-    fn send_msg(&self, msg: Message, _is_file: bool) {
+-        if let Some(ctx) = &self.client_clip_ctx {
++    fn send_msg(&self, msg: Message, is_file: bool) {
++        let sessions = CLIPBOARD_STATE.lock().unwrap().sessions.clone();
++        sessions.iter().for_each(|s| s.send(&msg, is_file));
++    }
++}
++
++#[cfg(all(
++    test,
++    not(any(feature = "flutter", target_os = "android", target_os = "ios"))
++))]
++mod clipboard_session_tests {
++    use super::*;
++
++    fn session(cfg: &SessionPermissionConfig) -> (ClientClipboardContext, UnboundedReceiver<Data>) {
++        let (tx, rx) = unbounded_channel();
++        let ctx = ClientClipboardContext {
++            cfg: cfg.clone(),
++            tx,
+             #[cfg(feature = "unix-file-copy-paste")]
+-            if _is_file {
+-                if ctx.is_file_supported {
+-                    let _ = ctx.tx.send(Data::Message(msg));
+-                }
+-                return;
+-            }
++            is_file_supported: true,
++        };
++        (ctx, rx)
++    }
+ 
+-            let pi = ctx.cfg.lc.read().unwrap().peer_info.clone();
+-            if let Some(pi) = pi.as_ref() {
+-                if let Some(message::Union::MultiClipboards(multi_clipboards)) = &msg.union {
+-                    if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(
+-                        &pi.version,
+-                        &pi.platform,
+-                        multi_clipboards,
+-                    ) {
+-                        let _ = ctx.tx.send(Data::Message(msg_out));
+-                        return;
+-                    }
+-                }
+-            }
+-            let _ = ctx.tx.send(Data::Message(msg));
++    fn config() -> SessionPermissionConfig {
++        SessionPermissionConfig {
++            lc: Default::default(),
++            server_keyboard_enabled: Arc::new(RwLock::new(true)),
++            server_file_transfer_enabled: Arc::new(RwLock::new(true)),
++            server_clipboard_enabled: Arc::new(RwLock::new(true)),
+         }
+     }
++
++    #[test]
++    fn a_copy_reaches_every_open_session() {
++        let mut state = ClipboardState::new();
++        let (a, b) = (config(), config());
++        let (ctx_a, mut rx_a) = session(&a);
++        let (ctx_b, mut rx_b) = session(&b);
++        let tx_a = ctx_a.tx.clone();
++        state.add_session(ctx_a);
++        state.add_session(ctx_b);
++        let copy = |state: &ClipboardState| {
++            state
++                .sessions
++                .iter()
++                .for_each(|s| s.send(&Message::new(), false))
++        };
++        copy(&state);
++        assert!(rx_a.try_recv().is_ok() && rx_b.try_recv().is_ok());
++        // A host that has the clipboard switched off gets nothing; the other one still does.
++        *a.server_clipboard_enabled.write().unwrap() = false;
++        copy(&state);
++        assert!(rx_a.try_recv().is_err() && rx_b.try_recv().is_ok());
++        *a.server_clipboard_enabled.write().unwrap() = true;
++        // A reconnects; its connection before ends only then.
++        let (ctx_a2, mut rx_a2) = session(&a);
++        let tx_a2 = ctx_a2.tx.clone();
++        state.add_session(ctx_a2);
++        assert!(state.remove_session(&tx_a));
++        copy(&state);
++        assert!(rx_a.try_recv().is_err() && rx_a2.try_recv().is_ok() && rx_b.try_recv().is_ok());
++        // A ends: B keeps its clipboard.
++        assert!(state.remove_session(&tx_a2));
++        copy(&state);
++        assert!(rx_b.try_recv().is_ok());
++    }
++
++    #[test]
++    fn a_listener_that_ends_late_leaves_its_successor_running() {
++        let mut state = ClipboardState::new();
++        (state.running, state.generation) = (true, 2);
++        assert!(!state.is_current(1) && state.is_current(2));
++    }
+ }
+ 
+ /// Audio handler for the [`Client`].
+@@ -2646,6 +3095,8 @@ pub struct VideoHandler {
      pub texture: ImageTexture,
      recorder: Arc<Mutex<Option<Recorder>>>,
      record: bool,
@@ -4139,7 +4455,7 @@ index ea71ca4..095ab4b 100644
      _display: usize, // useful for debug
      fail_counter: usize,
      first_frame: bool,
-@@ -2678,6 +3007,7 @@ impl VideoHandler {
+@@ -2678,6 +3129,7 @@ impl VideoHandler {
              texture: Default::default(),
              recorder: Default::default(),
              record: false,
@@ -4147,7 +4463,7 @@ index ea71ca4..095ab4b 100644
              _display,
              fail_counter: 0,
              first_frame: true,
-@@ -2729,7 +3059,9 @@ impl VideoHandler {
+@@ -2729,7 +3181,9 @@ impl VideoHandler {
                          } else {
                              (self.texture.w, self.texture.h)
                          };
@@ -4158,7 +4474,7 @@ index ea71ca4..095ab4b 100644
                      });
                  }
                  res
-@@ -2855,6 +3187,8 @@ pub struct LoginConfigHandler {
+@@ -2855,6 +3309,8 @@ pub struct LoginConfigHandler {
      pub version: i64,
      features: Option<Features>,
      pub session_id: u64, // used for local <-> server communication
@@ -4167,7 +4483,16 @@ index ea71ca4..095ab4b 100644
      pub supported_encoding: SupportedEncoding,
      restarting_remote_device: bool,
      // Start time of the restart grace window. On Windows the peer may briefly
-@@ -2925,7 +3259,7 @@ impl LoginConfigHandler {
+@@ -2885,6 +3341,8 @@ pub struct LoginConfigHandler {
+     pub enable_trusted_devices: bool,
+     pub record_state: bool,
+     pub record_permission: bool,
++    /// The codec asked for in this session (`prefer_codec`); reconnects keep it, no file does.
++    session_codec: Option<supported_decoding::PreferCodec>,
+ }
+ 
+ impl Deref for LoginConfigHandler {
+@@ -2925,7 +3383,7 @@ impl LoginConfigHandler {
              let server = server_key.next().unwrap_or_default();
              let args = server_key.next().unwrap_or_default();
              let key = if server == PUBLIC_SERVER {
@@ -4176,7 +4501,7 @@ index ea71ca4..095ab4b 100644
              } else {
                  let mut args_map: HashMap<String, &str> = HashMap::new();
                  for arg in args.split('&') {
-@@ -2981,6 +3315,7 @@ impl LoginConfigHandler {
+@@ -2981,6 +3439,7 @@ impl LoginConfigHandler {
              }
          }
          self.session_id = sid;
@@ -4184,7 +4509,7 @@ index ea71ca4..095ab4b 100644
          self.supported_encoding = Default::default();
          self.clear_restarting_remote_device();
          // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
-@@ -2989,8 +3324,10 @@ impl LoginConfigHandler {
+@@ -2989,8 +3448,10 @@ impl LoginConfigHandler {
          self.peer_relay =
              config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
                  || force_relay;
@@ -4197,7 +4522,7 @@ index ea71ca4..095ab4b 100644
          if let Some((real_id, server, key)) = &self.other_server {
              let other_server_key = self.get_option("other-server-key");
              if !other_server_key.is_empty() && key.is_empty() {
-@@ -3011,6 +3348,12 @@ impl LoginConfigHandler {
+@@ -3011,6 +3472,12 @@ impl LoginConfigHandler {
          self.shared_password = shared_password;
          self.record_state = false;
          self.record_permission = true;
@@ -4210,7 +4535,44 @@ index ea71ca4..095ab4b 100644
  
          // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
          let is_terminal_admin = conn_type == ConnType::TERMINAL
-@@ -3864,6 +4207,7 @@ impl LoginConfigHandler {
+@@ -3438,12 +3905,34 @@ impl LoginConfigHandler {
+     }
+ 
+     pub fn get_supported_decoding(&self) -> SupportedDecoding {
+-        Decoder::supported_decodings(
++        let mut decoding = Decoder::supported_decodings(
+             Some(&self.id),
+             use_texture_render(),
+             self.adapter_luid,
+             &self.mark_unsupported,
+-        )
++        );
++        // An organisation's forced codec stays above it.
++        if let Some(codec) = self.session_codec.filter(|_| {
++            !config::OVERWRITE_DISPLAY_SETTINGS
++                .read()
++                .unwrap()
++                .contains_key(keys::OPTION_CODEC_PREFERENCE)
++        }) {
++            decoding.prefer = codec.into();
++        }
++        decoding
++    }
++
++    pub fn prefer_codec(&mut self, codec: &str) {
++        use supported_decoding::PreferCodec::*;
++        self.session_codec = match codec {
++            "vp8" => Some(VP8),
++            "vp9" => Some(VP9),
++            "av1" => Some(AV1),
++            "h264" => Some(H264),
++            "h265" => Some(H265),
++            _ => None,
++        };
+     }
+ 
+     /// Parse the image quality option.
+@@ -3864,6 +4353,7 @@ impl LoginConfigHandler {
              my_platform,
              option: self.get_option_message(true).into(),
              session_id: self.session_id,
@@ -4218,7 +4580,21 @@ index ea71ca4..095ab4b 100644
              version: crate::VERSION.to_string(),
              os_login,
              hwid,
-@@ -3964,6 +4308,17 @@ impl LoginConfigHandler {
+@@ -3900,12 +4390,7 @@ impl LoginConfigHandler {
+     }
+ 
+     pub fn update_supported_decodings(&self) -> Message {
+-        let decoding = scrap::codec::Decoder::supported_decodings(
+-            Some(&self.id),
+-            use_texture_render(),
+-            self.adapter_luid,
+-            &self.mark_unsupported,
+-        );
++        let decoding = self.get_supported_decoding();
+         let mut misc = Misc::new();
+         misc.set_option(OptionMessage {
+             supported_decoding: hbb_common::protobuf::MessageField::some(decoding),
+@@ -3964,6 +4449,17 @@ impl LoginConfigHandler {
          &self.id
      }
  
@@ -4236,7 +4612,7 @@ index ea71ca4..095ab4b 100644
      pub fn get_key_terminal_service_id(&self) -> &'static str {
          if self.is_terminal_admin {
              "terminal-admin-service-id"
-@@ -4103,6 +4458,9 @@ pub fn start_video_thread<F, T>(
+@@ -4103,6 +4599,9 @@ pub fn start_video_thread<F, T>(
                          // check invalid decoders
                          let mut should_update_supported = false;
                          if let Some(handler) = video_handler.as_mut() {
@@ -4246,7 +4622,7 @@ index ea71ca4..095ab4b 100644
                              if !handler.decoder.valid()
                                  || handler.fail_counter >= MAX_DECODE_FAIL_COUNTER
                              {
-@@ -4523,8 +4881,22 @@ pub fn handle_login_error(
+@@ -4523,8 +5022,22 @@ pub fn handle_login_error(
          interface.msgbox("input-password", "Password Required", "", "");
          true
      } else if err == LOGIN_MSG_PASSWORD_WRONG {
@@ -4271,7 +4647,7 @@ index ea71ca4..095ab4b 100644
          true
      } else if err == LOGIN_MSG_2FA_WRONG || err == REQUIRE_2FA {
          let enabled = lc.read().unwrap().get_option("trust-this-device") == "Y";
-@@ -5035,6 +5407,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
+@@ -5035,6 +5548,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
  #[derive(Clone)]
  pub enum Data {
      Close,
@@ -4286,7 +4662,7 @@ index ea71ca4..095ab4b 100644
      RejectInsecureConnection,
      Login((String, String, String, bool)),
      Message(Message),
-@@ -5071,6 +5451,19 @@ pub async fn confirm_insecure_connection(
+@@ -5071,6 +5592,19 @@ pub async fn confirm_insecure_connection(
      interface: &impl Interface,
      receiver: &mut UnboundedReceiver<Data>,
  ) -> bool {
@@ -4306,7 +4682,7 @@ index ea71ca4..095ab4b 100644
      interface.msgbox(
          "insecure-connection-nocancel-hasclose",
          "Insecure Connection",
-@@ -5082,6 +5475,8 @@ pub async fn confirm_insecure_connection(
+@@ -5082,6 +5616,8 @@ pub async fn confirm_insecure_connection(
              Data::ContinueInsecureConnection => return true,
              Data::RejectInsecureConnection => return false,
              Data::Close => return false,
@@ -4315,7 +4691,7 @@ index ea71ca4..095ab4b 100644
              _ => {}
          }
      }
-@@ -5590,6 +5985,69 @@ async fn udp_nat_connect(
+@@ -5590,6 +6126,69 @@ async fn udp_nat_connect(
      Ok((res.1, Some(res.0), typ))
  }
  
@@ -4385,7 +4761,7 @@ index ea71ca4..095ab4b 100644
  #[cfg(test)]
  mod webrtc_race_tests {
      use super::race_transports_prefer_webrtc;
-@@ -5628,6 +6086,7 @@ mod webrtc_race_tests {
+@@ -5628,6 +6227,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "relay")],
              60_000,
              |result| *result == "direct",
@@ -4393,7 +4769,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5641,6 +6100,7 @@ mod webrtc_race_tests {
+@@ -5641,6 +6241,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4401,7 +4777,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5656,6 +6116,7 @@ mod webrtc_race_tests {
+@@ -5656,6 +6257,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "direct")],
              60_000,
              |tag| *tag == "direct",
@@ -4409,7 +4785,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5670,6 +6131,7 @@ mod webrtc_race_tests {
+@@ -5670,6 +6272,7 @@ mod webrtc_race_tests {
              vec![err_after(50, "punch failed")],
              60_000,
              NOT_P2P,
@@ -4417,7 +4793,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5684,6 +6146,7 @@ mod webrtc_race_tests {
+@@ -5684,6 +6287,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              1_000,
              |t| *t == "ipv6",
@@ -4425,7 +4801,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5700,6 +6163,7 @@ mod webrtc_race_tests {
+@@ -5700,6 +6304,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4433,7 +4809,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5714,6 +6178,7 @@ mod webrtc_race_tests {
+@@ -5714,6 +6319,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              150,
              NOT_P2P,
@@ -4441,7 +4817,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5729,6 +6194,7 @@ mod webrtc_race_tests {
+@@ -5729,6 +6335,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4449,7 +4825,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5743,6 +6209,7 @@ mod webrtc_race_tests {
+@@ -5743,6 +6350,7 @@ mod webrtc_race_tests {
              vec![ok_after(100, "relay")],
              60_000,
              NOT_P2P,
@@ -4457,7 +4833,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5756,12 +6223,31 @@ mod webrtc_race_tests {
+@@ -5756,12 +6364,31 @@ mod webrtc_race_tests {
              vec![err_after(10, "relay dead")],
              50,
              NOT_P2P,
@@ -4489,7 +4865,7 @@ index ea71ca4..095ab4b 100644
      #[tokio::test]
      async fn p2p_transport_committed_immediately() {
          let start = Instant::now();
-@@ -5770,6 +6256,7 @@ mod webrtc_race_tests {
+@@ -5770,6 +6397,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4497,7 +4873,7 @@ index ea71ca4..095ab4b 100644
          )
          .await
          .unwrap();
-@@ -5787,6 +6274,7 @@ mod webrtc_race_tests {
+@@ -5787,6 +6415,7 @@ mod webrtc_race_tests {
                  vec![err_after(fallback_ms, "Remote desktop is offline")],
                  60_000,
                  NOT_P2P,
@@ -4505,7 +4881,7 @@ index ea71ca4..095ab4b 100644
              )
              .await
              .unwrap_err();
-@@ -5921,6 +6409,7 @@ mod kx_tests {
+@@ -5921,6 +6550,7 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4513,7 +4889,7 @@ index ea71ca4..095ab4b 100644
      #[tokio::test]
      async fn test_a_peer_without_versions_gets_version_0() {
          let (seen, decrypted) = handshake(0, Some(0)).await;
-@@ -5928,6 +6417,23 @@ mod kx_tests {
+@@ -5928,6 +6558,23 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4537,7 +4913,7 @@ index ea71ca4..095ab4b 100644
      #[tokio::test]
      async fn test_a_pick_lowered_in_transit_decrypts_nothing() {
          // The controlled side takes 0 from a controller without versions, so a lowered pick is
-@@ -5937,3 +6443,21 @@ mod kx_tests {
+@@ -5937,3 +6584,21 @@ mod kx_tests {
          assert!(!seen.decrypted && !decrypted);
      }
  }
@@ -4560,7 +4936,7 @@ index ea71ca4..095ab4b 100644
 +    }
 +}
 diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
-index 1b197a8..8a33dea 100644
+index 1b197a8..965d1fc 100644
 --- a/src/client/io_loop.rs
 +++ b/src/client/io_loop.rs
 @@ -14,6 +14,9 @@ use crate::{
@@ -4644,7 +5020,23 @@ index 1b197a8..8a33dea 100644
                          res = peer.next() => {
                              if let Some(res) = res {
                                  match res {
-@@ -333,12 +361,14 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -324,21 +352,30 @@ impl<T: InvokeUiSession> Remote<T> {
+                         }
+                         d = self.receiver.recv() => {
+                             if let Some(d) = d {
++                                #[cfg(feature = "tauri")]
++                                let began = Instant::now();
+                                 if !self.handle_msg_from_ui(d, &mut peer).await {
+                                     break;
+                                 }
++                                // Nothing was read while a large copy went out: not the relay's silence.
++                                #[cfg(feature = "tauri")]
++                                if began.elapsed() >= Duration::from_secs(1) {
++                                    last_rx_bytes_time = Instant::now();
++                                }
+                             }
+                         }
+                         _msg = rx_clip_client.recv() => {
                              #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
                              self.handle_local_clipboard_msg(&mut peer, _msg).await;
                          }
@@ -4660,7 +5052,7 @@ index 1b197a8..8a33dea 100644
                                  if let Err(err) = fs::handle_read_jobs(&mut self.read_jobs, &mut peer).await {
                                      self.handler.msgbox("error", "Connection Error", &err.to_string(), "");
                                      break;
-@@ -360,6 +390,28 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -360,6 +397,28 @@ impl<T: InvokeUiSession> Remote<T> {
                              // given one, so they are inert here.
                              let progressed = rx_progress != last_rx_progress;
                              last_rx_progress = rx_progress;
@@ -4689,7 +5081,7 @@ index 1b197a8..8a33dea 100644
                              if peer.webrtc_disconnected() && !progressed {
                                  webrtc_suspect_since.get_or_insert_with(Instant::now);
                              } else {
-@@ -463,6 +515,82 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -463,6 +522,82 @@ impl<T: InvokeUiSession> Remote<T> {
          }
      }
  
@@ -4772,7 +5164,23 @@ index 1b197a8..8a33dea 100644
      fn handle_disconnected(&self, round: u32) {
          // set_disconnected_ok is used to check if new connection round is started.
          let _set_disconnected_ok = self
-@@ -506,8 +634,8 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -473,13 +608,13 @@ impl<T: InvokeUiSession> Remote<T> {
+             .set_disconnected(round);
+ 
+         #[cfg(not(target_os = "ios"))]
+-        if self.handler.is_default() && _set_disconnected_ok {
++        if self.handler.is_default() && (_set_disconnected_ok || cfg!(not(feature = "flutter"))) {
+             // Other sessions may keep the listener running after this one disconnects.
+             #[cfg(feature = "flutter")]
+             crate::flutter::update_text_clipboard_required();
+             #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
+             crate::flutter::update_file_clipboard_required();
+-            Client::try_stop_clipboard();
++            Client::try_stop_clipboard(&self.sender);
+         }
+ 
+         #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
+@@ -506,8 +641,8 @@ impl<T: InvokeUiSession> Remote<T> {
                      self.handler.msgbox(&r#type, &title, &text, "");
                  }
                  // File-data responses bypass is_stopping_allowed, but still require login.
@@ -4783,7 +5191,7 @@ index 1b197a8..8a33dea 100644
                  }
                  _ => {
                      let is_stopping_allowed = clip.is_stopping_allowed();
-@@ -760,6 +888,17 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -760,6 +895,17 @@ impl<T: InvokeUiSession> Remote<T> {
                  self.send_close_reason(peer, "").await;
                  return false;
              }
@@ -4801,7 +5209,7 @@ index 1b197a8..8a33dea 100644
              Data::Login((os_username, os_password, password, remember)) => {
                  self.handler
                      .handle_login_from_ui(
-@@ -779,7 +918,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -779,7 +925,7 @@ impl<T: InvokeUiSession> Remote<T> {
              #[cfg(not(any(target_os = "android", target_os = "ios")))]
              Data::InitialClipboard(generation, msg) => {
                  // A live update supersedes any initial snapshot still being prepared.
@@ -4810,8 +5218,15 @@ index 1b197a8..8a33dea 100644
                      return true;
                  }
                  self.initial_clipboard_pending = false;
-@@ -799,6 +938,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -797,8 +943,16 @@ impl<T: InvokeUiSession> Remote<T> {
+                     allow_err!(peer.send(&msg).await);
+                 }
              }
++            // Only the clipboard listener sends one: it is for this window, not for the host.
++            Data::Message(Message {
++                union: Some(message::Union::MessageBox(b)),
++                ..
++            }) => self.handler.msgbox(&b.msgtype, &b.title, &b.text, ""),
              Data::Message(msg) => {
                  let msg = self.trusted_device.outgoing(msg);
 +                if self.windows_held && is_clipboard_or_sound(&msg) {
@@ -4820,7 +5235,7 @@ index 1b197a8..8a33dea 100644
                  // The Flutter clipboard broadcast is process-wide, so a clipboard can reach this
                  // round's queue before the round has logged in; it is dropped here, on the round
                  // itself.
-@@ -854,6 +996,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -854,6 +1008,7 @@ impl<T: InvokeUiSession> Remote<T> {
                  let od = can_enable_overwrite_detection(self.handler.lc.read().unwrap().version);
                  if is_remote {
                      log::debug!("New job {}, write to {} from remote {}", id, to, path);
@@ -4828,7 +5243,7 @@ index 1b197a8..8a33dea 100644
                      let to = match r#type {
                          fs::JobType::Generic => {
                              if let Err(err) = fs::download::validate_download_name(
-@@ -879,6 +1022,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -879,6 +1034,10 @@ impl<T: InvokeUiSession> Remote<T> {
                          is_remote,
                          od,
                      ));
@@ -4839,7 +5254,7 @@ index 1b197a8..8a33dea 100644
                      allow_err!(
                          peer.send(&fs::new_send(id, r#type, path, file_num, include_hidden))
                              .await
-@@ -924,7 +1071,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -924,7 +1083,7 @@ impl<T: InvokeUiSession> Remote<T> {
                          Err(err) => {
                              self.handle_job_status(id, -1, Some(err.to_string()));
                          }
@@ -4848,7 +5263,7 @@ index 1b197a8..8a33dea 100644
                              log::debug!(
                                  "New job {}, read {} to remote {}, {} files",
                                  id,
-@@ -932,6 +1079,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -932,6 +1091,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                  to,
                                  job.files().len()
                              );
@@ -4859,7 +5274,7 @@ index 1b197a8..8a33dea 100644
                              self.handler.update_folder_files(
                                  job.id(),
                                  job.files(),
-@@ -980,6 +1131,8 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -980,6 +1143,8 @@ impl<T: InvokeUiSession> Remote<T> {
                      );
                      job.is_last_job = true;
                      self.write_jobs.push(job);
@@ -4868,7 +5283,7 @@ index 1b197a8..8a33dea 100644
                  } else {
                      #[cfg(target_os = "android")]
                      let result = {
-@@ -1029,6 +1182,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1029,6 +1194,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                  to,
                                  job.files().len()
                              );
@@ -4879,7 +5294,7 @@ index 1b197a8..8a33dea 100644
                              self.handler.update_folder_files(
                                  job.id(),
                                  job.files(),
-@@ -1128,6 +1285,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1128,6 +1297,9 @@ impl<T: InvokeUiSession> Remote<T> {
                              ..Default::default()
                          })
                          .await;
@@ -4889,7 +5304,7 @@ index 1b197a8..8a33dea 100644
                      }
                  } else {
                      if let Some(job) = fs::get_job(id, &mut self.write_jobs) {
-@@ -1315,6 +1475,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1315,6 +1487,20 @@ impl<T: InvokeUiSession> Remote<T> {
                  }
              }
              Data::RecordScreen(start) => {
@@ -4910,7 +5325,7 @@ index 1b197a8..8a33dea 100644
                  self.handler.lc.write().unwrap().record_state = start;
                  self.update_record_state();
              }
-@@ -1451,6 +1625,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1451,6 +1637,7 @@ impl<T: InvokeUiSession> Remote<T> {
              job.remove_download_file();
          }
          let _ = fs::remove_job(id, &mut self.read_jobs);
@@ -4918,7 +5333,7 @@ index 1b197a8..8a33dea 100644
          self.remove_jobs.remove(&id);
      }
  
-@@ -1695,6 +1870,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1695,6 +1882,13 @@ impl<T: InvokeUiSession> Remote<T> {
  
      async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
          if let Ok(msg_in) = Message::parse_from_bytes(&data) {
@@ -4932,7 +5347,7 @@ index 1b197a8..8a33dea 100644
              match msg_in.union {
                  Some(message::Union::VideoFrame(vf)) => {
                      if !self.first_frame {
-@@ -1704,8 +1886,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1704,8 +1898,16 @@ impl<T: InvokeUiSession> Remote<T> {
                          self.send_toggle_virtual_display_msg(peer).await;
                          self.send_toggle_privacy_mode_msg(peer).await;
                      }
@@ -4949,7 +5364,7 @@ index 1b197a8..8a33dea 100644
                      let display = vf.display as usize;
                      if !self.video_threads.contains_key(&display) {
                          self.new_video_thread(display);
-@@ -1858,7 +2048,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1858,7 +2060,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::Clipboard(cb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -4960,7 +5375,7 @@ index 1b197a8..8a33dea 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1896,7 +2088,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1896,7 +2100,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::MultiClipboards(_mcb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -4971,7 +5386,7 @@ index 1b197a8..8a33dea 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1944,7 +2138,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1944,7 +2150,7 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::FileResponse(fr)) => {
                      match fr.union {
                          Some(file_response::Union::EmptyDirs(res)) => {
@@ -4980,7 +5395,7 @@ index 1b197a8..8a33dea 100644
                          }
                          Some(file_response::Union::Dir(fd)) => {
                              #[cfg(windows)]
-@@ -2015,11 +2209,17 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2015,11 +2221,17 @@ impl<T: InvokeUiSession> Remote<T> {
                                              let mut overwrite_strategy =
                                                  job.default_overwrite_strategy();
                                              let mut offset = 0;
@@ -5003,7 +5418,7 @@ index 1b197a8..8a33dea 100644
                                              }
                                              if let Some(overwrite) = overwrite_strategy {
                                                  let req = FileTransferSendConfirmRequest {
-@@ -2043,7 +2243,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2043,7 +2255,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      digest.file_num,
                                                      read_path,
                                                      true,
@@ -5012,7 +5427,7 @@ index 1b197a8..8a33dea 100644
                                                  );
                                              }
                                          }
-@@ -2051,6 +2251,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2051,6 +2263,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              } else {
                                  if let Some(job) = fs::get_job(digest.id, &mut self.write_jobs) {
@@ -5020,7 +5435,7 @@ index 1b197a8..8a33dea 100644
                                      if let Some(file) = job.files().get(digest.file_num as usize) {
                                          if let fs::DataSource::FilePath(p) = &job.data_source {
                                              let write_path =
-@@ -2102,7 +2303,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2102,7 +2315,16 @@ impl<T: InvokeUiSession> Remote<T> {
                                                              && digest.transferred_size > 0
                                                          {
                                                              overwrite_strategy = Some(true);
@@ -5038,7 +5453,7 @@ index 1b197a8..8a33dea 100644
                                                          }
                                                          if let Some(overwrite) = overwrite_strategy
                                                          {
-@@ -2143,11 +2353,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2143,11 +2365,12 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      }
                                                  },
                                                  Err(err) => {
@@ -5052,7 +5467,7 @@ index 1b197a8..8a33dea 100644
                                                      );
                                                      return true;
                                                  }
-@@ -2158,12 +2369,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2158,12 +2381,13 @@ impl<T: InvokeUiSession> Remote<T> {
                              }
                          }
                          Some(file_response::Union::Block(block)) => {
@@ -5068,7 +5483,7 @@ index 1b197a8..8a33dea 100644
                                      self.update_jobs_status();
                                  }
                              }
-@@ -2176,14 +2388,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2176,14 +2400,12 @@ impl<T: InvokeUiSession> Remote<T> {
                              let mut err: Option<String> = None;
                              let mut job_type = fs::JobType::Generic;
                              let mut printer_data = None;
@@ -5089,7 +5504,7 @@ index 1b197a8..8a33dea 100644
                                  #[cfg(target_os = "android")]
                                  if let Err(error) = job.finish_document().await {
                                      err = Some(error.to_string());
-@@ -2234,7 +2444,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2234,7 +2456,20 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              }
                          }
@@ -5111,7 +5526,7 @@ index 1b197a8..8a33dea 100644
                              #[cfg(target_os = "android")]
                              if let Some(job) = fs::get_job(e.id, &mut self.write_jobs) {
                                  if let Err(error) = job.cancel_document().await {
-@@ -2474,6 +2697,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2474,6 +2709,10 @@ impl<T: InvokeUiSession> Remote<T> {
                      Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
                          self.handler.set_current_display(d_idx);
                      }
@@ -5122,7 +5537,7 @@ index 1b197a8..8a33dea 100644
                      _ => {}
                  },
                  Some(message::Union::TestDelay(t)) => {
-@@ -2805,6 +3032,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2805,6 +3044,20 @@ impl<T: InvokeUiSession> Remote<T> {
              log::debug!("Discarding incoming file clipboard message before login");
              return;
          }
@@ -5143,7 +5558,7 @@ index 1b197a8..8a33dea 100644
          log::debug!("handling cliprdr msg from server peer");
          #[cfg(feature = "flutter")]
          if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
-@@ -3104,6 +3345,30 @@ impl CursorDedupe {
+@@ -3104,6 +3357,30 @@ impl CursorDedupe {
      }
  }
  
@@ -5174,7 +5589,7 @@ index 1b197a8..8a33dea 100644
  struct RemoveJob {
      files: Vec<FileEntry>,
      path: String,
-@@ -3151,6 +3416,241 @@ struct VideoThread {
+@@ -3151,6 +3428,241 @@ struct VideoThread {
      fps_control: FpsControl,
  }
  
@@ -5416,6 +5831,321 @@ index 1b197a8..8a33dea 100644
  impl Drop for VideoThread {
      fn drop(&mut self) {
          // since channels are buffered, messages sent before the disconnect will still be properly received.
+diff --git a/src/clipboard.rs b/src/clipboard.rs
+index 78136a8..61c8667 100644
+--- a/src/clipboard.rs
++++ b/src/clipboard.rs
+@@ -77,26 +77,151 @@ pub fn check_clipboard(
+     side: ClipboardSide,
+     force: bool,
+ ) -> Option<Message> {
+-    let (msg, _) = read_clipboard_message(ctx, side, force)?;
++    clipboards_msg(read_clipboards(ctx, side, force)?)
++}
++
++/// Most bytes one copy may take on the wire, compressed: it goes out as one message that picture
++/// and input wait behind, and the host ends a connection whose send takes 12 s.
++const MAX_SYNC_BYTES: usize = 4 * 1024 * 1024;
++
++/// What may be sent of a copy: all of it, or the formats that fit, as long as what the copy is
++/// about (its text, else its picture) is among them. `None`: the copy is too large.
++#[cfg(not(target_os = "android"))]
++fn fit(mut clipboards: Vec<Clipboard>) -> Option<Vec<Clipboard>> {
++    use base::message_proto::ClipboardFormat::*;
++    if clipboards.iter().map(|c| c.content.len()).sum::<usize>() <= MAX_SYNC_BYTES {
++        return Some(clipboards);
++    }
++    let rank = |c: &Clipboard| match c.format.enum_value() {
++        Ok(Text) => 0,
++        Ok(ImageRgba) => 1,
++        Ok(ImagePng) => 2,
++        _ => 3,
++    };
++    clipboards.sort_by_key(rank);
++    let main = clipboards.first().map(rank)?;
++    let mut left = MAX_SYNC_BYTES;
++    clipboards.retain(|c| {
++        let fits = c.content.len() <= left;
++        if fits {
++            left -= c.content.len();
++        }
++        fits
++    });
++    // Apps on Windows do not read a PNG alone, and a lone HTML is not the picture it came with.
++    (main <= 1 && clipboards.first().map(rank) == Some(main)).then_some(clipboards)
++}
++
++/// The message for a copy, or for one that is too large a notice for the technician (at most one
++/// in 30 s, for all sessions together).
++#[cfg(not(target_os = "android"))]
++pub fn clipboards_msg(clipboards: Vec<Clipboard>) -> Option<Message> {
++    static NOTICED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
++    let mut msg = Message::new();
++    if let Some(clipboards) = fit(clipboards) {
++        msg.set_multi_clipboards(MultiClipboards {
++            clipboards,
++            ..Default::default()
++        });
++        return Some(msg);
++    }
++    log::info!("Clipboard content over {MAX_SYNC_BYTES} bytes not sent");
++    let mut noticed = NOTICED.lock().unwrap();
++    if noticed.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
++        return None;
++    }
++    *noticed = Some(std::time::Instant::now());
++    msg.set_message_box(MessageBox {
++        msgtype: "info".to_owned(),
++        title: "tether-clipboard-large".to_owned(),
++        text: "What was copied is too large for the shared clipboard (over 4 MB). Send it as a file instead.".to_owned(),
++        ..Default::default()
++    });
+     Some(msg)
+ }
+ 
++/// Apps that copy through OLE, such as WinForms `Clipboard.SetImage` and PowerShell
++/// `Set-Clipboard`, change the clipboard two or three times per copy: `OleSetClipboard` offers
++/// the formats, then `OleFlushClipboard` renders them. Reading at every change sends the copy
++/// more than once, and opening the clipboard before the app has flushed makes its copy fail
++/// ("Requested Clipboard operation did not succeed").
++///
++/// Returns the clipboard sequence number to read at, or `None` to skip this change: `last_read`
++/// already read it, or another writer took over during the wait and the notification of its change
++/// reads it. While OLE owns the clipboard, this waits until the clipboard has been closed and
++/// unchanged for `CLIPBOARD_SETTLE`, at most `MAX_WAIT`; any other owner, and a copy with files, is
++/// read at once, as before.
++#[cfg(target_os = "windows")]
++pub fn settled_clipboard_seq(last_read: u32) -> Option<u32> {
++    const CLIPBOARD_SETTLE: Duration = Duration::from_millis(200);
++    const POLL: Duration = Duration::from_millis(20);
++    const MAX_WAIT: Duration = Duration::from_secs(2);
++    use std::time::Instant;
++    use winapi::um::winuser::{
++        GetClipboardSequenceNumber, GetOpenClipboardWindow, IsClipboardFormatAvailable, CF_HDROP,
++    };
++    // 0 means the sequence number is not available; read every change then.
++    let mut seq = unsafe { GetClipboardSequenceNumber() };
++    if seq != 0 && seq == last_read {
++        return None;
++    }
++    // The file clipboard sends a file copy at once. Its text, sent later, would replace the files
++    // on the peer.
++    let has_files = || unsafe { IsClipboardFormatAvailable(CF_HDROP) } != 0;
++    if has_files() {
++        return Some(seq);
++    }
++    let start = Instant::now();
++    let mut settled_from = start;
++    while is_ole_clipboard_owner() {
++        if settled_from.elapsed() >= CLIPBOARD_SETTLE || start.elapsed() >= MAX_WAIT {
++            return Some(seq);
++        }
++        std::thread::sleep(POLL);
++        let now = unsafe { GetClipboardSequenceNumber() };
++        // A number seen after a takeover, or with files on offer, belongs to a new copy.
++        if !is_ole_clipboard_owner() || has_files() {
++            break;
++        }
++        // OleFlushClipboard keeps the clipboard open while it renders, without a new number.
++        if now != seq || !unsafe { GetOpenClipboardWindow() }.is_null() {
++            seq = now;
++            settled_from = Instant::now();
++        }
++    }
++    // A new copy is read by its own notification. Otherwise the OLE owner went away, or offered
++    // files, without changing the clipboard.
++    (unsafe { GetClipboardSequenceNumber() } == seq).then_some(seq)
++}
++
++#[cfg(target_os = "windows")]
++fn is_ole_clipboard_owner() -> bool {
++    use winapi::um::winuser::{GetClassNameW, GetClipboardOwner};
++    let owner = unsafe { GetClipboardOwner() };
++    if owner.is_null() {
++        return false;
++    }
++    let mut class = [0u16; 32];
++    let len = unsafe { GetClassNameW(owner, class.as_mut_ptr(), class.len() as _) };
++    len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "CLIPBRDWNDCLASS"
++}
++
++
+ #[cfg(target_os = "linux")]
+ pub fn peek_clipboard(
+     ctx: &mut Option<ClipboardContext>,
+     side: ClipboardSide,
+     force: bool,
+ ) -> Option<Message> {
+-    let (msg, _) = read_clipboard_message(ctx, side, force)?;
+-    Some(msg)
++    clipboards_msg(read_clipboards(ctx, side, force)?)
+ }
+ 
+ #[cfg(not(target_os = "android"))]
+-fn read_clipboard_message(
++fn read_clipboards(
+     ctx: &mut Option<ClipboardContext>,
+     side: ClipboardSide,
+     force: bool,
+-) -> Option<(Message, MultiClipboards)> {
++) -> Option<Vec<Clipboard>> {
+     if ctx.is_none() {
+         *ctx = ClipboardContext::new().ok();
+     }
+@@ -104,10 +229,7 @@ fn read_clipboard_message(
+     match ctx2.get(side, force) {
+         Ok(content) => {
+             if !content.is_empty() {
+-                let mut msg = Message::new();
+-                let clipboards = proto::create_multi_clipboards(content);
+-                msg.set_multi_clipboards(clipboards.clone());
+-                return Some((msg, clipboards));
++                return Some(proto::create_multi_clipboards(content).clipboards);
+             }
+         }
+         Err(e) => {
+@@ -248,6 +370,9 @@ pub fn check_clipboard_cm() -> ResultType<MultiClipboards> {
+ 
+ #[cfg(not(target_os = "android"))]
+ fn update_clipboard_(multi_clipboards: Vec<Clipboard>, side: ClipboardSide) {
++    // One received copy at a time: each is unpacked in memory as a whole.
++    static UNPACK: Mutex<()> = Mutex::new(());
++    let _lock = UNPACK.lock().unwrap();
+     let to_update_data = proto::from_multi_clipboards(multi_clipboards);
+     if to_update_data.is_empty() {
+         return;
+@@ -580,17 +705,22 @@ pub fn get_current_clipboard_msg(
+             return None;
+         }
+     };
+-    let (msg, multi_clipboards) = read_clipboard_message(&mut Some(ctx), side, true)?;
+-    if multi_clipboards.clipboards.is_empty() {
++    // Without a notice when it is too large: nobody has just copied it.
++    let clipboards = fit(read_clipboards(&mut Some(ctx), side, true)?)?;
++    if clipboards.is_empty() {
+         return None;
+     }
+ 
+     if is_support_multi_clipboard(peer_version, peer_platform) {
++        let mut msg = Message::new();
++        msg.set_multi_clipboards(MultiClipboards {
++            clipboards,
++            ..Default::default()
++        });
+         Some(msg)
+     } else {
+         // Find the first text clipboard and send it.
+-        multi_clipboards
+-            .clipboards
++        clipboards
+             .iter()
+             .find(|c| c.format.enum_value() == Ok(base::message_proto::ClipboardFormat::Text))
+             .map(|c| {
+@@ -745,12 +875,13 @@ mod proto {
+     }
+ 
+     #[cfg(not(target_os = "android"))]
+-    fn from_clipboard(clipboard: Clipboard) -> Option<ClipboardData> {
+-        let data = if clipboard.compress {
++    fn from_clipboard(clipboard: Clipboard, left: &mut usize) -> Option<ClipboardData> {
++        let data: Vec<u8> = if clipboard.compress {
+             decompress(&clipboard.content)
+         } else {
+             clipboard.content.into()
+         };
++        *left = left.checked_sub(data.len())?;
+         match clipboard.format.enum_value() {
+             Ok(ClipboardFormat::Text) => String::from_utf8(data).ok().map(ClipboardData::Text),
+             Ok(ClipboardFormat::Rtf) => String::from_utf8(data).ok().map(ClipboardData::Rtf),
+@@ -770,7 +901,10 @@ mod proto {
+             Ok(ClipboardFormat::ImageSvg) => Some(ClipboardData::Image(arboard::ImageData::svg(
+                 std::str::from_utf8(&data).unwrap_or_default(),
+             ))),
+-            Ok(ClipboardFormat::Special) => {
++            // The only one that is sent.
++            Ok(ClipboardFormat::Special)
++                if clipboard.special_name == super::CLIPBOARD_FORMAT_EXCEL_XML_SPREADSHEET =>
++            {
+                 Some(ClipboardData::Special((clipboard.special_name, data)))
+             }
+             _ => None,
+@@ -779,9 +913,11 @@ mod proto {
+ 
+     #[cfg(not(target_os = "android"))]
+     pub fn from_multi_clipboards(multi_clipboards: Vec<Clipboard>) -> Vec<ClipboardData> {
++        // Unpacked bytes of one copy: an 8K picture as RGBA (133 MB) with its PNG and text fits.
++        let mut left = 512 << 20;
+         multi_clipboards
+             .into_iter()
+-            .filter_map(from_clipboard)
++            .filter_map(|c| from_clipboard(c, &mut left))
+             .collect()
+     }
+ 
+@@ -809,12 +945,13 @@ mod proto {
+     #[cfg(all(test, not(target_os = "android")))]
+     mod tests {
+         use super::{from_clipboard, special_to_proto};
++        use crate::clipboard::CLIPBOARD_FORMAT_EXCEL_XML_SPREADSHEET;
+         use arboard::ClipboardData;
+ 
+         #[test]
+         fn preserves_uncompressed_special_clipboard_data() {
+             let data = vec![0x01, 0x02, 0x03];
+-            let name = "custom-format".to_owned();
++            let name = CLIPBOARD_FORMAT_EXCEL_XML_SPREADSHEET.to_owned();
+ 
+             let clipboard = special_to_proto(data.clone(), name.clone());
+ 
+@@ -822,14 +959,47 @@ mod proto {
+             assert_eq!(clipboard.content.as_ref(), data.as_slice());
+             assert_eq!(clipboard.special_name, name);
+             assert!(matches!(
+-                from_clipboard(clipboard),
++                from_clipboard(clipboard.clone(), &mut 3),
+                 Some(ClipboardData::Special((restored_name, restored_data)))
+                     if restored_name == name && restored_data == data
+             ));
++            // Over what one copy may unpack to, and a format nobody sends.
++            assert!(from_clipboard(clipboard, &mut 2).is_none());
++            let unknown = special_to_proto(data, "custom-format".to_owned());
++            assert!(from_clipboard(unknown, &mut 3).is_none());
+         }
+     }
+ }
+ 
++#[cfg(all(test, not(target_os = "android")))]
++mod size_tests {
++    use super::{fit, MAX_SYNC_BYTES};
++    use base::message_proto::{Clipboard, ClipboardFormat, ClipboardFormat::*};
++
++    fn kept(copy: &[(ClipboardFormat, usize)]) -> Option<Vec<ClipboardFormat>> {
++        let copy = copy.iter().map(|(format, len)| Clipboard {
++            content: vec![0; *len].into(),
++            format: (*format).into(),
++            ..Default::default()
++        });
++        fit(copy.collect()).map(|c| c.iter().map(|c| c.format.enum_value().unwrap()).collect())
++    }
++
++    #[test]
++    fn a_copy_over_the_limit_keeps_what_it_is_about_or_is_not_sent() {
++        const MAX: usize = MAX_SYNC_BYTES;
++        assert_eq!(kept(&[(Html, 1), (Text, MAX - 1)]), Some(vec![Html, Text]));
++        assert_eq!(kept(&[(Text, MAX + 1)]), None);
++        // Excel: the text goes without the picture of the cells; the sum counts.
++        assert_eq!(kept(&[(ImageRgba, MAX), (Html, 1), (Text, 1)]), Some(vec![Text, Html]));
++        // A picture goes without its PNG, but not as a PNG alone.
++        assert_eq!(kept(&[(ImagePng, MAX), (ImageRgba, MAX)]), Some(vec![ImageRgba]));
++        assert_eq!(kept(&[(ImagePng, 1), (ImageRgba, MAX + 1)]), None);
++        assert_eq!(kept(&[(Html, 1), (ImageRgba, MAX + 1)]), None);
++        assert_eq!(kept(&[(Html, 1), (Text, MAX + 1)]), None);
++    }
++}
++
+ #[cfg(all(test, not(target_os = "android")))]
+ mod rgba_tests {
+     use super::valid_rgba_dimensions;
 diff --git a/src/clipboard_file.rs b/src/clipboard_file.rs
 index 6ec0818..fc3ca33 100644
 --- a/src/clipboard_file.rs
@@ -6917,19 +7647,21 @@ index 7e7ea5f..2a28996 100644
 +    Config::set_option("tether-release-hint".to_owned(), value);
 +}
 diff --git a/src/server.rs b/src/server.rs
-index a88e33a..ac994de 100644
+index a88e33a..ba40800 100644
 --- a/src/server.rs
 +++ b/src/server.rs
-@@ -71,6 +71,8 @@ pub mod input_service {
+@@ -71,6 +71,10 @@ pub mod input_service {
  }
  
  mod connection;
 +#[cfg(not(any(target_os = "android", target_os = "ios")))]
 +pub mod own_ui_guard;
++#[cfg(windows)]
++mod console_text;
  mod login_failure_check;
  pub(crate) mod port_forward_mux;
  pub mod display_service;
-@@ -120,6 +122,11 @@ pub struct Server {
+@@ -120,6 +124,11 @@ pub struct Server {
  pub type ServerPtr = Arc<RwLock<Server>>;
  pub type ServerPtrWeak = Weak<RwLock<Server>>;
  
@@ -6941,7 +7673,7 @@ index a88e33a..ac994de 100644
  #[cfg(test)]
  pub fn new_for_test() -> ServerPtr {
      Arc::new(RwLock::new(Server {
-@@ -259,10 +266,36 @@ pub async fn create_tcp_connection(
+@@ -259,10 +268,36 @@ pub async fn create_tcp_connection(
      Ok(())
  }
  
@@ -6978,7 +7710,7 @@ index a88e33a..ac994de 100644
      if secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES {
          let mut sk_ = [0u8; sign::SECRETKEYBYTES];
          sk_[..].copy_from_slice(&sk);
-@@ -314,13 +347,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
+@@ -314,13 +349,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                                  &pk.asymmetric_value,
                                  &our_sk_b,
                              )?;
@@ -6993,7 +7725,7 @@ index a88e33a..ac994de 100644
                              stream.set_negotiated_key(
                                  key,
                                  false,
-@@ -334,11 +361,15 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
+@@ -334,11 +363,15 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                          } else if pk.asymmetric_value.is_empty() {
                              Config::set_key_confirmed(false);
                              log::info!("Force to update pk");
@@ -7009,7 +7741,7 @@ index a88e33a..ac994de 100644
                      }
                  } else {
                      bail!("Handshake failed: invalid message format");
-@@ -407,11 +438,26 @@ async fn create_relay_connection_(
+@@ -407,11 +440,26 @@ async fn create_relay_connection_(
      // The proxy's address family does not constrain the relay target.
      let relay_server = crate::check_port(relay_server, RELAY_PORT);
      let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
@@ -7041,7 +7773,7 @@ index a88e33a..ac994de 100644
      let mut msg_out = RendezvousMessage::new();
      let licence_key = crate::get_key(true).await;
      msg_out.set_request_relay(RequestRelay {
-@@ -1059,3 +1105,23 @@ mod windows_gui_startup_tests {
+@@ -1059,3 +1107,23 @@ mod windows_gui_startup_tests {
          );
      }
  }
@@ -7065,6 +7797,272 @@ index a88e33a..ac994de 100644
 +        assert!(check_kx_pick(0, 1, false).is_ok());
 +    }
 +}
+diff --git a/src/server/audio_service.rs b/src/server/audio_service.rs
+index 7b5addb..b452ded 100644
+--- a/src/server/audio_service.rs
++++ b/src/server/audio_service.rs
+@@ -217,13 +217,18 @@ mod cpal_impl {
+         static ref HOST_SCREEN_CAPTURE_KIT: Result<Host, cpal::HostUnavailable> = cpal::host_from_id(cpal::HostId::ScreenCaptureKit);
+     }
+ 
++    const DEFAULT_DEVICE_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
++
+     #[derive(Default)]
+     pub struct State {
+         stream: Option<ActiveCaptureStream>,
++        device_checked: Option<std::time::Instant>,
+     }
+ 
+     struct ActiveCaptureStream {
+         stream: Option<Box<dyn StreamTrait>>,
++        /// The system's default device it captures; `None`: a device chosen by name.
++        default_device: Option<String>,
+         format: Arc<Message>,
+         _encoder_worker: audio_capture_queue::CaptureEncoderWorker,
+         errors: CaptureErrorHandler,
+@@ -281,6 +286,18 @@ mod cpal_impl {
+                 // Recreate on the service thread, outside the capture callbacks.
+                 log::warn!("Recreating audio capture stream after an error");
+                 super::restart();
++            } else if state
++                .device_checked
++                .map_or(true, |t| t.elapsed() >= DEFAULT_DEVICE_CHECK)
++            {
++                state.device_checked = Some(std::time::Instant::now());
++                // The device before often stays valid and is merely silent: no error tells.
++                if stream.default_device.is_some()
++                    && moved(stream.default_device.as_deref(), default_device_name().as_deref())
++                {
++                    log::info!("The default audio device changed");
++                    super::restart();
++                }
+             }
+         }
+         if !RESTARTING.load(Ordering::SeqCst) {
+@@ -290,6 +307,32 @@ mod cpal_impl {
+         }
+     }
+ 
++    /// shortcut: by name, two devices of one name count as one; compare endpoint ids if that is
++    /// ever reported.
++    fn moved(captured: Option<&str>, now: Option<&str>) -> bool {
++        // No default device for a moment (between two of them): nothing to move to yet.
++        now.is_some() && now != captured
++    }
++
++    /// What `get_device` captures unless a device is chosen by name.
++    fn default_device_name() -> Option<String> {
++        if !super::get_audio_input().is_empty() {
++            return None;
++        }
++        #[cfg(windows)]
++        let device = HOST.default_output_device();
++        #[cfg(not(windows))]
++        let device = HOST.default_input_device();
++        device?.name().ok()
++    }
++
++    #[test]
++    fn follows_the_default_device() {
++        assert!(moved(Some("Speakers"), Some("Headset")));
++        assert!(!moved(Some("Speakers"), Some("Speakers")));
++        assert!(!moved(Some("Speakers"), None));
++    }
++
+     #[derive(Clone, Copy)]
+     struct CaptureFrameProcessorConfig {
+         input_rate: u32,
+@@ -473,6 +516,7 @@ mod cpal_impl {
+ 
+     fn play(sp: &GenericService) -> ResultType<ActiveCaptureStream> {
+         use cpal::SampleFormat::*;
++        let default_device = default_device_name();
+         let (device, config) = get_device()?;
+         let sp = sp.clone();
+         // Sample rate must be one of 8000, 12000, 16000, 24000, or 48000.
+@@ -521,6 +565,7 @@ mod cpal_impl {
+         log::info!("Audio capture start call succeeded");
+         Ok(ActiveCaptureStream {
+             stream: Some(Box::new(stream)),
++            default_device,
+             format: Arc::new(create_format_msg(sample_rate, ch as _)),
+             _encoder_worker: encoder_worker,
+             errors,
+diff --git a/src/server/clipboard_service.rs b/src/server/clipboard_service.rs
+index c331cd5..9ecc899 100644
+--- a/src/server/clipboard_service.rs
++++ b/src/server/clipboard_service.rs
+@@ -76,6 +76,8 @@ fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
+         #[cfg(target_os = "windows")]
+         rt: None,
+     };
++    #[cfg(target_os = "windows")]
++    let mut last_read = 0;
+ 
+     while sp.ok() {
+         match rx_cb_result.recv_timeout(Duration::from_millis(INTERVAL)) {
+@@ -85,6 +87,13 @@ fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
+                     handler.check_clipboard_file();
+                     continue;
+                 }
++                #[cfg(target_os = "windows")]
++                {
++                    let Some(seq) = crate::clipboard::settled_clipboard_seq(last_read) else {
++                        continue;
++                    };
++                    last_read = seq;
++                }
+                 if let Some(msg) = handler.get_clipboard_msg() {
+                     sp.send(msg);
+                 }
+@@ -206,26 +215,21 @@ impl Handler {
+                     // Maybe there's something wrong reading the clipboard data in cm, but no error msg is returned.
+                     // The clipboard data should not be empty, the last line will try again to get the clipboard data.
+                     if !data.is_empty() {
+-                        let mut msg = Message::new();
+-                        let multi_clipboards = MultiClipboards {
+-                            clipboards: data
+-                                .into_iter()
+-                                .map(|c| Clipboard {
+-                                    compress: c.compress,
+-                                    content: c.content,
+-                                    width: c.width,
+-                                    height: c.height,
+-                                    format: ClipboardFormat::from_i32(c.format)
+-                                        .unwrap_or(ClipboardFormat::Text)
+-                                        .into(),
+-                                    special_name: c.special_name,
+-                                    ..Default::default()
+-                                })
+-                                .collect(),
+-                            ..Default::default()
+-                        };
+-                        msg.set_multi_clipboards(multi_clipboards);
+-                        return Some(msg);
++                        let clipboards = data
++                            .into_iter()
++                            .map(|c| Clipboard {
++                                compress: c.compress,
++                                content: c.content,
++                                width: c.width,
++                                height: c.height,
++                                format: ClipboardFormat::from_i32(c.format)
++                                    .unwrap_or(ClipboardFormat::Text)
++                                    .into(),
++                                special_name: c.special_name,
++                                ..Default::default()
++                            })
++                            .collect();
++                        return crate::clipboard::clipboards_msg(clipboards);
+                     }
+                 }
+             }
+@@ -281,8 +285,8 @@ impl Handler {
+ 
+         if let Some(stream) = &mut self.stream {
+             loop {
+-                match rt.block_on(stream.next_timeout(800))? {
+-                    Some(Data::ClipboardNonFile(Some((err, mut contents)))) => {
++                match rt.block_on(stream.next_timeout(800)) {
++                    Ok(Some(Data::ClipboardNonFile(Some((err, mut contents))))) => {
+                         if !err.is_empty() {
+                             bail!("{}", err);
+                         } else {
+@@ -311,16 +315,23 @@ impl Handler {
+                                         // Reconnect to avoid the next raw data remaining in the buffer.
+                                         self.stream = None;
+                                         log::debug!("Failed to get raw clipboard data: {}", e);
++                                        return Err(e.into());
+                                     }
+                                 }
+                             }
+                             return Ok(contents);
+                         }
+                     }
+-                    Some(Data::ClipboardFile(ClipboardFile::MonitorReady)) => {
++                    Ok(Some(Data::ClipboardFile(ClipboardFile::MonitorReady))) => {
+                         // ClipboardFile::MonitorReady is the first message sent by cm.
+                     }
+-                    _ => {
++                    Err(e) => {
++                        // A late answer would pass for the one to the next request.
++                        self.stream = None;
++                        return Err(e);
++                    }
++                    Ok(_) => {
++                        self.stream = None;
+                         bail!("failed to get clipboard data from cm");
+                     }
+                 }
+@@ -344,6 +355,68 @@ fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
+     Ok(())
+ }
+ 
++#[cfg(all(test, windows))]
++mod windows_tests {
++    use super::*;
++    use parity_tokio_ipc::{dummy_endpoint, Endpoint};
++
++    #[test]
++    fn clipboard_timeout_disconnects_cm() -> ResultType<()> {
++        let rt = Runtime::new()?;
++        let path = dummy_endpoint();
++        let mut listener = rt.block_on(async { Endpoint::new(path.clone()).incoming() })?;
++        let client = rt.block_on(Endpoint::connect(&path))?;
++        let mut cm = ipc::Connection::new(rt.block_on(listener.next()).unwrap()?);
++        let mut handler = Handler {
++            ctx: None,
++            stream: Some(ipc::ConnectionTmpl::new(client)),
++            rt: Some(rt),
++        };
++
++        let err = handler.read_clipboard_from_cm_ipc().unwrap_err();
++        assert!(err.is::<tokio::time::error::Elapsed>());
++        let rt = handler.rt.as_ref().unwrap();
++        let request = rt.block_on(cm.next_timeout(2000))?;
++        assert!(matches!(request, Some(Data::ClipboardNonFile(None))));
++        assert!(matches!(rt.block_on(cm.next_timeout2(2000)), Some(Err(_))));
++        Ok(())
++    }
++
++    #[test]
++    fn clipboard_raw_timeout_returns_error() -> ResultType<()> {
++        let rt = Runtime::new()?;
++        let path = dummy_endpoint();
++        let mut listener = rt.block_on(async { Endpoint::new(path.clone()).incoming() })?;
++        let client = rt.block_on(Endpoint::connect(&path))?;
++        let mut cm = ipc::Connection::new(rt.block_on(listener.next()).unwrap()?);
++        let entry = ClipboardNonFile {
++            compress: false,
++            content: Bytes::new(),
++            content_len: 4096,
++            next_raw: true,
++            width: 32,
++            height: 32,
++            format: ClipboardFormat::ImageRgba as i32,
++            special_name: String::new(),
++        };
++        let response = Data::ClipboardNonFile(Some((String::new(), vec![entry])));
++        // Queue the reply first so only the raw frame can time out.
++        rt.block_on(cm.send(&response))?;
++        let mut handler = Handler {
++            ctx: None,
++            stream: Some(ipc::ConnectionTmpl::new(client)),
++            rt: Some(rt),
++        };
++
++        let err = handler.read_clipboard_from_cm_ipc().unwrap_err();
++        assert!(err.is::<tokio::time::error::Elapsed>());
++        let rt = handler.rt.as_ref().unwrap();
++        let request = rt.block_on(cm.next_timeout(2000))?;
++        assert!(matches!(request, Some(Data::ClipboardNonFile(None))));
++        Ok(())
++    }
++}
++
+ #[cfg(test)]
+ #[cfg(target_os = "linux")]
+ mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
 index 4b2eec8..fa2f865 100644
 --- a/src/server/connection.rs
@@ -9330,8 +10328,486 @@ index 4b2eec8..fa2f865 100644
 +        let _ = writeln!(f, "{line}");
 +    }
 +}
+diff --git a/src/server/console_text.rs b/src/server/console_text.rs
+new file mode 100644
+index 0000000..f6fa472
+--- /dev/null
++++ b/src/server/console_text.rs
+@@ -0,0 +1,472 @@
++//! Tether: text typed into a console window of this Windows computer (Command Prompt, PowerShell,
++//! Windows Terminal).
++//!
++//! Characters injected as such (`KEYEVENTF_UNICODE`) do not arrive there, so for a console in the
++//! foreground, and only for one, `input_service` types a text with the keys of the layout in use.
++//! The sign-in screen, admin prompts and all other windows keep getting the characters.
++
++use std::collections::HashMap;
++use winapi::{
++    ctypes::c_int,
++    shared::{
++        minwindef::{HKL, UINT},
++        windef::HWND,
++    },
++    um::{stringapiset::WideCharToMultiByte, winnls::*, winnt::*, winuser::*},
++};
++
++// winnls.h, missing in winapi.
++const LOCALE_IDEFAULTANSICODEPAGE: u32 = 0x1004;
++const LOCALE_RETURN_NUMBER: u32 = 0x2000_0000;
++
++/// A key press with what is held meanwhile.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Stroke {
++    vk: u8,
++    scan: u8,
++    shift: bool,
++    altgr: bool,
++}
++
++/// The typing keys of a keyboard layout.
++struct Layout {
++    /// The simplest press first.
++    keys: Vec<(char, Stroke)>,
++    /// These type nothing by themselves; what they make of the next key is asked with `compose`.
++    dead: Vec<Stroke>,
++}
++
++/// The presses that type `c`: one key, or a dead key and the key after it ("^" is the dead key and
++/// Space on a German keyboard). `None`: the layout cannot type it.
++fn strokes(
++    c: char,
++    layout: &Layout,
++    mut compose: impl FnMut(Stroke, Stroke) -> Option<char>,
++) -> Option<Vec<Stroke>> {
++    if let Some((_, key)) = layout.keys.iter().find(|(k, _)| *k == c) {
++        return Some(vec![*key]);
++    }
++    for dead in &layout.dead {
++        for (_, key) in &layout.keys {
++            if compose(*dead, *key) == Some(c) {
++                return Some(vec![*dead, *key]);
++            }
++        }
++    }
++    None
++}
++
++/// One event for `SendInput`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Press {
++    vk: u8,
++    scan: u8,
++    extended: bool,
++    up: bool,
++}
++
++const fn press(vk: c_int, scan: u8) -> Press {
++    Press {
++        vk: vk as u8,
++        scan,
++        extended: false,
++        up: false,
++    }
++}
++
++fn presses(strokes: &[Stroke]) -> Vec<Press> {
++    // Both keys of AltGr: whether Windows adds the Ctrl itself depends on the layout.
++    const ALTGR: [Press; 2] = [
++        press(VK_LCONTROL, 0x1D),
++        Press {
++            extended: true,
++            ..press(VK_RMENU, 0x38)
++        },
++    ];
++    let mut all = vec![];
++    for s in strokes {
++        let mut held = vec![];
++        if s.shift {
++            held.push(press(VK_LSHIFT, 0x2A));
++        }
++        if s.altgr {
++            held.extend(ALTGR);
++        }
++        held.push(press(s.vk as _, s.scan));
++        all.extend(&held);
++        all.extend(held.iter().rev().map(|p| Press { up: true, ..*p }));
++    }
++    all
++}
++
++/// Alt held while 0 and the number of an ANSI character are typed on the number pad.
++fn alt_code(ansi: u8) -> Vec<Press> {
++    const SCAN: [u8; 10] = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
++    let alt = press(VK_LMENU, 0x38);
++    let mut all = vec![alt];
++    for digit in format!("{ansi:04}").bytes().map(|b| b - b'0') {
++        let key = press(VK_NUMPAD0 + digit as c_int, SCAN[digit as usize]);
++        all.extend([key, Press { up: true, ..key }]);
++    }
++    all.push(Press { up: true, ..alt });
++    all
++}
++
++/// Types `text` if a console window is in the foreground; `false`: it is not, nothing was typed.
++/// `as_character` gets what neither a key nor an Alt code can type.
++pub fn type_text(text: &str, mut as_character: impl FnMut(&str)) -> bool {
++    let Some((conhost, hkl)) = foreground_console() else {
++        return false;
++    };
++    let layout = read_layout(hkl);
++    release_held();
++    let mut known = HashMap::new();
++    for c in text.replace("\r\n", "\r").replace('\n', "\r").chars() {
++        let keys = known.entry(c).or_insert_with(|| {
++            strokes(c, &layout, |dead, key| compose(dead, key, hkl))
++                .map(|s| presses(&s))
++                // Windows Terminal takes characters it is sent, and not every version Alt codes.
++                .or_else(|| ansi(c, hkl).filter(|_| conhost).map(alt_code))
++        });
++        match keys {
++            Some(keys) => send(keys),
++            None => as_character(c.encode_utf8(&mut [0; 4])),
++        }
++    }
++    true
++}
++
++/// Whether the foreground window is a classic console (`true`) or Windows Terminal, and the
++/// layout its keys go through. `None` also with an input method, which would take the keys.
++fn foreground_console() -> Option<(bool, HKL)> {
++    #[link(name = "imm32")]
++    extern "system" {
++        fn ImmGetDefaultIMEWnd(hwnd: HWND) -> HWND;
++    }
++    unsafe {
++        let window = GetForegroundWindow();
++        let mut class = [0u16; 64];
++        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as _);
++        let conhost = match String::from_utf16_lossy(&class[..len.max(0) as usize]).as_str() {
++            "ConsoleWindowClass" => true,
++            "CASCADIA_HOSTING_WINDOW_CLASS" => false,
++            _ => return None,
++        };
++        // A classic console window claims to belong to the program in it, whose thread has no
++        // layout; its input method window belongs to the thread that really gets the keys.
++        let ime = ImmGetDefaultIMEWnd(window);
++        let owner = if ime.is_null() { window } else { ime };
++        let hkl = GetKeyboardLayout(GetWindowThreadProcessId(owner, std::ptr::null_mut()));
++        let input_method = matches!(
++            PRIMARYLANGID(hkl as usize as u16),
++            LANG_CHINESE | LANG_JAPANESE | LANG_KOREAN | LANG_VIETNAMESE
++        );
++        (!hkl.is_null() && !input_method).then_some((conhost, hkl))
++    }
++}
++
++/// What the key types: its character, `Err` for a dead key. `flags` 4: the state of the keyboard
++/// (a dead key waiting for its letter) stays as it is, from Windows 10 1607 on.
++fn typed(s: Stroke, flags: UINT, hkl: HKL) -> Result<Option<char>, ()> {
++    let mut state = [0u8; 256];
++    let held = [
++        (s.shift, [VK_SHIFT, VK_LSHIFT]),
++        (s.altgr, [VK_CONTROL, VK_LCONTROL]),
++        (s.altgr, [VK_MENU, VK_RMENU]),
++    ];
++    for (_, keys) in held.iter().filter(|(on, _)| *on) {
++        keys.iter().for_each(|k| state[*k as usize] = 0x80);
++    }
++    let mut out = [0u16; 8];
++    let (vk, scan) = (s.vk as _, s.scan as _);
++    let n = unsafe { ToUnicodeEx(vk, scan, state.as_ptr(), out.as_mut_ptr(), 8, flags, hkl) };
++    match n {
++        1 => Ok(char::from_u32(out[0] as _)),
++        n if n < 0 => Err(()),
++        _ => Ok(None),
++    }
++}
++
++const SPACE: Stroke = Stroke {
++    vk: VK_SPACE as _,
++    scan: 0x39,
++    shift: false,
++    altgr: false,
++};
++
++fn read_layout(hkl: HKL) -> Layout {
++    // The typing keys without the number pad, Escape and Backspace.
++    let scans = (0x02..=0x0D)
++        .chain(0x0F..=0x1C)
++        .chain(0x1E..=0x29)
++        .chain(0x2B..=0x35)
++        .chain([0x39, 0x56, 0x73, 0x7D]);
++    let mut layout = Layout {
++        keys: vec![],
++        dead: vec![],
++    };
++    for (altgr, shift) in [(false, false), (false, true), (true, false), (true, true)] {
++        for scan in scans.clone() {
++            let vk = unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, hkl) } as u8;
++            let (scan, s) = (scan as u8, |scan| Stroke { vk, scan, shift, altgr });
++            match typed(s(scan), 4, hkl) {
++                Ok(Some(c)) if vk != 0 && (!c.is_control() || matches!(c, '\r' | '\t')) => {
++                    layout.keys.push((c, s(scan)))
++                }
++                Err(()) => {
++                    layout.dead.push(s(scan));
++                    // Before Windows 10 1607 the dead key waits now; elsewhere this does nothing.
++                    typed(SPACE, 4, hkl).ok();
++                }
++                _ => {}
++            }
++        }
++    }
++    layout
++}
++
++/// What `key` types right after the dead key `dead`.
++fn compose(dead: Stroke, key: Stroke, hkl: HKL) -> Option<char> {
++    typed(dead, 0, hkl).err()?;
++    typed(key, 0, hkl).ok()?
++}
++
++/// `c` in the code page Alt codes use, that of the layout's language.
++fn ansi(c: char, hkl: HKL) -> Option<u8> {
++    let mut utf16 = [0u16; 2];
++    if c.is_control() || c.encode_utf16(&mut utf16).len() != 1 {
++        return None;
++    }
++    let (mut page, mut out, mut missing) = (0u32, 0u8, 0);
++    unsafe {
++        GetLocaleInfoW(
++            hkl as usize as u16 as u32,
++            LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
++            &mut page as *mut u32 as _,
++            2,
++        );
++        let n = WideCharToMultiByte(
++            page,
++            WC_NO_BEST_FIT_CHARS,
++            utf16.as_ptr(),
++            1,
++            &mut out as *mut u8 as _,
++            1,
++            std::ptr::null(),
++            &mut missing,
++        );
++        (page != 0 && n == 1 && missing == 0).then_some(out)
++    }
++}
++
++/// A key held on either side would turn the text into shortcuts.
++fn release_held() {
++    let held = [
++        (VK_LSHIFT, 0x2A, false),
++        (VK_RSHIFT, 0x36, false),
++        (VK_LCONTROL, 0x1D, false),
++        (VK_RCONTROL, 0x1D, true),
++        (VK_LMENU, 0x38, false),
++        (VK_RMENU, 0x38, true),
++        (VK_LWIN, 0x5B, true),
++        (VK_RWIN, 0x5C, true),
++    ];
++    let up = held
++        .into_iter()
++        .filter(|(vk, ..)| unsafe { GetAsyncKeyState(*vk) } < 0)
++        .map(|(vk, scan, extended)| Press {
++            extended,
++            up: true,
++            ..press(vk, scan)
++        });
++    send(&up.collect::<Vec<_>>());
++}
++
++/// In one call: nothing typed at the computer gets in between.
++fn send(keys: &[Press]) {
++    let mut inputs: Vec<INPUT> = keys
++        .iter()
++        .map(|p| unsafe {
++            let mut input: INPUT = std::mem::zeroed();
++            input.type_ = INPUT_KEYBOARD;
++            let ki = input.u.ki_mut();
++            ki.wVk = p.vk as _;
++            ki.wScan = p.scan as _;
++            ki.dwFlags = if p.extended { KEYEVENTF_EXTENDEDKEY } else { 0 }
++                | if p.up { KEYEVENTF_KEYUP } else { 0 };
++            ki.dwExtraInfo = enigo::ENIGO_INPUT_EXTRA_VALUE;
++            input
++        })
++        .collect();
++    if inputs.is_empty() {
++        return;
++    }
++    let (n, size) = (inputs.len() as _, std::mem::size_of::<INPUT>() as _);
++    if unsafe { SendInput(n, inputs.as_mut_ptr(), size) } != n {
++        hbb_common::throttled_log!(
++            std::time::Duration::from_secs(60),
++            warn,
++            "Not all keys of a text reached the console"
++        );
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// First scan code, what the keys from there on type, the same with Shift.
++    type Rows = &'static [(u8, &'static str, &'static str)];
++    const US: Rows = &[
++        (0x02, "1234567890-=", "!@#$%^&*()_+"),
++        (0x0F, "\tqwertyuiop[]\r", " QWERTYUIOP{} "),
++        (0x1E, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
++        (0x2B, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
++        (0x39, " ", " "),
++    ];
++    const GERMAN: Rows = &[
++        (0x02, "1234567890ß", "!\"§$%&/()=?"),
++        (0x0F, "\tqwertzuiopü+\r", " QWERTZUIOPÜ* "),
++        (0x1E, "asdfghjklöä", "ASDFGHJKLÖÄ"),
++        (0x29, "", "°"),
++        (0x2B, "#yxcvbnm,.-", "'YXCVBNM;:_"),
++        (0x39, " ", " "),
++        (0x56, "<", ">"),
++    ];
++    const GERMAN_ALTGR: &[(u8, char)] = &[
++        (0x03, '²'),
++        (0x04, '³'),
++        (0x08, '{'),
++        (0x09, '['),
++        (0x0A, ']'),
++        (0x0B, '}'),
++        (0x0C, '\\'),
++        (0x10, '@'),
++        (0x12, '€'),
++        (0x1B, '~'),
++        (0x32, 'µ'),
++        (0x56, '|'),
++    ];
++
++    fn key(scan: u8, shift: bool, altgr: bool) -> Stroke {
++        Stroke {
++            vk: 0,
++            scan,
++            shift,
++            altgr,
++        }
++    }
++
++    fn layout(rows: Rows, altgr: &[(u8, char)], dead: &[Stroke]) -> Layout {
++        let row = |shift: bool| {
++            rows.iter().flat_map(move |(first, plain, shifted)| {
++                let row = if shift { shifted } else { plain }.chars();
++                row.enumerate().map(move |(i, c)| (c, key(first + i as u8, shift, false)))
++            })
++        };
++        let altgr = altgr.iter().map(|(scan, c)| (*c, key(*scan, false, true)));
++        Layout {
++            keys: row(false).chain(row(true)).chain(altgr).collect(),
++            dead: dead.to_vec(),
++        }
++    }
++
++    const CIRCUMFLEX: Stroke = Stroke { vk: 0, scan: 0x29, shift: false, altgr: false };
++    const ACUTE: Stroke = Stroke { vk: 0, scan: 0x0D, shift: false, altgr: false };
++    const GRAVE: Stroke = Stroke { vk: 0, scan: 0x0D, shift: true, altgr: false };
++
++    fn german() -> Layout {
++        layout(GERMAN, GERMAN_ALTGR, &[ACUTE, CIRCUMFLEX, GRAVE])
++    }
++
++    /// The German dead keys with Space and with "e".
++    fn german_compose(dead: Stroke, after: Stroke) -> Option<char> {
++        let all = [(CIRCUMFLEX, '^', 'ê'), (ACUTE, '´', 'é'), (GRAVE, '`', 'è')];
++        let (_, alone, e) = all.into_iter().find(|(d, ..)| *d == dead)?;
++        match after.scan {
++            0x39 => Some(alone),
++            0x12 if !after.shift && !after.altgr => Some(e),
++            _ => None,
++        }
++    }
++
++    #[test]
++    fn types_with_a_german_keyboard() {
++        let layout = german();
++        let of = |c| strokes(c, &layout, german_compose);
++        assert_eq!(of('z'), Some(vec![key(0x15, false, false)]));
++        assert_eq!(of('Y'), Some(vec![key(0x2C, true, false)]));
++        assert_eq!(of('@'), Some(vec![key(0x10, false, true)]));
++        assert_eq!(of('\\'), Some(vec![key(0x0C, false, true)]));
++        assert_eq!(of('|'), Some(vec![key(0x56, false, true)]));
++        let space = key(0x39, false, false);
++        assert_eq!(of('^'), Some(vec![CIRCUMFLEX, space]));
++        assert_eq!(of('`'), Some(vec![GRAVE, space]));
++        assert_eq!(of('é'), Some(vec![ACUTE, key(0x12, false, false)]));
++        assert_eq!(of('\r'), Some(vec![key(0x1C, false, false)]));
++        assert_eq!(of('ł'), None);
++        assert!((' '..='~').all(|c| of(c).is_some()));
++    }
++
++    #[test]
++    fn types_with_an_english_keyboard() {
++        let layout = layout(US, &[], &[]);
++        let of = |c| strokes(c, &layout, |_, _| None);
++        assert_eq!(of('z'), Some(vec![key(0x2C, false, false)]));
++        assert_eq!(of('@'), Some(vec![key(0x03, true, false)]));
++        assert_eq!(of('^'), Some(vec![key(0x07, true, false)]));
++        assert_eq!(of('\\'), Some(vec![key(0x2B, false, false)]));
++        assert_eq!(of('ä'), None);
++        assert!((' '..='~').all(|c| of(c).is_some()));
++    }
++
++    #[test]
++    fn holds_and_releases_shift_altgr_and_alt() {
++        let show = |keys: Vec<Press>| {
++            let keys = keys.iter().map(|p| format!("{}{:X}", if p.up { "-" } else { "+" }, p.vk));
++            keys.collect::<Vec<_>>().join(" ")
++        };
++        let q = |shift, altgr| Stroke { vk: b'Q', scan: 0x10, shift, altgr };
++        assert_eq!(show(presses(&[q(true, false)])), "+A0 +51 -51 -A0");
++        assert_eq!(show(presses(&[q(false, true)])), "+A2 +A5 +51 -51 -A5 -A2");
++        assert_eq!(show(presses(&[q(false, false), SPACE])), "+51 -51 +20 -20");
++        // Alt+0228
++        assert_eq!(show(alt_code(228)), "+A4 +60 -60 +62 -62 +62 -62 +68 -68 -A4");
++    }
++
++    /// The layouts this computer has loaded, read from Windows.
++    #[test]
++    fn reads_the_layouts_of_this_computer() {
++        let mut loaded = [std::ptr::null_mut(); 16];
++        let n = unsafe { GetKeyboardLayoutList(16, loaded.as_mut_ptr()) };
++        for hkl in &loaded[..n.max(0) as usize] {
++            // Language and layout: the plain German and US keyboards, not a variant of them.
++            let known = match *hkl as usize as u32 {
++                0x0407_0407 => german(),
++                0x0409_0409 => layout(US, &[], &[]),
++                _ => continue,
++            };
++            let real = read_layout(*hkl);
++            for (c, _) in &known.keys {
++                let want = strokes(*c, &known, |_, _| None).unwrap();
++                let found = strokes(*c, &real, |d, k| compose(d, k, *hkl)).unwrap();
++                assert_eq!(want, plain(&found), "{c}");
++            }
++            assert_eq!(plain(&real.dead), known.dead);
++            if known.dead.is_empty() {
++                assert_eq!(ansi('ä', *hkl), Some(228));
++                assert_eq!(ansi('€', *hkl), Some(128));
++                assert_eq!(ansi('ł', *hkl), None);
++            }
++            for c in "^´`éèêâ".chars().filter(|_| !known.dead.is_empty()) {
++                let found = strokes(c, &real, |d, k| compose(d, k, *hkl)).unwrap();
++                assert_eq!(found.len(), 2, "{c}");
++                assert_eq!(compose(found[0], found[1], *hkl), Some(c));
++            }
++        }
++    }
++
++    fn plain(strokes: &[Stroke]) -> Vec<Stroke> {
++        strokes.iter().map(|s| Stroke { vk: 0, ..*s }).collect()
++    }
++}
 diff --git a/src/server/input_service.rs b/src/server/input_service.rs
-index 5a392bb..0f82e50 100644
+index 5a392bb..4dd7678 100644
 --- a/src/server/input_service.rs
 +++ b/src/server/input_service.rs
 @@ -702,6 +702,12 @@ lazy_static::lazy_static! {
@@ -9387,7 +10863,19 @@ index 5a392bb..0f82e50 100644
              #[cfg(not(windows))]
              {
                  y = -y;
-@@ -2488,6 +2504,10 @@ pub fn handle_key_(evt: &KeyEvent) {
+@@ -1938,6 +1954,11 @@ fn process_seq(en: &mut Enigo, sequence: &str) {
+         return;
+     }
+ 
++    #[cfg(windows)]
++    if super::console_text::type_text(sequence, |s| en.key_sequence(s)) {
++        return;
++    }
++
+     en.key_sequence(&sequence);
+ }
+ 
+@@ -2488,6 +2509,10 @@ pub fn handle_key_(evt: &KeyEvent) {
      if EXITING.load(Ordering::SeqCst) {
          return;
      }
@@ -12968,10 +14456,10 @@ index 0000000..c19300b
 +}
 diff --git a/src/tauri_ui/remote.rs b/src/tauri_ui/remote.rs
 new file mode 100644
-index 0000000..5322829
+index 0000000..7738f82
 --- /dev/null
 +++ b/src/tauri_ui/remote.rs
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,514 @@
 +use std::{
 +    collections::HashMap,
 +    sync::{
@@ -13059,6 +14547,8 @@ index 0000000..5322829
 +    }
 +}
 +
++const CODEC: &str = "codec-preference";
++
 +pub(super) fn new_session(
 +    key: &str,
 +    peer_id: &str,
@@ -13087,6 +14577,11 @@ index 0000000..5322829
 +        None,
 +        None,
 +        "", // login method: the default, a password login (not "request approval")
++    );
++    // Up to 0.7.0 one stalled picture chose the codec for good; Tether has no other switch for it.
++    session.lc.write().unwrap().set_option(
++        CODEC.to_owned(),
++        hbb_common::config::UserDefaultConfig::load().get(CODEC),
 +    );
 +    session
 +}
@@ -13418,6 +14913,34 @@ index 0000000..5322829
 +    }
 +
 +    #[test]
++    fn another_codec_lasts_for_the_session_only() {
++        use supported_decoding::PreferCodec::*;
++        let peer = "codec-test-peer";
++        let wanted = |s: &Session<TauriHandler>| s.lc.read().unwrap().get_supported_decoding().prefer.unwrap();
++        let s = new_session("codec-test", peer, "", "default", false);
++        assert_eq!(wanted(&s), Auto);
++        s.prefer_codec("vp9");
++        assert_eq!(wanted(&s), VP9);
++        // The next session, also after a version that saved it.
++        assert_eq!(wanted(&new_session("codec-test", peer, "", "default", false)), Auto);
++        s.lc.write().unwrap().set_option(CODEC.to_owned(), "vp8".to_owned());
++        let next = new_session("codec-test", peer, "", "default", false);
++        hbb_common::config::PeerConfig::remove(peer);
++        assert_eq!(wanted(&next), Auto);
++    }
++
++    #[test]
++    fn a_key_frame_is_asked_for_the_shown_display_only() {
++        let s = new_session("refresh-test", "127.0.0.1:1", "", "default", false);
++        let (tx, mut rx) = hbb_common::tokio::sync::mpsc::unbounded_channel();
++        *s.sender.write().unwrap() = Some(tx);
++        s.lc.write().unwrap().version = hbb_common::get_version_number("1.4.0");
++        s.refresh_video(1);
++        let Ok(crate::client::Data::Message(m)) = rx.try_recv() else { panic!("nothing sent") };
++        assert_eq!(m.misc().refresh_video_display(), 1);
++    }
++
++    #[test]
 +    fn a_reloaded_window_hands_over_its_windows_session() {
 +        crate::ui::session_start("reload-test", "127.0.0.1:1", "", "default", false, None, Some(3));
 +        let chosen = crate::ui::session("reload-test").unwrap().lc.read().unwrap().selected_windows_session_id;
@@ -13745,10 +15268,53 @@ index 64e1370..48d950f 100644
      #[cfg(not(any(target_os = "ios")))]
      fn read_dir_reports_success_and_error() {
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
-index d9146f2..80d51e4 100644
+index d9146f2..c7211ed 100644
 --- a/src/ui_session_interface.rs
 +++ b/src/ui_session_interface.rs
-@@ -1337,6 +1337,17 @@ impl<T: InvokeUiSession> Session<T> {
+@@ -439,7 +439,7 @@ impl<T: InvokeUiSession> Session<T> {
+             && !lc.view_only.v
+     }
+ 
+-    #[cfg(feature = "flutter")]
++    /// A key frame of `display`. Only its capture restarts, so viewers of another one see nothing.
+     pub fn refresh_video(&self, display: i32) {
+         if crate::common::is_support_multi_ui_session_num(self.lc.read().unwrap().version) {
+             self.send(Data::Message(LoginConfigHandler::refresh_display(
+@@ -462,11 +462,6 @@ impl<T: InvokeUiSession> Session<T> {
+         self.send(Data::Message(msg_out));
+     }
+ 
+-    #[cfg(not(feature = "flutter"))]
+-    pub fn refresh_video(&self, _display: i32) {
+-        self.send(Data::Message(LoginConfigHandler::refresh()));
+-    }
+-
+     pub fn record_screen(&self, start: bool) {
+         self.send(Data::RecordScreen(start));
+     }
+@@ -516,6 +511,21 @@ impl<T: InvokeUiSession> Session<T> {
+         self.send(Data::Message(msg));
+     }
+ 
++    /// A frame rate for this session only: `set_custom_fps` writes the peer's file each time.
++    #[cfg(feature = "tauri")]
++    pub fn limit_fps(&self, fps: i32) {
++        let msg = self.lc.write().unwrap().set_custom_fps(fps, false);
++        self.send(Data::Message(msg));
++    }
++
++    /// Another codec for this session only.
++    #[cfg(feature = "tauri")]
++    pub fn prefer_codec(&self, codec: &str) {
++        let mut lc = self.lc.write().unwrap();
++        lc.prefer_codec(codec);
++        self.send(Data::Message(lc.update_supported_decodings()));
++    }
++
+     pub fn get_remember(&self) -> bool {
+         self.lc.read().unwrap().remember
+     }
+@@ -1337,6 +1347,17 @@ impl<T: InvokeUiSession> Session<T> {
              lc.peer_relay = true;
          }
          self.lc.write().unwrap().peer_info = None;
@@ -13766,7 +15332,7 @@ index d9146f2..80d51e4 100644
          self.reconnect_count.fetch_add(1, Ordering::SeqCst);
          let mut lock = self.thread.lock().unwrap();
          // No need to join the previous thread, because it will exit automatically.
-@@ -1763,10 +1774,14 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
+@@ -1763,10 +1784,14 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
      #[cfg(feature = "flutter")]
      fn is_multi_ui_session(&self) -> bool;
      fn update_record_status(&self, start: bool);
@@ -13781,7 +15347,7 @@ index d9146f2..80d51e4 100644
  }
  
  impl<T: InvokeUiSession> Deref for Session<T> {
-@@ -1884,6 +1899,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
+@@ -1884,6 +1909,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                  crate::platform::windows::add_recent_document(&path);
              }
          }

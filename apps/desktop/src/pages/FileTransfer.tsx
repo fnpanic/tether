@@ -114,7 +114,9 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
       localPathRef.current = r.path || path;
       setLocal({ path: localPathRef.current, entries: sortEntries(r.entries) });
     } catch (e) {
-      if (localPathRef.current === path) localPathRef.current = before;
+      // A share that is gone fails many seconds later: of no interest once another folder is shown.
+      if (localPathRef.current !== path) return;
+      localPathRef.current = before;
       setError(errorText(e));
     }
   }, []);

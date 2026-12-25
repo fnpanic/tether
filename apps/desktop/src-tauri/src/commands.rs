@@ -151,8 +151,8 @@ fn tfa_disable(window: tauri::WebviewWindow) -> R<()> {
 }
 
 #[tauri::command]
-fn recent_peers() -> Vec<Value> {
-    api::recent_peers(24)
+async fn recent_peers() -> R<Vec<Value>> {
+    blocking(|| api::recent_peers(24)).await
 }
 
 #[tauri::command]
@@ -454,9 +454,10 @@ fn session_apply_fluxrt(key: String) -> R<()> {
     with_session(&key, |s| s.set_custom_fps(fluxrt::session_fps()))
 }
 
+/// The frame rate a slow viewer keeps up with (lib/video.ts `Pace`), for this session only.
 #[tauri::command]
 fn session_fps(key: String, fps: i32) -> R<()> {
-    with_session(&key, |s| s.set_custom_fps(fps))
+    with_session(&key, |s| s.limit_fps(fps.min(fluxrt::session_fps())))
 }
 
 #[tauri::command]
@@ -636,13 +637,11 @@ fn session_webcodecs_failed(key: String, codec: u8, display: i32) -> R<()> {
     Ok(())
 }
 
+/// Another codec for the rest of this session (the watchdog of lib/video.ts); nothing is saved.
 #[tauri::command]
 fn session_codec(key: String, codec: String) -> R<()> {
     hbb_common::log::info!("codec preference {codec} requested by the viewer");
-    with_session(&key, |s| {
-        s.set_option("codec-preference".to_owned(), codec);
-        s.update_supported_decodings();
-    })
+    with_session(&key, |s| s.prefer_codec(&codec))
 }
 
 /// A message the main window shows once as a toast (app::notify), e.g. a refused `--connect` to the own ID.
@@ -664,9 +663,11 @@ fn dev_video_stall() -> String {
 
 // ----------------------------------------------------------------------------- files
 
+/// Off the main thread, like everything that reads a folder: a share that is gone takes many
+/// seconds to fail, and all windows would stand still.
 #[tauri::command]
-fn fs_local_dir(path: String, hidden: bool) -> R<Value> {
-    core::files::read_local_dir(&path, hidden)
+async fn fs_local_dir(path: String, hidden: bool) -> R<Value> {
+    blocking(move || core::files::read_local_dir(&path, hidden)).await?
 }
 
 #[tauri::command]
@@ -999,8 +1000,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
 use crate::{hosts, team};
 
 #[tauri::command]
-fn hosts_peers() -> Vec<Value> {
-    hosts::peers()
+async fn hosts_peers() -> R<Vec<Value>> {
+    blocking(hosts::peers).await
 }
 
 #[tauri::command]
@@ -1281,8 +1282,8 @@ async fn recordings_list() -> R<RecordingsState> {
 
 /// `name` None opens the folder; else plays the recording, or selects it (`reveal`) in the file manager.
 #[tauri::command]
-fn recordings_open(name: Option<String>, reveal: Option<bool>) -> R<()> {
-    recording::open(name.as_deref(), reveal.unwrap_or(false))
+async fn recordings_open(name: Option<String>, reveal: Option<bool>) -> R<()> {
+    blocking(move || recording::open(name.as_deref(), reveal.unwrap_or(false))).await?
 }
 
 #[tauri::command]

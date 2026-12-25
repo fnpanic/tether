@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api, closeWindow, formatId, inTauri, invoke, subscribe, videoChannel } from "../lib/ipc";
-import { CODEC, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
+import { CODEC, FPS_MAX, Pace, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
 import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
 import { Button, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
@@ -133,6 +133,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pipeRef = useRef<VideoPipeline | null>(null);
+  const pace = useRef(new Pace());
+  /** The frame rate this viewer keeps up with; `reset`: the host was just told the full one again. */
+  const askFps = (fps: number | null, reset = false) => {
+    if (fps !== null && !(reset && fps === FPS_MAX)) invoke("session_fps", { key, fps }).catch(() => {});
+  };
   const [phase, setPhase] = useState<Phase>({ kind: "connecting", text: "Connecting…" });
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -301,6 +306,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       onSize: (w, h) => setFrameSize({ w, h }),
       onRgbaDrawn: () => invoke("session_frame_drawn", { key }).catch(() => {}),
       onGlLost: () => setGlFailed(true),
+      onBehind: (drawn) => askFps(pace.current.behind(drawn, performance.now())),
+      onDecoder: () => {
+        if (pace.current.fps !== FPS_MAX) askFps(FPS_MAX);
+        pace.current = new Pace();
+      },
     }, glRef.current.sharpen, glRef.current.useGl);
     if (glRef.current.useGl && !pipe.webgl) setGlFailed(true);
     pipeRef.current = pipe;
@@ -334,7 +344,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         case "peer_info":
           setInfo(p);
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
-          invoke("session_apply_fluxrt", { key });
+          invoke("session_apply_fluxrt", { key }).then(() => askFps(pace.current.fps, true), () => {});
           if (p.displays?.length) {
             const current = Math.min(p.current_display ?? 0, p.displays.length - 1);
             // Reconnected: the host starts with its main monitor again; back to the one watched before.
@@ -445,7 +455,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       setImageQuality((await invoke<string>("get_option", { key: "image-quality" }).catch(() => "")) || "balanced");
     })().catch((e) => alive && setPhase({ kind: "error", title: "Could not start the session", text: errorText(e), retry: false }));
     const t = setInterval(() => {
-      setVstats({ ...pipe.sample() });
+      const stats = pipe.sample();
+      setVstats({ ...stats });
+      askFps(pace.current.second(stats.fps, performance.now()));
       // Frames arrive but no picture is drawn (a silently failing decoder): heal (lib/video watchdog).
       const [w, act] = watchdog(watch, pipe.fed, pipe.drawn, performance.now(), phaseRef.current.kind === "connected" && !viewOnly);
       watch = w;
@@ -518,6 +530,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       else show();
       return;
     }
+    // A copy here or there was too large to be sent.
+    if (type === "info" && title === "tether-clipboard-large") return toast.show(text, 8000);
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
     if (type === "info" && title === "tether-own-window") return toast.show(text, 4000);
     // Files copied here or there did not all arrive on the Mac they were pasted on.
@@ -788,7 +802,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
   const setQ = (v: string) => {
     setImageQuality(v);
-    act(invoke("session_quality", { key, quality: v }));
+    act(invoke("session_quality", { key, quality: v }).then(() => askFps(pace.current.fps, true)));
   };
 
   const name = info?.hostname || formatId(peer);
@@ -1124,7 +1138,7 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSet
       </TB>
       {open && (
         <div role="menu" className="animate-fade absolute right-0 top-11 z-30 max-h-[calc(100vh-7rem)] w-80 overflow-y-auto rounded-xl border border-white/10 bg-tile p-1 shadow-float" onMouseLeave={() => setOpen(false)}>
-          {onType && item("Type clipboard text", "Types this computer's clipboard, for example a password at the sign-in screen or in an admin prompt. Does not work in console windows (Command Prompt, PowerShell) yet.", null, onType)}
+          {onType && item("Type clipboard text", "Types this computer's clipboard, for example a password at the sign-in screen or in an admin prompt. For console windows (Command Prompt, PowerShell) the remote computer needs version 0.7.1.", null, onType)}
           {kbd.dir === "pc-mac" && item("Windows shortcuts on the Mac", "Ctrl works as ⌘ (Ctrl+C, Ctrl+V…), the Win key as Control, Home/End, Ctrl+arrows like on Windows. Off: keys as on a Mac keyboard (e.g. for a terminal).", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
           {kbd.dir === "mac-pc" && item("Mac shortcuts on the PC", "⌘ works as Ctrl (⌘C, ⌘V…), Control as the Windows key, ⌘/⌥+arrows like on a Mac.", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
           {kbd.hook && item("Send system keys", "Win, Win+R, Alt+Space, Alt+Esc, Ctrl+Esc, Print go to the remote computer while this window is active. Ctrl+Alt+Home gives them back to this PC until you click into the picture.", kbd.system_keys, () => onChange({ systemKeys: !kbd.system_keys }))}

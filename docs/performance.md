@@ -74,7 +74,7 @@ Run it with:
 
 | Where | Change |
 | --- | --- |
-| `apps/desktop/src/lib/video.ts` | `KeyRecovery`: ask for a key frame at once and again every second until one arrives; resync only when the decoder is more than 24 frames behind (`MAX_DECODE_QUEUE`); a fresh decoder waits for a key frame and asks for one; stall stats (max gap, key requests, dropped frames) shown in the statistics overlay and refreshed even while frozen; console warnings for every wait. |
+| `apps/desktop/src/lib/video.ts` | `KeyRecovery`: ask for a key frame at once and again until one arrives (every second; since 0.7.1 after 1 s, then after 2, 4 and 8 s); resync only when the decoder is more than 24 frames behind (`MAX_DECODE_QUEUE`); a fresh decoder waits for a key frame and asks for one; stall stats (max gap, key requests, dropped frames) shown in the statistics overlay and refreshed even while frozen; console warnings for every wait. |
 | `vendor/rustdesk/libs/scrap/src/common/codec.rs` (`tauri` feature) | Keep AV1 on ≤ 4 GB hosts (`keep_av1_on_low_memory`); the AV1 speed test still guards slow hosts. A forced (policy) `codec-preference` overrides the per-peer one. |
 | `vendor/rustdesk/src/server/video_service.rs` (`tauri`) | `fluxrt encode:` host log line every 5 s. |
 | `apps/desktop/src-tauri/src/policy.rs` | `codec-preference` goes to the display-setting layers (`OVERWRITE_/DEFAULT_DISPLAY_SETTINGS`), so `video.codec` takes effect. |
@@ -1014,7 +1014,8 @@ fed and nothing is expected.
 A drawn picture resets steps 1 and 2. Frames dropped while waiting for a key frame (first frame,
 reconnect, display switch) are never fed, so these waits do not count; while the session is not
 connected (connecting, reconnecting) or is view-only, the watchdog does nothing and restarts its
-clocks. The codec preference is saved for that peer like a manual choice.
+clocks. The codec holds for this session only (before 0.7.1 it was saved for that peer); the next one
+starts with the codec of the settings.
 
 Debug builds only: `TETHER_DEV_VIDEO_STALL=webcodecs` makes the first WebCodecs codec draw nothing;
 `=native` lets only VP8/VP9 draw (native decoding draws nothing either). Release builds ignore it.
@@ -1035,3 +1036,23 @@ Host: a Tether host profile on the development PC (the VM was off); viewer on an
   never stopped changing (0 seconds without frames in 125 s). Covered by the unit tests in
   `video.test.ts` (5 minutes without frames after a live picture: no action).
 - A real silently failing decoder (the failure was forced); macOS WebKit.
+
+# Slow viewers (0.7.1)
+
+A viewer that decodes more slowly than the host sends used to fall 24 frames behind, drop them, ask for a key
+frame, and start again. Now (`Pace` in `apps/desktop/src/lib/video.ts`):
+
+- 3 or more frames wait for the decoder for 400 ms without a break, or more than 24 at once: the host is asked
+  for 80 % of the frame rate the viewer managed meanwhile (5 fps at least), at most every 2 s. The first time
+  it is half the current rate at least: a decoder that is fast otherwise may only have paused. Within 10 s of
+  the last change the measured rate counts. Nothing is concluded while the queue shrinks or fewer than two
+  pictures were drawn.
+- After 2 seconds in which the pictures came near that rate, 25 % more is tried. If that is too much, the wait
+  before the next try doubles, up to 60 s.
+- Another codec or native decoding starts at the full rate again.
+- A viewer that manages fewer than 5 pictures a second still drops frames and asks for key frames.
+- The request is the frame rate option hosts have had all along (`session_fps`), so older hosts follow
+  it too. It is not saved. With several viewers the host sends the lowest rate asked for, as before.
+- A key frame is asked for the shown display only, so the host does not restart the capture of the others.
+
+Checked with unit tests (`video.test.ts`), not with a slow PC in a real session.
