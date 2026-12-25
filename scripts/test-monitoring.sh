@@ -169,6 +169,9 @@ for f in sorted(os.listdir(sys.argv[1])):
                 res = r["result"]
             ok = bool(res)
             # systemd units of a relay node (tether-*, firewalld, ...) do not exist on the test machine
+            # no release is published here; metrics.rs tests the names of these values
+            if not ok and p["title"] in ("Index serial", "Index valid for", "Release index fetches / s", "Downloads by version / h"):
+                print(f"  skip  {d['uid']:<17} {p['title'][:42]} (no release on the test relay)"); continue
             # the test stack runs Caddy; the nginx panels fill on nodes installed with PROXY=nginx
             if not ok and p["title"].startswith("nginx "):
                 print(f"  skip  {d['uid']:<17} {p['title'][:42]} (front end here is Caddy)"); continue
