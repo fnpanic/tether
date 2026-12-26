@@ -308,7 +308,7 @@ mod tests {
             let base = hanging_api(answered, hash.clone());
             let f = file.clone();
             let t = std::time::Instant::now();
-            let r = tauri::async_runtime::block_on(deploy(&reqwest::Client::new(), &base, &creds, &assets, move |_| {
+            let r = crate::shell::async_runtime::block_on(deploy(&reqwest::Client::new(), &base, &creds, &assets, move |_| {
                 let f = f.clone();
                 async move { Ok(f) }
             }, std::sync::Arc::new(|_: &str, _, _| {})));
@@ -373,7 +373,7 @@ mod tests {
         let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, u64, u64)>::new()));
         let rec = steps.clone();
         let on: OnProgress = std::sync::Arc::new(move |s: &str, a, b| rec.lock().unwrap().push((s.to_owned(), a, b)));
-        tauri::async_runtime::block_on(deploy(&client, &api, &creds, &assets, move |p| {
+        crate::shell::async_runtime::block_on(deploy(&client, &api, &creds, &assets, move |p| {
             let nf = nf.clone();
             async move { if p.ends_with("n.exe.gz") { Ok(nf) } else { Err(format!("not asked for {p}")) } }
         }, on))

@@ -47,7 +47,7 @@ pub fn route(address: &str) -> Option<String> {
 /// The client for requests to `server`, with the way there found out ([`route`]).
 pub async fn client(server: &str) -> &'static reqwest::Client {
     let server = server.to_owned();
-    let _ = tauri::async_runtime::spawn_blocking(move || route(&server)).await;
+    let _ = crate::shell::async_runtime::spawn_blocking(move || route(&server)).await;
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
@@ -449,7 +449,7 @@ pub(crate) mod tests {
             url
         };
         ROUTES.lock().unwrap().insert("https://relay.invalid".into(), (Instant::now(), Some(proxy("200"))));
-        assert!(tauri::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
+        assert!(crate::shell::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
         assert_eq!(seen.lock().unwrap().first().map(String::as_str), Some("CONNECT relay.invalid:443 HTTP/1.1"));
         assert_eq!(route("http://127.0.0.1:1/"), None, "plain addresses (tests) go directly");
 
@@ -468,7 +468,7 @@ pub(crate) mod tests {
     fn signed_request_is_accepted_by_verify_request() {
         let key = tether_trust::generate_key();
         let (server, handle) = one_shot(key.verifying_key());
-        let out = tauri::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket?x=1", br#"{"note":"hi"}"#.to_vec(), "application/json"));
+        let out = crate::shell::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket?x=1", br#"{"note":"hi"}"#.to_vec(), "application/json"));
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, p, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), p.as_str(), b.as_slice()), ("POST", "/api/admin/diag-ticket?x=1", &br#"{"note":"hi"}"#[..]));
@@ -482,7 +482,7 @@ pub(crate) mod tests {
             n => (left.store(n - 1, Ordering::SeqCst), (429, b"busy".to_vec())).1,
         });
         let key = tether_trust::generate_key();
-        assert_eq!(tauri::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
+        assert_eq!(crate::shell::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
         let sigs: std::collections::BTreeSet<String> = seen.lock().unwrap().iter().map(|s| s.2.clone()).collect();
         assert_eq!(sigs.len(), 3, "each one signed anew");
     }
@@ -497,7 +497,7 @@ pub(crate) mod tests {
         let data: Vec<u8> = (0..600_000u32).map(|i| i as u8).collect();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let s2 = seen.clone();
-        let out = tauri::async_runtime::block_on(admin_upload(&server, &key, "/api/admin/release/stable/x/a.exe", data.clone(), "application/octet-stream", move |n| s2.lock().unwrap().push(n)));
+        let out = crate::shell::async_runtime::block_on(admin_upload(&server, &key, "/api/admin/release/stable/x/a.exe", data.clone(), "application/octet-stream", move |n| s2.lock().unwrap().push(n)));
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, _, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), b == data), ("PUT", true));
@@ -517,7 +517,7 @@ pub(crate) mod tests {
         });
         let key = tether_trust::generate_key();
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(admin_download(&server, &key, "/api/admin/diag/AAAAAAAA", Duration::from_secs(600)));
+        let r = crate::shell::async_runtime::block_on(admin_download(&server, &key, "/api/admin/diag/AAAAAAAA", Duration::from_secs(600)));
         assert_eq!(r.unwrap_err(), NO_ANSWER);
         assert!(t.elapsed() < QUICK + Duration::from_secs(2), "{:?}", t.elapsed());
         hold.join().unwrap();
@@ -529,7 +529,7 @@ pub(crate) mod tests {
             drop(s);
         });
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket", b"{}".to_vec(), "application/json"));
+        let r = crate::shell::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket", b"{}".to_vec(), "application/json"));
         assert_eq!(r.unwrap_err(), NO_ANSWER);
         assert!(t.elapsed() < QUICK + Duration::from_secs(2), "{:?}", t.elapsed());
         hold.join().unwrap();
@@ -561,7 +561,7 @@ pub(crate) mod tests {
     fn put(server: &str, body: Vec<u8>) -> (Result<Vec<u8>, String>, Duration) {
         let key = tether_trust::generate_key();
         let t = Instant::now();
-        let r = tauri::async_runtime::block_on(admin_upload(server, &key, "/api/admin/release/stable/x/a.exe", body, "application/octet-stream", |_| {}));
+        let r = crate::shell::async_runtime::block_on(admin_upload(server, &key, "/api/admin/release/stable/x/a.exe", body, "application/octet-stream", |_| {}));
         (r, t.elapsed())
     }
 
@@ -629,7 +629,7 @@ pub(crate) mod tests {
             std::thread::sleep(STALL + Duration::from_secs(3));
         });
         let t = Instant::now();
-        let r = tauri::async_runtime::block_on(file(&server, "/download/stable/x/a.exe"));
+        let r = crate::shell::async_runtime::block_on(file(&server, "/download/stable/x/a.exe"));
         assert!(r.unwrap_err().contains("stopped sending"));
         assert!(t.elapsed() < STALL + Duration::from_secs(2), "{:?}", t.elapsed());
         h.join().unwrap();
@@ -650,7 +650,7 @@ pub(crate) mod tests {
             write!(s, "HTTP/1.1 307 X\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let key = tether_trust::generate_key();
-        let e = tauri::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/status")).unwrap_err();
+        let e = crate::shell::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/status")).unwrap_err();
         assert!(e.contains("HTTP 307") && e.contains("redirects"), "{e}");
         h.join().unwrap();
         assert!(target.accept().is_err(), "the redirect target was contacted");

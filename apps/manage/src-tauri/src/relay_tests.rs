@@ -61,7 +61,7 @@ fn app(name: &str, relays: &[&String]) -> App {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let app = App { dir, keys: Mutex::new(Some(Keys::generate().unwrap())), diag: Mutex::new(None) };
-    app.write("settings.json", json!({ "server": relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",") }).to_string().as_bytes()).unwrap();
+    set_relays(&app, &relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
     app
 }
 
@@ -70,7 +70,7 @@ fn put(files: &Files, path: &str, b: impl Into<Vec<u8>>) {
 }
 
 fn run<T>(f: impl std::future::Future<Output = T>) -> T {
-    tauri::async_runtime::block_on(f)
+    async_runtime::block_on(f)
 }
 
 fn signed(doc: &impl Serialize, key: &SigningKey) -> Vec<u8> {
@@ -192,6 +192,7 @@ fn the_passphrase_changes_and_the_vault_stays() {
 
 /// A new installation has no relay until the administrator adds one; a settings file that cannot
 /// be read stops everything that needs a relay instead of falling back to another list.
+#[cfg(feature = "desktop")]
 #[test]
 fn no_relay_before_one_is_added() {
     let a = app("no-relay", &[]);
@@ -334,14 +335,14 @@ fn a_custom_app_that_a_relay_missed_is_brought_up_to_date() {
 
     // A revoke that reached no relay changes nothing: the link works, the app stays editable.
     let gone = "http://127.0.0.1:9";
-    a.write("settings.json", json!({"server": gone}).to_string().as_bytes()).unwrap();
+    set_relays(&a, gone);
     assert!(run(revoke_custom(&a, id)).is_err() && !a.custom_local(id).unwrap().revoked);
 
     // One that reached one relay only is repeated, not undone.
-    a.write("settings.json", json!({"server": format!("{r1},{gone}")}).to_string().as_bytes()).unwrap();
+    set_relays(&a, &format!("{r1},{gone}"));
     assert!(run(revoke_custom(&a, id)).unwrap().iter().any(|r| !r.ok));
     assert!(a.custom_local(id).unwrap().revoked);
-    a.write("settings.json", json!({"server": format!("{r1},{r2}")}).to_string().as_bytes()).unwrap();
+    set_relays(&a, &format!("{r1},{r2}"));
     let l = list();
     assert_eq!((state(&l[0]), l[0]["status"].as_str().unwrap()), (vec!["ok".to_owned(), "still-active".into()], "revoked"));
     assert!(run(sync_custom(&a, id)).unwrap().iter().any(|r| r.ok));

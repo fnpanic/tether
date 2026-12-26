@@ -1,4 +1,6 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), feature = "desktop"), windows_subsystem = "windows")]
+// shortcut: nothing calls the commands in the service build yet; narrow this to what the service never offers once it does.
+#![cfg_attr(feature = "service", allow(dead_code))]
 
 mod activity;
 mod api;
@@ -14,6 +16,9 @@ mod proxy;
 #[cfg(test)]
 mod relay_tests;
 mod release;
+#[cfg(any(test, feature = "service"))]
+mod service;
+mod shell;
 mod signin;
 // The desktop's staff sign-in (OpenID Connect), shared: it calls `crate::policy` and `crate::team`
 // (signin.rs) and is built for Manage with cfg `tether_manage` (build.rs).
@@ -29,9 +34,9 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State};
 use tether_trust::custom::{self, CustomProfile};
 use tether_trust::hostkey::HostKeyReset;
+use shell::{async_runtime, AppHandle, Emitter, State};
 use signin::{policy, team};
 use tether_trust::policy::{Bundle, Effective, Layer};
 use tether_trust::serverkeys::{KeyList, ServerKey};
@@ -41,7 +46,11 @@ use tether_trust::{envelope, SigningKey, VerifyingKey};
 /// The admin keys the apps are built with (comma-separated, as for Tether and TetherQS). After an
 /// admin key rotation the relays still serve release indexes signed with the old key; Manage builds
 /// on them only when it was built with that key listed here (docs/management.md).
+#[cfg(feature = "desktop")]
 const TRUSTED_ADMIN_KEYS: Option<&str> = option_env!("TETHER_ADMIN_PUB_KEY");
+/// The service trusts only the key of its configuration (`policy::admin_keys`).
+#[cfg(feature = "service")]
+const TRUSTED_ADMIN_KEYS: Option<&str> = None;
 
 #[cfg(test)]
 thread_local! {
@@ -125,7 +134,7 @@ impl App {
     fn request_key(&self) -> R<SigningKey> {
         match self.admin_key() {
             Ok(k) => Ok(k),
-            Err(_) if oidc::signed_in() => Ok(signin::SESSION_KEY.clone()),
+            Err(_) if signin::person().is_some() => Ok(signin::SESSION_KEY.clone()),
             Err(e) => Err(e),
         }
     }
@@ -277,7 +286,11 @@ const NO_RELAY: &str = "No relay is set. Add yours under Status and relays.";
 
 /// The settings of `dir`, `{}` when there are none yet. One that cannot be read is an error:
 /// saving over it would lose the relay list, the page texts and the CDN settings.
+/// The service has a configuration instead and never reads the file.
 fn read_settings(dir: &std::path::Path) -> R<Value> {
+    if cfg!(feature = "service") {
+        return Ok(json!({}));
+    }
     let p = dir.join("settings.json");
     let bad = |e: String| format!("{} could not be read ({e}). Repair it or move it away; until then no relay is contacted and settings cannot be saved.", p.display());
     match fs::read(&p) {
@@ -287,16 +300,40 @@ fn read_settings(dir: &std::path::Path) -> R<Value> {
     }
 }
 
-/// Every relay of the settings in `dir` (setting "server", comma-separated), in order. A vault from
-/// before 0.7.2 that never saved a list used a built-in one: it keeps the relays of this build.
+/// Every relay of [`relay_list`], in order.
 fn servers_in(dir: &std::path::Path) -> Vec<String> {
-    let Ok(s) = read_settings(dir) else { return Vec::new() };
-    let list = match s["server"].as_str() {
+    relay_list(dir).split(',').map(|s| s.trim().trim_end_matches('/').to_owned()).filter(|s| !s.is_empty()).collect()
+}
+
+/// The relays of the settings in `dir` (setting "server", comma-separated). A vault from before
+/// 0.7.2 that never saved a list used a built-in one: it keeps the relays of this build.
+#[cfg(feature = "desktop")]
+fn relay_list(dir: &std::path::Path) -> String {
+    let Ok(s) = read_settings(dir) else { return String::new() };
+    match s["server"].as_str() {
         Some(l) => l.to_owned(),
         None if dir.join("keys.json").exists() => build_relays(option_env!("TETHER_SERVER").unwrap_or("")),
         None => String::new(),
-    };
-    list.split(',').map(|s| s.trim().trim_end_matches('/').to_owned()).filter(|s| !s.is_empty()).collect()
+    }
+}
+
+/// The service's relays: only those of its configuration, whatever lies in `dir`.
+#[cfg(feature = "service")]
+fn relay_list(_dir: &std::path::Path) -> String {
+    #[cfg(test)]
+    if let Some(l) = service::TEST_RELAYS.lock().unwrap().get(_dir) {
+        return l.clone();
+    }
+    service::config().relays.clone()
+}
+
+/// Tests: gives `app` this relay list (comma-separated) where this build reads it.
+#[cfg(test)]
+fn set_relays(app: &App, list: &str) {
+    #[cfg(feature = "desktop")]
+    app.write("settings.json", json!({ "server": list }).to_string().as_bytes()).unwrap();
+    #[cfg(feature = "service")]
+    service::TEST_RELAYS.lock().unwrap().insert(app.dir.clone(), list.to_owned());
 }
 
 /// `TETHER_SERVER` (host names or `wss://` addresses, as the apps are built with) as relay addresses.
@@ -354,7 +391,7 @@ fn none_ok(results: &[RelayResult]) -> Option<String> {
 
 // ---- keys and settings ----
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn state(app: State<App>) -> Value {
     let k = app.keys.lock().unwrap();
     json!({
@@ -375,14 +412,15 @@ fn state(app: State<App>) -> Value {
 /// The sign-in as the UI shows it: the desktop module's status (no token) and the Manage roles.
 fn signin_json() -> Value {
     let mut v = oidc::status_json();
+    v["signed_in"] = json!(signin::person().is_some());
     v["manage"] = json!(signin::roles());
     v
 }
 
 /// The relays' sign-in offer (asks them) and the live sign-in.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn signin_status(check: bool) -> R<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    async_runtime::spawn_blocking(move || {
         if check {
             let _ = oidc::check();
         }
@@ -393,20 +431,20 @@ async fn signin_status(check: bool) -> R<Value> {
 }
 
 /// Sign-in in the system browser; returns when it is done, failed or cancelled.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn signin_start() -> R<Value> {
-    tauri::async_runtime::spawn_blocking(|| oidc::sign_in().map(|_| signin_json())).await.map_err(err)?
+    async_runtime::spawn_blocking(|| oidc::sign_in().map(|_| signin_json())).await.map_err(err)?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn signin_cancel() -> Value {
     oidc::cancel();
     signin_json()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn signin_out() -> R<Value> {
-    tauri::async_runtime::spawn_blocking(|| {
+    async_runtime::spawn_blocking(|| {
         oidc::sign_out();
         signin_json()
     })
@@ -414,7 +452,7 @@ async fn signin_out() -> R<Value> {
     .map_err(err)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_create(app: State<App>, passphrase: String) -> R<()> {
     if app.path("keys.json").exists() {
         return Err("Keys already exist. Unlock them or import a backup.".into());
@@ -427,7 +465,7 @@ fn keys_create(app: State<App>, passphrase: String) -> R<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_unlock(app: State<App>, passphrase: String) -> R<()> {
     let data = fs::read(app.path("keys.json")).map_err(|_| "No keys yet.".to_owned())?;
     let k = Keys::open(&data, &passphrase)?;
@@ -436,13 +474,13 @@ fn keys_unlock(app: State<App>, passphrase: String) -> R<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_lock(app: State<App>) {
     *app.keys.lock().unwrap() = None;
 }
 
 /// Seals the key file with another passphrase. Copies made before (backups) keep the old one.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_passphrase(app: State<App>, old: String, new: String) -> R<()> {
     reseal(&app, &old, &new, |_| ())
 }
@@ -464,13 +502,13 @@ fn reseal<T>(app: &App, old: &str, new: &str, change: impl FnOnce(&mut Keys) -> 
 }
 
 /// The backup is the sealed key file itself: still encrypted with the passphrase.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_export(app: State<App>, path: String) -> R<()> {
     fs::copy(app.path("keys.json"), path).map(|_| ()).map_err(err)
 }
 
 /// What importing this backup would change against the keys on this PC, for the question before it.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_import_check(app: State<App>, path: String, passphrase: String) -> R<Vec<String>> {
     let new = Keys::open(&fs::read(path).map_err(err)?, &passphrase)?;
     Ok(match app.keys.lock().unwrap().as_ref() {
@@ -497,7 +535,7 @@ fn import_changes(old: &Keys, new: &Keys) -> Vec<String> {
 }
 
 /// Answers the file name the keys that were here before are kept under, if there were any.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn keys_import(app: State<App>, path: String, passphrase: String) -> R<Option<String>> {
     import_keys(&app, &fs::read(path).map_err(err)?, &passphrase)
 }
@@ -522,7 +560,7 @@ fn import_keys(app: &App, data: &[u8], passphrase: &str) -> R<Option<String>> {
     Ok(kept)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn settings_set(app: State<App>, settings: Value) -> R<()> {
     let server = settings.get("server").and_then(Value::as_str).unwrap_or("");
     for sv in server.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -558,14 +596,18 @@ fn admin_path(path: &str) -> R<()> {
 }
 
 /// Generic signed admin call for the simple JSON endpoints (status, devices, releases, diag…).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn admin(app: State<'_, App>, method: String, path: String, body: Option<Value>) -> R<Value> {
     admin_path(&path)?;
+    #[cfg(feature = "service")]
+    if !service::ADMIN.contains(&(method.as_str(), path.as_str())) {
+        return Err("only admin endpoints".into());
+    }
     app.call_json(&method, &path, body).await
 }
 
 /// Health of every configured relay (`GET /api/admin/status` on each).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn relays_check(app: State<'_, App>) -> R<Vec<RelayResult>> {
     let key = app.request_key()?;
     let servers = app.servers();
@@ -574,7 +616,7 @@ async fn relays_check(app: State<'_, App>) -> R<Vec<RelayResult>> {
 }
 
 /// Devices from every relay, merged by uuid (clients heartbeat to whichever relay they use).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn devices_all(app: State<'_, App>) -> R<Value> {
     let (mut lists, mut failed) = (Vec::new(), Vec::new());
     let servers = app.relays()?;
@@ -621,7 +663,7 @@ async fn read_host_keys(app: &App) -> Vec<(String, R<HostKeys>)> {
 }
 
 /// Changed host keys on every relay (docs/encryption.md, section 8). `old`: a relay without the route.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn host_keys_all(app: State<'_, App>) -> R<Vec<Value>> {
     app.request_key()?;
     let rows = read_host_keys(&app).await.into_iter().map(|(sv, r)| match r {
@@ -632,7 +674,7 @@ async fn host_keys_all(app: State<'_, App>) -> R<Vec<Value>> {
 }
 
 /// Allows one device (its whole code) to use a Tether ID: signed here, stored on every relay.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn host_key_reset(app: State<'_, App>, id: String, device: String) -> R<Vec<RelayResult>> {
     reset_host_key(&app, &id, &device).await
 }
@@ -647,7 +689,7 @@ async fn reset_host_key(app: &App, id: &str, device: &str) -> R<Vec<RelayResult>
 }
 
 /// Brings every relay up to the newest reset per ID (one that was away, or was set up again).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn host_keys_send(app: State<'_, App>) -> R<Vec<RelayResult>> {
     send_host_keys(&app).await
 }
@@ -677,7 +719,7 @@ async fn send_host_keys(app: &App) -> R<Vec<RelayResult>> {
 
 /// Session audit records of every relay (`GET /api/admin/audit`), each tagged with `relay`. Hosts
 /// post to the first relay of their build, so the lists differ; the page merges and dedupes them.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn audit_all(app: State<'_, App>, since: u64, limit: u32) -> R<Value> {
     let (mut events, mut failed, mut truncated, mut answered) = (Vec::new(), Vec::new(), Vec::new(), 0);
     let servers = app.relays()?;
@@ -707,7 +749,7 @@ async fn audit_all(app: State<'_, App>, since: u64, limit: u32) -> R<Value> {
 }
 
 /// Writes a text export (Sessions CSV) to the path the save dialog returned.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn text_save(path: String, text: String) -> R<()> {
     fs::write(path, text).map_err(err)
 }
@@ -716,7 +758,7 @@ fn text_save(path: String, text: String) -> R<()> {
 
 /// A new server key pair, sealed into `keys.json` right away. Needs the passphrase again because
 /// only the decrypted keys are kept in memory.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn serverkeys_generate(app: State<App>, passphrase: String) -> R<String> {
     reseal(&app, &passphrase, &passphrase, Keys::add_server_key)
 }
@@ -770,7 +812,7 @@ fn parse_signing_key(raw: &[u8]) -> Option<String> {
     tether_trust::key_from_b64(k).ok().filter(|p| tether_trust::key_to_b64(p) == k).map(|_| k.to_owned())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn serverkeys_live(app: State<'_, App>) -> R<Value> {
     app.admin_key()?;
     let keys = app.verify_keys();
@@ -790,7 +832,7 @@ async fn serverkeys_live(app: State<'_, App>) -> R<Value> {
 }
 
 /// Progress of a rotation (current and new public key, relays switched), kept on this PC.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn serverkeys_rotation_set(app: State<App>, rotation: Value) -> R<()> {
     app.write("server-keys/rotation.json", &serde_json::to_vec_pretty(&rotation).unwrap())
 }
@@ -807,7 +849,7 @@ fn check_signing(keys: &[ServerKey], signing: &[(String, R<String>)]) -> R<bool>
 }
 
 /// Sign the key list and publish it to every relay, then read each one back.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn serverkeys_publish(app: State<'_, App>, keys: Vec<ServerKey>, skip: Option<Vec<String>>) -> R<Value> {
     let admin = app.admin_key()?;
     // Only serials of lists signed by this admin key count: a relay can report or serve any
@@ -854,7 +896,7 @@ async fn serverkeys_publish(app: State<'_, App>, keys: Vec<ServerKey>, skip: Opt
 
 /// `id_ed25519` and `id_ed25519.pub` of a server key generated here, for the relays. The private
 /// key file can be opened by the current user only (private.rs); delete it after installing.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn serverkeys_save_files(app: State<App>, public: String, folder: String) -> R<()> {
     save_key_files(&app, &public, folder)
 }
@@ -884,7 +926,7 @@ fn key_files_of(dir: &std::path::Path) -> Option<String> {
 
 /// Delete the key files "Save key files…" wrote into `folder` (only those two names, and only
 /// when the `.pub` there is a server key of this vault: an SSH pair of the same name stays).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn serverkeys_delete_files(app: State<App>, folder: String) -> R<()> {
     let ours = app.keys.lock().unwrap().as_ref().ok_or("Unlock the keys first.")?.server_pubs();
     match key_files_of(std::path::Path::new(&folder)) {
@@ -904,7 +946,7 @@ fn serverkeys_delete_files(app: State<App>, folder: String) -> R<()> {
 // ---- policy ----
 
 /// What the policy editor offers.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn features() -> Value {
     json!(features_in(grants::BUILD))
 }
@@ -914,7 +956,7 @@ fn features_in(agent: bool) -> Vec<&'static tether_trust::policy::Feature> {
 }
 
 /// `live`: start over from what the relays serve, whatever draft this PC has.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_draft(app: State<'_, App>, live: Option<bool>) -> R<(Bundle, String)> {
     load_draft(&app, live.unwrap_or(false)).await
 }
@@ -943,7 +985,7 @@ async fn load_draft(app: &App, live: bool) -> R<(Bundle, String)> {
     if unread.is_empty() { Ok(Default::default()) } else { Err(format!("The live policy could not be read. {}", unread.join("; "))) }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn policy_save_draft(app: State<App>, bundle: Bundle, base: String) -> R<()> {
     save_draft(&app, &bundle, &base)
 }
@@ -991,7 +1033,7 @@ fn save_draft(app: &App, b: &Bundle, base: &str) -> R<()> {
     save_base(app, &draft, base)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn policy_check(app: State<App>, bundle: Bundle) -> R<()> {
     publish_check(&app, &bundle)
 }
@@ -1007,7 +1049,7 @@ fn publish_check_in(app: &App, b: &Bundle, agent: bool) -> R<()> {
     b.validate()?;
     check_size(b)?;
     // Signed in without the keys (a proposal): the relay's checks; grants are the key holder's.
-    if app.admin_key().is_err() && oidc::signed_in() {
+    if app.admin_key().is_err() && signin::person().is_some() {
         return Ok(());
     }
     let keys = [app.admin_key()?.verifying_key()];
@@ -1033,7 +1075,7 @@ fn check_size(b: &Bundle) -> R<()> {
     ))
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn policy_preview(bundle: Bundle, profile: String, device: String) -> Effective {
     tether_trust::policy::resolve(Some(&bundle), &profile, &device, None)
 }
@@ -1119,7 +1161,7 @@ fn split<'a, T: PartialEq + Serialize + 'a>(base: (u64, &T), docs: impl Iterator
 /// What is live now on every relay, the newest verified bundle, its effective values per profile,
 /// the relays that serve another one with its serial ([`split`]), and relays the policy names that
 /// are not in this app's relay list.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_live(app: State<'_, App>) -> R<Value> {
     load_live(&app).await
 }
@@ -1167,13 +1209,13 @@ async fn load_live(app: &App) -> R<Value> {
 }
 
 /// Changes from the live bundle (`None`: nothing published) to the draft, in plain words.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn policy_diff(from: Option<Bundle>, to: Bundle) -> Vec<live::Change> {
     live::changes(from.as_ref(), &to)
 }
 
 /// For the publish sheet: the layers whose minimum version no published release reaches.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_minimum_check(app: State<'_, App>, bundle: Bundle) -> R<Vec<String>> {
     minimum_check(&app, &bundle).await
 }
@@ -1206,7 +1248,7 @@ async fn minimum_check(app: &App, bundle: &Bundle) -> R<Vec<String>> {
 
 /// Sign and publish to every relay, then read each relay's `GET /api/policy` back: a relay counts
 /// as done only when it serves the new serial.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_publish(app: State<'_, App>, bundle: Bundle, skip: Option<Vec<String>>, reviewed: Vec<Bundle>) -> R<Value> {
     publish(&app, bundle, skip, reviewed).await
 }
@@ -1270,7 +1312,7 @@ async fn put_policy(app: &App, servers: &[String], doc: &[u8], serial: u64, key:
 
 /// Bring relays that are behind (or serve a document this key did not sign) to the newest policy
 /// any relay serves, by PUTting that same signed document (docs/relay-ha.md).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_sync(app: State<'_, App>) -> R<Vec<RelayResult>> {
     sync(&app).await
 }
@@ -1341,7 +1383,7 @@ fn grant_new(app: &App, layer: &str, customer: &str, old: Option<&str>) -> R<Str
 }
 
 /// Create (`old` absent) or renew a layer's grant.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn grant_create(app: State<App>, layer: String, customer: String, old: Option<String>) -> R<String> {
     grants_on()?;
     grant_new(&app, &layer, &customer, old.as_deref())
@@ -1349,7 +1391,7 @@ fn grant_create(app: State<App>, layer: String, customer: String, old: Option<St
 
 /// Revoke a layer's grants on every relay now (Revoke without Renew): the current one and any it
 /// replaced that is not revoked everywhere yet; the editor then sets the layer's `health.agent` to manual.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn grant_revoke(app: State<'_, App>, layer: String, token: String) -> R<Vec<RelayResult>> {
     grants_on()?;
     revoke_layer_now(&app, &layer, &token).await
@@ -1370,7 +1412,7 @@ async fn revoke_layer_now(app: &App, layer: &str, token: &str) -> R<Vec<RelayRes
 
 /// The grant of each layer of `bundle` that carries one, the retired grants not yet revoked on
 /// every relay, and the layers of `live` (the published policy) whose grant is revoked here.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value> {
     if !grants::BUILD {
         return Ok(json!({ "layers": {}, "pending": [] }));
@@ -1384,7 +1426,7 @@ fn grants_info(app: State<App>, bundle: Bundle, live: Option<Bundle>) -> R<Value
 }
 
 /// Revoke again what is pending: each relay's live policy decides where a renewed grant may go.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn grants_revoke_pending(app: State<'_, App>) -> R<Vec<RelayResult>> {
     grants_on()?;
     revoke_pending(&app).await
@@ -1466,7 +1508,7 @@ async fn revoke_and_note(app: &App, served: Vec<(String, Option<std::collections
 }
 
 /// Server history merged with the local copies.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
     let server = app.call_json("GET", "/api/admin/policy-history", None).await?;
     let local = app.published("policy/published");
@@ -1487,7 +1529,7 @@ async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
 
 /// Content of a published version: the local copy, else the signed document kept by the server
 /// (verified with the admin keys this app trusts, so a tampered server copy is never republished).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
     if let Some(p) = app.published("policy/published").remove(&serial) {
         return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
@@ -1537,9 +1579,9 @@ struct FileHash {
 }
 
 /// The files' names and SHA-256, as a release proposal carries them.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn file_hashes(paths: Vec<String>) -> R<Vec<FileHash>> {
-    tauri::async_runtime::spawn_blocking(move || {
+    async_runtime::spawn_blocking(move || {
         paths.iter().map(|p| {
             let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             Ok(FileHash { name, sha256: proposals::sha256_hex(&fs::read(p).map_err(|e| format!("{p}: {e}"))?) })
@@ -1674,7 +1716,7 @@ fn release_files(kind: &str, platform: &str, version: &str, name: &str) -> Vec<S
     v
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, skip: Option<Vec<String>>, run: Option<u64>) -> R<Vec<RelayResult>> {
     api::begin(run);
     // Cancel pressed while the UI was starting this build (the next of several).
@@ -1730,7 +1772,7 @@ async fn release_publish(app: State<'_, App>, ui: AppHandle, args: ReleaseArgs, 
         let name2 = tether_trust::release::stored_name(&name).unwrap_or_else(|| name.clone());
         emit(&ui, Progress { dir: dir.clone(), version: a.version.clone(), server: String::new(), file: format!("{name2}.xz"), sent: 0, total: files[0].1.len() as u64, done: false, error: None });
         let (data, from, to) = (files[0].1.clone(), name.clone(), name2.clone());
-        let (art, x) = tauri::async_runtime::spawn_blocking(move || -> R<(Vec<u8>, Vec<u8>)> {
+        let (art, x) = async_runtime::spawn_blocking(move || -> R<(Vec<u8>, Vec<u8>)> {
             let art = if to != from { release::stored_copy(&from, &data)? } else { data };
             let x = release::xz(&art);
             Ok((art, x))
@@ -1809,7 +1851,7 @@ fn minimum_above(version: &str, minimum: &str) -> Option<String> {
 /// uploads and file copies and stops it before its first release index write; what already went
 /// out stays unused until the next publish. Once an index write has started the publish goes on
 /// to the end and says so ([`too_late`]): an index cannot be taken back (serials only go up).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn release_cancel(run: Option<u64>) {
     api::cancel(run);
 }
@@ -2329,7 +2371,7 @@ fn index_targets(targets: &[String], missing: &BTreeMap<String, Vec<String>>) ->
 }
 
 /// The rollout view: the highest verified index on the relays, with the ramp's percent now.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_index(app: State<'_, App>, channel: String) -> R<Value> {
     if !release::valid_channel(&channel) {
         return Err("invalid channel".into());
@@ -2354,7 +2396,7 @@ async fn release_index(app: State<'_, App>, channel: String) -> R<Value> {
 
 /// Halt, resume, or restart the ramp of one release: a re-signed index (new serial). Devices see it
 /// within about a minute (hbbs push) and re-check right before installing.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_control(app: State<'_, App>, channel: String, key: String, action: String, preset: Option<String>) -> R<Vec<RelayResult>> {
     control_release(&app, channel, key, action, preset).await
 }
@@ -2410,7 +2452,7 @@ async fn index_channels(app: &App, servers: &[String]) -> (Vec<String>, Vec<Stri
 
 /// After unlocking: re-sign every channel's index that expires within 15 days (D3: clients only
 /// warn after expiry, so this keeps "update information is out of date" from showing).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_index_refresh(app: State<'_, App>) -> R<Vec<Value>> {
     let servers = app.servers();
     let mut out = Vec::new();
@@ -2430,7 +2472,7 @@ async fn release_index_refresh(app: State<'_, App>) -> R<Vec<Value>> {
 }
 
 /// CDN settings (secrets are never sent to the UI).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn cdn_state(app: State<App>) -> Value {
     let s = app.settings();
     let k = app.keys.lock().unwrap();
@@ -2459,7 +2501,7 @@ fn cdn_store(app: &App, creds: keys::CdnCreds, pass: &str) -> R<()> {
 
 /// Store the Cloudflare account API token and account id in the key vault (sealed with the
 /// passphrase), from the fields or a `cf.env` file; base URL and worker name in the settings.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn cdn_configure(app: State<App>, enabled: bool, base: String, worker: String, account_id: Option<String>, token: Option<String>, env_file: Option<String>, passphrase: Option<String>) -> R<()> {
     let mut s = read_settings(&app.dir)?;
     if (enabled || !base.is_empty()) && (!base.starts_with("https://") || base.contains(char::is_whitespace)) {
@@ -2501,7 +2543,7 @@ fn files_below(dir: &std::path::Path, depth: u8, out: &mut Vec<std::path::PathBu
 
 /// The newest build of each app and platform in a local folder (e.g. `dist`), with the highest
 /// version the relays publish on `channel` for it. `newer`: worth publishing.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_scan(app: State<'_, App>, folder: String, channel: String) -> R<Vec<Value>> {
     if !release::valid_channel(&channel) {
         return Err("Channel: use 1-32 lowercase letters, digits or dashes.".into());
@@ -2539,7 +2581,7 @@ async fn release_scan(app: State<'_, App>, folder: String, channel: String) -> R
 
 /// Per channel × app × platform: the highest uploaded version and what each relay's public
 /// `latest.json` publishes now.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn releases_overview(app: State<'_, App>) -> R<Value> {
     let servers = app.relays()?;
     let mut listings: Vec<Option<Vec<(String, String)>>> = Vec::new();
@@ -2587,7 +2629,7 @@ async fn releases_overview(app: State<'_, App>) -> R<Value> {
 /// whose `latest.json` has that version (signatures included, nothing is re-signed), and each
 /// target gets its own manifest pointing at itself. A target behind on the release index also gets
 /// the newest index, after every file that index names (other releases too) is copied to it.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_sync(app: State<'_, App>, ui: AppHandle, channel: String, kind: String, platform: String, version: String, skip: Option<Vec<String>>, run: Option<u64>) -> R<Vec<RelayResult>> {
     api::begin(run);
     if !release::valid_channel(&channel) || !release::valid_version(&version) {
@@ -2905,14 +2947,14 @@ async fn prune_execute(app: &App, keep: usize, pin: &[PruneVer], delete: &[Prune
     servers.iter().zip(got).map(|(sv, r)| RelayResult::of(sv, r.map_err(prune_error).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(err)))).collect()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_prune_plan(app: State<'_, App>, keep: Option<usize>) -> R<Value> {
     app.admin_key()?;
     Ok(prune_plan(&app, prune_keep(&app, keep)).await?.0)
 }
 
 /// Deletes the reviewed versions (`delete`, ticked in the sheet) on every relay.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn release_prune(app: State<'_, App>, keep: Option<usize>, delete: Vec<PruneVer>) -> R<Vec<RelayResult>> {
     let keep = prune_keep(&app, keep);
     let (plan, pin) = prune_plan(&app, keep).await?;
@@ -2975,7 +3017,7 @@ async fn auto_prune(app: &App, left_out: bool) -> Option<RelayResult> {
 
 // ---- download page ----
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn page_render(app: State<'_, App>, title: String, intro: String, technician: bool, customer: bool, skip: Option<Vec<String>>) -> R<String> {
     render_page(&app, &title, &intro, technician, customer, &skip).await
 }
@@ -3109,7 +3151,7 @@ fn page_files(kind: &str, platform: &str, version: &str, artifact: Option<&str>)
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn page_publish(app: State<'_, App>, html: String, skip: Option<Vec<String>>) -> R<Vec<RelayResult>> {
     publish_page(&app, html, skip).await
 }
@@ -3161,7 +3203,7 @@ async fn publish_page(app: &App, html: String, skip: Option<Vec<String>>) -> R<V
 /// verified (signed) stable index, keyed `kind/platform`. For the macOS technician app the page
 /// offers the disk image, which is not in the index: its size and SHA-256 come from the first
 /// relay's copy (a missing one leaves the release out).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn page_data(app: State<'_, App>, skip: Option<Vec<String>>) -> R<Value> {
     let servers = app.chosen(&skip)?.0;
     let live = relay_indexes(&app, "stable", &servers).await?;
@@ -3220,7 +3262,7 @@ fn template_file_name(millis: u128, name: &str) -> String {
     format!("{millis}-{}.html", if stem.is_empty() { "template".into() } else { stem })
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn page_template_save(app: State<App>, name: String, html: String) -> R<String> {
     if html.len() > PAGE_TEMPLATE_MAX {
         return Err("The template is larger than 512 KiB (the relay's page limit).".into());
@@ -3232,7 +3274,7 @@ fn page_template_save(app: State<App>, name: String, html: String) -> R<String> 
 }
 
 /// Stored templates, newest first: `{file, size}` (the file name starts with the save time).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn page_template_list(app: State<App>) -> Vec<Value> {
     let mut v: Vec<(String, u64)> = fs::read_dir(app.path(PAGE_TEMPLATES))
         .into_iter()
@@ -3244,7 +3286,7 @@ fn page_template_list(app: State<App>) -> Vec<Value> {
     v.into_iter().map(|(file, size)| json!({ "file": file, "size": size })).collect()
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn page_template_read(app: State<App>, file: String) -> R<String> {
     if !template_file_ok(&file) {
         return Err("invalid template name".into());
@@ -3259,7 +3301,7 @@ fn template_in_use(settings: &Value, file: &str) -> Option<&'static str> {
         .then_some("The published download page uses this template. Publish another template or the Standard design first.")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn page_template_delete(app: State<App>, file: String) -> R<()> {
     if !template_file_ok(&file) {
         return Err("invalid template name".into());
@@ -3326,7 +3368,7 @@ fn custom_body(p: &CustomProfile, key: &SigningKey, token: &str, expires: u64, c
 }
 
 /// Create (no id) or update a custom app on every relay. Updating keeps the link unless `new_link`.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn custom_save(app: State<'_, App>, args: CustomArgs, skip: Option<Vec<String>>) -> R<Value> {
     let a = args;
     if !release::valid_channel(&a.channel) {
@@ -3430,7 +3472,7 @@ async fn custom_rows(app: &App, servers: &[String]) -> R<Vec<(String, Option<Vec
 
 /// The custom apps of every relay merged with the local copies (logo, colours, settings).
 /// `skip`: relays left out (a publish's download page render); they get no request.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn custom_list(app: State<'_, App>, skip: Option<Vec<String>>) -> R<Vec<Value>> {
     list_custom(&app, &skip).await
 }
@@ -3460,7 +3502,7 @@ async fn list_custom(app: &App, skip: &Option<Vec<String>>) -> R<Vec<Value>> {
 
 /// "Bring up to date": the relays that are behind get this PC's copy again (the same link), or,
 /// after a revoke that did not reach every relay, the revoke.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn custom_sync(app: State<'_, App>, id: String) -> R<Vec<RelayResult>> {
     sync_custom(&app, &id).await
 }
@@ -3480,7 +3522,7 @@ async fn sync_custom(app: &App, id: &str) -> R<Vec<RelayResult>> {
     Ok(app.fan_out_to(&behind, "PUT", &format!("/api/admin/custom/{id}"), serde_json::to_vec(&body).unwrap(), "application/json").await)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn custom_delete(app: State<'_, App>, id: String) -> R<Vec<RelayResult>> {
     revoke_custom(&app, &id).await
 }
@@ -3539,7 +3581,7 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
 /// or was rolled back), this PC's copy is the base instead, with `rolled_back` saying so: edits
 /// and proposals are then reviewed against it and against the live document (`split`), and
 /// publishing puts it back. `ignored`: this PC holds a higher serial signed with another admin key.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn team_load(app: State<'_, App>) -> R<Value> {
     load_team(&app).await
 }
@@ -3575,7 +3617,7 @@ async fn load_team(app: &App) -> R<Value> {
 
 /// The relay's checks of a team document (tether_trust::team::TeamDoc::validate) before anything
 /// is signed or proposed.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn team_check(doc: TeamDoc) -> R<()> {
     let d = TeamDoc { serial: doc.serial.max(1), ..doc };
     d.validate().map(|_| ())
@@ -3585,7 +3627,7 @@ fn team_check(doc: TeamDoc) -> R<()> {
 /// says) and its `oidc` part as the config the relays serve, checks the upload exactly as a relay
 /// does, and `PUT /api/admin/team` to every relay. Needs the keys (and, while signed in, the
 /// KeyHolder role).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn team_publish(app: State<'_, App>, doc: TeamDoc, skip: Option<Vec<String>>, reviewed: Vec<TeamDoc>) -> R<Value> {
     publish_team(&app, doc, skip, reviewed).await
 }
@@ -3659,7 +3701,7 @@ struct DiagFile {
 /// The upload of `ticket` on `relay` (from the list's `uploads`), or without `relay` from whichever
 /// relay sends it first. A relay that does not start answering within [`api::QUICK`] fails, so a
 /// silent relay cannot hold up a zip another relay has.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn diag_open(app: State<'_, App>, ticket: String, relay: Option<String>) -> R<Value> {
     if !diag::valid_ticket(&ticket) {
         return Err("invalid ticket".into());
@@ -3726,7 +3768,7 @@ fn read_upload(zip: &[u8]) -> R<(Vec<DiagFile>, Option<String>)> {
 
 /// Tickets of every relay, merged by code (`diag::merge`): active ones, or with `archived` the
 /// closed ones. `failed`: relays that did not answer.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn diag_list(app: State<'_, App>, archived: bool) -> R<Value> {
     let path = if archived { "/api/admin/diag?archived=1" } else { "/api/admin/diag" };
     let (mut lists, mut failed) = (Vec::new(), Vec::new());
@@ -3763,17 +3805,17 @@ async fn diag_change(app: &App, ticket: &str, close: bool) -> R<Vec<RelayResult>
     Ok(out)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn diag_close(app: State<'_, App>, ticket: String) -> R<Vec<RelayResult>> {
     diag_change(&app, &ticket, true).await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 async fn diag_delete(app: State<'_, App>, ticket: String) -> R<Vec<RelayResult>> {
     diag_change(&app, &ticket, false).await
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 fn diag_save(app: State<App>, path: String) -> R<()> {
     let d = app.diag.lock().unwrap();
     fs::write(path, d.as_ref().ok_or("Open a diagnostics upload first.")?).map_err(err)
@@ -3791,7 +3833,15 @@ fn system_dlls_only() {
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
+/// The service itself (sign-in, workers, pages) follows; until then the program only names itself.
+#[cfg(feature = "service")]
 fn main() {
+    println!("tether-manage-server {}: the service is not part of this build yet.", env!("CARGO_PKG_VERSION"));
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    use tauri::Manager;
     #[cfg(windows)]
     system_dlls_only();
     tauri::Builder::default()
@@ -3902,11 +3952,7 @@ mod server_list_tests {
         let dir = std::env::temp_dir().join(format!("tether-manage-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let app = App { dir, keys: Mutex::new(None), diag: Mutex::new(None) };
-        let s = match server {
-            Some(v) => json!({ "server": v }),
-            None => json!({}),
-        };
-        app.write("settings.json", &serde_json::to_vec(&s).unwrap()).unwrap();
+        set_relays(&app, server.unwrap_or(""));
         app
     }
 
@@ -4034,7 +4080,7 @@ mod tests {
         use std::io::{Read, Write};
         let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let app = temp_app("halt");
-        app.write("settings.json", json!({ "server": format!("http://{}", relay.local_addr().unwrap()) }).to_string().as_bytes()).unwrap();
+        set_relays(&app, &format!("http://{}", relay.local_addr().unwrap()));
         app.write("releases/stable.live", b"9").unwrap();
         let keys = Keys::generate().unwrap();
         let index = signed_index(&keys.admin, 8, &[("technician/windows-x86_64", "0.6.3", false)]);
@@ -4051,7 +4097,7 @@ mod tests {
                 let _ = s.write_all(&index);
             }
         });
-        let e = match tauri::async_runtime::block_on(control_release(&app, "stable".into(), "customer/windows-x86_64".into(), "halt".into(), None)) {
+        let e = match async_runtime::block_on(control_release(&app, "stable".into(), "customer/windows-x86_64".into(), "halt".into(), None)) {
             Err(e) => e,
             Ok(_) => panic!("halted a release that is not there"),
         };
@@ -4499,18 +4545,18 @@ mod tests {
 
     fn with_relays(name: &str, relays: &[&String]) -> App {
         let app = temp_app(name);
-        app.write("settings.json", json!({ "server": relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",") }).to_string().as_bytes()).unwrap();
+        set_relays(&app, &relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
         *app.keys.lock().unwrap() = Some(Keys::generate().unwrap());
         app
     }
 
     /// What the review of an up-to-date Manage was compared with.
     fn reviewed_policy(app: &App) -> Vec<Bundle> {
-        reviewed(tauri::async_runtime::block_on(load_live(app)).unwrap(), "bundle")
+        reviewed(async_runtime::block_on(load_live(app)).unwrap(), "bundle")
     }
 
     fn reviewed_team(app: &App) -> Vec<TeamDoc> {
-        reviewed(tauri::async_runtime::block_on(load_team(app)).unwrap(), "doc")
+        reviewed(async_runtime::block_on(load_team(app)).unwrap(), "doc")
     }
 
     fn reviewed<T: serde::de::DeserializeOwned>(l: Value, base: &str) -> Vec<T> {
@@ -4534,7 +4580,7 @@ mod tests {
     fn the_second_admin_reviews_the_policy_the_first_published() {
         let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
         let (a, b) = two_admins("policy-race", &[&r1, &r2]);
-        let publish = |app: &App, doc: Bundle, skip: Option<Vec<String>>, seen: Vec<Bundle>| tauri::async_runtime::block_on(publish(app, doc, skip, seen));
+        let publish = |app: &App, doc: Bundle, skip: Option<Vec<String>>, seen: Vec<Bundle>| async_runtime::block_on(publish(app, doc, skip, seen));
         // Both opened Manage while nothing was published.
         assert_eq!(publish(&a, with_minimum("0.6.1"), None, vec![]).unwrap()["serial"], 1);
         assert!(publish(&b, with_minimum("0.6.2"), None, vec![]).unwrap_err().contains("serial 1 now"));
@@ -4561,15 +4607,15 @@ mod tests {
         let (x, y) = (Bundle { serial: 12, ..with_minimum("0.6.1") }, Bundle { serial: 12, ..with_minimum("0.6.2") });
         for (r, b) in [(&r1, &x), (&r2, &y)] {
             let doc = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(b).unwrap(), &key)).unwrap();
-            assert!(tauri::async_runtime::block_on(put_policy(&app, &[r.clone()], &doc, 12, &key.verifying_key()))[0].ok);
+            assert!(async_runtime::block_on(put_policy(&app, &[r.clone()], &doc, 12, &key.verifying_key()))[0].ok);
         }
-        let l = tauri::async_runtime::block_on(load_live(&app)).unwrap();
+        let l = async_runtime::block_on(load_live(&app)).unwrap();
         assert_eq!((&l["bundle"], &l["split"]), (&json!(x), &json!([{ "server": r2, "doc": y }])));
-        assert!(tauri::async_runtime::block_on(sync(&app)).unwrap_err().contains("different policies"));
-        let publish = |seen: Vec<Bundle>| tauri::async_runtime::block_on(publish(&app, with_minimum("0.6.3"), None, seen));
+        assert!(async_runtime::block_on(sync(&app)).unwrap_err().contains("different policies"));
+        let publish = |seen: Vec<Bundle>| async_runtime::block_on(publish(&app, with_minimum("0.6.3"), None, seen));
         assert!(publish(vec![x.clone()]).unwrap_err().contains("not the one you reviewed"), "the second relay's was not shown");
         assert_eq!(publish(reviewed_policy(&app)).unwrap()["serial"], 13);
-        assert_eq!(tauri::async_runtime::block_on(load_live(&app)).unwrap()["split"], json!([]));
+        assert_eq!(async_runtime::block_on(load_live(&app)).unwrap()["split"], json!([]));
     }
 
     #[test]
@@ -4579,12 +4625,12 @@ mod tests {
         let seen = reviewed_team(&b);
         let doc = |deny: &[&str]| TeamDoc { deny: deny.iter().map(|d| d.to_string()).collect(), ..seen[0].clone() };
         let blocked = "00000000-0000-0000-0000-000000000001";
-        tauri::async_runtime::block_on(publish_team(&a, doc(&[blocked]), None, seen.clone())).unwrap();
+        async_runtime::block_on(publish_team(&a, doc(&[blocked]), None, seen.clone())).unwrap();
         let before = served.lock().unwrap().clone();
-        let e = tauri::async_runtime::block_on(publish_team(&b, doc(&[]), None, seen.clone())).unwrap_err();
+        let e = async_runtime::block_on(publish_team(&b, doc(&[]), None, seen.clone())).unwrap_err();
         assert!(e.contains("team document is not the one you reviewed"), "{e}");
         assert_eq!(*served.lock().unwrap(), before, "the deny list is still in force");
-        assert_eq!(tauri::async_runtime::block_on(publish_team(&b, doc(&[blocked]), None, reviewed_team(&b))).unwrap()["serial"], 2);
+        assert_eq!(async_runtime::block_on(publish_team(&b, doc(&[blocked]), None, reviewed_team(&b))).unwrap()["serial"], 2);
     }
 
     #[test]
@@ -4593,15 +4639,15 @@ mod tests {
         let down = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
         let (up, ..) = fake_relay();
         let (a, b) = two_admins("draft", &[&down, &up]);
-        let load = |live| tauri::async_runtime::block_on(load_draft(&b, live));
+        let load = |live| async_runtime::block_on(load_draft(&b, live));
         assert!(load(false).unwrap_err().contains("could not be read"), "one relay is silent, the other has none");
-        tauri::async_runtime::block_on(publish(&a, with_minimum("0.6.1"), None, vec![])).unwrap();
+        async_runtime::block_on(publish(&a, with_minimum("0.6.1"), None, vec![])).unwrap();
         assert_eq!(load(false).unwrap().0.profiles, with_minimum("0.6.1").profiles, "from the second relay");
         // Nothing published anywhere is the one case that starts empty.
         let (fresh, ..) = fake_relay();
-        assert_eq!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-fresh", &[&fresh]), false)).unwrap(), Default::default());
+        assert_eq!(async_runtime::block_on(load_draft(&with_relays("draft-fresh", &[&fresh]), false)).unwrap(), Default::default());
         // A policy signed by a key this Manage does not know is no empty policy.
-        assert!(tauri::async_runtime::block_on(load_draft(&with_relays("draft-foreign", &[&up]), false)).unwrap_err().contains("different admin key"));
+        assert!(async_runtime::block_on(load_draft(&with_relays("draft-foreign", &[&up]), false)).unwrap_err().contains("different admin key"));
         // A draft that cannot be read is an error, and is kept when another one is saved.
         b.write(DRAFT, b"{\"newer\":1}").unwrap();
         assert!(load(false).unwrap_err().contains("not readable"));
@@ -4649,7 +4695,7 @@ mod tests {
         *app.keys.lock().unwrap() = Some(keys);
         let check_on = |version: &str, data: &[u8], to: &[&String]| {
             let a: ReleaseArgs = serde_json::from_value(json!({"file": format!("C:/dist/TetherQS-{version}-universal.zip"), "kind": "customer", "platform": "darwin-universal", "channel": "stable", "version": version, "notes": "", "mandatory": false, "minimum_version": "", "forced": false})).unwrap();
-            tauri::async_runtime::block_on(check_release(&app, &a, data, (to.iter().map(|s| s.to_string()).collect(), vec![])))
+            async_runtime::block_on(check_release(&app, &a, data, (to.iter().map(|s| s.to_string()).collect(), vec![])))
         };
         let check = |version: &str, data: &[u8]| check_on(version, data, &[&empty]);
         check("0.7.0", b"x").unwrap();
@@ -4667,7 +4713,7 @@ mod tests {
         b.profiles.insert("customer".into(), with_minimum("0.8.0").profiles["technician"].clone());
         b.groups.insert("desk".into(), tether_trust::policy::Group { profile: "customer".into(), overrides: with_minimum("0.7.5").profiles["technician"].clone() });
         seen.lock().unwrap().clear();
-        let w = tauri::async_runtime::block_on(minimum_check(&app, &b)).unwrap();
+        let w = async_runtime::block_on(minimum_check(&app, &b)).unwrap();
         assert!(w.len() == 2 && w[0].contains("macOS: 0.7.0") && w[0].contains("Windows: no release") && w[1].starts_with("Group desk"), "{w:?}");
         assert_eq!(seen.lock().unwrap().len(), 1, "one read per channel, not per layer");
     }
@@ -4698,18 +4744,18 @@ mod tests {
         });
         let app = with_relays("propose-publish", &[&a]);
         let doc = TeamDoc { serial: u64::MAX, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: Vec::new() };
-        let base = tauri::async_runtime::block_on(load_team(&app)).unwrap()["base"].as_str().unwrap().to_owned();
+        let base = async_runtime::block_on(load_team(&app)).unwrap()["base"].as_str().unwrap().to_owned();
         assert_eq!(base, live, "hashed as the relay hashes it");
-        tauri::async_runtime::block_on(proposals::put(&app, "team", &serde_json::to_value(&doc).unwrap(), "why", &base)).unwrap();
-        let listed = tauri::async_runtime::block_on(proposals::list(&app, "team")).unwrap();
+        async_runtime::block_on(proposals::put(&app, "team", &serde_json::to_value(&doc).unwrap(), "why", &base)).unwrap();
+        let listed = async_runtime::block_on(proposals::list(&app, "team")).unwrap();
         let p = &listed["proposals"][0];
         assert_eq!((p["stale"].clone(), p["author"]["name"].clone()), (json!([]), json!("Ed")));
         let reviewed = reviewed_team(&app);
-        let out = tauri::async_runtime::block_on(publish_team(&app, serde_json::from_value(p["doc"].clone()).unwrap(), None, reviewed)).unwrap();
+        let out = async_runtime::block_on(publish_team(&app, serde_json::from_value(p["doc"].clone()).unwrap(), None, reviewed)).unwrap();
         assert_eq!(out["serial"], 1, "one above the live serial, not the proposal's");
         let ids: BTreeMap<String, String> = serde_json::from_value(p["ids"].clone()).unwrap();
-        tauri::async_runtime::block_on(proposals::delete(&app, "team", &ids, true)).unwrap();
-        tauri::async_runtime::block_on(proposals::delete(&app, "team", &ids, false)).unwrap();
+        async_runtime::block_on(proposals::delete(&app, "team", &ids, true)).unwrap();
+        async_runtime::block_on(proposals::delete(&app, "team", &ids, false)).unwrap();
         let seen = seen.lock().unwrap();
         let put = seen.iter().find(|r| (r.0.as_str(), r.1.as_str()) == ("PUT", "/api/admin/team")).unwrap();
         let admin = app.admin_key().unwrap().verifying_key();
@@ -4742,7 +4788,7 @@ mod tests {
     fn a_publish_after_a_rollback_is_reviewed_before_this_pcs_copy_replaces_it() {
         let (r, served) = team_relay();
         let (a, b) = two_admins("team-rollback", &[&r]);
-        let publish = |app: &App, d: TeamDoc, seen: Vec<TeamDoc>| tauri::async_runtime::block_on(publish_team(app, d, None, seen));
+        let publish = |app: &App, d: TeamDoc, seen: Vec<TeamDoc>| async_runtime::block_on(publish_team(app, d, None, seen));
         for _ in 0..3 {
             publish(&a, team_doc(0, &[]), reviewed_team(&a)).unwrap();
         }
@@ -4757,7 +4803,7 @@ mod tests {
             assert!(e.contains("not the one you reviewed") && e.contains("serial 1 now"), "{e}");
         }
         assert_eq!(*served.lock().unwrap(), before, "the deny list is still in force");
-        let l = tauri::async_runtime::block_on(load_team(&a)).unwrap();
+        let l = async_runtime::block_on(load_team(&a)).unwrap();
         assert_eq!((&l["doc"]["serial"], &l["split"]), (&json!(3), &json!([{ "server": r, "doc": team_doc(1, &[blocked]) }])), "listed for comparison");
         assert_eq!(publish(&a, team_doc(0, &[blocked]), reviewed_team(&a)).unwrap()["serial"], 4);
     }
@@ -4769,11 +4815,11 @@ mod tests {
         // Another organisation's copy with a higher serial in the same data folder.
         let first = app.keys.lock().unwrap().replace(Keys::generate().unwrap()).unwrap().admin;
         app.write("team/published/30.json", &team_upload(&team_doc(30, &[]), &first).unwrap()).unwrap();
-        let load = || tauri::async_runtime::block_on(load_team(&app));
+        let load = || async_runtime::block_on(load_team(&app));
         let l = load().unwrap();
         assert_eq!((&l["rolled_back"], &l["doc"]["serial"]), (&Value::Null, &json!(0)));
         assert!(l["ignored"].as_str().unwrap().contains("serial 30, signed with another admin key"), "{l}");
-        assert_eq!(tauri::async_runtime::block_on(publish_team(&app, team_doc(0, &[]), None, reviewed_team(&app))).unwrap()["serial"], 1, "not above the other key's serial");
+        assert_eq!(async_runtime::block_on(publish_team(&app, team_doc(0, &[]), None, reviewed_team(&app))).unwrap()["serial"], 1, "not above the other key's serial");
         // One this key signed counts, and so does one kept without its signature by an earlier version.
         app.write("team/published/7.json", &team_upload(&team_doc(7, &[]), &app.admin_key().unwrap()).unwrap()).unwrap();
         assert_eq!(load().unwrap()["doc"]["serial"], 7);
@@ -4799,18 +4845,18 @@ mod tests {
         let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false, manage: Vec::new() };
         let anna = member("Anna", &app.admin_key().unwrap().verifying_key());
         let doc = |members: Vec<TeamMember>| TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members };
-        let publish = |d: TeamDoc| tauri::async_runtime::block_on(publish_team(&app, d, None, reviewed_team(&app))).unwrap()["serial"].as_u64().unwrap();
+        let publish = |d: TeamDoc| async_runtime::block_on(publish_team(&app, d, None, reviewed_team(&app))).unwrap()["serial"].as_u64().unwrap();
         assert_eq!(publish(doc(vec![anna.clone()])), 1);
         let first = served.lock().unwrap().clone();
         // Anna removed at serial 2; then the relay is restored from a backup holding serial 1.
         assert_eq!(publish(doc(Vec::new())), 2);
         *served.lock().unwrap() = first;
-        let l = tauri::async_runtime::block_on(load_team(&app)).unwrap();
+        let l = async_runtime::block_on(load_team(&app)).unwrap();
         assert_eq!(l["doc"]["members"], json!([]), "this PC's copy of serial 2, not the relay's serial 1 with Anna");
         assert!(l["rolled_back"].as_str().unwrap().contains("serial 1 but this PC published serial 2"), "{l}");
         assert_eq!(l["differ"], json!([a]));
         assert_eq!(publish(doc(Vec::new())), 3, "above this PC's serial, not one above the relay's");
-        let l = tauri::async_runtime::block_on(load_team(&app)).unwrap();
+        let l = async_runtime::block_on(load_team(&app)).unwrap();
         assert_eq!((l["rolled_back"].clone(), l["doc"]["serial"].clone()), (Value::Null, json!(3)));
     }
 
@@ -4853,12 +4899,12 @@ mod tests {
         let ((a, _, seen_a), (b, codes_b, seen_b)) = (fake_relay(), fake_relay());
         let app = with_relays("renew-relays", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
+        async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         let old_id = grants::peek(&old).unwrap().id;
         // b refuses the new policy: a serves it, b still the old one, so the old grant is revoked nowhere.
         codes_b.lock().unwrap().0 = 500;
-        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
+        let out = async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
         assert!(revokes(&seen_a).is_empty() && revokes(&seen_b).is_empty(), "{:?}", revokes(&seen_a));
         let note = out["relays"][0]["detail"]["note"].as_str().unwrap();
         assert_eq!(note, format!("Old enrolment grant {old_id} stays valid until every relay serves a policy without it; not yet on {b}."));
@@ -4866,7 +4912,7 @@ mod tests {
         assert_eq!(grants::pending(&j, &app.servers(), api::now())[0]["waiting"], json!([b]));
         // Bring up to date: b takes it, the old grant goes to both at once.
         codes_b.lock().unwrap().0 = 200;
-        let out = tauri::async_runtime::block_on(sync(&app)).unwrap();
+        let out = async_runtime::block_on(sync(&app)).unwrap();
         assert_eq!((revokes(&seen_a).len(), revokes(&seen_b).len()), (1, 1));
         assert!(revokes(&seen_b)[0].contains(&old_id), "{:?}", revokes(&seen_b));
         let by = |sv: &String| out.iter().find(|r| &r.server == sv).unwrap().detail.clone();
@@ -4899,7 +4945,7 @@ mod tests {
         let (b, seen_b) = relay(vec![]);
         let app = with_relays("host-keys", &[&a, &b]);
         app.keys.lock().unwrap().as_mut().unwrap().admin = admin.clone();
-        use tauri::async_runtime::block_on as run;
+        use async_runtime::block_on as run;
         let posts = || seen_b.lock().unwrap().iter().filter(|r| r.0 == "POST").map(|r| HostKeyReset::open(&r.3, &[admin.verifying_key()]).unwrap()).collect::<Vec<_>>();
 
         // Sent on: the newest one that verifies, once.
@@ -4918,11 +4964,11 @@ mod tests {
         let ((a, codes_a, seen_a), (b, _, _)) = (fake_relay(), fake_relay());
         let app = with_relays("revoke-warn", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
+        async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         let old_id = grants::peek(&old).unwrap().id;
         codes_a.lock().unwrap().1 = 500;
-        let out = tauri::async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
+        let out = async_runtime::block_on(publish(&app, with_grant(&new), None, reviewed_policy(&app))).unwrap();
         let warn = out["relays"][0]["detail"]["warning"].as_str().unwrap();
         assert!(warn.starts_with(&format!("Old enrolment grant {old_id} not revoked: ")), "{warn}");
         assert_eq!((warn.ends_with("Use Revoke again under Policy, Health monitoring."), warn.ends_with("It is tried again with the next policy you publish.")), (grants::BUILD, !grants::BUILD), "{warn}");
@@ -4930,7 +4976,7 @@ mod tests {
         let p = grants::pending(&grant_journal(&app).unwrap(), &app.servers(), api::now());
         assert_eq!(p[0]["relays"], json!([a]));
         codes_a.lock().unwrap().1 = 200;
-        let again = tauri::async_runtime::block_on(revoke_pending(&app)).unwrap();
+        let again = async_runtime::block_on(revoke_pending(&app)).unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!((again[0].server.as_str(), again[0].ok, again[0].detail["note"].as_str(), again[0].detail["id"].as_str()), (a.as_str(), true, Some(format!("Grant {old_id} revoked").as_str()), Some(old_id.as_str())));
         assert_eq!(revokes(&seen_a).len(), 2);
@@ -4944,10 +4990,10 @@ mod tests {
         let ((a, _, seen_a), (b, codes_b, seen_b)) = (fake_relay(), fake_relay());
         let app = with_relays("revoke-renew", &[&a, &b]);
         let old = grant_new(&app, "group:monitored", "", None).unwrap();
-        tauri::async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
+        async_runtime::block_on(publish(&app, with_grant(&old), None, reviewed_policy(&app))).unwrap();
         let new = grant_new(&app, "group:monitored", "", Some(&old)).unwrap();
         codes_b.lock().unwrap().1 = 500;
-        let out = tauri::async_runtime::block_on(revoke_layer_now(&app, "group:monitored", &new)).unwrap();
+        let out = async_runtime::block_on(revoke_layer_now(&app, "group:monitored", &new)).unwrap();
         let (old_id, new_id) = (grants::peek(&old).unwrap().id, grants::peek(&new).unwrap().id);
         for id in [&old_id, &new_id] {
             assert!(revokes(&seen_a).iter().any(|l| l.contains(id.as_str())) && revokes(&seen_b).iter().any(|l| l.contains(id.as_str())), "{id}");
@@ -4969,7 +5015,7 @@ mod tests {
         let (a, _, seen) = fake_relay();
         let app = with_relays("same-bytes", &[&a]);
         let old = r#"{"serial":7,"issued_at":1700000000,"profiles":{"technician":{"permission.clipboard":{"state":"off"}}},"groups":{"g":{"profile":"customer","overrides":{}}},"assignments":{"u1":"g"}}"#;
-        let out = tauri::async_runtime::block_on(publish(&app, serde_json::from_str(old).unwrap(), None, reviewed_policy(&app))).unwrap();
+        let out = async_runtime::block_on(publish(&app, serde_json::from_str(old).unwrap(), None, reviewed_policy(&app))).unwrap();
         let put = seen.lock().unwrap().iter().find(|l| l.starts_with("PUT /api/admin/policy ")).cloned().unwrap();
         let doc: envelope::Signed = serde_json::from_str(put.trim_start_matches("PUT /api/admin/policy ")).unwrap();
         use base64::Engine;
@@ -5104,12 +5150,12 @@ mod tests {
         });
         let t = std::time::Instant::now();
         let dead = Dead::default();
-        let got = tauri::async_runtime::block_on(fetch_file(&relays, &dead, "/download/stable/x/a.exe")).unwrap();
+        let got = async_runtime::block_on(fetch_file(&relays, &dead, "/download/stable/x/a.exe")).unwrap();
         assert_eq!(got.as_deref(), Some(&b"hello"[..]));
         assert!(t.elapsed() < api::QUICK + std::time::Duration::from_secs(2), "{:?}", t.elapsed());
         assert!(dead.lock().unwrap().contains_key(&relays[0]));
         let t = std::time::Instant::now();
-        let got = tauri::async_runtime::block_on(fetch_file(&relays, &dead, "/download/stable/x/a.exe.sig")).unwrap();
+        let got = async_runtime::block_on(fetch_file(&relays, &dead, "/download/stable/x/a.exe.sig")).unwrap();
         assert_eq!(got.as_deref(), Some(&b"hello"[..]));
         assert!(t.elapsed() < std::time::Duration::from_secs(2), "the silent relay was asked again: {:?}", t.elapsed());
         hold.join().unwrap();

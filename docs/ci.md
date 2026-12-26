@@ -24,7 +24,8 @@ GitHub gives pull requests from forks no secrets. Their apps are built with test
 apps. Every other run without the four values fails in the build.
 
 When a job starts to read files of another folder, add that folder to its area. A new job goes into
-the `needs` of `checks`; `scripts/ci-checks.test.mjs` fails when it is missing there.
+the `needs` of `checks`; `scripts/ci-checks.test.mjs` fails when it is missing there. A second job
+for an area is named `<area>-…` (`manage-service`), so that it may be skipped with it.
 
 `[skip ci]` in the last commit of a pull request also skips `checks`, and the pull request then waits
 for a check that never comes: push a commit without it.
@@ -53,6 +54,7 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | User interfaces | `npx tsc --noEmit && npm test` in `apps/desktop`, `apps/quick`, `apps/manage` |
 | Browser tests | `npx playwright-core install chromium-headless-shell webkit && npm run test:ui` in `apps/desktop` (needs `npm ci` in `apps/quick` too) |
 | Layout | `node tools/ui-audit.mjs <desktop\|quick\|manage> <label>` ([ui-audit.md](ui-audit.md)) |
+| Tether Manage | `cargo test --locked` in `apps/manage/src-tauri` (Windows); its service build (Linux): `cargo test --locked --no-default-features --features service` |
 | SCTP and TURN | `cargo test --locked --lib` in `crates/webrtc-sctp` and `server/patched/turn` |
 | Chart and alert rules | `scripts/fetch-monitoring-tools.sh <tools> files`, then `scripts/test-deploy-files.sh <tools>` (needs `helm` too) |
 | Monitoring installer | `scripts/test-monitoring-install.sh <tools>` (Linux, no root; installs nothing) |

@@ -12,7 +12,8 @@
 //!
 //! Tether Manage includes this file with `#[path]` (cfg `tether_manage`, set by its build.rs): there
 //! `crate::team` and `crate::policy` are Manage's (its `signin.rs`), there is no viewer name, the
-//! refresh token has its own credential-store entry, and these tests are the desktop's only.
+//! refresh token has its own credential-store entry (none in Manage's service build, cfg
+//! `tether_service`), and these tests are the desktop's only.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
@@ -282,24 +283,36 @@ mod secret {
         }
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, tether_service)))]
     fn entry(user: &str) -> Option<keyring::Entry> {
         keyring::Entry::new(SERVICE, user).ok()
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, tether_service)))]
     fn set(user: &str, b: &[u8]) -> Result<(), String> {
         entry(user).ok_or("no credential store")?.set_secret(b).map_err(|e| format!("the credential store refused it: {e}"))
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, tether_service)))]
     fn get(user: &str) -> Option<Vec<u8>> {
         entry(user)?.get_secret().ok()
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, tether_service)))]
     fn del(user: &str) {
         if let Some(e) = entry(user) {
             let _ = e.delete_credential();
         }
     }
+
+    /// The Manage service keeps no refresh token: a session there ends when the relays end it.
+    #[cfg(all(not(test), tether_service))]
+    fn set(_: &str, _: &[u8]) -> Result<(), String> {
+        Err("the service keeps no sign-in".into())
+    }
+    #[cfg(all(not(test), tether_service))]
+    fn get(_: &str) -> Option<Vec<u8>> {
+        None
+    }
+    #[cfg(all(not(test), tether_service))]
+    fn del(_: &str) {}
 
     /// Tests: an in-memory store (never the user's real one).
     #[cfg(test)]

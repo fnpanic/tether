@@ -6,7 +6,7 @@
 //! locked. A session never signs a document: that stays with the vault (`App::admin_key`).
 
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use tether_trust::{reqauth, SigningKey, VerifyingKey};
@@ -14,7 +14,8 @@ use tether_trust::{reqauth, SigningKey, VerifyingKey};
 type R<T> = Result<T, String>;
 
 /// Manage's data folder (set once at start).
-pub static DIR: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(feature = "desktop")]
+pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// The admin public key of this PC's vault, remembered at unlock (`admin-key.pub`): the relays'
 /// sign-in settings are verified with it and the compiled-in keys.
 pub static VAULT_PUB: Mutex<Option<VerifyingKey>> = Mutex::new(None);
@@ -23,8 +24,19 @@ pub static SESSION_KEY: LazyLock<SigningKey> = LazyLock::new(tether_trust::gener
 
 const ADMIN_PUB_FILE: &str = "admin-key.pub";
 
+#[cfg(feature = "desktop")]
 fn dir() -> PathBuf {
     DIR.get().cloned().unwrap_or_default()
+}
+#[cfg(feature = "service")]
+fn dir() -> PathBuf {
+    crate::service::config().dir.clone()
+}
+
+/// Who is signed in: the relays' answer to the sign-in (`name`, `manage`, …). Every "is somebody
+/// signed in" of Manage asks this.
+pub fn person() -> Option<serde_json::Value> {
+    crate::oidc::me()
 }
 
 /// Remembers the vault's admin public key (at create, unlock, import).
@@ -35,7 +47,7 @@ pub fn remember_admin(k: VerifyingKey) {
 
 /// The Tether Manage roles of the live sign-in (`manage` of the relay's session answer), kebab-case.
 pub fn roles() -> Vec<String> {
-    crate::oidc::me().and_then(|m| m.get("manage").cloned()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    person().and_then(|m| m.get("manage").cloned()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 /// Roles a relay stated for this session at most [`FRESH_FOR`] ago, with the person they were for.
@@ -58,10 +70,7 @@ pub fn signing_roles() -> Option<Vec<String>> {
     if let Some(r) = TEST_ROLES.with(|t| t.borrow().clone()) {
         return Some(r);
     }
-    if !crate::oidc::signed_in() {
-        return None;
-    }
-    let me = crate::oidc::me();
+    let me = Some(person()?);
     let mut f = FRESH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, r)) = f.as_ref().filter(|(t, who, _)| t.elapsed() < FRESH_FOR && *who == me) {
         return Some(r.clone());
@@ -112,7 +121,14 @@ fn signed(relay: &str, method: &str, path: &str, body: &[u8]) -> R<(u16, Vec<u8>
 pub mod policy {
     use super::*;
 
+    /// The service: only the key of its configuration, never one built in or found in the data folder.
+    #[cfg(feature = "service")]
+    pub fn admin_keys() -> Vec<VerifyingKey> {
+        crate::service::config().admin_keys.split(',').filter_map(|k| tether_trust::key_from_b64(k.trim()).ok()).collect()
+    }
+
     /// The compiled-in admin keys and this PC's vault key (remembered at unlock).
+    #[cfg(feature = "desktop")]
     pub fn admin_keys() -> Vec<VerifyingKey> {
         let mut v: Vec<VerifyingKey> = crate::TRUSTED_ADMIN_KEYS.unwrap_or("").split(',').filter_map(|k| tether_trust::key_from_b64(k.trim()).ok()).collect();
         let vault = *VAULT_PUB.lock().unwrap();
@@ -242,6 +258,7 @@ mod tests {
         assert!(roles_at(&[gone]).is_empty(), "no relay confirms the session: no role, nothing signed");
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn settings_are_verified_with_the_vault_key_too() {
         let d = std::env::temp_dir().join(format!("tm-signin-{}", std::process::id()));
