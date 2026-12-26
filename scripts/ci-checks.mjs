@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 // What each job builds or reads, across folders too (`#[path]`, include_str!, path dependencies).
 const AREAS = {
   desktop: [/^apps\/(desktop|quick)\//, /^apps\/build_common\.rs$/, /^crates\//, /^patches\//, /^tools\/oidc-mock\//, /^server\/api\/patched\//, /^docs\/policy\.md$/],
-  manage: [/^apps\/(manage|build_common\.rs$)/, /^apps\/desktop\/src-tauri\/src\/oidc\.rs$/, /^crates\/tether-trust\//, /^server\/cloudflare\//],
+  manage: [/^apps\/(manage|build_common\.rs$)/, /^apps\/desktop\/src-tauri\/src\/(oidc|proxy)\.rs$/, /^crates\/tether-trust\//, /^server\/cloudflare\//],
   server: [/^(server|deploy|crates|patches)\//, /^tools\/(macbuild|oidc-mock|monitor-publish|load|turn-bench)\//, /^apps\/manage\/src-tauri\/src\/keys\.rs$/],
   ui: [/^apps\/\w+\/(?!src-tauri\/)/, /^tools\/ui-audit\.mjs$/, /^server\/cloudflare\//, /^docs\/examples\//],
 };
@@ -25,11 +25,11 @@ export function areas(files) {
   return out;
 }
 
-/** Problems in the `needs` of the summary job. A job may be skipped only when it is named after an area that did not change. */
+/** Problems in the `needs` of the summary job. A job may be skipped only when it is named after an area that did not change (`<area>` or `<area>-…`). */
 export function verdict(needs) {
   const changed = needs.changes?.outputs ?? {};
   return Object.entries(needs)
-    .filter(([job, { result }]) => !(result === "success" || (result === "skipped" && needs.changes?.result === "success" && changed[job] === "false")))
+    .filter(([job, { result }]) => !(result === "success" || (result === "skipped" && needs.changes?.result === "success" && changed[job.split("-")[0]] === "false")))
     .map(([job, { result }]) => `${job}: ${result}`);
 }
 

@@ -10,11 +10,11 @@ name = "tether-manage"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
 tether-trust = { path = "../../../crates/tether-trust" }
 serde = { version = "1", features = ["derive"] }
 # raw_value: Team activity hashes the team audit records as the exact bytes the relay sent.
@@ -39,7 +39,7 @@ xz2 = { version = "0.1", features = ["static"] }
 # the same versions as the desktop; keyring keeps the refresh token in the OS credential store.
 url = "2"
 getrandom = "0.2"
-keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
 
 # Already in the tree (0.61 via tauri); the private server key file gets a user-only DACL.
 [target.'cfg(windows)'.dependencies]
@@ -51,8 +51,13 @@ minisign-verify = "0.3"
 # The decoder the apps unpack xz copies with (round trip in release.rs).
 lzma-rs = "0.3"
 
+# Exactly one of the two (build.rs): the desktop app, or the service for a Linux server, which has
+# no Tauri, WebKit or credential store (src/shell.rs, src/service.rs).
 [features]
-custom-protocol = ["tauri/custom-protocol"]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:keyring"]
+service = ["tokio/rt-multi-thread"]
+custom-protocol = ["desktop", "tauri?/custom-protocol"]
 
 # Key unlock runs argon2id with 64 MiB; unoptimised it takes many seconds.
 [profile.dev.package.argon2]

@@ -91,7 +91,7 @@ opt-level = 3
 
 # Tether Manage includes src/oidc.rs with this cfg set (apps/manage/src-tauri/build.rs).
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tether_manage)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tether_manage)', 'cfg(tether_service)'] }
 
 # Optimized build that keeps debug-only test hooks (TETHER_DEV_PASSWORD) for benchmarks.
 [profile.profiling]

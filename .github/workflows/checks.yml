@@ -66,6 +66,28 @@ jobs:
         working-directory: apps/manage/src-tauri
         run: cargo test --locked
 
+  # The same crate as a service for a Linux server: without Tauri, WebKit and the credential store.
+  manage-service:
+    needs: changes
+    if: needs.changes.outputs.manage == 'true'
+    runs-on: ubuntu-22.04
+    # What the desktop app may have built in; the tests check that the service ignores it.
+    env:
+      TETHER_SERVER: built-in.example.com
+      TETHER_ADMIN_PUB_KEY: PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=
+    defaults: { run: { working-directory: apps/manage/src-tauri } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/manage/src-tauri
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Build
+        run: cargo build --locked --no-default-features --features service
+      - name: Rust tests
+        run: cargo test --locked --no-default-features --features service
+
   # The three user interfaces in a browser with stand-ins for the apps' Rust side.
   # Windows: its Edge and fonts are what the layout audit is about.
   ui:
@@ -98,7 +120,7 @@ jobs:
         with: { name: ui-audit, path: "${{ runner.temp }}/uiaudit", if-no-files-found: ignore }
 
   checks:
-    needs: [changes, desktop, server, manage, ui]
+    needs: [changes, desktop, server, manage, manage-service, ui]
     if: always()
     runs-on: ubuntu-24.04
     steps:

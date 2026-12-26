@@ -21,8 +21,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use tauri::State;
 
+use crate::shell::State;
 use crate::{App, R};
 
 const HEADS: &str = "team-audit-heads.json";
@@ -299,7 +299,7 @@ fn newest_ts(page: &Value) -> Option<u64> {
 
 /// The team activity of every relay with `filter`, newest first, and each relay's state; `deep`:
 /// the chain check reads further back ("Read further back").
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn team_activity(app: State<'_, App>, filter: Option<Filter>, deep: Option<bool>) -> R<Value> {
     activity(&app, filter.unwrap_or_default(), deep.unwrap_or(false)).await
 }
@@ -331,7 +331,7 @@ async fn activity(app: &App, filter: Filter, deep: bool) -> R<Value> {
 
 /// Accepts a relay's current state after a warning (the person compared it with a copy kept
 /// elsewhere, or took the risk): its newest record and that record's time.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn team_activity_accept(app: State<'_, App>, server: String) -> R<()> {
     accept(&app, &server).await
 }
@@ -353,7 +353,7 @@ async fn accept(app: &App, server: &str) -> R<()> {
 }
 
 /// Manage's own record of an export (`POST /api/admin/audit-event`) on every relay; failures are not shown.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn audit_export(app: State<'_, App>, what: String, rows: u64) -> R<()> {
     let body = serde_json::to_vec(&json!({"event": "export", "what": what, "rows": rows})).unwrap();
     let _ = app.fan_out("POST", "/api/admin/audit-event", body, "application/json").await;
@@ -444,7 +444,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let app = App { dir, keys: Mutex::new(Some(crate::keys::Keys::generate().unwrap())), diag: Mutex::new(None) };
-        app.write("settings.json", json!({"server": relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",")}).to_string().as_bytes()).unwrap();
+        crate::set_relays(&app, &relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
         app
     }
 
@@ -464,7 +464,7 @@ mod tests {
         let (c, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&c_head, &c_lines, false)));
         let app = app_with("merge", &[&a, &b, &c]);
         app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(a.clone(), h_a.clone())])).unwrap()).unwrap();
-        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(5_000), ..Default::default() }, false)).unwrap();
+        let out = crate::shell::async_runtime::block_on(activity(&app, Filter { since: Some(5_000), ..Default::default() }, false)).unwrap();
         let got: Vec<(u64, String)> = out["records"].as_array().unwrap().iter().map(|r| (r["ts"].as_u64().unwrap(), r["relay"].as_str().unwrap().to_owned())).collect();
         assert_eq!(got, [(6_005, c.clone()), (6_001, b.clone()), (6_000, b.clone())]);
         let ra = &out["relays"][0];
@@ -499,7 +499,7 @@ mod tests {
         });
         let app = app_with("shown-checked", &[&c]);
         app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(c.clone(), stored)])).unwrap()).unwrap();
-        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(50), ..Default::default() }, false)).unwrap();
+        let out = crate::shell::async_runtime::block_on(activity(&app, Filter { since: Some(50), ..Default::default() }, false)).unwrap();
         assert_eq!(out["relays"][0]["chain"], "ok");
         let shown: Vec<(u64, &str)> = out["records"].as_array().unwrap().iter().map(|r| (r["ts"].as_u64().unwrap(), r["event"].as_str().unwrap())).collect();
         assert_eq!(shown, [(102, "sign-in"), (101, "sign-in"), (100, "sign-in")]);
@@ -519,7 +519,7 @@ mod tests {
         let (c, seen) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&tip, &log, false)));
         let app = app_with("before-head", &[&c]);
         app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(c.clone(), stored)])).unwrap()).unwrap();
-        let out = tauri::async_runtime::block_on(activity(&app, Filter { since: Some(80), ..Default::default() }, false)).unwrap();
+        let out = crate::shell::async_runtime::block_on(activity(&app, Filter { since: Some(80), ..Default::default() }, false)).unwrap();
         let ts: Vec<u64> = out["records"].as_array().unwrap().iter().map(|r| r["ts"].as_u64().unwrap()).collect();
         assert_eq!(ts, [101, 100, 92], "the rewritten record (91) and the one before it (90) are not shown");
         let w = out["relays"][0]["warnings"].to_string();
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(asked, ["/api/admin/team-audit?since=0&limit=5000"]);
         // A filter picks among the checked records; the newest `limit` of them are shown.
         let only = Filter { since: Some(80), event: Some(" sign-in ".into()), limit: Some(1), ..Default::default() };
-        let out = tauri::async_runtime::block_on(activity(&app, only, false)).unwrap();
+        let out = crate::shell::async_runtime::block_on(activity(&app, only, false)).unwrap();
         let ts: Vec<u64> = out["records"].as_array().unwrap().iter().map(|r| r["ts"].as_u64().unwrap()).collect();
         assert_eq!((ts, out["relays"][0]["more"].as_bool()), (vec![101], Some(true)));
     }
@@ -545,14 +545,14 @@ mod tests {
         let (c, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&tip, &l, false)));
         let app = app_with("rewritten", &[&c]);
         app.write(HEADS, &serde_json::to_vec(&BTreeMap::from([(c.clone(), stored.clone())])).unwrap()).unwrap();
-        let out = tauri::async_runtime::block_on(activity(&app, Filter::default(), false)).unwrap();
+        let out = crate::shell::async_runtime::block_on(activity(&app, Filter::default(), false)).unwrap();
         assert_eq!(out["relays"][0]["chain"], "broken");
         assert!(out["relays"][0]["warnings"][0].as_str().unwrap().contains("removed or rewritten"));
         assert_eq!(out["records"], json!([]), "after a break it is not known which side was changed");
         assert_eq!(load(&app)[&c], stored);
-        tauri::async_runtime::block_on(accept(&app, &c)).unwrap();
+        crate::shell::async_runtime::block_on(accept(&app, &c)).unwrap();
         let h = &load(&app)[&c];
         assert_eq!((h.ts, h.head.len()), (102, 64), "the newest record's time");
-        assert!(tauri::async_runtime::block_on(accept(&app, "https://elsewhere")).is_err());
+        assert!(crate::shell::async_runtime::block_on(accept(&app, "https://elsewhere")).is_err());
     }
 }
