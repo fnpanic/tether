@@ -12,6 +12,8 @@ EnvironmentFile=/etc/tether/manage.env
 ExecStart=/usr/local/bin/tether-manage-server run
 Restart=always
 RestartSec=3
+# The front ends itself; workers have no part in that, and one that hangs must not keep the service stopped for 90 s.
+KillMode=mixed
 # /var/lib/tether-manage; /run/tether-manage holds admin.sock, through which root manages the accounts.
 StateDirectory=tether-manage
 StateDirectoryMode=0700
@@ -20,6 +22,8 @@ RuntimeDirectoryMode=0700
 UMask=0077
 # One process for each person signed in. One that runs out of memory must not end the others.
 MemoryMax=512M
+# Else the limit only pushes a worker's memory, and opened keys, out to the swap on the disk.
+MemorySwapMax=0
 OOMPolicy=continue
 LimitNOFILE=65536
 # More than a worker may use (worker.rs, THREADS): the front keeps threads of its own.
@@ -53,6 +57,8 @@ SystemCallFilter=@system-service
 # With these the processes keep each other out of their files. An older systemd does not know the names, or has them
 # in no group.
 SystemCallFilter=landlock_create_ruleset landlock_add_rule landlock_restrict_self
+# What these make stays after the process and would count against MemoryMax until the service restarts.
+SystemCallFilter=~shmget msgget semget
 
 [Install]
 WantedBy=multi-user.target

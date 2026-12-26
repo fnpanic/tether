@@ -5,7 +5,8 @@ browser and sign in, each with their own name, roles and drafts. The program on 
 without the service. Everything the pages do is described in [management.md](management.md).
 
 Status: new in 0.8.0. The program, installed with its installer behind Caddy and with two relays, is tested with several people
-in a browser, but on an emulated server (stand-ins for systemd and the user accounts), not yet on a real one.
+in a browser, on Debian 12 and Oracle Linux 9 with their own systemd, but under WSL (Linux 6.18, without SELinux), not yet on a
+server in use.
 
 ## What it can and cannot do
 
