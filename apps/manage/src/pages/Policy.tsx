@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Lock, EyeOff, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useApp } from "../App";
-import { api, host, invoke, PROFILES, when, type Bundle, type Device, type Effective, type Feature, type Layer, type Rule } from "../lib/ipc";
+import { api, host, invoke, PROFILES, SERVICE, when, type Bundle, type Device, type Effective, type Feature, type Layer, type Rule } from "../lib/ipc";
 import { byArea, FeatureRow, sameRule, shown, type Lang } from "../components/features";
 import { ChangeList } from "../components/publish";
 import { Proposals, useProposals } from "../components/proposals";
@@ -184,7 +184,7 @@ function History() {
             <span className="w-24 font-semibold">Version {h.serial}</span>
             {h.serial === live?.serial && <Badge tone="ok">Live</Badge>}
             <span className="flex-1 text-muted">{when(h.issued_at)}</span>
-            <span className="text-footnote text-muted">{h.server ? "on the relay" : "only on this PC"}</span>
+            <span className="text-footnote text-muted">{h.server ? "on the relay" : SERVICE ? "only on this server" : "only on this PC"}</span>
             <Button size="sm" disabled={!h.server && !h.local} onClick={() => load(h.serial)}>
               <RotateCcw size={14} /> Load into draft
             </Button>
@@ -208,7 +208,7 @@ function NoDraft() {
       {draftError && (
         <Card>
           <ErrorText error={draftError} />
-          <p className="mt-3 text-caption text-muted">If a relay is gone for good, take it out of the list on Status and relays. A draft file that is not readable is kept beside the new one.</p>
+          <p className="mt-3 text-caption text-muted">If a relay is gone for good, {SERVICE ? "ask the administrator of this server to take it out of RELAYS" : "take it out of the list on Status and relays"}. A draft file that is not readable is kept beside the new one.</p>
           <div className="mt-4 flex gap-2">
             <Button variant="primary" onClick={() => resetDraft()}>
               Start from the live policy
@@ -231,12 +231,15 @@ function Editor() {
   const [features, setFeatures] = useState<Feature[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [tab, setTab] = useState<Tab>("editor");
-  const [scope, setScope] = useState<Scope>({ kind: "profile", name: "technician" });
+  const [picked, setScope] = useState<Scope>({ kind: "profile", name: "technician" });
+  // Another draft (a version, a proposal) may not have the group that was open.
+  const scope: Scope = picked.kind === "group" && !draft.groups[picked.name] ? { kind: "profile", name: "technician" } : picked;
   const [lang, setLang] = useState<Lang>("en");
   const [only, setOnly] = useState<"all" | "set" | "unpublished">("all");
   const [newGroup, setNewGroup] = useState<{ name: string; profile: string } | null>(null);
   const [grants, setGrants] = useState<GrantsInfo>({ layers: {}, pending: [] });
-  const reloadGrants = () => invoke<GrantsInfo>("grants_info", { bundle: draft, live: live?.bundle ?? null }).then(setGrants, () => {});
+  // The service has no keys: it makes and revokes no grants.
+  const reloadGrants = async () => void (SERVICE || (await invoke<GrantsInfo>("grants_info", { bundle: draft, live: live?.bundle ?? null }).then(setGrants, () => {})));
   useEffect(() => void reloadGrants(), [draft, live]);
   // Still to revoke for a group that was deleted since: shown once, at the top of the health area.
   const orphans = grants.pending.filter((p) => p.layer.startsWith("group:") && !draft.groups[p.layer.slice(6)]);
@@ -253,7 +256,7 @@ function Editor() {
   const liveRule = (id: string): Rule | null => liveLayer[id] ?? null;
 
   const areas = useMemo(
-    () => byArea(features, profile, only === "all" ? (f) => f.id !== "permission.tunnel" || !!layer[f.id] : only === "set" ? (f) => !!layer[f.id] : (f) => !sameRule(layer[f.id], liveLayer[f.id])),
+    () => byArea(SERVICE ? features.filter((f) => f.id !== GRANT) : features, profile, only === "all" ? (f) => f.id !== "permission.tunnel" || !!layer[f.id] : only === "set" ? (f) => !!layer[f.id] : (f) => !sameRule(layer[f.id], liveLayer[f.id])),
     [features, profile, only, layer, liveLayer],
   );
   const known = features.filter((f) => layer[f.id]);
@@ -319,6 +322,8 @@ function Editor() {
               }
             : undefined
         }
+        start={(p) => setDraft({ ...p.doc, serial: draft.serial, issued_at: draft.issued_at }, p.base)}
+        dirty={dirty}
       />
       {reviewing?.kind === "policy" && (
         <p className="mb-4 text-caption" role="status">
@@ -396,7 +401,7 @@ function Editor() {
                   <h3 className="mb-1 text-caption font-semibold capitalize text-muted">{area}</h3>
                   {area === "health" && <PendingLines pending={orphans} named onReload={reloadGrants} toast={toast} />}
                   {list.map((f) =>
-                    f.id === GRANT ? (
+                    !SERVICE && f.id === GRANT ? (
                       <GrantRow
                         key={`${scope.kind}:${scope.name}`}
                         f={f}

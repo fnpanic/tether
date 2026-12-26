@@ -9,7 +9,7 @@ const AREAS = {
   desktop: [/^apps\/(desktop|quick)\//, /^apps\/build_common\.rs$/, /^crates\//, /^patches\//, /^tools\/oidc-mock\//, /^server\/api\/patched\//, /^docs\/policy\.md$/],
   manage: [/^apps\/(manage|build_common\.rs$)/, /^apps\/desktop\/src-tauri\/src\/(oidc|proxy)\.rs$/, /^crates\/tether-trust\//, /^server\/cloudflare\//],
   server: [/^(server|deploy|crates|patches)\//, /^tools\/(macbuild|oidc-mock|monitor-publish|load|turn-bench)\//, /^apps\/manage\/src-tauri\/src\/keys\.rs$/],
-  ui: [/^apps\/\w+\/(?!src-tauri\/)/, /^tools\/ui-audit\.mjs$/, /^server\/cloudflare\//, /^docs\/examples\//],
+  ui: [/^apps\/\w+\/(?!src-tauri\/)/, /^apps\/manage\/src-tauri\/src\/service\.rs$/, /^tools\/ui-audit\.mjs$/, /^server\/cloudflare\//, /^docs\/examples\//],
 };
 // Read by no job (docs/policy.md is: a desktop test compares it with the code; docs/examples/ is part of Tether Manage).
 const NONE = [/^docs\/(?!policy\.md$|examples\/)/, /(?<!^docs\/policy)\.md$/, /^LICENSE$/, /^\.github\/ISSUE_TEMPLATE\//, /^certs\//, /^paseo-tunnel\//, /^tools\/(bench|proxy-bench|release|vm)\//, /^tools\/load\/results\//, /^apps\/manage\/screenshots\//];

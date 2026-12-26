@@ -2,11 +2,17 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import type { SignIn } from "./roles";
 
-export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** The build for the service on a server, used in a browser: without keys, so without everything that needs them. */
+export const SERVICE = import.meta.env.MODE === "service";
+/** What a key holder reads there in place of a button that signs. */
+export const SIGN_ON_PC = "Open Tether Manage on your PC to sign this.";
+
+/** The commands are real, not the preview's: Tauri's, or the service's (lib/web-shell.ts). */
+export const inTauri = SERVICE || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
 
 export function invoke<T = void>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (inTauri ? tauriInvoke<T>(cmd, args) : mockInvoke<T>(cmd, args)).catch((e) => {
-    throw new Error(typeof e === "string" ? e : e?.message ?? String(e));
+    throw e instanceof Error ? e : new Error(typeof e === "string" ? e : e?.message ?? String(e));
   });
 }
 

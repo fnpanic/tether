@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { ago, api, midnight, type Device } from "../lib/ipc";
+import { ago, api, midnight, SERVICE, type Device } from "../lib/ipc";
 import { assignAll, family, gone } from "../lib/devices";
 import { paginate } from "../lib/paging";
 import { compareVersion } from "../lib/releases";
@@ -98,7 +98,7 @@ export function Devices() {
         </IconButton>
       </PageHeader>
 
-      <DeviceKeys devices={all} refresh={refresh} />
+      {!SERVICE && <DeviceKeys devices={all} refresh={refresh} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <TextField className="max-w-56 rounded-full" placeholder="Search ID, uuid, IP…" aria-label="Search devices" value={q} onChange={(e) => setQ(e.target.value)} />

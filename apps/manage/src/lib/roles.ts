@@ -21,6 +21,8 @@ export interface SignIn {
   signed_in: boolean;
   name?: string;
   upn?: string;
+  /** Fingerprint of the person's key (in the service). */
+  key?: string;
   roles?: string[];
   exp?: number;
   manage: Role[];

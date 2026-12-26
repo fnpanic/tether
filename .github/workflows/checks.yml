@@ -108,12 +108,15 @@ jobs:
         run: npm test
       - name: Browser tests (Chromium and WebKit)
         working-directory: apps/desktop
-        run: npx playwright-core install chromium-headless-shell webkit && npm run test:ui
+        run: npx playwright-core install chromium-headless-shell webkit firefox && npm run test:ui
+      - name: Tether Manage as a service (Chromium, Firefox and WebKit)
+        working-directory: apps/manage
+        run: npm run test:ui
       - name: Layout audit
         env: { UIAUDIT_OUT: "${{ runner.temp }}/uiaudit" }
         run: |
           rc=0
-          for app in desktop quick manage; do node tools/ui-audit.mjs "$app" ci || rc=1; done
+          for app in desktop quick manage service; do node tools/ui-audit.mjs "$app" ci || rc=1; done
           exit $rc
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

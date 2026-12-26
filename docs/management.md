@@ -164,6 +164,11 @@ a draft has the same content as what is live, it counts as started from it. The 
 what the proposal states: the list of changes in the publish sheet is what counts. Proposals stored
 by an earlier version name what was live when they were sent.
 
+**Start from this** (from 0.8.0) loads a colleague's policy or team proposal as your own draft, to
+change it and propose it again. It keeps what the proposal was started from, so a stale one stays
+stale. When another proposal of the same kind waits already, the propose sheet says so and names its
+author: key holders publish them one by one, and once one is published the others are stale.
+
 **The same person may propose and sign.** A key holder can publish directly anyway, so Tether
 Manage does not forbid it: it names the proposer and warns "you proposed it yourself (no second
 person checks it)", and the relay's `proposal-delete` record says whether the person removing it
@@ -183,6 +188,39 @@ proposal, and compare them with the run's `SHA256SUMS`
 compared it with the run's SHA256SUMS."); then Tether Manage signs, uploads and publishes as in
 [Releases](#releases). The relays refuse a release proposal that names no files, and Tether Manage
 signs nothing for one: ask for a new proposal, or press **Stop reviewing** to publish without it.
+
+## In a browser (Tether Manage as a service)
+
+From 0.8.0 the same pages can also run on a small Linux server for several people, each with their own
+sign-in and policy draft. That service has no keys: people read, handle diagnostics tickets and
+propose there; a key holder opens the program on their PC to sign ("Open Tether Manage on your PC to
+sign this."). So the page has no Keys, Download page and Custom apps, no publish, halt or clean-up
+button and no approval of device keys, and it never asks for the vault's passphrase or a key file.
+The relay list is shown, not edited.
+
+- **Setting up an account:** the one-time link opens a page that asks for a password (at least 14
+  characters) and shows a QR code, and the same secret as text, for an authenticator app. Then it shows
+  the **fingerprint** to read to a key holder, by phone or in person, and the public key for the Team
+  page. Until a key holder has published the entry with its roles, the sign-in only shows the
+  fingerprint again.
+- **The session ends** after 15 minutes without keyboard or pointer, after 10 hours, or on **Sign
+  out**. The page stays as it is and asks for the sign-in on top: what was typed is still there, and a
+  request that was refused is sent again after it. If somebody else signs in, the page starts anew
+  and nothing of it is sent.
+- **Sign out** first saves the policy draft and asks when that did not work, or when changes to the team
+  document are not proposed yet: those live only in the page, so signing out, closing or reloading the tab
+  loses them.
+- **Two tabs:** only the tab that loaded the policy draft last saves it. The other says "Changed in
+  another tab" and keeps its text until you press **Load it again**.
+- **Team activity** also lists **This service**: the server's own log of sign-ins and changes, with the
+  address of the browser.
+- **Files:** exports and support files are downloads. A release proposal's files are hashed in the
+  browser and not uploaded.
+
+For development: `npm run build:service` in `apps/manage` writes `dist-service`, which the server
+program contains, with the licence notices the page links to (needs `cargo`). The browser tests and the
+layout audit write the same folder without the notices: run `build:service` again before building the program.
+`node e2e/service-mock.mjs` serves it with sample data.
 
 ## Data folder
 
