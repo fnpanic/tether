@@ -1,5 +1,6 @@
 // Import/export of the host store (docs/advanced.md#import-and-export). Exports leave out notes
 // unless asked (they may hold passwords or customer details); nothing else in the store is secret.
+import { t } from "../lang";
 import { cleanRule, cleanSearch, cleanTagMeta, cleanTags, label, MAX_NAME, MAX_NOTES, newId, normTag, STORE_VERSION, type Host, type HostEntry, type Store } from "./model";
 
 export interface ExportOpts {
@@ -121,14 +122,14 @@ function entry(raw: Record<string, unknown>): HostEntry {
 /** JSON (our export, or `[{id, name, tags}]`) or CSV with a header row containing `id`. */
 export function parseImport(text: string): Imported {
   const out: Imported = { hosts: {}, tags: {}, rules: [], searches: [], skipped: [] };
-  const t = text.replace(/^﻿/, "").trim();
-  if (t.length > 16 * 1024 * 1024) throw new Error("The file is too large (16 MB).");
-  if (t.startsWith("{") || t.startsWith("[")) {
+  const src = text.replace(/^﻿/, "").trim();
+  if (src.length > 16 * 1024 * 1024) throw new Error(t("import.large"));
+  if (src.startsWith("{") || src.startsWith("[")) {
     let doc: unknown;
     try {
-      doc = JSON.parse(t);
+      doc = JSON.parse(src);
     } catch {
-      throw new Error("The file is not valid JSON.");
+      throw new Error(t("import.json"));
     }
     const list: [string, Record<string, unknown>][] = Array.isArray(doc)
       ? doc.filter((x) => x && typeof x === "object").map((x) => [String((x as { id?: unknown }).id ?? ""), x as Record<string, unknown>])
@@ -136,7 +137,7 @@ export function parseImport(text: string): Imported {
     for (const [rawId, raw] of list) {
       const id = rawId.replace(/\s/g, "");
       if (!ID_RE.test(id) || typeof raw !== "object" || !raw) {
-        out.skipped.push(`invalid ID "${rawId.slice(0, 40)}"`);
+        out.skipped.push(t("import.badid", { id: rawId.slice(0, 40) }));
         continue;
       }
       out.hosts[id] = entry(raw);
@@ -158,15 +159,15 @@ export function parseImport(text: string): Imported {
     }
     return out;
   }
-  const rows = parseCsv(t);
+  const rows = parseCsv(src);
   const head = (rows.shift() ?? []).map((h) => h.trim().toLowerCase());
   const col = (n: string) => head.indexOf(n);
   const idc = col("id") >= 0 ? col("id") : col("tether id");
-  if (idc < 0) throw new Error('The CSV needs a header row with an "id" column.');
+  if (idc < 0) throw new Error(t("import.header"));
   rows.forEach((r, i) => {
     const id = (r[idc] ?? "").replace(/\s/g, "");
     if (!ID_RE.test(id)) {
-      out.skipped.push(`row ${i + 2}: invalid ID "${id.slice(0, 40)}"`);
+      out.skipped.push(t("import.row", { n: i + 2, what: t("import.badid", { id: id.slice(0, 40) }) }));
       return;
     }
     const get = (n: string) => (col(n) >= 0 ? unq(r[col(n)] ?? "") : undefined);

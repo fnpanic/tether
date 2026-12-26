@@ -2,6 +2,7 @@
 // at most one per host per hour (a change inside that hour is told after it, if the state is still
 // there). Not for a computer that was likely just switched off (`quietStale`). Pure; Hosts.tsx
 // sends them after each team refresh.
+import { t } from "../lang";
 import { healthText, quietStale } from "./health";
 import { label, type HealthState, type Host } from "./model";
 
@@ -34,7 +35,7 @@ export function healthAlerts(prev: Sent | null, hosts: Host[], now: number): { a
   }
   if (due.length > BURST) {
     const names = due.slice(0, 5).map(label).join(", ");
-    return { alerts: [{ key: "many", title: `${due.length} hosts need attention`, body: due.length > 5 ? `${names} and ${due.length - 5} more` : names }], next };
+    return { alerts: [{ key: "many", title: t("notify.many", { n: due.length }), body: due.length > 5 ? t("ft.more", { list: names, n: due.length - 5 }) : names }], next };
   }
-  return { alerts: due.map((h) => ({ key: h.id, title: `${label(h)} ${h.health === "crit" ? "is critical" : "stopped reporting"}`, body: healthText(h, now) })), next };
+  return { alerts: due.map((h) => ({ key: h.id, title: t(h.health === "crit" ? "notify.crit" : "notify.stale", { name: label(h) }), body: healthText(h, now) })), next };
 }

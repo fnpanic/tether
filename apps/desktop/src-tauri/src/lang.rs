@@ -1,20 +1,36 @@
-//! The windows of a connection (session, file transfer, connection window) speak German on a German
-//! system and English on any other; the main window is English. Their texts are in `src/lib/lang.ts`;
-//! the window's address says which language (`lang=de`, app.rs). Errors, log lines and the command
-//! line are English here: the window looks a known sentence up there (`core.` keys).
+//! Every window speaks German on a German system and English on any other, unless Settings names a
+//! language. The texts are in `src/lib/lang.ts`; the window's address says which language (`lang=de`,
+//! app.rs). Errors, log lines and the command line are English here: the window looks a known
+//! sentence up there (`core.` keys).
 
 use std::sync::OnceLock;
 
+use hbb_common::config::LocalConfig;
+
+/// The person's own choice (per Windows or macOS user): `de`, `en` or not set (as the system).
+const OPTION: &str = "tether-language";
+
 pub fn german() -> bool {
-    static GERMAN: OnceLock<bool> = OnceLock::new();
-    *GERMAN.get_or_init(|| {
-        // Also in release builds: the release check (e2e/release-check.mjs) runs the files that are
-        // handed out, on a PC of any language.
-        if let Ok(l) = std::env::var("TETHER_LANG") {
-            return is_german(&l);
-        }
-        is_german(&sys_locale::get_locale().unwrap_or_default())
-    })
+    static SYSTEM: OnceLock<String> = OnceLock::new();
+    // Also in release builds: the release check (e2e/release-check.mjs) runs the files that are
+    // handed out, on a PC of any language.
+    if let Ok(l) = std::env::var("TETHER_LANG") {
+        return is_german(&l);
+    }
+    let own = choice();
+    is_german(if own.is_empty() { SYSTEM.get_or_init(|| sys_locale::get_locale().unwrap_or_default()) } else { &own })
+}
+
+pub fn choice() -> String {
+    LocalConfig::get_option(OPTION)
+}
+
+pub fn choose(language: &str) -> Result<(), String> {
+    if !["", "de", "en"].contains(&language) {
+        return Err("unsupported language".to_owned());
+    }
+    LocalConfig::set_option(OPTION.to_owned(), language.to_owned());
+    Ok(())
 }
 
 /// `de`, `de-AT`, `de_CH.UTF-8`, but not `den` or `en-DE`.
@@ -31,6 +47,7 @@ mod tests {
     fn german_only_on_a_german_system() {
         assert!(["de", "de-DE", "DE-at", "de_CH.UTF-8"].into_iter().all(is_german));
         assert!(["", "en-US", "en-DE", "fr-FR", "den-CA", "nl"].into_iter().all(|l| !is_german(l)));
+        assert!(choose("fr").is_err());
     }
 
     fn sources(dir: &Path, out: &mut String) {

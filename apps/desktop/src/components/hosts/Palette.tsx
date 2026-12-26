@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Command, Search } from "lucide-react";
 import { PlatformIcon } from "../ui";
 import { formatId } from "../../lib/ipc";
+import { t } from "../../lib/lang";
 import { label, type Host } from "../../lib/hosts/model";
 import { fuzzy, search } from "../../lib/hosts/query";
 import { Kbd, OnlineDot } from "./bits";
@@ -22,15 +23,15 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const items = useMemo<Item[]>(() => {
-    const t = q.trim().toLowerCase();
+    const w = q.trim().toLowerCase();
     const cmds = commands
-      .map((c) => ({ c, s: t ? fuzzy(`${c.title} ${c.hint ?? ""}`.toLowerCase(), t) : 1 }))
+      .map((c) => ({ c, s: w ? fuzzy(`${c.title} ${c.hint ?? ""}`.toLowerCase(), w) : 1 }))
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .map(({ c }) => ({ kind: "cmd" as const, c }));
-    const hs = t ? search(hosts, q).slice(0, 8).map((h) => ({ kind: "host" as const, h })) : [];
+    const hs = w ? search(hosts, q).slice(0, 8).map((h) => ({ kind: "host" as const, h })) : [];
     // Hosts first when the text looks like an ID or a name; commands first for a verb.
-    return cmds.length && cmds[0].kind === "cmd" && t && fuzzy(cmds[0].c.title.toLowerCase(), t) >= 1000 ? [...cmds.slice(0, 6), ...hs] : [...hs, ...cmds.slice(0, t ? 6 : 12)];
+    return cmds.length && cmds[0].kind === "cmd" && w && fuzzy(cmds[0].c.title.toLowerCase(), w) >= 1000 ? [...cmds.slice(0, 6), ...hs] : [...hs, ...cmds.slice(0, w ? 6 : 12)];
   }, [q, hosts, commands]);
   const cur = Math.min(hi, Math.max(0, items.length - 1));
 
@@ -43,7 +44,7 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
 
   return (
     <div className="animate-fade fixed inset-0 z-50 flex justify-center bg-black/30 pt-[12vh]" onMouseDown={onClose}>
-      <div role="dialog" aria-label="Command palette" aria-modal className="animate-rise flex max-h-[70vh] w-[620px] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-hairline bg-tile shadow-float" onMouseDown={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={t("palette")} aria-modal className="animate-rise flex max-h-[70vh] w-[620px] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-hairline bg-tile shadow-float" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex h-14 shrink-0 items-center gap-3 border-b border-hairline px-5">
           <Search size={17} className="text-muted" />
           <input
@@ -67,8 +68,8 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
                 run(items[cur], e.shiftKey ? "file-transfer" : e.altKey ? "view-only" : "default");
               }
             }}
-            placeholder="Connect to a host, or type a command…"
-            aria-label="Command"
+            placeholder={t("palette.placeholder")}
+            aria-label={t("palette.command")}
             role="combobox"
             aria-expanded
             aria-controls="palette-list"
@@ -79,7 +80,7 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
           <Kbd>Esc</Kbd>
         </div>
         <div id="palette-list" role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {items.length === 0 && <div className="px-4 py-6 text-center text-caption text-muted">Nothing matches.</div>}
+          {items.length === 0 && <div className="px-4 py-6 text-center text-caption text-muted">{t("palette.none")}</div>}
           {items.map((it, i) => (
             <div
               id={`pal-${i}`}
@@ -106,7 +107,7 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
                   <span className="flex-1" />
                   {i === cur && (
                     <span className="flex items-center gap-1 text-footnote text-muted">
-                      Connect <ArrowRight size={12} />
+                      {t("login.connect")} <ArrowRight size={12} />
                     </span>
                   )}
                 </>
@@ -125,18 +126,18 @@ export function Palette({ hosts, commands, onClose, onHost }: { hosts: Host[]; c
         <div className="flex shrink-0 items-center gap-3 border-t border-hairline px-4 py-2 text-footnote text-muted">
           <span className="flex items-center gap-1">
             <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd> move
+            <Kbd>↓</Kbd> {t("palette.move")}
           </span>
           <span className="flex items-center gap-1">
-            <Kbd>Enter</Kbd> connect / run
+            <Kbd>Enter</Kbd> {t("palette.run")}
           </span>
           <span className="flex items-center gap-1">
             <Kbd>⇧</Kbd>
-            <Kbd>Enter</Kbd> files
+            <Kbd>Enter</Kbd> {t("palette.files")}
           </span>
           <span className="flex items-center gap-1">
             <Kbd>Alt</Kbd>
-            <Kbd>Enter</Kbd> view only
+            <Kbd>Enter</Kbd> {t("palette.view")}
           </span>
         </div>
       </div>

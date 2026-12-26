@@ -3,6 +3,7 @@
 // or tagging 5,000 hosts never waits for the disk.
 import { create } from "zustand";
 import { invoke } from "../ipc";
+import { t as text } from "../lang";
 import { errorText } from "../policy";
 import { mergeStatus, statusNote } from "./health";
 import { cleanTags, emptyStore, MAX_NAME, MAX_NOTES, storeId, shared, applyShared, STORE_VERSION, type HostEntry, type OrgDevice, type Peer, type SharedDoc, type StatusSummary, type Store } from "./model";
@@ -55,7 +56,7 @@ const get = () => useHosts.getState();
 const set = (p: Partial<S>) => useHosts.setState(p);
 
 // The backend does not tell its path; docs/advanced.md names the file the same way.
-const FILE = "hosts.json in Tether's config folder";
+const FILE = text("store.file");
 
 /** The store in a file's text (null: no file). `block`: why this run must not write over that file
  *  (only a missing file is a fresh store; an empty, damaged or newer one would be lost at the first save). */
@@ -67,11 +68,11 @@ export function readStore(raw: string | null): { store: Store; block?: string } 
   } catch {
     /* handled below */
   }
-  if (!d || typeof d !== "object" || Array.isArray(d)) return { store: emptyStore(), block: `The host list (${FILE}) is damaged, so it was not loaded and changes are not saved. Restore the file from a backup, or rename or delete it and restart Tether to start a new list.` };
+  if (!d || typeof d !== "object" || Array.isArray(d)) return { store: emptyStore(), block: text("store.damaged", { file: FILE }) };
   // Agent-only rows (`m:<uuid>`) are never stored; an entry for one (an earlier version) is dropped.
   const hosts = Object.fromEntries(Object.entries(d.hosts ?? {}).filter(([id]) => !id.startsWith("m:")));
   const store = { ...emptyStore(), ...d, v: STORE_VERSION, hosts, tags: d.tags ?? {}, rules: d.rules ?? [], searches: d.searches ?? [] };
-  return typeof d.v === "number" && d.v > STORE_VERSION ? { store, block: `The host list (${FILE}) was saved by a newer version of Tether: it is shown, but changes are not saved. Update Tether to change it.` } : { store };
+  return typeof d.v === "number" && d.v > STORE_VERSION ? { store, block: text("store.newer", { file: FILE }) } : { store };
 }
 
 /** Team members without write permission cannot change what the team shares: the next sync would drop it. */
@@ -81,10 +82,10 @@ export const useReadOnly = () => useHosts(readOnly);
 /** What "Remove hosts" takes away, for its dialog. Permissions not known yet count as writing:
  *  the removal is kept and sent with the next sync. */
 export function removeText(teamOn: boolean, ro: boolean): string {
-  const org = "Organisation devices stay listed while Team shows them.";
-  if (ro) return `Removes notes, pin, session history, the recent entry and a saved password on this PC. Names and tags are managed by your team and stay. ${org}`;
-  if (teamOn) return `Removes names and tags for your whole team. Notes, pin, session history, the recent entry and a saved password go on this PC only. ${org}`;
-  return `Removes names, tags, notes, session history, the recent entry and a saved password on this PC. ${org}`;
+  const org = text("remove.org");
+  if (ro) return `${text("remove.ro")} ${org}`;
+  if (teamOn) return `${text("remove.team")} ${org}`;
+  return `${text("remove.all")} ${org}`;
 }
 
 // Set by load: the file on disk could not be read as this version's store, so it is never written.
@@ -163,7 +164,7 @@ export const actions = {
     const [file, peers] = await Promise.all([
       invoke<string | null>("hosts_store_load").then(
         (raw) => readStore(raw ?? null),
-        (e) => ({ store: emptyStore(), block: `The host list (${FILE}) could not be read just now: ${errorText(e)} Changes are not saved. Close this window and open it again, or restart Tether, to try again.` }),
+        (e) => ({ store: emptyStore(), block: text("store.unread", { file: FILE, error: errorText(e) }) }),
       ),
       invoke<Peer[]>("hosts_peers").catch(() => []),
     ]);
@@ -243,7 +244,7 @@ export const actions = {
       team.me = await invoke<TeamInfo["me"]>("team_me");
     } catch (e) {
       team.me = null;
-      team.error = errorText(e).replace(/^(not-member|unsupported|expired): /, "");
+      team.error = errorText(e);
       set({ team: keep(), org: [], status: [], statusRelays: [], statusError: undefined });
       void loadPerms();
       return;
@@ -257,7 +258,9 @@ export const actions = {
         const r = await invoke<Parameters<typeof mergeStatus>[0]>("team_status");
         set({ status: mergeStatus(r), statusRelays: (r ?? []).map((x) => x.relay), statusError: statusNote(r) });
       } catch (e) {
-        set({ status: [], statusRelays: [], statusError: statusNote([{ relay: "", error: errorText(e) }]) });
+        // statusNote has its own words for `unsupported:`; errorText would take the prefix off.
+        const error = String(e).startsWith("unsupported: ") ? String(e) : errorText(e);
+        set({ status: [], statusRelays: [], statusError: statusNote([{ relay: "", error }]) });
       }
     }
     await teamSync();
@@ -314,6 +317,6 @@ export async function teamSync(): Promise<void> {
     }
     set({ team: { ...get().team, syncing: false, error: undefined } });
   } catch (e) {
-    set({ team: { ...get().team, syncing: false, error: errorText(e).replace(/^(not-member|unsupported): /, "") } });
+    set({ team: { ...get().team, syncing: false, error: errorText(e) } });
   }
 }

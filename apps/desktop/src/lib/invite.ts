@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { invoke } from "./ipc";
+import { count, t } from "./lang";
 import { errorText, usePolicy } from "./policy";
 
 export interface Claim {
@@ -133,10 +134,10 @@ export async function setEnabled(on: boolean): Promise<string | null> {
     const { open, relays } = await invoke<Left>("invites_switch", { on });
     if (!open && !relays.length) return null;
     return [
-      "Switched off.",
-      open > 0 && `${open} of your open invitations could not be withdrawn.`,
-      relays.length > 0 && `${relays.join(", ")} did not say whether you have open invitations there.`,
-      "A link that is still open ends by itself after 24 hours at the latest.",
+      t("invite.off"),
+      open > 0 && count("invite.off.open", open),
+      relays.length > 0 && t("invite.off.relays", { relays: relays.join(", ") }),
+      t("invite.off.end"),
     ]
       .filter(Boolean)
       .join(" ");
@@ -155,8 +156,8 @@ export function useInviteWatch(say: (text: string) => void) {
   useEffect(() => {
     if (!on) return;
     const s = pollEvery(rows, notes, now(), missing);
-    const t = s ? window.setTimeout(() => refresh(false), s * 1000) : 0;
-    return () => clearTimeout(t);
+    const timer = s ? window.setTimeout(() => refresh(false), s * 1000) : 0;
+    return () => clearTimeout(timer);
     // `rows` is a new list after every answer; after a failure `err` alone would not change.
   }, [on, rows, missing, notes, err]);
   useEffect(() => {
@@ -164,7 +165,7 @@ export function useInviteWatch(say: (text: string) => void) {
       const n = useInvites.getState().notes[r.id];
       if (!r.claim || n?.told || n?.done) continue;
       note(r, { told: true });
-      const text = `${n?.label || r.claim.name} is ready. Open “Invite customer” to connect.`;
+      const text = t("invite.told", { name: n?.label || r.claim.name });
       say(text);
       invoke("health_notify", { title: "Tether", body: text }).catch(() => {});
     }

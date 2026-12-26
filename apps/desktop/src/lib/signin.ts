@@ -3,7 +3,7 @@
 // none of them reaches the webview.
 import { create } from "zustand";
 import { invoke } from "./ipc";
-import { t } from "./lang";
+import { fromCore, locale, t } from "./lang";
 import { clean } from "./hosts/sbom";
 
 export interface RelayAnswer {
@@ -41,10 +41,10 @@ export type Perms = Record<Perm, boolean>;
 
 /** What each permission stands for, and the sentence when it is missing. */
 export const PERM_TEXT: Record<Perm, { what: string; missing: string }> = {
-  write: { what: "change shared tags and links", missing: "Your team role does not allow changes (write)." },
-  audit: { what: "read a computer's session log", missing: "Your team role does not include session logs (audit)." },
-  sbom: { what: "software lists and software search", missing: t("software.role") },
-  agent: { what: "install or remove the health monitoring agent", missing: t("agent.menu.role") },
+  write: { what: t("perm.write"), missing: t("perm.write.missing") },
+  audit: { what: t("perm.audit"), missing: t("perm.audit.missing") },
+  sbom: { what: t("perm.sbom"), missing: t("software.role") },
+  agent: { what: t("perm.agent"), missing: t("agent.menu.role") },
 };
 
 /** This app's permissions as the backend knows them (the session's, else the roster entry's; all
@@ -60,10 +60,14 @@ export const loadPerms = () => {
   );
 };
 
-/** A backend sentence without the state prefix it carries (`provider:`, `timeout:`, …). */
-const plain = (s: string) => s.replace(/^[a-z-]+: /, "");
+/** A backend sentence without the state prefix it carries (`provider:`, `timeout:`, …), or one per relay (`<relay>: … · <relay>: …`). */
+const plain = (s: string) => {
+  const text = s.replace(/^[a-z-]+: /, "");
+  const whole = fromCore(text);
+  return whole !== text ? whole : text.split(" · ").map((x) => x.replace(/^(\S+\.\S+: )?(.*)$/s, (_, relay = "", said) => relay + fromCore(said))).join(" · ");
+};
 
-const time = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const time = (at: number) => new Date(at * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 
 /** "May …; not: …" for a signed-in person, and the customers the relay limits them to. */
 export function permissionLine(s: Partial<Perms> & { customers?: string[] }): string {
@@ -71,8 +75,8 @@ export function permissionLine(s: Partial<Perms> & { customers?: string[] }): st
   const may = all.filter((p) => s[p]).map((p) => PERM_TEXT[p].what);
   const not = all.filter((p) => !s[p]).map((p) => PERM_TEXT[p].what);
   const c = s.customers ?? ["*"];
-  const scope = c.includes("*") ? "" : ` Only computers of customers ${c.join(", ")}.`;
-  return `${may.length ? `May ${may.join(", ")}.` : "May see the host list and health reports."}${not.length ? ` Not: ${not.join(", ")}.` : ""}${scope}`;
+  const scope = c.includes("*") ? "" : t("signin.scope", { list: c.join(", ") });
+  return `${may.length ? t("signin.may", { list: may.join(", ") }) : t("signin.may.see")}${not.length ? t("signin.maynot", { list: not.join(", ") }) : ""}${scope}`;
 }
 
 export interface SignInView {
@@ -89,27 +93,28 @@ export interface SignInView {
 export function signInView(s: SignIn | undefined, member: boolean): SignInView {
   const none: SignInView = { show: false, title: "", lines: [], warn: [], action: null };
   if (!s || s.offered === null) return none;
-  const refused = s.relays.filter((r) => !r.ok).map((r) => `${r.relay}: ${r.text}`);
+  const refused = s.relays.filter((r) => !r.ok).map((r) => `${r.relay}: ${fromCore(r.text)}`);
   if (s.signed_in) {
     const roles = (s.roles ?? []).join(", ");
     return {
       show: true,
       // The provider's name and UPN without hidden characters (bidi, zero-width): they could make one person look like another.
-      title: `Signed in as ${clean(s.name ?? "?", 128)}${s.upn ? ` (${clean(s.upn, 128)})` : ""}`,
-      lines: [roles ? `Roles: ${roles}.` : "No roles named.", permissionLine(s), ...(s.exp ? [`Session until ${time(s.exp)}; renewed automatically.`] : [])],
+      title: t("signin.as", { name: `${clean(s.name ?? "?", 128)}${s.upn ? ` (${clean(s.upn, 128)})` : ""}` }),
+      lines: [roles ? t("signin.roles", { roles }) : t("signin.noroles"), permissionLine(s), ...(s.exp ? [t("signin.until", { time: time(s.exp) })] : [])],
       warn: refused,
       action: "sign-out",
     };
   }
-  if (s.busy) return { show: true, title: "Signing in…", lines: ["Finish signing in in your web browser, then come back here."], warn: [], action: "cancel" };
-  if (s.problem) return { show: true, title: "Sign-in is not available", lines: [], warn: [s.problem], action: null };
+  if (s.busy) return { show: true, title: t("signin.busy"), lines: [t("signin.busy.hint")], warn: [], action: "cancel" };
+  if (s.problem) return { show: true, title: t("signin.no"), lines: [], warn: [fromCore(s.problem)], action: null };
   if (!s.offered) return none;
   const note = s.note ? [plain(s.note)] : [];
+  const out = s.note === "Signed out.";
   return {
     show: true,
-    title: "Not signed in",
-    lines: [member ? "This app's key is on your team's list, so team features work without signing in. Sign in to work under your own name." : "Sign in with your organisation's account to use team features.", ...(note[0] === "Signed out." ? note : [])],
-    warn: note.length && note[0] !== "Signed out." ? note : refused,
+    title: t("signin.not"),
+    lines: [member ? t("signin.member") : t("signin.ask"), ...(out ? note : [])],
+    warn: note.length && !out ? note : refused,
     action: "sign-in",
   };
 }

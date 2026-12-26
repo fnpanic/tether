@@ -131,6 +131,10 @@ pub fn run(args: Vec<String>) {
         set_app_id(&format!("{}.cm", ctx.config().identifier));
     }
     let mut builder = tauri::Builder::default();
+    // The menu bar of a Mac; Tauri's own is in English.
+    if cfg!(target_os = "macos") && crate::lang::german() {
+        builder = builder.menu(|app| crate::mac_menu::german(app, crate::APP_NAME));
+    }
     if matches!(mode, Mode::Main) {
         // First plugin: a second start exits before doing anything else.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| second_instance_later(app, argv)));
@@ -495,7 +499,7 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         w.set_focus()?;
         return Ok(w);
     }
-    base(app, "main", "/")?
+    base(app, "main", if crate::lang::german() { "/?lang=de" } else { "/" })?
         .inner_size(1000.0, 660.0)
         .min_inner_size(820.0, 560.0)
         .center()
@@ -775,10 +779,26 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
     Ok(key)
 }
 
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let (open, quit) = if crate::lang::german() { ("Tether öffnen", "Beenden") } else { ("Open Tether", "Quit") };
+    let open = MenuItem::with_id(app, "open", open, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &quit])
+}
+
+/// The language was changed in Settings: the menus of the running app follow.
+pub fn relabel(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(tray) = app.tray_by_id("tray") {
+        tray.set_menu(Some(tray_menu(app)?))?;
+    }
+    if cfg!(target_os = "macos") {
+        app.set_menu(if crate::lang::german() { crate::mac_menu::german(app, crate::APP_NAME)? } else { Menu::default(app)? })?;
+    }
+    Ok(())
+}
+
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Tether", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = tray_menu(app)?;
     let mut b = TrayIconBuilder::with_id("tray")
         .tooltip(crate::APP_NAME)
         .menu(&menu)

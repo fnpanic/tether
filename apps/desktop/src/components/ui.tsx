@@ -258,7 +258,7 @@ export function Modal({
 
 export function PlatformIcon({ platform, size = 18 }: { platform: string; size?: number }) {
   const p = platform.toLowerCase();
-  const [Icon, label] = p.includes("mac") ? [Laptop, "macOS"] : p.includes("win") ? [Monitor, "Windows"] : p.includes("linux") ? [Server, "Linux"] : [Monitor, platform || "Unknown"];
+  const [Icon, label] = p.includes("mac") ? [Laptop, "macOS"] : p.includes("win") ? [Monitor, "Windows"] : p.includes("linux") ? [Server, "Linux"] : [Monitor, platform || t("cm.unknown")];
   return (
     <span title={label} className="inline-grid place-items-center">
       <Icon size={size} strokeWidth={1.5} />

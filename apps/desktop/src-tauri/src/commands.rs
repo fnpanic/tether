@@ -1017,6 +1017,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         team_sign_in,
         team_sign_out,
         team_signin_cancel,
+        language,
+        set_language,
         invites_enabled,
         invites_switch,
         invites_create,
@@ -1075,7 +1077,11 @@ async fn hosts_export(app: AppHandle, window: tauri::WebviewWindow, name: String
         return Err("The export is too large.".into());
     }
     // A session window (its health panel) exports a software list, in its own language.
-    let title = if window.label() != "main" && crate::lang::german() { "Softwareliste exportieren" } else { "Export hosts" };
+    let title = match (window.label() == "main", crate::lang::german()) {
+        (false, true) => "Softwareliste exportieren",
+        (true, true) => "Hosts exportieren",
+        _ => "Export hosts",
+    };
     let picked = blocking(move || app.dialog().file().set_title(title).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file()).await?;
     let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(false) };
     blocking(move || std::fs::write(p, content).map(|_| true).map_err(|e| format!("The file could not be written: {e}"))).await?
@@ -1085,7 +1091,8 @@ async fn hosts_export(app: AppHandle, window: tauri::WebviewWindow, name: String
 #[tauri::command]
 async fn hosts_import(app: AppHandle) -> R<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
-    let picked = blocking(move || app.dialog().file().set_title("Import hosts").add_filter("Hosts (JSON, CSV)", &["json", "csv", "txt"]).blocking_pick_file()).await?;
+    let title = if crate::lang::german() { "Hosts importieren" } else { "Import hosts" };
+    let picked = blocking(move || app.dialog().file().set_title(title).add_filter("Hosts (JSON, CSV)", &["json", "csv", "txt"]).blocking_pick_file()).await?;
     let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     blocking(move || hosts::read_import(&p).map(Some)).await?
 }
@@ -1212,6 +1219,21 @@ async fn team_status_allow_claim(window: tauri::WebviewWindow, uuid: String) -> 
 #[tauri::command]
 fn team_status_find(id: String) -> Vec<Value> {
     team::status_find(&id)
+}
+
+/// The language chosen in Settings: `de`, `en` or empty (as the system).
+#[tauri::command]
+fn language() -> String {
+    crate::lang::choice()
+}
+
+/// The switch in Settings; answers whether the windows are German now.
+#[tauri::command]
+fn set_language(app: AppHandle, window: tauri::WebviewWindow, language: String) -> R<bool> {
+    main_only(&window)?;
+    crate::lang::choose(&language)?;
+    app::relabel(&app).map_err(|e| e.to_string())?;
+    Ok(crate::lang::german())
 }
 
 // Invitation links (invites.rs): only the main window asks, and only while they are switched on.
@@ -1380,7 +1402,8 @@ async fn recordings_pick_folder(app: AppHandle) -> R<Option<String>> {
         return Err("locked:recording.folder: Your organisation manages the recording folder.".to_owned());
     }
     let start = recording::folder();
-    let picked = blocking(move || app.dialog().file().set_title("Recording folder").set_directory(start).blocking_pick_folder()).await?;
+    let title = if crate::lang::german() { "Ordner für Aufzeichnungen" } else { "Recording folder" };
+    let picked = blocking(move || app.dialog().file().set_title(title).set_directory(start).blocking_pick_folder()).await?;
     let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let s = p.to_string_lossy().into_owned();
     recording::set_user_folder(&s)?;

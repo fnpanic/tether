@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleDot, CircleX, Minus, TriangleAlert, Unlink2, X } from "lucide-react";
 import { locale, t } from "../../lib/lang";
-import { normTag, tagColor, type HealthState, type Online, type Store } from "../../lib/hosts/model";
+import { normTag, osFamily, tagColor, type HealthState, type Online, type Store } from "../../lib/hosts/model";
 
 export function TagDot({ tag, meta, size = 7 }: { tag: string; meta: Store["tags"]; size?: number }) {
   return <span aria-hidden className="inline-block shrink-0 rounded-full" style={{ width: size, height: size, background: `var(--tag-${tagColor(tag, meta)})` }} />;
@@ -22,7 +22,7 @@ export function TagChip({ tag, meta, auto, onRemove, onClick }: { tag: string; m
   );
   return (
     <span
-      title={auto ? `${tag} (from a rule)` : tag}
+      title={auto ? t("tag.auto", { tag }) : tag}
       className={`inline-flex h-[22px] max-w-[180px] shrink-0 items-center gap-1.5 rounded-sm border px-1.5 text-footnote text-ink-80 ${auto ? "border-dashed border-hairline" : "border-hairline bg-tile-2"}`}
     >
       {onClick ? (
@@ -33,7 +33,7 @@ export function TagChip({ tag, meta, auto, onRemove, onClick }: { tag: string; m
         body
       )}
       {onRemove && (
-        <button type="button" aria-label={`Remove tag ${tag}`} className="-mr-0.5 grid h-4 w-4 place-items-center rounded-full text-muted hover:text-ink" onClick={onRemove}>
+        <button type="button" aria-label={t("tag.remove", { tag })} className="-mr-0.5 grid h-4 w-4 place-items-center rounded-full text-muted hover:text-ink" onClick={onRemove}>
           <X size={11} />
         </button>
       )}
@@ -41,13 +41,17 @@ export function TagChip({ tag, meta, auto, onRemove, onClick }: { tag: string; m
   );
 }
 
-export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="inline-grid h-[18px] min-w-[18px] place-items-center whitespace-nowrap rounded-sm border border-hairline bg-parchment px-1 font-sans text-[11px] leading-none text-muted">{children}</kbd>;
+const CAP: Record<string, string> = { Ctrl: t("key.ctrl"), Shift: t("key.shift"), Space: t("key.space"), Delete: t("key.delete"), "Page Up/Down": t("key.page"), "Home End": t("key.home"), or: t("key.or") };
+/** Key names as this language's keyboards carry them (`Shift+Enter`, `Ctrl A`). */
+export const keyText = (s: string) => s.replace(/Page Up\/Down|Home End|\b(?:Ctrl|Shift|Space|Delete|or)\b/g, (k) => CAP[k]);
+
+export function Kbd({ children }: { children: string }) {
+  return <kbd className="inline-grid h-[18px] min-w-[18px] place-items-center whitespace-nowrap rounded-sm border border-hairline bg-parchment px-1 font-sans text-[11px] leading-none text-muted">{keyText(children)}</kbd>;
 }
 
 export function OnlineDot({ s }: { s: Online }) {
-  const [c, t] = s === "on" ? ["bg-ok", "Online"] : s === "off" ? ["bg-faint", "Offline"] : ["border border-faint", "Status unknown"];
-  return <span role="img" aria-label={t} title={t} className={`inline-block h-2 w-2 shrink-0 rounded-full ${c}`} />;
+  const [c, name] = s === "on" ? ["bg-ok", t("hosts.online")] : s === "off" ? ["bg-faint", t("status.offline")] : ["border border-faint", t("online.unknown")];
+  return <span role="img" aria-label={name} title={name} className={`inline-block h-2 w-2 shrink-0 rounded-full ${c}`} />;
 }
 
 /** Health of a row: shape and colour differ per state, and the label names it (never colour alone). */
@@ -65,6 +69,9 @@ export function HealthDot({ s, size = 13, label }: { s: HealthState; size?: numb
   );
 }
 
+/** The system family for display (`osFamily` is also what a search compares). */
+export const osName = (os: string) => osFamily(os).replace("Other", t("health.other"));
+
 export function ago(at: number, now = Date.now() / 1000): string {
   if (!at) return "—";
   const s = Math.max(0, now - at);
@@ -76,7 +83,7 @@ export function ago(at: number, now = Date.now() / 1000): string {
 }
 
 /** Add tags: type, Enter/comma/Tab commits; suggestions from the tags in use. */
-export function TagInput({ known, onAdd, placeholder = "Add tag", autoFocus, inputId }: { known: string[]; onAdd: (t: string) => void; placeholder?: string; autoFocus?: boolean; inputId?: string }) {
+export function TagInput({ known, onAdd, placeholder = t("tag.add"), autoFocus, inputId }: { known: string[]; onAdd: (t: string) => void; placeholder?: string; autoFocus?: boolean; inputId?: string }) {
   const [v, setV] = useState("");
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLInputElement>(null);

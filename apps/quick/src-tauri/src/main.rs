@@ -18,6 +18,8 @@ mod diag_bundle;
 mod instance;
 mod invite;
 mod lang;
+#[path = "../../../desktop/src-tauri/src/mac_menu.rs"]
+mod mac_menu;
 mod netpolicy;
 mod policy;
 #[path = "../../../desktop/src-tauri/src/proxy.rs"]

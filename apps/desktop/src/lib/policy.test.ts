@@ -34,5 +34,6 @@ describe("policy store", () => {
       "Install the required Tether update to start sessions.",
     );
     expect(errorText("invalid device ID")).toBe("invalid device ID");
+    expect(errorText("busy: The update installs when the session ends.")).toBe("The update installs when the session ends.");
   });
 });

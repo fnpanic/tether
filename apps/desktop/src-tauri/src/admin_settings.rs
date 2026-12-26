@@ -150,7 +150,7 @@ pub mod win {
             .and_then(|req| {
                 check(&req)?;
                 // A standard user controls the window and may have asked for one thing and sent another.
-                if !confirm(&question(&req)) {
+                if !confirm(&question(&req, crate::lang::german())) {
                     return Err(UNCHANGED.to_owned());
                 }
                 send(&req)
@@ -160,14 +160,20 @@ pub mod win {
         result
     }
 
-    fn question(req: &Request) -> String {
+    fn question(req: &Request, german: bool) -> String {
         match req {
+            Request::Password(_) if german => "Neues dauerhaftes Passwort für diesen Computer festlegen?".to_owned(),
             Request::Password(_) => "Set a new permanent password for this computer?".to_owned(),
+            Request::Option { key, .. } if key == "2fa" && german => "Zwei-Faktor-Authentifizierung für diesen Computer ändern?".to_owned(),
             Request::Option { key, .. } if key == "2fa" => "Change two-factor sign-in for this computer?".to_owned(),
             Request::Option { key, value } => {
                 // Nothing in the value may rearrange the question.
                 let value: String = value.chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }).collect();
-                format!("Change '{key}' to '{value}' for this computer?")
+                if german {
+                    format!("'{key}' für diesen Computer auf '{value}' ändern?")
+                } else {
+                    format!("Change '{key}' to '{value}' for this computer?")
+                }
             }
         }
     }
@@ -282,14 +288,19 @@ pub mod win {
             let line = |r: &Request| serde_json::to_string(r).unwrap() + "\n";
 
             let good = option("approve-mode", "click");
-            assert_eq!(helper_gets(&line(&good), true), ("ok\n".into(), "Change 'approve-mode' to 'click' for this computer?".into(), Some(good.clone())));
+            let ask = |r: &Request| question(r, crate::lang::german());
+            assert_eq!(helper_gets(&line(&good), true), ("ok\n".into(), ask(&good), Some(good.clone())));
+            assert_eq!(question(&good, false), "Change 'approve-mode' to 'click' for this computer?");
+            assert_eq!(question(&good, true), "'approve-mode' für diesen Computer auf 'click' ändern?");
             let (answer, _, sent) = helper_gets(&line(&good), false);
             assert!(answer.contains("Nothing was changed") && sent.is_none());
 
-            let (_, asked, _) = helper_gets(&line(&Request::Password(PW.into())), true);
-            assert!(asked.contains("password") && !asked.contains(PW));
-            let (_, asked, _) = helper_gets(&line(&option("2fa", "secret")), true);
-            assert!(asked.contains("two-factor") && !asked.contains("secret"));
+            let pw = Request::Password(PW.into());
+            let (_, asked, _) = helper_gets(&line(&pw), true);
+            assert!(asked == ask(&pw) && !asked.contains(PW));
+            let tfa = option("2fa", "secret");
+            let (_, asked, _) = helper_gets(&line(&tfa), true);
+            assert!(asked == ask(&tfa) && !asked.contains("secret"));
             let (_, asked, _) = helper_gets(&line(&option("key", "a\n\u{202e}b")), true);
             assert!(asked.contains("'a??b'"), "{asked}");
 

@@ -1181,8 +1181,8 @@ version it says "Customer 4711" when the device has a customer reference.
 The device's software list is stored on the relay too, when the operator enabled it
 ([The software list](#the-software-list)); the app shows it under [Software](#software).
 
-Titles, hints and groups come from the report in German and English; the app uses the language of
-the system and falls back to the other one. Everything is shown as plain text, shortened to fit
+Titles, hints and groups come from the report in German and English; the app uses its own
+language and falls back to the other one. Everything is shown as plain text, shortened to fit
 (titles 120, hints 600, values 80 characters). In a session window, a **Health** button in the
 toolbar opens the same information for the connected host.
 

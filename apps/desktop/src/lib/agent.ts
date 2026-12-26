@@ -141,10 +141,10 @@ export function agentMenu(viewOnly: boolean, controlOff: boolean, allowed = true
   return { disabled: false, hint: t("agent.menu.hint") };
 }
 
-/** Settings on this computer (spec 7.3): read-only, only for an agent Tether installed. The main window: English. */
+/** Settings on this computer (spec 7.3): read-only, only for an agent Tether installed. */
 export function practiceLine(a: AgentAnswer | null | undefined): string | null {
   if (!a || a.state !== "installed") return null;
   const date = agentDate(a.at);
   const who = by(a.installed_by);
-  return `Health monitoring agent: installed by Tether${date ? ` on ${date}` : ""} at your organisation's request${who ? ` (${who})` : ""}. What it reports: the health of this computer's software and, if your organisation collects it, the list of installed programs (see Tether's privacy policy). Remove it in Settings › Apps (Tether Monitor).`;
+  return t("agent.practice", { on: date && t("agent.on", { date }), who: who && ` (${who})` });
 }
