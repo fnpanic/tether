@@ -95,7 +95,22 @@ async function twoFactor(browser, name) {
     const [sent] = await calls("session_2fa");
     check(`[${name}] two-factor authentication, ${conn}: the code is asked for and sent`, sent?.code === "123456" && (await until(async () => !(await field.isVisible()), 1000)), JSON.stringify(sent));
     await ask("Wrong 2FA Code");
-    check(`[${name}] two-factor authentication, ${conn}: a wrong code is asked for again`, await until(() => p.getByLabel("Wrong 6-digit code, try again").isVisible(), 1000));
+    const again = p.getByLabel("Wrong 6-digit code, try again");
+    check(`[${name}] two-factor authentication, ${conn}: a wrong code is asked for again`, await until(() => again.isVisible(), 1000));
+    // On a fast network the answer is here before the command that sent the code returns.
+    await p.evaluate(async () => {
+      const { mock, emit } = await import("/src/lib/mock.ts");
+      const real = mock.invoke;
+      mock.invoke = async (cmd, args) => {
+        if (cmd === "session_2fa") emit("session", "msgbox", { type: "input-2fa", title: "Wrong 2FA Code", text: "", retry: false });
+        return real(cmd, args);
+      };
+    });
+    await again.fill("654321");
+    await p.getByRole("button", { name: "Connect" }).click();
+    await until(async () => (await again.inputValue().catch(() => "")) === "", 1000);
+    await sleep(300);
+    check(`[${name}] two-factor authentication, ${conn}: an answer before the command returns is not lost`, (await again.isVisible()) && (await again.inputValue()) === "");
     await p.close();
   }
 }

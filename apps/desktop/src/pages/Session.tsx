@@ -857,7 +857,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         {phase.kind === "reconnecting" ? (
           <ReconnectOverlay attempt={phase.attempt} text={phase.text} />
         ) : phase.kind !== "connected" || !frameSize.w ? (
-          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} onCode={() => setPhase({ kind: "connecting", text: t("connecting") })} />
+          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} onCode={() => setPhase((p) => (p === phase ? { kind: "connecting", text: t("connecting") } : p)) /* the answer may already be here */} />
         ) : null}
         {rec.state === "on" && connected && <RecPill since={rec.since} />}
         {rec.state !== "on" && connected && recMode === "always" && (

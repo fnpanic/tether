@@ -86,7 +86,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   // This series let the host be asked once more, because the session it joins was itself just lost.
   const joinTried = useRef(false);
   /** Somebody has to act: the technician at the password screen, or the person at the remote computer. */
-  const asking = useRef(false);
+  const asking = useRef<boolean | { wrong: boolean }>(false);
   const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
     if (select !== undefined) invoke("session_select_windows_session", { key, sid: select }).catch((e) => setError(errorText(e)));
     setWinQuestion(ask ?? null);
@@ -301,8 +301,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           else if (p.type === "input-2fa") {
             clearTimeout(pwTimer.current);
             series.current = null;
-            asking.current = true;
-            setCode({ wrong: p.title === "Wrong 2FA Code" });
+            setCode((asking.current = { wrong: p.title === "Wrong 2FA Code" }));
           }
           else if (p.type.startsWith("wait")) {
             clearTimeout(pwTimer.current);
@@ -401,7 +400,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   if (code) {
     return (
       <Shell title={formatId(peer)}>
-        <CodeForm sessionKey={key} wrong={code.wrong} onSent={() => ((asking.current = false), setCode(null))} className="m-auto w-[340px]" />
+        <CodeForm sessionKey={key} wrong={code.wrong} onSent={() => asking.current === code /* else the answer is already here */ && ((asking.current = false), setCode(null))} className="m-auto w-[340px]" />
       </Shell>
     );
   }

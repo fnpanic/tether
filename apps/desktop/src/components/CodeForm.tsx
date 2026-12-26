@@ -15,7 +15,7 @@ export function CodeForm({ sessionKey: key, wrong, onSent, className = "" }: { s
         e.preventDefault();
         if (code.length !== 6) return;
         setError(null);
-        invoke("session_2fa", { key, code }).then(onSent, (e) => setError(errorText(e)));
+        invoke("session_2fa", { key, code }).then(() => (setCode(""), onSent()), (e) => setError(errorText(e)));
       }}
     >
       <label className={`text-caption ${wrong ? "text-danger" : "opacity-70"}`} htmlFor="code">
