@@ -122,7 +122,7 @@ export function PolicyBar() {
 }
 
 export function PolicyPublish({ onClose }: { onClose: () => void }) {
-  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
+  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing, toast } = useApp();
   const [serial, setSerial] = useState<number | null>(null);
   const missing = live?.unconfigured ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
@@ -158,7 +158,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
     setSerial(r.serial);
     // A reviewed proposal is published now: it leaves the relays' list.
     if (reviewing?.kind === "policy" && r.relays.some((x) => x.ok)) {
-      removeProposal(reviewing).catch(() => {});
+      removeProposal(reviewing).catch((e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
       setReviewing(null);
     }
     setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) }, r.hash);

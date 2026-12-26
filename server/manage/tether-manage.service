@@ -22,6 +22,9 @@ UMask=0077
 MemoryMax=512M
 OOMPolicy=continue
 LimitNOFILE=65536
+# More than a worker may use (worker.rs, THREADS): the front keeps threads of its own.
+TasksMax=3000
+LimitNPROC=3000
 # Passwords and opened account keys pass through its memory.
 LimitCORE=0
 NoNewPrivileges=true

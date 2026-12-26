@@ -9,6 +9,7 @@ import { Proposals, useProposals } from "../components/proposals";
 import { GrantRow, PendingLines } from "../components/grant";
 import { GRANT, layerKey, type GrantsInfo } from "../lib/grants";
 import { isSplit, liveCount, unchecked } from "../lib/live";
+import { isMe } from "../lib/roles";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, SELECTED, Segmented, Select, StatusDot, Table, TextField } from "../components/ui";
 
 type Scope = { kind: "profile"; name: string } | { kind: "group"; name: string };
@@ -330,7 +331,7 @@ function Editor() {
           <Badge tone="ink">Reviewing</Badge> the proposal of {reviewing.author.name}
           {reviewing.author.upn ? ` (${reviewing.author.upn})` : ""}, {when(reviewing.created)}
           {reviewing.stale.length > 0 && <span className="text-warn"> · it was not started from what is live now: its changes are shown against what is live now</span>}
-          {state.signin.upn && reviewing.author.upn === state.signin.upn && <span className="text-warn"> · you proposed it yourself (no second person checks it)</span>}
+          {isMe(state.signin, reviewing.author) && <span className="text-warn"> · you proposed it yourself (no second person checks it)</span>}
           {" "}
           <button className="text-accent" onClick={() => setReviewing(null)}>
             Stop reviewing

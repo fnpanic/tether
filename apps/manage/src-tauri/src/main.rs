@@ -217,7 +217,7 @@ impl App {
         }
         match (first, failed.is_empty()) {
             (Some(out), true) => Ok(out),
-            (Some(_), false) => Err(format!("Saved on some relays, but not on: {}", failed.join("; "))),
+            (Some(_), false) => Err(format!("{PARTLY}{}", failed.join("; "))),
             (None, _) => Err(failed.join("; ")),
         }
     }
@@ -391,6 +391,9 @@ impl RelayResult {
     }
 }
 
+/// Before the relays that did not take a write others took (`App::call`).
+pub(crate) const PARTLY: &str = "Saved on some relays, but not on: ";
+
 /// The result of a relay the publish sheet left out because it did not answer.
 const SKIPPED: &str = "skipped (not reachable)";
 
@@ -428,6 +431,7 @@ fn signin_json() -> Value {
     let mut v = oidc::status_json();
     v["signed_in"] = json!(signin::person().is_some());
     v["manage"] = json!(signin::roles());
+    v["oid"] = signin::person().map_or(Value::Null, |p| p["oid"].clone());
     v
 }
 
@@ -983,11 +987,11 @@ async fn load_draft(app: &App, live: bool) -> R<(Bundle, String)> {
     if !live {
         match fs::read(app.path(DRAFT)) {
             Ok(b) => {
-                let draft = serde_json::from_slice(&b).map_err(|e| format!("The policy draft on this PC is not readable: it is damaged or from a newer Tether Manage ({e})."))?;
+                let draft = serde_json::from_slice(&b).map_err(|e| format!("Your policy draft is not readable: it is damaged or from a newer Tether Manage ({e})."))?;
                 return Ok((draft, draft_base(app, &b)));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("The policy draft on this PC could not be read: {e}")),
+            Err(e) => return Err(format!("Your policy draft could not be read: {e}")),
         }
     }
     let (keys, servers) = (app.verify_keys(), app.relays()?);

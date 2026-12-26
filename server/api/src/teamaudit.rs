@@ -505,7 +505,9 @@ impl Writer {
         for (day, n) in files {
             if day != self.day && (day < cutoff || total + need > self.max_bytes) && fs::remove_file(self.dir.join(format!("{day}.jsonl"))).is_ok() {
                 total -= n;
-                eprintln!("team-audit: {day} removed ({})", if day < cutoff { "older than TEAM_AUDIT_RETENTION_DAYS" } else { "TEAM_AUDIT_MAX_MB reached" });
+                // The settings of whoever writes this log: a relay, or Tether Manage as a service.
+                let (days, size) = if cfg!(tether_service) { ("AUDIT_DAYS", "AUDIT_MB") } else { ("TEAM_AUDIT_RETENTION_DAYS", "TEAM_AUDIT_MAX_MB") };
+                eprintln!("team-audit: {day} removed ({})", if day < cutoff { format!("older than {days}") } else { format!("{size} reached") });
             }
         }
         self.total = total;

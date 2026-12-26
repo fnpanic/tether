@@ -332,6 +332,7 @@ const APPS = {
       ["page-releases-publisher", "manage", "/", { as: "rita", page: "Releases" }],
       ...["Policy", "Team", "Releases"].map((n) => [`key-holder-${n.toLowerCase()}`, "manage", "/", { as: "karl", page: n }]),
       ["warning", "manage", "/", { as: "vera" }],
+      ["session-ending", "manage", "/", { as: "ida", act: async (p) => { await p.clock.install(); await p.reload(); await p.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: CLICK }); await sleep(1500); await p.clock.fastForward(61_000); await p.getByText(/^You will be signed out in/).waitFor({ timeout: CLICK }); } }],
       ["session-ended", "manage", "/", { as: "erika", act: async (p) => { await p.context().clearCookies(); await btn(p, "Check the live policy again"); await p.getByRole("dialog", { name: "Your session has ended" }).waitFor({ timeout: CLICK }); } }],
       ["other-tab", "manage", "/", { as: "paul", page: "Policy", act: async (p) => { const q = await p.context().newPage(); await q.goto(p.url()); await q.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: CLICK }); await sleep(1500); await p.getByRole("main").getByRole("radio", { name: "Off", exact: true }).first().click({ timeout: CLICK }); await p.getByRole("button", { name: "Load it again" }).waitFor({ timeout: CLICK }); } }],
     ],

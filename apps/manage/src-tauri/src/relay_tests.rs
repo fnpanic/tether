@@ -73,6 +73,52 @@ fn run<T>(f: impl std::future::Future<Output = T>) -> T {
     async_runtime::block_on(f)
 }
 
+/// A key holder's Tether Manage for scripts/test-manage-service.sh: does what `ASK` says with the
+/// functions behind Review and Sign and publish, with a vault of its own in the folder `KEY_HOLDER`,
+/// and prints the answer as one JSON line.
+#[cfg(feature = "service")]
+#[test]
+#[ignore = "a part of scripts/test-manage-service.sh"]
+fn key_holder() {
+    const PASSPHRASE: &str = "only for this test";
+    let dir = PathBuf::from(std::env::var("KEY_HOLDER").unwrap());
+    let a = App { dir, keys: Mutex::new(None), diag: Mutex::new(None) };
+    let vault = fs::read(a.path("keys.json")).ok();
+    let keys = vault.as_ref().map_or_else(Keys::generate, |v| Keys::open(v, PASSPHRASE)).unwrap();
+    if vault.is_none() {
+        a.write("keys.json", &keys.seal(PASSPHRASE).unwrap()).unwrap();
+    }
+    *a.keys.lock().unwrap() = Some(keys);
+    set_relays(&a, &std::env::var("RELAYS").unwrap());
+    let ask: Value = serde_json::from_str(&std::env::var("ASK").unwrap()).unwrap();
+    let done: R<Value> = run(async {
+        match ask["do"].as_str().unwrap() {
+            "key" => Ok(json!(tether_trust::key_to_b64(&a.own_key().unwrap()))),
+            // The Team page: exactly these key entries, each with its Tether Manage roles.
+            "team" => {
+                let seen: TeamDoc = serde_json::from_value(load_team(&a).await?["doc"].take()).map_err(err)?;
+                let entry = |m: &Value| TeamMember { name: m["name"].as_str().unwrap().into(), key: m["key"].as_str().unwrap().into(), write: false, audit: false, sbom: false, agent: false, customers: vec![], service: false, manage: serde_json::from_value(m["manage"].clone()).unwrap() };
+                let members = ask["members"].as_array().unwrap().iter().map(entry).collect();
+                publish_team(&a, TeamDoc { members, ..seen.clone() }, None, vec![seen]).await
+            }
+            // The Policy page: the proposal with this note, else an empty policy; then it is removed.
+            "policy" => {
+                let live = load_live(&a).await?["bundle"].take();
+                let list = proposals::list(&a, "policy").await?;
+                let one = list["proposals"].as_array().unwrap().iter().find(|p| p["note"] == ask["note"]);
+                let doc = one.map_or_else(|| Ok(Bundle::default()), |p| serde_json::from_value(p["doc"].clone())).map_err(err)?;
+                let out = publish(&a, doc, None, serde_json::from_value(live).ok().into_iter().collect()).await?;
+                if let Some(p) = one {
+                    proposals::delete(&a, "policy", &serde_json::from_value(p["ids"].clone()).unwrap(), false).await?;
+                }
+                Ok(json!({"from": one.map(|p| &p["author"]["name"]), "stale": one.map(|p| &p["stale"]), "relays": out["relays"]}))
+            }
+            what => Err(format!("not known: {what}")),
+        }
+    });
+    println!("\n{}", done.unwrap());
+}
+
 fn signed(doc: &impl Serialize, key: &SigningKey) -> Vec<u8> {
     serde_json::to_vec(&envelope::sign(&serde_json::to_vec(doc).unwrap(), key)).unwrap()
 }

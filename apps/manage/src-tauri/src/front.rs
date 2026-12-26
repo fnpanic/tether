@@ -7,8 +7,9 @@
 //! relays, signed, at sign-in, at sign-out and every hour while somebody is signed in.
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::net::{IpAddr, SocketAddr};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -22,7 +23,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::accounts::{self, fingerprint, hex, random, Accounts};
 use crate::api::now;
-use crate::service::{self, Logged};
+use crate::service::{self, Logged, TIMES};
 use crate::teamaudit::{Actor, Folded, Log, Rec, Target};
 use crate::worker::{self, Failed, Start, Worker};
 use crate::{err, R};
@@ -35,23 +36,28 @@ mod pages {
 // shortcut: a client that reads its answer drop by drop holds a thread, and one that stops altogether for up to three minutes; give the whole answer a deadline if that ever keeps others waiting.
 const THREADS: usize = 16;
 const WORKERS: usize = 20;
-/// Commands of one person at once: the others keep threads.
+/// Commands of one person at once, also over a new sign-in: the others keep threads.
 const CALLS: usize = 8;
 /// A body with a command; without a session tiny_http has read at most SMALL before a thread takes it.
 const BODY: usize = 1 << 20;
 const SMALL: usize = 1024;
-const IDLE: u64 = 15 * 60;
-const LONGEST: u64 = 10 * 3600;
 /// The longest command: a relay's whole log, page by page.
 const ANSWER: Duration = Duration::from_secs(300);
-const HEAD_EVERY: Duration = Duration::from_secs(3600);
 const TRIES_NAME: u32 = 5;
 const TRIES_ADDRESS: u32 = 20;
+/// In an hour: commands of one person that are recorded one by one, and refused sign-ins of one
+/// address. Beyond, the first are refused and both only counted: nobody pushes older days out of the log.
+const RECORDS: u32 = 300;
+const REFUSALS: u32 = 20;
+/// Connections to the socket of the command line at once, besides root's.
+const OTHERS: usize = 64;
 /// Tickets a person may delete in ten minutes: slows down a stolen browser session.
 const DELETES: usize = 20;
 /// Days after which the folder of somebody who no longer signs in is removed.
 const UNUSED_DAYS: u64 = 90;
 const DIAG_MAX: usize = 2 << 20;
+/// What a record says of a command, at most: teamaudit.rs takes a line over 16 KiB for damaged.
+const DETAIL: usize = 8 << 10;
 const COOKIE: &str = "__Host-tether-manage";
 /// A saved draft is a record of its own when the log was last known to be writable longer ago than this.
 const WRITABLE: u64 = 10;
@@ -137,6 +143,8 @@ struct Session {
     /// The account's name, and its public key.
     account: String,
     key: String,
+    /// As the log names the person, from the sign-in on: nothing the worker says later changes it.
+    actor: Actor,
     ip: String,
     since: u64,
     active: u64,
@@ -146,6 +154,10 @@ struct Session {
 #[derive(Default)]
 struct Person {
     folder: String,
+    /// Commands under way.
+    calls: AtomicUsize,
+    /// When the hour began, and the commands recorded in it.
+    recorded: Mutex<(u64, u32)>,
     /// The browser tab that last loaded the policy draft. Held while the draft is loaded or saved.
     // shortcut: forgotten at a restart, the first tab that saves then has it; keep it beside the draft if that ever loses work.
     draft: Mutex<Option<String>>,
@@ -174,6 +186,8 @@ struct Front {
     people: Mutex<HashMap<String, Arc<Person>>>,
     /// Tries per name and per address: when the minute began, how many.
     tries: Mutex<HashMap<String, (u64, u32)>>,
+    /// Refused sign-ins per address: when the hour began, how many.
+    refused: Mutex<HashMap<String, (u64, u32)>>,
     /// Password calculations: one at a time, a few waiting.
     password: Mutex<()>,
     waiting: AtomicUsize,
@@ -195,7 +209,7 @@ fn reply(code: u16, kind: &str, body: impl Into<Vec<u8>>) -> Reply {
     let mut r = tiny_http::Response::from_data(body.into()).with_status_code(code);
     for (k, v) in [
         ("Content-Type", kind),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         ("Strict-Transport-Security", "max-age=31536000"),
         ("X-Content-Type-Options", "nosniff"),
         ("X-Frame-Options", "DENY"),
@@ -236,8 +250,8 @@ fn status_in(e: &str) -> u16 {
 }
 
 /// A change's answer names each relay: the result as a whole (207: only some took it), and the
-/// relays that did not.
-fn outcome(answer: &str) -> (u16, Vec<String>) {
+/// of `relays` that did not. Whatever else a worker names is left out.
+fn outcome(answer: &str, relays: &str) -> (u16, Vec<String>) {
     #[derive(serde::Deserialize)]
     struct Relay {
         server: String,
@@ -252,7 +266,13 @@ fn outcome(answer: &str) -> (u16, Vec<String>) {
         Some(_) if failed.len() < all.len() => 207,
         Some(r) => status_in(r.error.as_deref().unwrap_or("")),
     };
-    (code, failed.into_iter().map(|r| r.server.clone()).collect())
+    (code, relays.split(',').filter(|r| failed.iter().any(|f| f.server == *r)).map(str::to_owned).collect())
+}
+
+/// The same of a command that failed as a whole; a ticket can be on some relays all the same.
+fn failed(e: &str, relays: &str) -> (u16, Vec<String>) {
+    let Some(rest) = e.strip_prefix(crate::PARTLY) else { return (status_in(e), vec![]) };
+    (207, relays.split(',').filter(|r| rest.contains(&format!("{r}: "))).map(str::to_owned).collect())
 }
 
 fn body(rq: &mut Request, max: usize) -> Result<Zeroizing<Vec<u8>>, Reply> {
@@ -283,17 +303,43 @@ fn offered(cmd: &str, args: &Value) -> Option<(Logged, &'static str)> {
     service::COMMANDS.iter().chain([&service::DIAG_ZIP]).find(|c| c.0 == cmd).map(|c| (c.1, c.2))
 }
 
-/// What the log keeps of a command's arguments: which thing, never notes or documents.
-fn detail(args: &Value) -> Value {
-    let mut d = serde_json::Map::new();
-    for k in ["kind", "ticket", "server", "what", "rows"] {
-        match &args[k] {
-            Value::String(s) => drop(d.insert(k.into(), crate::teamaudit::text(s).into())),
-            v @ Value::Number(_) => drop(d.insert(k.into(), v.clone())),
-            _ => {}
+/// What the log keeps of a command's arguments: which thing, never notes or documents. `None`: there
+/// is no such thing, so the command is refused before anything is recorded.
+fn detail(cmd: &str, args: &Value, relays: &str) -> Option<Value> {
+    let text = |k: &str, ok: &dyn Fn(&str) -> bool| args[k].as_str().filter(|s| ok(s)).map(|s| json!({k: s}));
+    match cmd {
+        "proposal_put" | "proposal_delete" => text("kind", &|s| crate::proposals::KINDS.contains(&s)),
+        "diag_open" | "diag_close" | "diag_delete" => text("ticket", &crate::diag::valid_ticket),
+        "team_activity_accept" => text("server", &|s| s == service::SOURCE || relays.split(',').any(|r| r == s)),
+        "audit_export" => {
+            let mut d = text("what", &|s| ["team-activity", "sessions", "devices"].contains(&s))?;
+            d["rows"] = args["rows"].as_u64()?.into();
+            Some(d)
         }
+        _ => Some(Value::Null),
     }
-    if d.is_empty() { Value::Null } else { d.into() }
+}
+
+/// `detail`, unless it is so long that it could push older days out of the log.
+fn short(detail: Value) -> Value {
+    if detail.to_string().len() > DETAIL { json!({"left_out": "too long"}) } else { detail }
+}
+
+/// An address as the limits count it: an IPv6 network has a whole /64 of them.
+fn network(ip: &str) -> String {
+    match ip.parse() {
+        Ok(IpAddr::V6(a)) => std::net::Ipv6Addr::from(u128::from(a) & (!0 << 64)).to_string(),
+        _ => ip.to_owned(),
+    }
+}
+
+/// One of a person's commands under way, until it is dropped.
+struct Call<'a>(&'a AtomicUsize);
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 // ---- sign-in, sessions, commands ----
@@ -301,7 +347,7 @@ fn detail(args: &Value) -> Value {
 impl Front {
     fn handle(&self, rq: &mut Request) -> Reply {
         let peer = rq.remote_addr().map(|a| a.ip().to_canonical());
-        if !peer.is_some_and(|p| p.is_loopback() || self.set.proxies.contains(&p)) {
+        if !peer.is_some_and(|p| p.is_loopback() || p == self.set.listen.ip().to_canonical() || self.set.proxies.contains(&p)) {
             return no(403, "Only the web server in front of it may ask this service.");
         }
         let (method, path) = (rq.method().to_string(), rq.url().split('?').next().unwrap_or("").to_owned());
@@ -385,7 +431,7 @@ impl Front {
     // ---- the log ----
 
     fn rec(&self, event: &'static str, actor: Option<&Actor>, ip: &str, detail: Value) -> Rec {
-        Rec::new(event, actor.cloned(), Some(ip.to_owned()).filter(|i| !i.is_empty()), Target::default(), detail)
+        Rec::new(event, actor.cloned(), Some(ip.to_owned()).filter(|i| !i.is_empty()), Target::default(), short(detail))
     }
 
     /// Whether `r` is in the log now, on the disk.
@@ -407,16 +453,32 @@ impl Front {
     }
 
     /// The log's head, signed, to every relay in the name of `w`'s person; kept there it shows a
-    /// later change of what is before it.
-    fn send_head(&self, w: Arc<Worker>) {
-        let (log, key) = (self.log.clone(), self.key.clone());
-        std::thread::spawn(move || {
-            log.flush(Duration::from_secs(10));
-            let head = service::sign_head(&key, &log.head());
-            if let Err(Failed::Said(e)) = w.call("service_log", &head, Duration::from_secs(60)) {
-                eprintln!("warning: the head of the log is on no relay: {}", e["err"].as_str().unwrap_or(""));
+    /// later change of what is before it. `last`: nobody works with `w` any longer, so it is ended
+    /// then, also one that is stuck or does not want to; a command under way gets a moment.
+    fn send_head(&self, w: Arc<Worker>, last: bool) {
+        let (log, key, stays) = (self.log.clone(), self.key.clone(), Arc::downgrade(&w));
+        let started = std::thread::Builder::new().spawn(move || {
+            if w.over().is_none() {
+                log.flush(Duration::from_secs(10));
+                let head = service::sign_head(&key, &log.head());
+                if let Err(Failed::Said(e)) = w.call("service_log", &head, Duration::from_secs(60)) {
+                    eprintln!("warning: the head of the log is on no relay: {}", e["err"].as_str().unwrap_or(""));
+                }
+            }
+            if last {
+                let t = Instant::now();
+                while Arc::strong_count(&w) > 1 && t.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                w.kill();
             }
         });
+        if let Err(e) = started {
+            eprintln!("error: no thread for the head of the log: {e}");
+            if let Some(w) = stays.upgrade().filter(|_| last) {
+                w.kill();
+            }
+        }
     }
 
     // ---- tries ----
@@ -433,18 +495,36 @@ impl Front {
         let (n, wait) = (e.1, e.0 + 60 - t);
         drop(tries);
         if n == max + 1 {
-            self.log.submit(self.rec("sign-in-refused", None, ip, json!({"why": "too many tries"})).answered(429));
+            self.refused_sign_in(ip, json!({"why": "too many tries"}), 429);
         }
         (n > max).then(|| say(429, &json!({"error": format!("Too many tries. Wait {wait} seconds."), "retry_s": wait})))
     }
 
     fn tried_from(&self, ip: &str) -> Option<Reply> {
-        // An IPv6 network has a whole /64 of addresses.
-        let who = match ip.parse() {
-            Ok(IpAddr::V6(a)) => std::net::Ipv6Addr::from(u128::from(a) & (!0 << 64)).to_string(),
-            _ => ip.to_owned(),
+        self.tried(format!("from {}", network(ip)), TRIES_ADDRESS, ip)
+    }
+
+    /// Recorded one by one up to REFUSALS; the others of the hour are one record at its end (`counted`).
+    fn refused_sign_in(&self, ip: &str, detail: Value, code: u16) {
+        let n = {
+            let mut all = lock(&self.refused);
+            let e = all.entry(network(ip)).or_insert((now(), 0));
+            e.1 = e.1.saturating_add(1);
+            e.1
         };
-        self.tried(format!("from {who}"), TRIES_ADDRESS, ip)
+        if n <= REFUSALS {
+            self.log.submit(self.rec("sign-in-refused", None, ip, detail).answered(code));
+        }
+    }
+
+    fn counted(&self, t: u64, all: bool) {
+        lock(&self.refused).retain(|ip, (at, n)| {
+            let over = all || t >= *at + 3600;
+            if over && *n > REFUSALS {
+                self.log.submit(self.rec("sign-in-refused", None, ip, json!({"why": "more from this address", "tries": *n - REFUSALS})).answered(429));
+            }
+            !over
+        });
     }
 
     /// `f` while no other password is calculated (64 MiB each).
@@ -460,7 +540,7 @@ impl Front {
     }
 
     fn start(&self, what: &str) -> Start {
-        Start { what: what.into(), audit: self.log.dir.clone(), relays: self.set.relays.clone(), admin_keys: self.set.admin_keys.clone(), ..Default::default() }
+        Start { what: what.into(), audit: self.log.dir.clone(), days: self.set.days, relays: self.set.relays.clone(), admin_keys: self.set.admin_keys.clone(), ..Default::default() }
     }
 
     // ---- sign-in ----
@@ -491,7 +571,7 @@ impl Front {
         start.sealed = match &real {
             Some((sealed, _, folder)) => {
                 let dir = self.set.state.join("people").join(folder);
-                if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("last-sign-in"), now().to_string())) {
+                if let Err(e) = std::fs::create_dir_all(&dir) {
                     return failed(format!("{}: {e}", dir.display()));
                 }
                 start.dir = Some(dir);
@@ -516,7 +596,7 @@ impl Front {
             // A name nobody has may be a password typed into the wrong field: not recorded.
             let who = if account.is_some() { json!(name) } else { Value::Null };
             let why = if step.is_some() { "code used before" } else { "password or code" };
-            self.log.submit(self.rec("sign-in-refused", None, ip, json!({"account": who, "why": why})).answered(401));
+            self.refused_sign_in(ip, json!({"account": who, "why": why}), 401);
             return no(401, WRONG);
         };
         let id = tether_trust::key_from_b64(&key).map(|k| tether_trust::team::key_id(&k)).unwrap_or_default();
@@ -536,7 +616,9 @@ impl Front {
             self.log.submit(self.rec("sign-in", Some(&actor), ip, d()).answered(code));
             return r;
         }
-        actor.name = w.person()["name"].as_str().unwrap_or(&name).to_owned();
+        // The account as well: a relay may call two people the same.
+        (actor.name, actor.upn) = (w.person()["name"].as_str().unwrap_or(&name).chars().take(64).collect(), Some(name.clone()));
+        let last = self.set.state.join("people").join(&folder).join("last-sign-in");
         let person = lock(&self.people).entry(folder.clone()).or_insert_with(|| Arc::new(Person { folder, ..Default::default() })).clone();
         let token = hex(&random::<32>());
         let refused = |code| self.log.submit(self.rec("sign-in", Some(&actor), ip, d()).answered(code));
@@ -554,7 +636,7 @@ impl Front {
             return no_code(503, "Too many people are signed in at once. Try again later.", "busy");
         }
         let worker = worker.unwrap_or_else(|| Arc::new(w));
-        let s = Session { worker: worker.clone(), person, account: name.clone(), key, ip: ip.to_owned(), since: now(), active: now() };
+        let s = Session { worker: worker.clone(), person, account: name.clone(), key, actor: actor.clone(), ip: ip.to_owned(), since: now(), active: now() };
         let answer = self.signed_in(&s);
         sessions.insert(cookie_hash(&token), s);
         drop(sessions);
@@ -563,7 +645,10 @@ impl Front {
             lock(&self.sessions).remove(&cookie_hash(&token));
             return no_code(503, LOG_DOWN, "audit");
         }
-        self.send_head(worker);
+        if let Err(e) = std::fs::write(&last, now().to_string()) {
+            eprintln!("error: {}: {e}", last.display());
+        }
+        self.send_head(worker, false);
         say(200, &answer).with_header(header("Set-Cookie", &format!("{COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Strict")))
     }
 
@@ -611,22 +696,28 @@ impl Front {
         get(rq, "Cookie")?.split(';').find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('=')).map(cookie_hash)
     }
 
-    /// Ends the sessions `which` names a reason for: recorded, and the head sent once more.
+    /// Ends the sessions `which` names a reason for: recorded, and the head sent once more. With the
+    /// person's last one its worker ends.
     fn end(&self, all: &mut HashMap<Token, Session>, event: &'static str, which: impl Fn(&Token, &Session) -> Option<String>) {
+        let mut gone = Vec::new();
         all.retain(|token, s| {
             let Some(why) = which(token, s) else { return true };
-            self.log.submit(self.rec(event, Some(&self.actor(s)), &s.ip, json!({"account": s.account, "why": why})));
-            if s.worker.over().is_none() {
-                self.send_head(s.worker.clone());
-            }
+            self.log.submit(self.rec(event, Some(&s.actor), &s.ip, json!({"account": s.account, "why": why})));
             lock(&self.ended).insert(token.clone(), (now(), why));
+            if !gone.iter().any(|w| Arc::ptr_eq(w, &s.worker)) {
+                gone.push(s.worker.clone());
+            }
             false
         });
+        for w in gone {
+            let last = !all.values().any(|s| Arc::ptr_eq(&s.worker, &w));
+            self.send_head(w, last);
+        }
     }
 
     /// Why `s` is over now, if it is.
     fn due(s: &Session, t: u64) -> Option<String> {
-        s.worker.over().or_else(|| (t >= s.active + IDLE).then(|| "You were signed out after 15 minutes without use.".to_owned())).or_else(|| (t >= s.since + LONGEST).then(|| "You were signed out: a sign-in lasts at most 10 hours.".to_owned()))
+        s.worker.over().or_else(|| (t >= s.active + TIMES.idle).then(|| "You were signed out after 15 minutes without use.".to_owned())).or_else(|| (t >= s.since + TIMES.longest).then(|| "You were signed out: a sign-in lasts at most 10 hours.".to_owned()))
     }
 
     /// Runs `f` on the live session of the request.
@@ -636,17 +727,12 @@ impl Front {
         let t = now();
         self.end(&mut all, "session-end", |k, s| Self::due(s, t).filter(|_| *k == token));
         let Some(s) = all.get_mut(&token) else {
-            return Err(lock(&self.ended).get(&token).map_or_else(|| "You are signed out. Sign in again.".to_owned(), |(_, why)| why.clone()));
+            return Err(lock(&self.ended).get(&token).map_or_else(|| "You are signed out: the service was restarted, or your session ended long ago.".to_owned(), |(_, why)| why.clone()));
         };
         if get(rq, "X-Tether-Active") == Some("1") {
             s.active = t;
         }
         Ok(f(s))
-    }
-
-    fn actor(&self, s: &Session) -> Actor {
-        let id = tether_trust::key_from_b64(&s.key).map(|k| tether_trust::team::key_id(&k)).unwrap_or_default();
-        Actor { key_fingerprint: id, name: s.worker.person()["name"].as_str().unwrap_or(&s.account).to_owned(), oid: None, upn: None }
     }
 
     fn signed_in(&self, s: &Session) -> Value {
@@ -655,12 +741,18 @@ impl Front {
         json!({
             "signed_in": true, "version": env!("CARGO_PKG_VERSION"), "methods": ["local"],
             "person": {"name": p["name"], "roles": p["manage"], "source": "local", "key": fingerprint(&s.key)},
-            "idle_s": IDLE, "ends_at": s.since + LONGEST, "renew_at": null, "warning": warning,
+            "idle_s": TIMES.idle, "ends_at": s.since + TIMES.longest, "ends_in": (s.since + TIMES.longest).saturating_sub(now()), "renew_at": null, "warning": warning,
         })
     }
 
     fn me(&self, rq: &Request) -> Reply {
-        let v = self.session(rq, |s| self.signed_in(s)).unwrap_or_else(|_| json!({"signed_in": false, "version": env!("CARGO_PKG_VERSION"), "methods": ["local"]}));
+        let v = self.session(rq, |s| self.signed_in(s)).unwrap_or_else(|why| {
+            let mut v = json!({"signed_in": false, "version": env!("CARGO_PKG_VERSION"), "methods": ["local"]});
+            if self.token(rq).is_some() {
+                v["why"] = why.into();
+            }
+            v
+        });
         say(200, &v)
     }
 
@@ -674,11 +766,11 @@ impl Front {
     // ---- commands ----
 
     fn command(&self, rq: &mut Request, cmd: &str, ip: &str) -> Reply {
-        let (worker, person, actor) = match self.session(rq, |s| (s.worker.clone(), s.person.clone(), self.actor(s))) {
+        let (worker, person, actor) = match self.session(rq, |s| (s.worker.clone(), s.person.clone(), s.actor.clone())) {
             Ok(s) => s,
             Err(why) => return over(&why),
         };
-        let args = match body(rq, BODY) {
+        let mut args = match body(rq, BODY) {
             Ok(b) if b.is_empty() => json!({}),
             Ok(b) => match serde_json::from_slice(&b) {
                 Ok(v @ Value::Object(_)) => v,
@@ -692,17 +784,23 @@ impl Front {
             }
             return no(404, "This is not offered in the browser. Use Tether Manage on a PC.");
         };
-        if worker.calls.fetch_add(1, Ordering::SeqCst) >= CALLS {
-            worker.calls.fetch_sub(1, Ordering::SeqCst);
+        let Some(mut about) = detail(cmd, &args, &self.set.relays) else { return no(400, "Not a valid request.") };
+        if event == "diag-ticket" {
+            // Its code is chosen here, so that the log names it whatever the relays answer.
+            let Some(b) = args.get_mut("body").and_then(Value::as_object_mut) else { return no(400, "Not a valid request.") };
+            about = json!({"ticket": crate::diag::new_ticket()});
+            b.insert("ticket".into(), about["ticket"].clone());
+        }
+        let before = person.calls.fetch_add(1, Ordering::SeqCst);
+        let _call = Call(&person.calls);
+        if before >= CALLS {
             return no_code(503, "Busy with your other requests. Trying again.", "busy");
         }
-        let r = self.run(&worker, &person, &actor, cmd, &args, (logged, event), get(rq, "X-Tether-Tab"), ip);
-        worker.calls.fetch_sub(1, Ordering::SeqCst);
-        r
+        self.run(&worker, &person, &actor, cmd, &args, about, (logged, event), get(rq, "X-Tether-Tab"), ip)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run(&self, worker: &Worker, person: &Person, actor: &Actor, cmd: &str, args: &Value, (logged, event): (Logged, &'static str), tab: Option<&str>, ip: &str) -> Reply {
+    fn run(&self, worker: &Worker, person: &Person, actor: &Actor, cmd: &str, args: &Value, mut about: Value, (logged, event): (Logged, &'static str), tab: Option<&str>, ip: &str) -> Reply {
         let _alone = match HEAVY.contains(&cmd).then(|| self.heavy.try_lock()) {
             Some(Err(TryLockError::WouldBlock)) => return no_code(503, "Somebody is reading the logs. Trying again.", "busy"),
             Some(Err(TryLockError::Poisoned(e))) => Some(e.into_inner()),
@@ -718,7 +816,7 @@ impl Front {
             }
             draft = Some((d, tab));
         }
-        let (mut about, mut opened) = (detail(args), None);
+        let mut opened = None;
         if matches!(cmd, "diag_open" | "diag_zip") {
             let Some(tab) = tab.filter(|t| (1..=64).contains(&t.len())) else { return no(400, "The request names no browser tab.") };
             let o = match person.opened.try_lock() {
@@ -744,6 +842,22 @@ impl Front {
             }
             d.push(t);
         }
+        // Counted once nothing else refuses it.
+        if matches!(logged, Logged::Change | Logged::Each) {
+            let t = now();
+            let mut r = lock(&person.recorded);
+            if t >= r.0 + 3600 {
+                *r = (t, 0);
+            }
+            if r.1 >= RECORDS {
+                let wait = (r.0 + 3600 - t).div_ceil(60);
+                if let Some(r) = lock(&self.folded).answered("command-refused", Some(429), actor.clone(), Some(ip.to_owned()), t) {
+                    self.log.submit(r);
+                }
+                return no(429, format!("One person can make at most {RECORDS} changes, exports and opened support files in an hour. Wait {wait} minutes, or use Tether Manage on a PC."));
+            }
+            r.1 += 1;
+        }
         // Before it is sent.
         let first = match logged {
             Logged::Change => Some(self.rec(event, Some(actor), ip, about.clone())),
@@ -763,16 +877,14 @@ impl Front {
         let ticket = about["ticket"].as_str().unwrap_or("").to_owned();
         if matches!(logged, Logged::Change | Logged::Each) {
             let code = match &got {
-                Ok(v) => {
-                    let (code, failed) = outcome(v);
-                    if !failed.is_empty() {
-                        about["failed"] = json!(failed);
-                    }
-                    code
-                }
-                Err(Failed::Said(e)) => status_in(e["err"].as_str().unwrap_or("")),
-                Err(Failed::Silent) => 504,
+                Ok(v) => outcome(v, &self.set.relays),
+                Err(Failed::Said(e)) => failed(e["err"].as_str().unwrap_or(""), &self.set.relays),
+                Err(Failed::Silent) => (504, vec![]),
             };
+            let (code, missing) = code;
+            if !missing.is_empty() {
+                about["failed"] = json!(missing);
+            }
             self.log.submit(self.rec(event, Some(actor), ip, about).answered(code));
         }
         match got {
@@ -808,6 +920,24 @@ impl Front {
     }
 
     // ---- the command line (accounts.rs) ----
+
+    /// One line, whole within five seconds, and its answer.
+    fn hear(&self, mut s: &UnixStream) {
+        let (begun, limit) = (Instant::now(), Duration::from_secs(5));
+        let (mut line, mut b) = (Vec::new(), [0; 512]);
+        while !line.ends_with(b"\n") {
+            let left = limit.saturating_sub(begun.elapsed());
+            if left.is_zero() || line.len() > 4096 || s.set_read_timeout(Some(left)).is_err() {
+                return;
+            }
+            match s.read(&mut b) {
+                Ok(n) if n > 0 => line.extend_from_slice(&b[..n]),
+                _ => return,
+            }
+        }
+        let _ = s.set_write_timeout(Some(limit));
+        let _ = writeln!(s, "{}", self.administer(&String::from_utf8_lossy(&line)));
+    }
 
     fn administer(&self, line: &str) -> Value {
         let v: Value = serde_json::from_str(line).unwrap_or_default();
@@ -850,6 +980,7 @@ impl Front {
         self.end(&mut lock(&self.sessions), "session-end", |_, s| Self::due(s, t));
         lock(&self.ended).retain(|_, (at, _)| t < *at + 3600);
         lock(&self.tries).retain(|_, (at, _)| t < *at + 60);
+        self.counted(t, false);
         for r in lock(&self.folded).due(t, false) {
             self.log.submit(r);
         }
@@ -857,7 +988,9 @@ impl Front {
 
     fn remove_unused(&self, t: u64) {
         for e in std::fs::read_dir(self.set.state.join("people")).into_iter().flatten().flatten() {
-            let last = std::fs::read_to_string(e.path().join("last-sign-in")).ok().and_then(|s| s.trim().parse::<u64>().ok());
+            // Without that file nobody ever got in: the folder's own time.
+            let made = || Some(e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs());
+            let last = std::fs::read_to_string(e.path().join("last-sign-in")).ok().and_then(|s| s.trim().parse::<u64>().ok()).or_else(made);
             let Some(last) = last.filter(|l| t > l + UNUSED_DAYS * 86_400) else { continue };
             let folder = e.file_name().to_string_lossy().into_owned();
             if lock(&self.sessions).values().any(|s| s.person.folder == folder) {
@@ -867,6 +1000,15 @@ impl Front {
             self.log.submit(self.rec("folder-removed", None, "", json!({"folder": &folder[..folder.len().min(16)], "last_sign_in": last})).answered(if ok { 200 } else { 500 }));
         }
     }
+}
+
+/// The service's own user is not enough for a place of its own: a worker runs as that one, too.
+fn is_root(s: &UnixStream) -> bool {
+    let mut who = libc::ucred { pid: 0, uid: libc::uid_t::MAX, gid: 0 };
+    let mut n = std::mem::size_of_val(&who) as libc::socklen_t;
+    // SAFETY: an open socket, and pointers to a struct of that size and to its size.
+    let r = unsafe { libc::getsockopt(std::os::fd::AsRawFd::as_raw_fd(s), libc::SOL_SOCKET, libc::SO_PEERCRED, std::ptr::from_mut(&mut who).cast(), &mut n) };
+    r == 0 && who.uid == 0
 }
 
 fn cookie_hash(token: &str) -> Token {
@@ -910,7 +1052,7 @@ pub fn run() -> R<()> {
     crate::private::write(&run_dir.join("admin.key"), admin.as_bytes())?;
     let socket = run_dir.join("admin.sock");
     let _ = std::fs::remove_file(&socket);
-    let commands = std::os::unix::net::UnixListener::bind(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    let commands = UnixListener::bind(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
 
     let mut f = Front {
         accounts: Accounts::new(set.state.join("accounts")),
@@ -923,6 +1065,7 @@ pub fn run() -> R<()> {
         ended: Mutex::default(),
         people: Mutex::default(),
         tries: Mutex::default(),
+        refused: Mutex::default(),
         password: Mutex::default(),
         waiting: AtomicUsize::new(0),
         heavy: Mutex::default(),
@@ -955,11 +1098,21 @@ pub fn run() -> R<()> {
         });
     }
     std::thread::spawn(move || {
+        static BUSY: AtomicUsize = AtomicUsize::new(0);
         for s in commands.incoming().flatten() {
-            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut line = String::new();
-            if BufReader::new((&s).take(4096)).read_line(&mut line).is_ok() {
-                let _ = writeln!(&s, "{}", f.administer(&line));
+            let other = !is_root(&s);
+            if other && BUSY.fetch_add(1, Ordering::SeqCst) >= OTHERS {
+                BUSY.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
+            let place = other.then(|| Call(&BUSY));
+            // Without a thread this connection closes, and the next one tries again.
+            let started = std::thread::Builder::new().spawn(move || {
+                let _place = place;
+                f.hear(&s);
+            });
+            if let Err(e) = started {
+                eprintln!("error: no thread for the command line: {e}");
             }
         }
     });
@@ -971,11 +1124,11 @@ pub fn run() -> R<()> {
                 day = Some(Instant::now());
                 f.remove_unused(now());
             }
-            if head.elapsed() > HEAD_EVERY {
+            if head.elapsed().as_secs() >= TIMES.head {
                 head = Instant::now();
                 let w = lock(&f.sessions).values().find(|s| s.worker.over().is_none()).map(|s| s.worker.clone());
                 if let Some(w) = w {
-                    f.send_head(w);
+                    f.send_head(w, false);
                 }
             }
             std::thread::sleep(Duration::from_secs(5));
@@ -987,6 +1140,7 @@ pub fn run() -> R<()> {
     for r in lock(&f.folded).due(now(), true) {
         f.log.submit(r);
     }
+    f.counted(now(), true);
     f.record(f.rec("service-stop", None, "", Value::Null));
     Ok(())
 }
@@ -1036,22 +1190,47 @@ mod tests {
 
     #[test]
     fn the_log_names_the_thing_and_never_its_text() {
-        let args = json!({"kind": "policy", "note": "secret note", "doc": {"serial": 1}, "ids": {"a": "b"}, "filter": {"actor": "x"}});
-        assert_eq!(detail(&args), json!({"kind": "policy"}));
-        assert_eq!(detail(&json!({"method": "POST", "body": {"note": "n"}})), Value::Null);
+        let relays = "https://a.example,https://b.example";
+        let detail = |cmd: &str, args: Value| detail(cmd, &args, relays);
+        assert_eq!(detail("proposal_put", json!({"kind": "policy", "note": "secret note", "doc": {"serial": 1}, "ticket": "K7Q2M9XD"})), Some(json!({"kind": "policy"})));
+        assert_eq!(detail("admin", json!({"method": "POST", "body": {"note": "n"}, "what": "x"})), Some(Value::Null));
+        assert_eq!(detail("audit_export", json!({"what": "sessions", "rows": 3})), Some(json!({"what": "sessions", "rows": 3})));
+        for server in ["https://b.example", service::SOURCE] {
+            assert_eq!(detail("team_activity_accept", json!({"server": server})), Some(json!({"server": server})));
+        }
+        // What there cannot be is refused, not recorded.
+        for (cmd, args) in [("proposal_delete", json!({"kind": "x"})), ("diag_open", json!({"ticket": "\u{1}".repeat(128)})), ("diag_delete", json!({})), ("audit_export", json!({"what": "x", "rows": 1})), ("audit_export", json!({"what": "sessions"})), ("team_activity_accept", json!({"server": "https://c.example"}))] {
+            assert_eq!(detail(cmd, args), None, "{cmd}");
+        }
         assert_eq!((status_in("The server refused the request. (HTTP 403: no)"), status_in("offline")), (403, 500));
     }
 
     #[test]
     fn a_change_the_relays_refused_is_not_logged_as_done() {
-        let relays = |r: &[Option<&str>]| outcome(&json!(r.iter().enumerate().map(|(i, e)| json!({"server": format!("r{i}"), "ok": e.is_none(), "error": e, "detail": null})).collect::<Vec<_>>()).to_string());
+        let relays = |r: &[Option<&str>]| outcome(&json!(r.iter().enumerate().map(|(i, e)| json!({"server": format!("r{i}"), "ok": e.is_none(), "error": e, "detail": null})).collect::<Vec<_>>()).to_string(), "r0,r1");
         assert_eq!(relays(&[None, None]), (200, vec![]));
         assert_eq!(relays(&[None, Some("The server failed. (HTTP 500: x)")]), (207, vec!["r1".into()]));
         assert_eq!(relays(&[Some("no (HTTP 403: x)"), Some("offline")]), (403, vec!["r0".into(), "r1".into()]));
         assert_eq!(relays(&[Some("offline")]).0, 500);
         assert_eq!(relays(&[]).0, 404, "it named nothing any relay has");
+        // A ticket that only some relays took is an error on the page, and there all the same.
+        let two = "https://a.example,https://b.example";
+        assert_eq!(failed(&format!("{}https://b.example: offline; try later", crate::PARTLY), two), (207, vec!["https://b.example".to_owned()]));
+        assert_eq!(failed("https://a.example: no (HTTP 403: x)", two), (403, vec![]));
         // Commands that answer with something else, or nothing, failed as a whole or not at all.
-        assert_eq!((outcome("null").0, outcome(r#"{"ticket":"AAAAAAAA"}"#).0), (200, 200));
+        assert_eq!((outcome("null", two).0, outcome(r#"{"ticket":"AAAAAAAA"}"#, two).0), (200, 200));
+    }
+
+    /// A worker that was taken over answers as it likes.
+    #[test]
+    fn a_worker_cannot_fill_the_log() {
+        let two = "https://a.example,https://b.example";
+        let no = |server: &str| json!({"server": server, "ok": false});
+        let answer = json!([no(&"x".repeat(1 << 20)), no("https://b.example"), no("https://b.example"), no("the relays")]);
+        assert_eq!(outcome(&answer.to_string(), two), (500, vec!["https://b.example".to_owned()]));
+        assert_eq!(short(json!({"failed": ["x".repeat(DETAIL)]})), json!({"left_out": "too long"}));
+        assert_eq!(short(json!({"kind": "team"})), json!({"kind": "team"}));
+        assert_eq!(short(Value::Null), Value::Null);
     }
 
     /// Else a client that does not read its answer holds a thread for good.

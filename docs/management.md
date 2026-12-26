@@ -208,8 +208,9 @@ The relay list is shown, not edited.
   the **fingerprint** to read to a key holder, by phone or in person, and the public key for the Team
   page. Until a key holder has published the entry with its roles, the sign-in only shows the
   fingerprint again.
-- **The session ends** after 15 minutes without keyboard or pointer, after 10 hours, or on **Sign
-  out**. The page stays as it is and asks for the sign-in on top: what was typed is still there, and a
+- **The session ends** after 15 minutes without keyboard or pointer, after 10 hours, on **Sign
+  out**, and within a minute when a key holder removes the entry. About two minutes before the first
+  two a line at the top says so. The page stays as it is, says why, and asks for the sign-in on top: what was typed is still there, and a
   request that was refused is sent again after it. If somebody else signs in, the page starts anew
   and nothing of it is sent.
 - **Sign out** first saves the policy draft and asks when that did not work, or when changes to the team
@@ -224,7 +225,8 @@ The relay list is shown, not edited.
 
 For development: `npm run build:service` in `apps/manage` writes `dist-service`, which the server
 program contains, with the licence notices the page links to (needs `cargo`). The browser tests and the
-layout audit write the same folder without the notices: run `build:service` again before building the program.
+layout audit write the same folder without the notices: run `build:service` again before building the
+program, whose release build refuses a folder without them.
 `node e2e/service-mock.mjs` serves it with sample data.
 
 ## Data folder
@@ -851,7 +853,7 @@ head, the chain back from the newest record read. Records of the period that are
 counted: "<relay>: N records of this period are not shown: they do not chain to the point this PC
 checked, so they may have been changed, removed or inserted." With more matching records than the
 limit (2000) the newest are shown. A long period reads more pages: if the record after the stored
-head is not among them, use **Read further back**. What the warnings mean:
+head is not among them, use **Read further back**. What the warnings mean (in the browser they say "this service" instead of "this PC"):
 
 | Warning | Meaning | What to do |
 | --- | --- | --- |
@@ -859,7 +861,8 @@ head is not among them, use **Read further back**. What the warnings mean:
 | "<relay>: too many records since the last read to find where the log continues from the point this PC last checked (<head>…); that point is kept. Read further back, or accept the relay's current state." | More records since the last read than one check reads (10 pages of 5 000) | **Read further back** (100 pages); accept only with another reason to trust the relay |
 | "<relay>: the log continues as far as read, but more records since the last check remain; read again to check the rest." | Checked part of the way; the stored head moved as far as checked | Read again |
 | "<relay>: the log shows a line does not follow the one before it (changed, removed or inserted) (<day> at byte <n>)." and the like | The relay's own check of its files found a break, an unreadable or cut line, or newest lines that are not the ones it wrote last | As for a rewritten log; a cut line can also come from a crash of the relay |
-| "<relay>: records were dropped (…)." | The relay could not write some records (queue full, log at its size cap, write error) and says how many | Check the relay's disk and `TEAM_AUDIT_MAX_MB`; the requests themselves were served |
+| "<relay>: records were dropped (…)." | The relay could not write some records (queue full, log at its size cap, write error) and says how many | Check the relay's disk and `TEAM_AUDIT_MAX_MB`; the requests themselves were served. For **This service**: its disk and `AUDIT_MB`; changes were refused meanwhile |
+| "This service: the lines last checked here are older than the log is kept (AUDIT_DAYS) (…)." | Nobody read the log for longer than it is kept. Only for the service's own log, whose age limit is known here; a relay that removed old days still gives the first warning | Nothing. The check starts again from the lines there are |
 | "<relay>: the relay found a gap in its chain at start (…)." | At start its files no longer reached the head it had written | As for a rewritten log |
 
 The chain shows a change only to someone who kept an earlier head: whoever controls a relay can

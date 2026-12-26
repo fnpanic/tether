@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useApp, type Proposal } from "../App";
 import { ago, host, inTauri, invoke, SERVICE, SIGN_ON_PC, visible, when, type RelayResult } from "../lib/ipc";
+import { isMe } from "../lib/roles";
 import { RelayResults } from "./publish";
 import { Badge, Button, ErrorText, Label, Modal, TextArea } from "./ui";
 
@@ -25,18 +26,21 @@ export function useProposals(kind: Proposal["kind"], enabled: boolean) {
   return { list, error, load };
 }
 
-export const removeProposal = (p: Proposal) => invoke<RelayResult[]>("proposal_delete", { kind: p.kind, ids: p.ids });
-
-/** Fingerprints as relays write them (hex) and as people read them (upper case, in groups). */
-const plain = (fp: string) => fp.replace(/-/g, "").toLowerCase();
+/** Throws what stays: a relay's refusal comes in its result. */
+export async function removeProposal(p: Proposal) {
+  const all = await invoke<RelayResult[]>("proposal_delete", { kind: p.kind, ids: p.ids });
+  // 404: already gone there.
+  const left = all.filter((r) => !r.ok && !r.error?.includes("HTTP 404"));
+  if (left.length) throw new Error(`Not removed: ${left.map((r) => `${host(r.server)}: ${r.error}`).join("; ")}`);
+}
 
 /** The proposals of one kind. `review`: what a key holder does with one (load it to sign). `start`:
  *  loads one as the own draft, with what it was started from; `dirty`: that replaces changes. */
 export function Proposals({ kind, list, error, reload, review, start, dirty }: { kind: Proposal["kind"]; list: Proposal[] | null; error: string | null; reload: () => void; review?: (p: Proposal) => void; start?: (p: Proposal) => void; dirty?: boolean }) {
   const { state, toast, can, access } = useApp();
-  if (!list?.length && !error) return null;
-  const me = state.signin.signed_in ? state.signin : null;
-  const mine = (a: Proposal["author"]) => !!me && ((!!me.upn && a.upn === me.upn) || (!!me.key && plain(a.key_fingerprint) === plain(me.key)));
+  const [notRemoved, setNotRemoved] = useState<string | null>(null);
+  if (!list?.length && !error && !notRemoved) return null;
+  const mine = (a: Proposal["author"]) => isMe(state.signin, a);
   const startFrom = async (p: Proposal) => {
     if (dirty && inTauri && !(await ask(`Start from the proposal of ${visible(p.author.name)}? It replaces the unpublished changes in your draft.`, { title: "Start from this", kind: "warning" }))) return;
     start!(p);
@@ -47,6 +51,7 @@ export function Proposals({ kind, list, error, reload, review, start, dirty }: {
       <h2 className="text-callout font-semibold">Proposals waiting for a key holder</h2>
       {SERVICE && access.roles.includes("key-holder") && <p className="text-caption text-muted">{SIGN_ON_PC}</p>}
       <ErrorText error={error} />
+      <ErrorText error={notRemoved} />
       <ul className="mt-2 flex flex-col gap-2">
         {list?.map((p) => (
           <li key={Object.values(p.ids).join()} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
@@ -73,18 +78,23 @@ export function Proposals({ kind, list, error, reload, review, start, dirty }: {
                   Start from this
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  removeProposal(p).then(
-                    () => reload(),
-                    (e) => toast(e.message),
-                  )
-                }
-              >
-                Remove
-              </Button>
+              {/* The relays let nobody else. */}
+              {(mine(p.author) || can("sign") || access.roles.includes("key-holder")) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    removeProposal(p)
+                      .then(
+                        () => setNotRemoved(null),
+                        (e) => setNotRemoved(e.message),
+                      )
+                      .then(reload)
+                  }
+                >
+                  Remove
+                </Button>
+              )}
             </span>
           </li>
         ))}

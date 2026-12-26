@@ -78,6 +78,10 @@ Update the relays first, then Tether Manage, then the apps.
   for the networks you name, makes a daily backup and keeps the program before an update.
 - In every Tether Manage: "Start from this" loads a waiting policy or team proposal as your own draft, a proposal a relay
   cannot read is listed and can be removed, and you are told when another proposal of the same kind is waiting.
+- In every Tether Manage: removing a proposal says which relay refused, and only its author and key holders see the button.
+  A busy relay is asked again instead of showing an error. The CSV of Team activity has the key id as a new last column.
+- One person can make at most 300 changes, exports and opened support files an hour in the service, so nobody can push
+  older days out of its log.
 
 #### Relay and operation
 - Optional TLS on port 80 for networks that block 443 (`TLS_PORT_80=on` in `install.sh`, off by default).

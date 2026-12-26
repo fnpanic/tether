@@ -308,6 +308,22 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Whole lines of `day`'s log, chained, up to `size` bytes: `day` as `date -d` takes it.
+fn filler(state: &Path, day: &str, size: usize) -> PathBuf {
+    use sha2::Digest;
+    let name = String::from_utf8(Command::new("date").args(["-u", "-d", day, "+%F"]).output().unwrap().stdout).unwrap();
+    std::fs::create_dir_all(state.join("audit")).unwrap();
+    let (mut text, mut prev) = (String::new(), "0".repeat(64));
+    while text.len() < size {
+        let line = format!("{{\"ts\":{},\"event\":\"filler\",\"detail\":\"{}\",\"prev\":\"{prev}\"}}", now(), "x".repeat(800));
+        prev = sha2::Sha256::digest(line.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        text += &(line + "\n");
+    }
+    let file = state.join("audit").join(format!("{}.jsonl", name.trim()));
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
 const TICKET: &str = "/api/admin/diag-ticket";
 
 #[test]
@@ -347,16 +363,23 @@ fn two_people_work_side_by_side() {
     assert_eq!((r.status, r.json()["pending"].clone(), r.json()["key"].clone()), (403, json!(true), json!(anna.fingerprint)));
     assert!(r.header("Set-Cookie").is_none());
 
+    let signed_in = || {
+        let mut all = Vec::new();
+        files(&s.0.dir.join("state/people"), &mut all);
+        all.iter().filter(|p| p.ends_with("last-sign-in")).count()
+    };
+    assert_eq!(signed_in(), 0, "wrong passwords and an account without approval are no sign-in");
+
     // ---- approved: each their own person ----
     relays.publish(&[("Anna Berger", &anna.key, &[PolicyEditor]), ("Ben Kurz", &ben.key, &[KeyHolder])]);
     let a = anna.open(&s);
     let anna_worker = s.workers();
     assert_eq!(anna_worker.len(), 1, "one worker, those of refused sign-ins are gone");
     let b = ben.open(&s);
-    assert_eq!(s.workers().len(), 2);
+    assert_eq!((s.workers().len(), signed_in()), (2, 2));
     let me = a.me();
     assert_eq!((me["person"].clone(), me["renew_at"].clone(), me["idle_s"].clone()), (json!({"name": "Anna Berger", "roles": ["policy-editor"], "source": "local", "key": anna.fingerprint}), Value::Null, json!(900)));
-    assert!(me["ends_at"].as_u64().unwrap() > now() + 9 * 3600);
+    assert!(me["ends_at"].as_u64().unwrap() > now() + 9 * 3600 && (9 * 3600..=10 * 3600).contains(&me["ends_in"].as_u64().unwrap()));
     assert_eq!(b.me()["person"]["name"], "Ben Kurz");
     let state = a.ok("state", json!({}));
     assert_eq!((state["exists"].clone(), state["unlocked"].clone(), state["data_dir"].clone(), state["servers"].clone()), (json!(false), json!(false), Value::Null, json!(relays.urls())));
@@ -423,6 +446,7 @@ fn two_people_work_side_by_side() {
     assert_eq!(of("proposal-put", "This service").len(), written("proposal-put").len());
     let put = written("proposal-put");
     let first = put.iter().find(|r| r["actor"]["name"] == "Anna Berger").unwrap();
+    assert_eq!(first["actor"]["upn"], "anna", "the account beside the name the relays give");
     assert_eq!((first["ip"].clone(), first["detail"].clone(), first.get("result")), (json!("192.0.2.1"), json!({"kind": "policy"}), None), "recorded before it was sent");
     assert!(put.iter().any(|r| r["actor"]["name"] == "Anna Berger" && r["result"] == 200) && put.iter().any(|r| r["actor"]["name"] == "Ben Kurz" && r["result"] == 403));
     let deleted: Vec<_> = written("proposal-delete").iter().filter_map(|r| r.get("result")).cloned().collect();
@@ -477,6 +501,9 @@ fn two_people_work_side_by_side() {
         let line = std::fs::read(format!("/proc/{p}/cmdline")).unwrap();
         assert_eq!(line, b"/proc/self/exe\0worker\0");
         assert!(std::fs::read(format!("/proc/{p}/environ")).is_err(), "its memory is closed to others of the same user");
+        assert!(std::fs::read_to_string(format!("/proc/{p}/status")).unwrap().contains("Seccomp:\t2\n"), "it can copy itself");
+        let limits = std::fs::read_to_string(format!("/proc/{p}/limits")).unwrap();
+        assert!(limits.lines().any(|l| l.starts_with("Max processes") && l.split_whitespace().nth(3) == Some("2000")), "{limits}");
     }
     Command::new("kill").args(["-9", &anna_worker.first().unwrap().to_string()]).status().unwrap();
     let t = Instant::now();
@@ -496,7 +523,12 @@ fn two_people_work_side_by_side() {
 
     // ---- reset and removal by the administrator; sign-out ----
     let a = anna.open(&s);
+    // Who connects to the command line's socket and says nothing keeps nobody waiting.
+    let silent: Vec<_> = (0..12).map(|_| std::os::unix::net::UnixStream::connect(s.0.dir.join("run/admin.sock")).unwrap()).collect();
+    let t = Instant::now();
     s.text(&["user", "reset", "anna"]);
+    assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    drop(silent);
     assert_eq!(a.cmd("state", json!({})).status, 401);
     assert!(s.text(&["user", "list"]).contains("anna\t"));
     s.text(&["user", "remove", "ben"]);
@@ -528,19 +560,8 @@ fn two_people_work_side_by_side() {
 #[test]
 fn a_full_log_refuses_changes_and_not_reading() {
     let Some(mut relays) = Relays::start(1) else { return };
-    let today = String::from_utf8(Command::new("date").args(["-u", "+%F"]).output().unwrap().stdout).unwrap();
     // Today's file, 20 kB below the limit of 1 MB.
-    let s = Service::start(&relays, &[("AUDIT_MB", "1")], |state| {
-        use sha2::Digest;
-        std::fs::create_dir_all(state.join("audit")).unwrap();
-        let (mut text, mut prev) = (String::new(), "0".repeat(64));
-        while text.len() < (1 << 20) - 20_000 {
-            let line = format!("{{\"ts\":{},\"event\":\"filler\",\"detail\":\"{}\",\"prev\":\"{prev}\"}}", now(), "x".repeat(800));
-            prev = sha2::Sha256::digest(line.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-            text += &(line + "\n");
-        }
-        std::fs::write(state.join("audit").join(format!("{}.jsonl", today.trim())), text).unwrap();
-    });
+    let s = Service::start(&relays, &[("AUDIT_MB", "1")], |state| drop(filler(state, "today", (1 << 20) - 20_000)));
     let mut carla = Person::enrol(&s, "carla", "192.0.2.3");
     let mut dora = Person::enrol(&s, "dora", "192.0.2.4");
     relays.publish(&[("Carla", &carla.key, &[ManageRole::Operator]), ("Dora", &dora.key, &[ManageRole::Operator])]);
@@ -561,17 +582,17 @@ fn a_full_log_refuses_changes_and_not_reading() {
         made += 1;
         assert!(made < 100);
     }
-    // One record each, as long as its text: until not even a saved draft fits, and nothing has failed yet.
+    // Two records each, both with the name: until not even a saved draft fits, and nothing has failed yet.
     let pad = |n: i64| {
         let before = room();
-        c.cmd("diag_open", json!({"ticket": "x".repeat(n as usize)}));
+        s.cli(&["user", "remove", &"x".repeat(n as usize)]);
         before - room()
     };
-    let (short, mut left) = (pad(1) - 1, room());
+    let (short, mut left) = (pad(1) - 2, room());
     while left > 150 {
-        let most = short + 128;
-        let n = if left <= most { left - short } else if left - most <= 150 || left - most > short { 128 } else { 1 };
-        pad(n.max(1));
+        let after = |n: &i64| left - short - 2 * n;
+        let n = (1..=128).find(|n| (0..=150).contains(&after(n))).or_else(|| (1..=128).rev().find(|n| after(n) >= short + 2));
+        pad(n.unwrap());
         left = room();
     }
     assert_eq!(c.me()["warning"], Value::Null, "nobody knows yet");
@@ -593,6 +614,92 @@ fn a_full_log_refuses_changes_and_not_reading() {
     second.arg("run").env("PUBLIC_URL", SITE).env("RELAYS", "https://a.example").env("ADMIN_PUB_KEY", B64.encode(relays.admin.verifying_key().as_bytes())).env("LISTEN", "127.0.0.1:0");
     let o = second.output().unwrap();
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Another service"));
+}
+
+/// One person cannot push older days out of the log, and neither can wrong passwords.
+#[test]
+fn nobody_floods_the_log() {
+    let Some(mut relays) = Relays::start(1) else { return };
+    let mut old = PathBuf::new();
+    let mut s = Service::start(&relays, &[("AUDIT_MB", "1")], |state| old = filler(state, "yesterday", 800_000));
+    let mut flo = Person::enrol(&s, "flo", "192.0.2.6");
+    relays.publish(&[("Flo", &flo.key, &[ManageRole::PolicyEditor])]);
+    let f = flo.open(&s);
+    // What there cannot be is refused before it is recorded, and does not count.
+    for (cmd, args) in [("proposal_delete", json!({"kind": "x".repeat(5000), "ids": {}})), ("audit_export", json!({"what": "x", "rows": 1})), ("admin", json!({"method": "POST", "path": TICKET, "body": "x"})), ("diag_zip", json!({}))] {
+        f.refused(cmd, args, 400);
+    }
+    let got: Vec<u16> = (0..600).map(|_| f.cmd("proposal_delete", json!({"kind": "policy", "ids": {}})).status).collect();
+    assert!(got[..300].iter().all(|c| *c == 200) && got[300..].iter().all(|c| *c == 429), "{got:?}");
+    f.ok("policy_draft", json!({"live": null}));
+    s.logged(|r| r["event"] == "command-refused" && r["result"] == 429 && r["actor"]["upn"] == "flo");
+
+    for i in 0..22 {
+        let r = s.post("/api/signin", &[("X-Forwarded-For", "192.0.2.77")], &json!({"name": format!("n{i}"), "password": "x", "code": "123456"}));
+        assert_eq!(r.status, if i < 20 { 401 } else { 429 });
+    }
+    // The end of the hour, or of the service.
+    Command::new("kill").arg(s.0.child.id().to_string()).status().unwrap();
+    assert!(s.0.child.wait().unwrap().success());
+    let refused: Vec<Value> = s.log().into_iter().filter(|r| r["event"] == "sign-in-refused").collect();
+    assert_eq!((refused.len(), refused[20]["detail"].clone(), refused[20]["ip"].clone()), (21, json!({"why": "more from this address", "tries": 1}), json!("192.0.2.77")));
+    assert!(old.exists(), "the day before is gone");
+}
+
+/// Out of threads for a moment, the front refuses what needs one, still ends workers, and goes on after.
+#[test]
+fn without_threads_for_a_moment_the_front_goes_on() {
+    let Some(mut relays) = Relays::start(1) else { return };
+    let s = Service::start(&relays, &[], |_| {});
+    let mut hal = Person::enrol(&s, "hal", "192.0.2.9");
+    relays.publish(&[("Hal", &hal.key, &[ManageRole::Auditor])]);
+    let h = hal.open(&s);
+    let threads = |n: libc::rlim_t| {
+        // SAFETY: valid structs.
+        unsafe {
+            let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            assert_eq!(libc::prlimit(s.0.child.id() as i32, libc::RLIMIT_NPROC, std::ptr::null(), &mut l), 0);
+            l.rlim_cur = n.min(l.rlim_max);
+            assert_eq!(libc::prlimit(s.0.child.id() as i32, libc::RLIMIT_NPROC, &l, std::ptr::null_mut()), 0);
+        }
+    };
+    // Its head of the sign-in is sent.
+    std::thread::sleep(Duration::from_secs(1));
+    threads(1);
+    // SAFETY: a plain system call. The kernel does not hold root to this limit.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!s.cli(&["user", "list"]).status.success());
+    }
+    assert_eq!(s.post("/api/signout", &[("Cookie", &h.cookie)], &json!({})).status, 200);
+    let t = Instant::now();
+    while !s.workers().is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(10), "the worker of an ended session goes on");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    threads(libc::RLIM_INFINITY);
+    assert!(s.text(&["user", "list"]).contains("hal\t"));
+}
+
+/// A relay that takes the connection and never answers does not put off the end of a removed person's session.
+#[test]
+fn a_silent_relay_keeps_nobody_signed_in() {
+    let Some(mut relays) = Relays::start(1) else { return };
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let both = format!("{},http://{}", relays.urls()[0], silent.local_addr().unwrap());
+    let s = Service::start(&relays, &[("RELAYS", &both), ("TEST_TIMES", "600,600,600,12,600")], |_| {});
+    let mut gus = Person::enrol(&s, "gus", "192.0.2.8");
+    relays.publish(&[("Gus", &gus.key, &[ManageRole::Auditor])]);
+    let g = gus.open(&s);
+    // In the middle of the time between two questions, both of which the silent relay leaves open.
+    std::thread::sleep(Duration::from_secs(14));
+    assert_eq!(g.me()["signed_in"], true);
+    relays.publish(&[]);
+    let t = Instant::now();
+    while g.me()["signed_in"] == true {
+        assert!(t.elapsed() < Duration::from_secs(16), "still signed in");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(g.me()["why"].as_str().unwrap().contains("no longer accepted"));
 }
 
 /// A person's tabs share one worker, which keeps one opened support file; and a change that only some
@@ -636,6 +743,106 @@ fn a_tab_downloads_the_support_file_it_opened() {
     b.ok("diag_delete", json!({"ticket": one}));
     let r = s.logged(|r| r["event"] == "diag-delete" && r.get("result").is_some());
     assert_eq!((r["result"].clone(), r["detail"].clone()), (json!(207), json!({"ticket": one, "failed": [gone]})));
+
+    // A new ticket on one relay only: an error on the page, but there, and in the log as that.
+    let e = b.refused("admin", json!({"method": "POST", "path": TICKET, "body": {"note": "half"}}), 400);
+    assert!(e["error"].as_str().unwrap().starts_with("Saved on some relays"), "{e}");
+    let r = s.logged(|r| r["event"] == "diag-ticket" && r["result"] == 207);
+    let ticket = r["detail"]["ticket"].as_str().unwrap();
+    assert_eq!(r["detail"], json!({"ticket": ticket, "failed": [gone]}));
+    assert!(s.log().iter().any(|r| r["event"] == "diag-ticket" && r.get("result").is_none() && r["detail"]["ticket"] == ticket), "recorded before it was sent");
+    assert!(b.ok("diag_list", json!({"archived": false})).to_string().contains(ticket));
+}
+
+/// Without use, at most so long, asked again, no relay: each limit, shortened. Heads go to the relays
+/// while somebody is signed in.
+#[test]
+fn sessions_and_heads_keep_their_times() {
+    let Some(mut relays) = Relays::start(2) else { return };
+    // idle, longest, head, check, unconfirmed
+    let s = Service::start(&relays, &[("TEST_TIMES", "6,40,2,1,4")], |state| {
+        // Folders of sign-ins that never got in: one from long ago, one new.
+        for (name, day) in [("0ld", "100 days ago"), ("new", "now")] {
+            std::fs::create_dir_all(state.join("people").join(name)).unwrap();
+            Command::new("touch").args(["-d", day]).arg(state.join("people").join(name)).status().unwrap();
+        }
+    });
+    s.logged(|r| r["event"] == "folder-removed" && r["detail"]["folder"] == "0ld" && r["result"] == 200);
+    assert!(s.0.dir.join("state/people/new").exists() && !s.0.dir.join("state/people/0ld").exists());
+    let mut people = [("anna", "192.0.2.11"), ("ben", "192.0.2.12"), ("cora", "192.0.2.13"), ("dora", "192.0.2.14")].map(|(n, ip)| Person::enrol(&s, n, ip));
+    let keys = people.each_ref().map(|p| (p.name, p.key.clone()));
+    let team = |n: usize| keys[..n].iter().map(|(name, key)| (*name, key.as_str(), &[ManageRole::Auditor][..])).collect::<Vec<_>>();
+    relays.publish(&team(4));
+    let [anna, ben, cora, dora] = &mut people;
+    let call = |b: &Browser, active: &str| s.post("/api/cmd/state", &[("Cookie", &b.cookie), ("X-Forwarded-For", b.ip), ("X-Tether-Active", active)], &json!({}));
+    // Asks twice a second, with `also` in between, until `b` is signed out: after how many seconds, and why.
+    let over = |b: &Browser, also: &dyn Fn()| {
+        let t = Instant::now();
+        while b.me()["signed_in"] == true {
+            assert!(t.elapsed() < Duration::from_secs(60));
+            also();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let r = call(b, "1").json();
+        assert_eq!((&r["ended"], &b.me()["why"]), (&json!(true), &r["error"]));
+        (t.elapsed().as_secs(), r["error"].as_str().unwrap().to_owned())
+    };
+    let begun = Instant::now();
+    let b = ben.open(&s);
+    assert_eq!(b.me()["idle_s"], 6);
+    let bens = s.workers();
+
+    // A page that only asks, and one somebody uses.
+    let a = anna.open(&s);
+    let (after, why) = over(&a, &|| {
+        call(&a, "0");
+        assert_eq!(call(&b, "1").status, 200);
+    });
+    assert!((5..=8).contains(&after) && why.contains("15 minutes without use"), "{after} s: {why}");
+    let t = Instant::now();
+    while s.workers() != bens {
+        assert!(t.elapsed() < Duration::from_secs(5), "the worker of an ended session goes on");
+        assert_eq!(call(&b, "1").status, 200);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // A removed entry, without any request to a relay in that person's name.
+    let c = cora.open(&s);
+    relays.publish(&team(2));
+    let (after, why) = over(&c, &|| drop(call(&b, "1")));
+    assert!(after <= 4 && why.contains("no longer accepted"), "{after} s: {why}");
+
+    // Nobody signs in or out now: the heads come by themselves.
+    let heads = || {
+        let mut f = Vec::new();
+        files(&relays.all[0].dir.join("team-audit"), &mut f);
+        f.iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|t| t.matches("\"service-log\"").count()).sum::<usize>()
+    };
+    std::thread::sleep(Duration::from_secs(2));
+    let (before, t) = (heads(), Instant::now());
+    while heads() == before {
+        assert!(t.elapsed() < Duration::from_secs(8), "no head");
+        let r = call(&b, "1");
+        assert_eq!(r.status, 200, "{:?}: {}", begun.elapsed(), String::from_utf8_lossy(&r.body));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    let (_, why) = over(&b, &|| drop(call(&b, "1")));
+    let after = begun.elapsed().as_secs();
+    // The service goes by the time of day, which a virtual machine sets right now and then.
+    assert!((37..=44).contains(&after) && why.contains("at most 10 hours"), "{after} s: {why}");
+
+    // No relay answers: it goes on for a while, then nobody confirms the person any longer.
+    relays.publish(&team(4));
+    let d = dora.open(&s);
+    for r in &mut relays.all {
+        r.child.kill().unwrap();
+        r.child.wait().unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(d.me()["signed_in"], true);
+    let (after, why) = over(&d, &|| drop(call(&d, "1")));
+    assert!(after <= 6 && why.contains("for ten minutes"), "{after} s: {why}");
 }
 
 /// The 21st person is told so, and the log does not show a session that never was.

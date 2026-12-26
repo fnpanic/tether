@@ -78,6 +78,8 @@ interface Ctx {
 interface TeamDraft {
   doc: TeamDoc;
   base: string;
+  /** `doc` as it was last proposed. */
+  proposed?: TeamDoc;
 }
 
 /** A proposal as proposals_list merges it over the relays. */

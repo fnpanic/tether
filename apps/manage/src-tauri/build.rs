@@ -1,13 +1,15 @@
 include!("../../build_common.rs");
 
 /// The page files of the service (`npm run build:service`: apps/manage/dist-service) as a table in
-/// the program. A release build without them fails.
+/// the program. A release build without them, or without the licence page they link to, fails.
 fn pages() {
     let root = std::path::Path::new("../dist-service").to_path_buf();
     println!("cargo:rerun-if-changed=../dist-service");
     println!("cargo:rerun-if-changed=build.rs");
     let release = std::env::var("PROFILE").is_ok_and(|p| p == "release");
-    assert!(!release || root.join("index.html").is_file(), "the service's pages are missing: run npm run build:service in apps/manage first");
+    for f in ["index.html", "third-party.html"] {
+        assert!(!release || root.join(f).is_file(), "the service's pages are missing (dist-service/{f}): run npm run build:service in apps/manage first");
+    }
     let (mut folders, mut files) = (vec![root.clone()], Vec::new());
     while let Some(d) = folders.pop() {
         for p in std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()) {

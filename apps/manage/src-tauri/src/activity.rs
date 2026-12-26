@@ -126,6 +126,8 @@ struct Walk {
     /// The hash of the last record checked; `None` until the record after the stored head is seen.
     cur: Option<String>,
     ts: u64,
+    /// Time of the first line read.
+    from: Option<u64>,
     seen: HashSet<String>,
     broken: bool,
     /// Every line read: how many, the hash of the last one, and those that do not follow the line
@@ -144,7 +146,7 @@ struct Walk {
 
 impl Walk {
     fn new(stored: &Head) -> Walk {
-        Walk { stored: stored.clone(), cur: None, ts: stored.ts, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new() }
+        Walk { stored: stored.clone(), cur: None, ts: stored.ts, from: None, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new() }
     }
 
     /// Records as the relay holds them (the exact line bytes it hashed).
@@ -155,6 +157,7 @@ impl Walk {
             let h = crate::proposals::sha256_hex(l.as_bytes());
             let i = self.n;
             self.n += 1;
+            self.from.get_or_insert(v["ts"].as_u64().unwrap_or(0));
             if self.last.as_deref().is_some_and(|p| p != prev) {
                 self.breaks.push(i);
             }
@@ -195,6 +198,13 @@ impl Walk {
             (false, None, Some(a)) => a..to(a),
             _ => 0..0,
         }
+    }
+
+    /// Whether the stored head is from a day the log's keeper no longer has (`keep` days, whole ones) and
+    /// the lines read begin later: nothing is left to check it against, and nothing was tampered with.
+    fn expired(&self, keep: u64, now: u64) -> bool {
+        let day = |t: u64| t / 86_400;
+        self.cur.is_none() && day(self.stored.ts) + keep < day(now) && self.from.is_some_and(|t| t > self.stored.ts)
     }
 
     /// `relay_head`: the head the relay named in its last answer; `done`: nothing more to read.
@@ -255,6 +265,20 @@ async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut
     Ok((head, false, warnings, newest))
 }
 
+/// Who keeps the head the next read is checked against, as the pages call it.
+const HERE: &str = if cfg!(feature = "service") { "this service" } else { "this PC" };
+
+/// How many days `source` keeps its log, where that is known: only of the service's own. A relay's
+/// word for it would let it hide what it removed.
+fn kept_days(source: &str) -> Option<u64> {
+    #[cfg(feature = "service")]
+    if source == crate::service::SOURCE {
+        return Some(crate::service::config().days);
+    }
+    let _ = source;
+    None
+}
+
 /// One relay: one unfiltered read from the period's start (or the stored head's time, if earlier),
 /// the chain check against the stored head over it, and of its lines those `filter` matches that
 /// chain to the stored head.
@@ -264,13 +288,16 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
     walk.keep = Some(filter.clone());
     let since = filter.since.unwrap_or(0).min(stored.as_ref().map_or(u64::MAX, |h| h.ts)).saturating_sub(MARGIN);
     let (head, done, w, newest) = read_since(app, relay, since, pages, &mut walk).await?;
+    let expired = stored.is_some() && done && kept_days(relay).is_some_and(|d| walk.expired(d, crate::api::now()));
+    let stored = stored.filter(|_| !expired);
+    let note = expired.then(|| format!("{relay}: the lines last checked here are older than the log is kept (AUDIT_DAYS), so there is nothing to compare with. The check starts again from the lines there are."));
     let mut chain = None;
     if let Some(h) = &stored {
         let c = walk.finish(&head, done);
         let short = &h.head[..h.head.len().min(12)];
         match &c {
-            Chain::Broken => warnings.push(format!("{relay}: the log no longer continues from the point this PC last read ({short}…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.")),
-            Chain::Undecided => warnings.push(format!("{relay}: too many records since the last read to find where the log continues from the point this PC last checked ({short}…); that point is kept. Read further back, or accept the relay's current state.")),
+            Chain::Broken => warnings.push(format!("{relay}: the log no longer continues from the point {HERE} last read ({short}…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.")),
+            Chain::Undecided => warnings.push(format!("{relay}: too many records since the last read to find where the log continues from the point {HERE} last checked ({short}…); that point is kept. Read further back, or accept the relay's current state.")),
             Chain::Partly(_) => warnings.push(format!("{relay}: the log continues as far as read, but more records since the last check remain; read again to check the rest.")),
             Chain::Continues(_) => {}
         }
@@ -281,7 +308,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
     let shown = walk.checked(stored.is_none(), on);
     let hidden = walk.matched.iter().filter(|i| !shown.contains(i)).count();
     if hidden > 0 {
-        warnings.push(format!("{relay}: {hidden} records of this period are not shown: they do not chain to the point this PC checked, so they may have been changed, removed or inserted."));
+        warnings.push(format!("{relay}: {hidden} records of this period are not shown: they do not chain to the point {HERE} checked, so they may have been changed, removed or inserted."));
     }
     warnings.dedup();
     // The stored head moves only along a checked chain, or is set when there was none.
@@ -302,7 +329,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
             r
         })
         .collect();
-    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "chain": state, "broken": state == "broken"});
+    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "note": note, "chain": state, "broken": state == "broken"});
     Ok((records, info, new))
 }
 
@@ -427,6 +454,26 @@ mod tests {
         assert_eq!(walked(&stored, &l[..2], &tip, false), Chain::Partly(Head { head: sha256_hex(l[1].as_bytes()), ts: 101 }));
         assert_eq!(walked(&stored, &chain(&h0, 2, 100), &tip, false), Chain::Undecided);
         assert_eq!(walked(&stored, &chain(&h0, 2, 100), &tip, true), Chain::Broken);
+    }
+
+    /// Days removed as configured are no alarm; any other missing line is.
+    #[test]
+    fn a_head_older_than_the_log_is_kept_starts_the_check_again() {
+        const DAY: u64 = 86_400;
+        let now = 1_000 * DAY + 5;
+        let walk = |head_days_ago: u64, first_days_ago: u64| {
+            let mut w = Walk::new(&Head { head: "a".repeat(64), ts: now - head_days_ago * DAY });
+            w.feed(&chain(&"b".repeat(64), 2, now - first_days_ago * DAY).iter().map(String::as_str).collect::<Vec<_>>());
+            w
+        };
+        assert!(walk(90, 30).expired(30, now) && walk(31, 30).expired(30, now));
+        assert!(!walk(30, 29).expired(30, now), "that day is still kept");
+        assert!(!walk(90, 95).expired(30, now), "the log reaches back further, and the line is not there");
+        let l = chain(&"1".repeat(64), 2, now);
+        let mut w = Walk::new(&Head { head: sha256_hex(l[0].as_bytes()), ts: now - 90 * DAY });
+        w.feed(&[&l[1]]);
+        assert!(!w.expired(30, now), "it continues");
+        assert_eq!(kept_days("https://a.example"), None);
     }
 
     #[test]

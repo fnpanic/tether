@@ -233,8 +233,8 @@ const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified:
 // Staff sign-in (`?signin=auditor|operator|policy-editor|publisher|key-holder`): offered by the relays;
 // with the parameter the person is signed in with that Tether Manage role.
 const asRole = typeof location !== "undefined" ? new URLSearchParams(location.search).get("signin") : null;
-let signin: Record<string, unknown> = { offered: true, problem: null, busy: false, signed_in: !!asRole, note: null, alarm: null, relays: [], manage: asRole ? [asRole] : [], ...(asRole ? { name: "Erika Editor", upn: "erika@example.com", roles: [`Tether.Manage.${asRole}`], exp: now + 3600 } : {}) };
-const signedIn = (role: string) => ({ ...signin, busy: false, signed_in: true, name: "Erika Editor", upn: "erika@example.com", roles: [`Tether.Manage.${role}`], manage: [role], exp: now + 3600, note: null });
+let signin: Record<string, unknown> = { offered: true, problem: null, busy: false, signed_in: !!asRole, note: null, alarm: null, relays: [], manage: asRole ? [asRole] : [], ...(asRole ? { name: "Erika Editor", oid: "o-9", upn: "erika@example.com", roles: [`Tether.Manage.${asRole}`], exp: now + 3600 } : {}) };
+const signedIn = (role: string) => ({ ...signin, busy: false, signed_in: true, name: "Erika Editor", oid: "o-9", upn: "erika@example.com", roles: [`Tether.Manage.${role}`], manage: [role], exp: now + 3600, note: null });
 
 // The signed team document (team_load / team_publish); relay 2 still has the plain roster.
 let teamDoc: any = { serial: 0, oidc: null, roles: {}, deny: [], oidc_only: false, members: [TEAM_A, TEAM_B].map((m) => ({ ...m, sbom: true, agent: true, customers: ["*"], service: false })) };

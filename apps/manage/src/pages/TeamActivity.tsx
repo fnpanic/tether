@@ -123,6 +123,11 @@ export function TeamActivity() {
           )}
         </div>
       ))}
+      {data?.relays.map((r) => r.note && (
+        <p key={r.server} role="status" className="mb-2 select-text text-caption text-muted">
+          {r.note}
+        </p>
+      ))}
       {data?.relays
         .filter((r) => !r.ok)
         .map((r) => (
@@ -138,7 +143,7 @@ export function TeamActivity() {
             <tr key={i}>
               <td className="whitespace-nowrap">{when(r.ts)}</td>
               <td>{host(r.relay)}</td>
-              <td className="select-text">{who(r)}</td>
+              <td className="select-text" title={r.actor && `Key id ${r.actor.key_fingerprint}`}>{who(r)}</td>
               <td>
                 {r.event}
                 {r.self_reported && (

@@ -81,8 +81,9 @@ pub struct Config {
     pub relays: String,
     /// The admin public key live documents are checked with (comma-separated during a rotation).
     pub admin_keys: String,
-    /// The folder of the service's own log.
+    /// The folder of the service's own log, and the days it is kept.
     pub audit: PathBuf,
+    pub days: u64,
 }
 
 /// Set once at start, before anything else runs. There is no default.
@@ -95,6 +96,37 @@ pub fn config() -> &'static Config {
     return CONFIG.get_or_init(tests::config);
     #[cfg(not(test))]
     CONFIG.get().expect("the service's configuration was not set")
+}
+
+/// The service's time limits, in seconds.
+#[cfg(feature = "service")]
+pub struct Times {
+    /// A session without use.
+    pub idle: u64,
+    /// A session at all.
+    pub longest: u64,
+    /// Between two signed heads of the log, while somebody is signed in.
+    pub head: u64,
+    /// Between two questions to the relays who a person is: a removed entry ends the session within a minute.
+    pub check: u64,
+    /// Without any relay's answer the person then counts as no longer confirmed.
+    pub unconfirmed: u64,
+}
+
+#[cfg(feature = "service")]
+pub static TIMES: std::sync::LazyLock<Times> = std::sync::LazyLock::new(|| {
+    let [idle, longest, head, check, unconfirmed] = short_times().unwrap_or([15 * 60, 10 * 3600, 3600, 50, 600]);
+    Times { idle, longest, head, check, unconfirmed }
+});
+
+/// Tests do not wait for hours: `TEST_TIMES`, five numbers. Not in a release build.
+#[cfg(all(feature = "service", debug_assertions))]
+fn short_times() -> Option<[u64; 5]> {
+    std::env::var("TEST_TIMES").ok()?.split(',').map(|n| n.parse().expect("TEST_TIMES")).collect::<Vec<_>>().try_into().ok()
+}
+#[cfg(all(feature = "service", not(debug_assertions)))]
+fn short_times() -> Option<[u64; 5]> {
+    None
 }
 
 /// The service's own log among the relays' in Team activity.
@@ -283,7 +315,7 @@ fn checked(folder: &Path, key: &VerifyingKey, csv: &str, keep: u64) -> R<(Vec<St
         faults.push(format!("{} heads kept on the relays from {a} to {b} are from before the first line of this copy, though the service keeps {keep} days: older days were removed. That is no fault only if AUDIT_DAYS is smaller (then give it with --days), if the size limit AUDIT_MB removed them (the system journal says so), or if the CSV is older than this copy.", gone.len()));
     }
     if proven == 0 {
-        faults.push(format!("The CSV holds no head of the log key {id} that this log reaches, so nothing proves the log. Export Team activity for the whole period, without a filter."));
+        faults.push(format!("The CSV holds no head of the log key {id} that this log reaches, so nothing proves the log. Export Team activity for the whole period with service-log as the event."));
     } else {
         notes.push(format!("{} lines; line {proven} is the newest one with a signed head on a relay ({when}). The {} after it are not proven.", lines.len(), lines.len() - proven));
     }
@@ -396,7 +428,7 @@ mod tests {
     pub fn config() -> Config {
         let dir = std::env::temp_dir().join(format!("tether-manage-service-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        Config { audit: dir.join("audit"), dir, relays: "https://a.example, https://b.example/".into(), admin_keys: KEY.into() }
+        Config { audit: dir.join("audit"), days: 90, dir, relays: "https://a.example, https://b.example/".into(), admin_keys: KEY.into() }
     }
 
     /// Relays and admin key come from the configuration only: not from settings, a vault or a

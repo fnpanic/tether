@@ -228,6 +228,11 @@ export function Service() {
           {s.error}
         </p>
       )}
+      {s.live && s.ending && (
+        <p role="status" className="shrink-0 border-b border-hairline px-6 py-2 text-caption">
+          {s.ending === "idle" ? "You will be signed out in about two minutes, because nobody uses this page. Move the mouse or press a key to stay signed in." : "You will have to sign in again in about two minutes: a sign-in does not last longer. What you typed stays."}
+        </p>
+      )}
       {s.waiting > 0 && (
         <p role="status" className="shrink-0 border-b border-hairline px-6 py-2 text-caption text-muted">
           The service is busy with the same request of somebody else. Trying again…
@@ -243,7 +248,7 @@ export function Service() {
       {!s.live && (
         <Modal width={440} title={<h2 className="text-headline font-semibold">Your session has ended</h2>}>
           <p className="text-callout text-muted">
-            {s.idle > 0 && `It ends after ${Math.round(s.idle / 60)} minutes without use. `}Sign in again as {person.name} to go on: what you typed is still here. If somebody else signs in, it is discarded.
+            {s.why && <span className="select-text">{s.why} </span>}Sign in again as {person.name} to go on: what you typed is still here. If somebody else signs in, it is discarded.
           </p>
           <SignInForm />
         </Modal>

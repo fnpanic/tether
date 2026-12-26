@@ -87,6 +87,7 @@ fn explain(status: u16, body: &str) -> String {
         401 if reason.contains("unsupported signature version") => "This relay runs an older tether-api that does not know this app's request signatures. Update the relay first.",
         401 if reason.contains("RELAY_HOST") => "The relay does not know its own host name. Set RELAY_HOST on the relay to the name entered under Status and relays.",
         401 if reason.contains("signed for another relay") => "The relay knows itself under another host name. Enter the relay's own name (its RELAY_HOST) under Status and relays.",
+        401 if cfg!(feature = "service") => "The relay did not accept this account's signature. A key holder may have removed the account, or the clock of this page's server is wrong.",
         401 => "The server did not accept this app's admin signature. Check that the server's ADMIN_PUB_KEY contains this app's admin public key and that the PC clock is correct.",
         400 if reason.contains("unknown feature") => "This relay runs an older tether-api that does not know a feature of this policy. Update the relay first, then publish again.",
         404 => "Not found on the server.",
@@ -98,6 +99,8 @@ fn explain(status: u16, body: &str) -> String {
         500..=599 => "The server failed to handle the request.",
         _ => "The server refused the request.",
     };
+    // The pages of the service cannot change that list.
+    let hint = if cfg!(feature = "service") { hint.replace("under Status and relays", "in RELAYS on the server of this page (ask its administrator)") } else { hint.to_owned() };
     format!("{hint} (HTTP {status}: {reason})")
 }
 
@@ -201,14 +204,13 @@ async fn started(req: reqwest::RequestBuilder) -> Result<reqwest::Response, Stri
     }
 }
 
-/// Signed `GET` that gives up after [`QUICK`].
+/// Signed `GET` that gives up after [`QUICK`]. Asked again a few times when the relay is busy (429):
+/// it reads one audit log and one list of proposals at a time, whoever asks.
 pub async fn admin_quick(server: &str, key: &SigningKey, path: &str) -> Result<Vec<u8>, String> {
-    let sig = sig(key, server, "GET", path, b"", now());
-    finish(client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await).await
+    admin_quick_flag(server, key, path, "").await.map(|r| r.0)
 }
 
-/// [`admin_quick`], and whether the answer carries the response header `flag`. Asked again a few
-/// times when the relay is busy (429): it reads one audit log at a time.
+/// [`admin_quick`], and whether the answer carries the response header `flag`.
 pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
     for _ in 0..3 {
         match quick_flag(server, key, path, flag).await {
@@ -486,7 +488,7 @@ pub(crate) mod tests {
             n => (left.store(n - 1, Ordering::SeqCst), (429, b"busy".to_vec())).1,
         });
         let key = tether_trust::generate_key();
-        assert_eq!(crate::shell::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
+        assert_eq!(crate::shell::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/proposals/policy")).unwrap(), b"[]");
         let sigs: std::collections::BTreeSet<String> = seen.lock().unwrap().iter().map(|s| s.2.clone()).collect();
         assert_eq!(sigs.len(), 3, "each one signed anew");
     }
@@ -663,7 +665,9 @@ pub(crate) mod tests {
     #[test]
     fn errors_are_explained() {
         let e = explain(401, "signature does not match");
-        assert!(e.contains("ADMIN_PUB_KEY") && e.contains("HTTP 401: signature does not match"));
+        // The service signs with a person's key, and its pages cannot change the list of relays.
+        assert!(e.contains(if cfg!(feature = "service") { "this account's signature" } else { "ADMIN_PUB_KEY" }) && e.contains("HTTP 401: signature does not match"));
+        assert_eq!(explain(401, "request signed for another relay").contains("Status and relays"), cfg!(feature = "desktop"));
         assert!(explain(409, "published release: stable/x 1.0 is in latest.json").starts_with("The relay keeps the published release."));
         assert!(explain(409, "serial must be greater").contains("newer version"));
         // v2 signatures: each reason names what to do, not the admin key or the clock.

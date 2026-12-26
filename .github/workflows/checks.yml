@@ -105,6 +105,12 @@ jobs:
           bash scripts/build-manage-service.sh "$RUNNER_TEMP/manage" "$RUNNER_TEMP/tether-manage-server.tar.gz"
           bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" files
           bash scripts/test-manage-service-install.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/manage/bin/tether-manage-server"
+      - name: The whole service, with relays and people in a browser
+        working-directory: .
+        run: |
+          (cd apps/desktop && npm ci && npx playwright-core install --with-deps chromium-headless-shell)
+          holder=$(cd apps/manage/src-tauri && cargo test --locked --no-run --bins --no-default-features --features service --message-format json | jq -r 'select(.executable and .profile.test) | .executable')
+          bash scripts/test-manage-service.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/manage/bin/tether-manage-server" "$PWD/server/api/target/debug/tether-api" "$holder"
 
   # The three user interfaces in a browser with stand-ins for the apps' Rust side.
   # Windows: its Edge and fonts are what the layout audit is about.
