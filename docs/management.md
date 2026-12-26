@@ -7,6 +7,9 @@ signed requests. Each signature names the relay it is for (`Tether-Sig: v2 host=
 the error "The server redirects to another address, which this app does not follow. Enter the
 server's own https:// address." Nothing in it is needed by technicians or customers.
 
+From 0.8.0 the same pages can also run as a service on a small Linux server, for several people in a browser. It holds no
+keys, so signing and publishing stay with this app: [manage-service.md](manage-service.md).
+
 **Update order (request signatures; the whole order:
 [updates.md](updates.md#mixed-versions-and-the-order-of-updates)).** A relay accepts a v2 signature only for its own name, and
 no app falls back to v1 by itself. So:
@@ -901,7 +904,7 @@ document with the same serial is named, and the review lists the changes against
 ### Tether Manage roles of a key entry
 
 From 0.8.0 a key entry can have one or more [Tether Manage roles](#sign-in-and-roles), for a person who
-works in Tether Manage with an own key, a local account, instead of signing in with the organisation's
+works in Tether Manage with an own key, a local account of the [service](manage-service.md#accounts), instead of signing in with the organisation's
 account. Such an entry reads, operates and proposes on the relays exactly as a signed-in person with these roles; it
 never signs or publishes. It has no team permission (the switches and customers of its row are off), so a technician needs
 another entry. It has no end date: it works until a document without it is published, so give Operator and Key holder

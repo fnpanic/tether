@@ -63,6 +63,10 @@ is the number of posts a second the devices are paced to, `STATUS_MAX_DEVICES` (
 limit; more needs a larger `MemoryMax` in `tether-api.service` ([scaling.md](scaling.md)). An unreadable
 `keys.jsonl` or `revoked.json` locks only these routes ([health.md](health.md#the-locked-state)).
 
+**Tether Manage as a service**, for several people in a browser, has its own installer and is best put on a server of
+its own: [manage-service.md](manage-service.md). Beside a relay it adds a site with a name of its own to the front end,
+in `/etc/tether/sites.d/` (Caddy `*.caddy`, nginx `*.conf`). `install.sh` keeps what is there.
+
 **Several organisations** need one deployment each: [several-organisations.md](several-organisations.md).
 
 **A second relay** is installed the same way, with the same server key and a list of both
@@ -274,7 +278,10 @@ overrides that: it first makes a backup of the present state (also when the serv
 `restore` does not take such an archive, unpack what you need with `tar`), and replaces nothing when that
 fails. A damaged peer database is saved as it is. If the disk cannot read it at all, the message names the
 file: move it to another folder and run the command again. Then `restore` stops the services, replaces
-key, settings and data, and leaves the releases. The relay is down until `install.sh` has run. If a service
+key, settings and data, and leaves the releases. `/etc/tether` comes back as it was: if
+[Tether Manage as a service](manage-service.md) was added after that backup, run its installer again with its settings.
+If it was there already, its page and certificate are back, its accounts are not: restore
+[its own backup](manage-service.md#backup) as well. The relay is down until `install.sh` has run. If a service
 does not stop, it starts the others again and changes nothing.
 
 With two relays, the other one keeps serving, and its server key is the same; restore the lost one

@@ -2,6 +2,7 @@
 *.sh text eol=lf
 server/systemd/* text eol=lf
 server/caddy/* text eol=lf
+server/manage/* text eol=lf
 
 # Patches are applied to LF checkouts of upstream (scripts/bootstrap.sh): keep them LF everywhere.
 patches/*.patch text eol=lf

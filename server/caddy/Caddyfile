@@ -159,3 +159,6 @@ http://:21125 {
 	import relay
 }
 import /etc/tether/caddy.d/*.site
+# Other programs on this server under names of their own, e.g. Tether Manage as a service
+# (server/manage/install.sh). None by default.
+import /etc/tether/sites.d/*.caddy

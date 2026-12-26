@@ -35,7 +35,7 @@ machine() { # name: an empty machine
     mount --bind "$m" $d
   done
   mkdir -p /etc/systemd/system /etc/sysctl.d
-  printf '#!/bin/sh\necho v%s x\n' "$(sed -n 's/^CADDY_VERSION=.*:-\(.*\)}"$/\1/p' "$SRC/server/install.sh")" > /usr/local/bin/caddy
+  printf '#!/bin/sh\necho v%s x\n' "$(sed -n 's/^CADDY_VERSION=.*:-\(.*\)}"$/\1/p' "$SRC/server/caddy/get-caddy.sh")" > /usr/local/bin/caddy
   chmod +x /usr/local/bin/caddy
 }
 relay_up() { # hbbs and tether-api of this machine, with its own settings
@@ -73,6 +73,7 @@ install_sh
 echo TURN=0 >> /etc/tether/server.env
 echo TETHER_SIG_V1=off >> /etc/tether/api.env
 (umask 077; echo DUCKDNS_TOKEN=x > /etc/tether/duckdns.env)
+mkdir /etc/tether/tls   # Tether Manage as a service stands beside this relay
 relay_up
 [ "$(register 123456789 machine-a key-a)" = 0 ] || fail "the first relay refuses a new host"
 mkdir -p -m 0750 /var/lib/tether-api/download/stable/technician
@@ -124,6 +125,7 @@ assert n and n % 500 == 0 and c.execute("PRAGMA integrity_check").fetchone()[0] 
 grep -qx TURN=0 /etc/tether/server.env && grep -qx TETHER_SIG_V1=off /etc/tether/api.env || fail "settings lost"
 [ -e /etc/systemd/system/tether-ddns.timer ] && grep -q "enable --now tether-backup.timer" /var/lib/calls || fail "timers not installed"
 grep -qx -- "-R tether:tether /var/lib/tether" /var/lib/calls && grep -qx -- "-R tether-api:tether-api /var/lib/tether-api" /var/lib/calls || fail "files stay with root"
+grep -qx -- "-R root:tether-https /etc/tether/tls" /var/lib/calls || fail "the front end cannot read the key of Tether Manage's page"
 grep -q policy /var/lib/tether-api/kept.json || fail "data of tether-api lost"
 relay_up
 [ "$(curl -s 127.0.0.1:28422/peer-pk/123456789 | base64 -d | cut -c 1-5)" = key-a ] || fail "the relay does not know the host"

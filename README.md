@@ -42,7 +42,8 @@ in the middle. You run the relay; the apps talk only to it.
   is a separate program and **not supplied with Tether**: the report format and the commands are
   documented so that you can bring your own ([docs/health.md](docs/health.md)).
 - **Central management.** Tether Manage signs policies and releases on the administrator's PC;
-  the relay only serves them: [docs/management.md](docs/management.md).
+  the relay only serves them: [docs/management.md](docs/management.md). For several people it can also run
+  [as a service](docs/manage-service.md) in the browser, without the keys.
 - **Also included:** unattended access, file transfer, recording with consent, 2FA, signed
   updates with staged rollout, several relays with failover, Kubernetes, Grafana dashboards.
 
@@ -115,7 +116,7 @@ If Tether is useful to you, a star helps others find it.
   [docs/connection-resilience.md](docs/connection-resilience.md).
 - **Management:** Tether Manage (`apps/manage`) signs policies and releases; the relay API
   serves them. Customer module TetherQS (`apps/quick`): portable, no admin rights. See
-  [docs/management.md](docs/management.md), [docs/sign-in.md](docs/sign-in.md) (staff sign-in), [docs/policy.md](docs/policy.md),
+  [docs/management.md](docs/management.md), [docs/manage-service.md](docs/manage-service.md) (Tether Manage as a service for several people), [docs/sign-in.md](docs/sign-in.md) (staff sign-in), [docs/policy.md](docs/policy.md),
   [docs/updates.md](docs/updates.md), [docs/quick-support.md](docs/quick-support.md),
   [docs/recording.md](docs/recording.md), [docs/cli.md](docs/cli.md),
   [docs/mass-deployment.md](docs/mass-deployment.md) (many computers), [docs/troubleshooting.md](docs/troubleshooting.md), [docs/api.md](docs/api.md),
@@ -137,7 +138,7 @@ If Tether is useful to you, a star helps others find it.
 apps/desktop/            Tauri app (src/ = React UI, src-tauri/ = Rust shell)
 patches/                 Our changes to the pinned upstream sources
 scripts/bootstrap.sh     Fetch vendor/ at pinned tags (checked against pinned commits) and apply patches
-server/                  Relay deployment: Dockerfile, compose, systemd units, install.sh
+server/                  Relay deployment: Dockerfile, compose, systemd units, install.sh; manage/ = Tether Manage as a service
 docs/                    FluxRT spec, benchmarks
 ```
 

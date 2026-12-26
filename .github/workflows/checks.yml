@@ -94,6 +94,17 @@ jobs:
       - name: Rust tests
         run: cargo test --locked --no-default-features --features service
         env: { TETHER_API: "${{ github.workspace }}/server/api/target/debug/tether-api" }
+      # What a server gets: the static binary with its page, put there by the installer.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: Static binary, download and installer
+        working-directory: .
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get install -y musl-tools
+          bash scripts/build-manage-service.sh "$RUNNER_TEMP/manage" "$RUNNER_TEMP/tether-manage-server.tar.gz"
+          bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" files
+          bash scripts/test-manage-service-install.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/manage/bin/tether-manage-server"
 
   # The three user interfaces in a browser with stand-ins for the apps' Rust side.
   # Windows: its Edge and fonts are what the layout audit is about.

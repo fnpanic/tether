@@ -71,14 +71,17 @@ jobs:
         working-directory: tools/turn-bench
         run: cargo check --locked
 
-  # The Helm chart, the alert rules, the monitoring installer and TLS on port 80.
+  # The Helm chart, the alert rules, the installers of monitoring and of Tether Manage
+  # as a service, and TLS on port 80.
   deploy-files:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" files
       - run: bash scripts/test-deploy-files.sh "$RUNNER_TEMP/tools"
-      # Both run in a private user and network namespace, which Ubuntu 24.04 keeps from other programs.
+      # These run in a private user and network namespace, which Ubuntu 24.04 keeps from other programs.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash scripts/test-monitoring-install.sh "$RUNNER_TEMP/tools"
       - run: bash scripts/test-port80.sh "$RUNNER_TEMP/tools/dl-caddy/caddy"
+      # Tether Manage as a service, with a stand-in for the program (checks.yml, manage-service: the real one).
+      - run: bash scripts/test-manage-service-install.sh "$RUNNER_TEMP/tools"
