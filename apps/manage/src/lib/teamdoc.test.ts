@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gained, lockedOut, sameDoc, standardRoles, teamChanges, type TeamDoc } from "./teamdoc.ts";
+import { gained, hasManageEntries, lockedOut, sameDoc, standardRoles, teamChanges, withManage, type TeamDoc } from "./teamdoc.ts";
 
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const base = (): TeamDoc => ({ serial: 3, oidc: null, roles: {}, deny: [], oidc_only: false, members: [{ name: "Bridge", key: KEY, write: false, audit: false, sbom: true, agent: false, customers: ["*"], service: true }, { name: "Anna", key: "x", write: true, audit: false, sbom: true, agent: true, customers: ["*"], service: false }] });
@@ -55,6 +55,28 @@ test("gains of write, sbom, agent and customers, a KeyHolder mapping and service
   assert.deepEqual(gained({ customers: ["*"] }, { customers: ["4711"] }), []);
   // A role without customers reaches every customer.
   assert.equal(teamChanges({ ...from, roles: {} }, { ...from, roles: { "Tether.X": {} } })[0].text, "Role `Tether.X` added: team member (gains every customer)");
+});
+
+test("Tether Manage roles of a key entry: always flagged, the tick for a key holder, never with team permissions", () => {
+  const from = base();
+  const to = base();
+  to.members[1] = withManage(to.members[1], ["policy-editor", "operator"]);
+  assert.deepEqual(to.members[1], { name: "Anna", key: "x", write: false, audit: false, sbom: false, agent: false, customers: [], service: false, manage: ["policy-editor", "operator"] });
+  to.members.push(withManage({ ...to.members[0], name: "Ben", key: "y", service: false }, ["key-holder"]));
+  const show = (a: TeamDoc, b: TeamDoc) => teamChanges(a, b).map((x) => [x.text, x.risk, x.confirm]);
+  assert.deepEqual(show(from, to), [
+    ["Anna: write, sbom, agent; customers * → Tether Manage: Policy editor, Operator", true, false],
+    ["Add Ben (Tether Manage: Key holder)", true, true],
+  ]);
+  const fewer = structuredClone(to);
+  fewer.members[1] = withManage(fewer.members[1], []);
+  fewer.members.pop();
+  assert.deepEqual(show(to, fewer), [
+    ["Anna: Tether Manage: Policy editor, Operator → read only; customers none (now a technician entry: sees the device list and shared tags, can create invitations)", true, false],
+    ["Remove Ben (Tether Manage: Key holder): their key stops working on every relay that gets this document", true, true],
+  ]);
+  assert.ok(!("manage" in fewer.members[1]), "left out when empty: older versions refuse the field");
+  assert.ok(hasManageEntries(to) && !hasManageEntries(from) && !hasManageEntries(fewer) && !sameDoc(from, to));
 });
 
 test("a first document from nothing (or from a plain roster) lists every entry and role as added", () => {

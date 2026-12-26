@@ -136,6 +136,7 @@ export function PublishSheet({
   cdn: withCdn,
   blocked,
   cancel,
+  relayWarning,
   summary = resultSummary,
 }: {
   title: string;
@@ -154,6 +155,8 @@ export function PublishSheet({
   blocked?: boolean;
   /** Stops the publish in progress (release uploads); without it the sheet cannot be left while busy. */
   cancel?: () => void;
+  /** A warning about a relay that answered the check (e.g. its version). */
+  relayWarning?: (r: RelayResult) => string | null;
   /** The result screen's summary line (default [resultSummary]). */
   summary?: (results: RelayResult[]) => string;
 }) {
@@ -229,12 +232,13 @@ export function PublishSheet({
             ) : (
               <ul className="flex flex-col gap-1.5">
                 {check.map((r) => (
-                  <li key={r.server} className="flex items-center gap-2 text-caption">
+                  <li key={r.server} className="flex flex-wrap items-center gap-2 text-caption">
                     <StatusDot tone={r.ok ? "ok" : "danger"} />
                     <span className="font-semibold">{host(r.server)}</span>
                     <span className={`min-w-0 flex-1 truncate ${r.ok ? "text-muted" : "text-danger"}`} title={r.error}>
                       {r.ok ? `Reachable · API ${r.detail?.version ?? "?"} · policy serial ${r.detail?.policy_serial ?? "none"}` : r.error}
                     </span>
+                    {r.ok && relayWarning?.(r) && <span className="w-full text-warn">{relayWarning(r)}</span>}
                   </li>
                 ))}
                 {toCdn && (

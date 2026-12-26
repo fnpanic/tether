@@ -77,7 +77,8 @@ publishing stay with a key holder's keys."). The set-up in Microsoft Entra ID an
 [sign-in.md](sign-in.md). The person's **Tether Manage roles** come from the directory's app roles,
 mapped in the team document ([Team](#team)): a role entry with `manage` set to `auditor`,
 `operator`, `policy-editor`, `publisher` or `key-holder` gives that role and no team access in the
-desktop app.
+desktop app. From 0.8.0 a key entry can have these roles as well, without an identity provider
+([Team](#tether-manage-roles-of-a-key-entry)).
 
 **The keys stay with the key holders.** The admin and updater keys are in the vault on a key
 holder's PC, as before; a sign-in never brings them to anyone else. Signed-in requests to the relays
@@ -126,7 +127,7 @@ relay refuse them.
 
 People without the keys prepare changes as **proposals**, stored unsigned on every relay
 (`PUT /api/admin/proposals/<kind>`, kinds `policy`, `team`, `release`; at most 10 per kind and
-relay; [api.md](api.md#tether-manage-sessions-on-admin-routes)). A proposal is never live: nothing
+relay, from 0.8.0 at most 3 of them by one person; [api.md](api.md#tether-manage-sessions-on-admin-routes)). A proposal is never live: nothing
 changes for devices or staff until a key holder reviews it, signs it with the vault and publishes
 it. **Propose…** opens a sheet with the changes against what is live and a "Note for the key
 holder" (at most 500 characters): "Stored on the relays unsigned, with your name; nothing changes
@@ -140,7 +141,7 @@ against what the proposer saw. **Security-relevant changes come first**, marked 
 policy the relay servers (`servers.list`), `settings.server`, `security.*`, `health.*`,
 `update.channel`, `update.enabled`, `update.minimum-version`, `permission.tunnel`, `customer.elevate`, `connect.incoming` and
 the recording upload target and token; for a team document the sign-in settings, `oidc_only`, the
-deny list, every role with a Tether Manage role, any role or entry that gains `write`, `sbom`,
+deny list, every role and key entry with a Tether Manage role, any role or entry that gains `write`, `sbom`,
 `agent`, `*` or a customer, and service switches. Publishing then needs a tick: for a policy that
 changes `servers.list`, `settings.server` or `update.minimum-version` "I checked the relay servers
 and the minimum version above: devices connect through these servers, and versions below the
@@ -166,7 +167,8 @@ by an earlier version name what was live when they were sent.
 **The same person may propose and sign.** A key holder can publish directly anyway, so Tether
 Manage does not forbid it: it names the proposer and warns "you proposed it yourself (no second
 person checks it)", and the relay's `proposal-delete` record says whether the person removing it
-after the publish is the proposer (`same_person`). The two-person rule therefore binds only people
+after the publish is the proposer (`same_person`; `null` when the relay cannot know it, for example
+because the proposal was removed with the admin key alone). The two-person rule therefore binds only people
 without the keys.
 
 **Release proposals carry no files.** A publisher names the channel, app, platform, version, notes,
@@ -782,7 +784,9 @@ data). The records stay on the relays; "this PC keeps only each relay's last cha
 
 Filters: **Last 24 hours / 7 days / 30 days / 90 days**, Person ("Name, user name, oid or key id"),
 Device ("Tether ID or uuid"), Customer, Event ("e.g. sign-in, report, search, policy-publish").
-Columns: Time, Relay, Person, Event, Device, Detail, Result; records an app reported about itself
+Columns: Time, Relay, Person, Event, Device, Detail, Result; "admin (signer not named)" under Person is a
+request signed with the admin key alone, which names nobody ([Team](#team), "Who signed"). On events that technicians' apps
+cause too (device list, removal, session audit, export) it stays "admin", because an entry may have that name; records an app reported about itself
 carry a badge ("Reported by the person's app, not seen by the relay"). **Export CSV…** saves the
 rows shown (cells a spreadsheet would run as a formula are quoted) and is itself recorded on the
 relays, as is the Sessions export.
@@ -854,7 +858,38 @@ document with the same serial is named, and the review lists the changes against
   Customers, Service. **Add key entry**: paste the public key the app shows under Team, with a
   name, and compare the fingerprint with the one the person reads out from their app (on the
   phone, not through the channel the key came by). A new entry gets `sbom` and every customer
-  (`*`), nothing else.
+  (`*`), nothing else; with Tether Manage roles it gets only these.
+
+### Tether Manage roles of a key entry
+
+From 0.8.0 a key entry can have one or more [Tether Manage roles](#sign-in-and-roles), for a person who
+works in Tether Manage with an own key, a local account, instead of signing in with the organisation's
+account. Such an entry reads, operates and proposes on the relays exactly as a signed-in person with these roles; it
+never signs or publishes. It has no team permission (the switches and customers of its row are off), so a technician needs
+another entry. It has no end date: it works until a document without it is published, so give Operator and Key holder
+sparingly. With **Sign-in only** it works only as a service entry.
+
+Set the roles in **Add key entry**, or later with **Manage roles…** under the name. The review marks them as security-relevant;
+Key holder needs the tick for the KeyHolder mapping. To take the person's access away, remove the entry: one without any role
+is a technician entry, which sees the device list and the shared tags and can create invitations, so the dialog does not save
+an entry whose last role was taken away.
+
+**Update first, then publish the first such entry.** Versions before 0.8.0 do not know the field and refuse the whole document:
+
+1. Update **every relay** to 0.8.0. An older one answers 400 and keeps its old document, so removed people would still have
+   access there. The review names the relays that are too old.
+2. Update **every copy of Tether Manage**, on every key holder's and policy editor's PC. In an older one the Team page no longer
+   opens once every relay has the new document; an update makes it work again. Tether Manage cannot see
+   which copies exist, so the review of the first such document waits for your tick.
+3. Then publish the entry, and publish again until **every relay** has it. While one relay still serves the old document
+   (it was offline, or it refused the new one), an older Tether Manage opens that one and can publish it with a higher serial. That
+   undoes the new document on every relay it reaches: the entry, but also people removed or denied in it.
+   The apps (Tether, TetherQS) need no update.
+
+To go back to an older version, first publish a document without such entries
+([updates.md](updates.md#mixed-versions-and-the-order-of-updates)).
+
+### Permissions, plain roster and who signed
 
 | Permission | Allows (relay-enforced unless marked) |
 | --- | --- |
@@ -896,8 +931,8 @@ so it must be trusted.
 download page, custom apps) is signed with the vault's admin key, so its record names the admin
 key (`admin`), never a person. When a key holder is signed in, Tether Manage then removes the
 proposal it published with the person's own session key: that `proposal-delete` record names the
-key holder, the proposal (`kind`, `id`, `serial`), its author (`author_oid`) and `same_person`
-(true: the key holder published their own proposal, with no second person checking it). A
+key holder, the proposal (`kind`, `id`, `serial`), its author (`author`, `author_key`, `author_oid`) and
+`same_person` (true: the key holder published their own proposal, with no second person checking it; null: not known, as when either of them used the admin key alone). A
 **break-glass** publish (nobody signed in to Tether Manage, the keys alone) is recorded under the
 admin key only, with no person named: who did it is known only from who holds the vault and its
 passphrase.

@@ -3527,7 +3527,7 @@ fn team_doc_of(raw: &[u8], keys: &[VerifyingKey]) -> R<(TeamDoc, bool)> {
         return Ok((doc, true));
     }
     let r: Roster = serde_json::from_value(v).map_err(|_| "unexpected team roster".to_owned())?;
-    let members = r.members.iter().map(|m| TeamMember { name: m.name.clone(), key: m.key.clone(), write: m.write, audit: m.audit, sbom: true, agent: true, customers: vec!["*".into()], service: false }).collect();
+    let members = r.members.iter().map(|m| TeamMember { name: m.name.clone(), key: m.key.clone(), write: m.write, audit: m.audit, sbom: true, agent: true, customers: vec!["*".into()], service: false, manage: Vec::new() }).collect();
     Ok((TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members }, false))
 }
 
@@ -4796,7 +4796,7 @@ mod tests {
     fn a_rolled_back_team_document_is_not_built_on() {
         let (a, served) = team_relay();
         let app = with_relays("team-floor", &[&a]);
-        let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
+        let member = |name: &str, k: &VerifyingKey| TeamMember { name: name.into(), key: tether_trust::key_to_b64(k), write: false, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false, manage: Vec::new() };
         let anna = member("Anna", &app.admin_key().unwrap().verifying_key());
         let doc = |members: Vec<TeamMember>| TeamDoc { serial: 0, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members };
         let publish = |d: TeamDoc| tauri::async_runtime::block_on(publish_team(&app, d, None, reviewed_team(&app))).unwrap()["serial"].as_u64().unwrap();
