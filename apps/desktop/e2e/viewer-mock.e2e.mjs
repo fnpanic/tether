@@ -65,6 +65,41 @@ async function monitors(browser, name) {
   await p.close();
 }
 
+/** A host with two-factor authentication asks for the code after the password. */
+async function twoFactor(browser, name) {
+  for (const conn of ["default", "file-transfer"]) {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const ask = (title) => p.evaluate(async (title) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "input-2fa", title, text: "", retry: false }), title);
+    await until(async () => (await calls("session_start")).length > 0);
+    await sleep(1000); // the mock's own login
+    await ask("2FA Required");
+    const field = p.getByLabel("Enter the 6-digit code for this device from the authenticator app");
+    await until(() => field.isVisible(), 3000);
+    await field.fill("12 34x56");
+    // The session may be gone from the core by then.
+    await p.evaluate(async () => {
+      const { mock } = await import("/src/lib/mock.ts");
+      const real = mock.invoke;
+      mock.invoke = async (cmd, args) => {
+        if (cmd !== "session_2fa") return real(cmd, args);
+        mock.invoke = real;
+        throw "Not connected to the remote device.";
+      };
+    });
+    await p.getByRole("button", { name: "Connect" }).click();
+    check(`[${name}] two-factor authentication, ${conn}: a failure is shown and the code stays`, (await until(() => p.getByText("Not connected to the remote device.").isVisible(), 1000)) && (await field.inputValue()) === "123456");
+    await p.getByRole("button", { name: "Connect" }).click();
+    const [sent] = await calls("session_2fa");
+    check(`[${name}] two-factor authentication, ${conn}: the code is asked for and sent`, sent?.code === "123456" && (await until(async () => !(await field.isVisible()), 1000)), JSON.stringify(sent));
+    await ask("Wrong 2FA Code");
+    check(`[${name}] two-factor authentication, ${conn}: a wrong code is asked for again`, await until(() => p.getByLabel("Wrong 6-digit code, try again").isVisible(), 1000));
+    await p.close();
+  }
+}
+
 /** A host with two Windows sessions (mock `?wts=1`): the viewer asks, for a session and for a file transfer. */
 async function windowsSessions(browser, name) {
   for (const conn of ["default", "file-transfer"]) {
@@ -604,6 +639,7 @@ async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
   await windowsSessions(browser, name);
+  await twoFactor(browser, name);
   await recordingAndTyping(browser, name);
   await inputAndErrors(browser, name);
   await german(browser, name);

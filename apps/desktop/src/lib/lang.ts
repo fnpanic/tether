@@ -88,6 +88,8 @@ export const TEXTS = {
   "login.connect": { en: "Connect", de: "Verbinden" },
   "login.required": { en: "Password required", de: "Passwort erforderlich" },
   "login.password": { en: "Password", de: "Passwort" },
+  "login.code": { en: "Enter the 6-digit code for this device from the authenticator app", de: "Geben Sie den 6-stelligen Code für dieses Gerät aus der Authenticator-App ein" },
+  "login.code.wrong": { en: "Wrong 6-digit code, try again", de: "Falscher 6-stelliger Code, bitte noch einmal" },
   "login.why.interrupted": {
     en: "The connection was interrupted for too long to continue by itself, or the person there ended the session. A one-time password changes after each login: enter the one shown there now.",
     de: "Die Verbindung war zu lange unterbrochen, oder die Person dort hat die Sitzung beendet. Ein Einmalpasswort ändert sich nach jeder Anmeldung: Geben Sie das ein, das dort jetzt angezeigt wird.",

@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
 import { decimal, t } from "../lib/lang";
+import { CodeForm } from "../components/CodeForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
@@ -55,6 +56,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [linkText, setLinkText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<null | { wrong: boolean; why: string | null }>(null);
+  const [code, setCode] = useState<null | { wrong: boolean }>(null);
   // A password typed in this window (only then is a rejection "wrong"), and the delayed screen.
   const typed = useRef(false);
   const pwTimer = useRef(0);
@@ -151,6 +153,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     clearTimeout(retryTimer.current);
     clearTimeout(pwTimer.current);
     setPassword(null);
+    setCode(null);
     setLinkText(text);
     setLink("down");
   };
@@ -213,6 +216,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           clearTimeout(pwTimer.current);
           asking.current = false;
           setPassword(null);
+          setCode(null);
           setWaiting(false);
           everConnected.current = true;
           series.current = null;
@@ -293,6 +297,12 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
             // Opened from a session: the core asks first, then the host lets it join without a password.
             if (p.type === "input-password" && !p.text) pwTimer.current = window.setTimeout(() => askLogin(show), RESUME_GRACE_MS);
             else show();
+          }
+          else if (p.type === "input-2fa") {
+            clearTimeout(pwTimer.current);
+            series.current = null;
+            asking.current = true;
+            setCode({ wrong: p.title === "Wrong 2FA Code" });
           }
           else if (p.type.startsWith("wait")) {
             clearTimeout(pwTimer.current);
@@ -387,6 +397,14 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
       }),
     ).catch((e) => setError(errorText(e)));
   };
+
+  if (code) {
+    return (
+      <Shell title={formatId(peer)}>
+        <CodeForm sessionKey={key} wrong={code.wrong} onSent={() => ((asking.current = false), setCode(null))} className="m-auto w-[340px]" />
+      </Shell>
+    );
+  }
 
   if (password) {
     return (

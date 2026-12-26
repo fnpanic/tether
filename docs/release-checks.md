@@ -14,6 +14,7 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 
 | Script | What it proves |
 | --- | --- |
+| (first lines of the list) | Both programs load the libraries they link from System32 only |
 | `vm-pw-e2e` | Connect with the one-time password; it changes afterwards |
 | `vm-ft-e2e` | Connect by Accept, chat, remote actions, files both ways, **Transfer files** off, Disconnect |
 | `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
@@ -23,6 +24,7 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
 | `vm-console-e2e` | **Type clipboard text** into consoles, Windows Terminal and a text field, German and English keyboard |
 | `vm-secure-e2e` | The same into a web page, the password field of an administrator prompt and the lock screen, with mouse clicks there; the VM restarts afterwards |
+| `vm-service-e2e` (on its own from an elevated shell, see its header; it goes back to a checkpoint of the VM; written for 0.7.2, not run to the end yet) | The Windows service with real administrator prompts: update from the last version with password and 2FA set; what a standard user can and cannot change, in Settings and directly at the service; no secret of the service in the users' profiles; service stopped, removed and installed again; the connection window; uninstall with and without the application data; one prompt for an administrator |
 | `vm-two-users-e2e` (on its own, see its header) | Two Windows users of one PC run TetherQS at the same time, each with its own ID; a session to one does not reach the other |
 | `qs-update-e2e` (on its own, on this PC, no VM) | A TetherQS update that does not start: the previous version comes back and says so, also when the window is closed or Windows signs out |
 | `invite-real-e2e` (on its own, on this PC with WSL, no VM; needs debug builds with test keys, see its header, so it says nothing about the release files) | Invitation links with the real programs: off by default, link, page and download, code from the file name (also started again, or while TetherQS is open) and typed, connect and **Accept**, a second computer refused, **Withdraw**; ID and one-time password work with the feature on and off |

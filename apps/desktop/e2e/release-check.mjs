@@ -4,8 +4,8 @@
 // Nothing opens on this PC, except with --windows (adds recording and copy and paste of files).
 // Each script starts with a fresh TetherQS, so one failure does not spoil the next.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 const HERE = import.meta.dirname;
 const flag = (n) => process.argv.includes(n);
@@ -20,6 +20,16 @@ const vm = (...a) => {
   if (r.status || /^FAILED/m.test(r.stdout)) throw new Error(`${a[0]}: ${(r.stdout + r.stderr).slice(-400)}`);
   return r.stdout;
 };
+/** DependentLoadFlags of a 64-bit exe: 0x800 = the libraries it links are loaded from System32 only. */
+function loadFlags(file) {
+  const b = readFileSync(file);
+  const opt = b.readUInt32LE(0x3c) + 24;
+  const rva = b.readUInt32LE(opt + 112 + 10 * 8); // the load configuration directory
+  for (let s = opt + b.readUInt16LE(opt - 4), n = b.readUInt16LE(opt - 18); n--; s += 40) {
+    const at = rva - b.readUInt32LE(s + 12);
+    if (at >= 0 && at < b.readUInt32LE(s + 16)) return b.readUInt16LE(b.readUInt32LE(s + 20) + at + 78);
+  }
+}
 const SCRIPTS = [
   ["pw", "vm-pw-e2e.mjs"], // one-time password
   ["ft", "vm-ft-e2e.mjs"], // Accept, chat, remote actions, files both ways, permissions
@@ -39,6 +49,11 @@ mkdirSync(LOGS, { recursive: true });
 console.log(vm("vm-p2p.ps1", "-Qs", qs).trim().split(/\r?\n/).pop());
 console.log(vm("vm-tech-run.ps1", "-Exe", tech).trim());
 const rows = [];
+for (const f of [tech, qs]) {
+  const ok = loadFlags(f) === 0x800;
+  rows.push(ok);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${basename(f)} loads its libraries from System32 only`);
+}
 for (const [name, file, ...args] of SCRIPTS.filter(([n]) => !only || only.includes(n))) {
   vm("vm-uac-qs.ps1", "-Action", "restart");
   const t0 = Date.now();
@@ -52,5 +67,5 @@ for (const [name, file, ...args] of SCRIPTS.filter(([n]) => !only || only.includ
   console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(9)} ${count("PASS")} passed, ${count("FAIL")} failed, ${Math.round((Date.now() - t0) / 1000)} s`);
   if (!ok) console.log((out.match(/^FAIL  .*/gm) ?? [out.slice(-400)]).map((l) => `      ${l.slice(0, 300)}`).join("\n"));
 }
-console.log(`${rows.filter(Boolean).length}/${rows.length} scripts passed; logs in tools/bench/results/release-check`);
+console.log(`${rows.filter(Boolean).length}/${rows.length} checks passed; logs in tools/bench/results/release-check`);
 process.exit(rows.length && rows.every(Boolean) ? 0 : 1);
