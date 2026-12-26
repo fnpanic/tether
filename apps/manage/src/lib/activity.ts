@@ -31,7 +31,10 @@ export interface RelayState {
   warnings: string[];
 }
 
-export const who = (r: ActivityRecord) => visible(r.actor ? (r.actor.upn ? `${r.actor.name} (${r.actor.upn})` : r.actor.name) : "–");
+// Events of admin routes only (docs/api.md): a technician entry may be called "admin" too, so the name says nothing on the others.
+const ADMIN_EVENT = /-publish$|^(diag|release|custom-app|proposal)-|^(host-key-reset|revoke|team-audit-read|status-device-list|service-log)$/;
+/** `admin` on an admin route: signed with the admin key alone, which names no person. */
+export const who = (r: ActivityRecord) => visible(r.actor ? (r.actor.upn ? `${r.actor.name} (${r.actor.upn})` : r.actor.name === "admin" && !r.actor.oid && ADMIN_EVENT.test(r.event) ? "admin (signer not named)" : r.actor.name) : "–");
 export const targetText = (r: ActivityRecord) => visible([r.target?.tether_id, r.target?.uuid, r.target?.customer && `customer ${r.target.customer}`].filter(Boolean).join(" · "));
 export const detailText = (r: ActivityRecord) => visible(r.detail == null ? "" : typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail));
 

@@ -85,7 +85,7 @@ fn a_rotated_admin_key_goes_on_from_what_the_previous_one_signed() {
     let old_pub = tether_trust::key_to_b64(&old.verifying_key());
     let (r, files) = relay();
     let a = app("rotation", &[&r]);
-    let member = TeamMember { name: "Anna".into(), key: tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key()), write: true, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
+    let member = TeamMember { name: "Anna".into(), key: tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key()), write: true, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false, manage: Vec::new() };
     let team = TeamDoc { serial: 7, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: vec![member] };
     put(&files, "/api/policy", signed(&Bundle { serial: 40, ..Bundle::default() }, &old));
     put(&files, "/api/admin/team", team_upload(&team, &old).unwrap());

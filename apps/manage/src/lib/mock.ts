@@ -194,7 +194,7 @@ function diff(from: Bundle | null, to: Bundle) {
   return out;
 }
 
-const status = (sv: string) => ({ version: "0.4.0", disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400 });
+const status = (sv: string) => ({ version: "0.4.0", manage_entries: sv === R2, disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400 });
 const ok = (server: string, detail: unknown = null) => ({ server, ok: true, detail });
 
 const logo = (() => {

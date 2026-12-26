@@ -1,7 +1,7 @@
 // The signed team document (tether_trust::team::TeamDoc, docs/api.md) as the Team page edits it:
 // types, the words for what a publish changes (what a key holder reviews), and the defaults of a
 // first document. The checks themselves are the relay's (backend team_check). teamdoc.test.ts.
-import type { Role } from "./roles";
+import { ROLE_TEXT, type Role } from "./roles.ts";
 
 export interface Oidc {
   issuer: string;
@@ -29,6 +29,9 @@ export interface DocMember {
   agent: boolean;
   customers: string[];
   service: boolean;
+  /** Tether Manage roles of this key (then no team permission). Left out when none: versions before
+   *  0.8.0 refuse a document that has it. */
+  manage?: Role[];
 }
 export interface TeamDoc {
   serial: number;
@@ -65,7 +68,19 @@ export function grantText(g: Grants): string {
   return [p.length ? p.join(", ") : "team member", c].filter(Boolean).join("; ");
 }
 
+/** The entry with these Tether Manage roles: they go with no team permission. With none it is a technician entry. */
+export function withManage(m: DocMember, roles: Role[]): DocMember {
+  const { manage: _, ...rest } = m;
+  return roles.length ? { ...rest, write: false, audit: false, sbom: false, agent: false, customers: [], manage: roles } : rest;
+}
+
+export const manageText = (roles: Role[]) => roles.map((r) => ROLE_TEXT[r]).join(", ");
+
+/** The document has a key entry with Tether Manage roles, which only 0.8.0 and later read. */
+export const hasManageEntries = (d: TeamDoc) => d.members.some((m) => m.manage?.length);
+
 function memberText(m: DocMember): string {
+  if (m.manage?.length) return `Tether Manage: ${manageText(m.manage)}${m.service ? "; service" : ""}`;
   const p = [m.write && "write", m.audit && "audit", m.sbom && "sbom", m.agent && "agent"].filter(Boolean).join(", ") || "read only";
   return `${p}; customers ${m.customers.join(", ") || "none"}${m.service ? "; service" : ""}`;
 }
@@ -130,10 +145,14 @@ export function teamChanges(from: TeamDoc | null, to: TeamDoc): TeamChange[] {
     const more = gained(o ?? null, m);
     const svc = !!o && o.service !== m.service ? (m.service ? " (now a service entry: keeps working with sign-in only)" : " (no longer a service entry)") : "";
     const why = more.length ? ` (gains ${more.join(", ")})` : "";
-    if (!o) add(`Add ${m.name} (${memberText(m)})${why}`, more.length > 0 || m.service);
-    else if (o.name !== m.name || memberText(o) !== memberText(m)) add(`${o.name === m.name ? m.name : `${o.name} → ${m.name}`}: ${memberText(m)}${why}${svc}`, more.length > 0 || !!svc);
+    const roles = !!(m.manage?.length || o?.manage?.length);
+    // The relay keeps only entries with a Tether Manage role off the technician routes.
+    const tech = o?.manage?.length && !m.manage?.length ? ` (now a technician entry: sees the device list and shared tags${m.service ? "" : ", can create invitations"})` : "";
+    const holder = !!m.manage?.includes("key-holder") !== !!o?.manage?.includes("key-holder");
+    if (!o) add(`Add ${m.name} (${memberText(m)})${why}`, more.length > 0 || m.service || roles, holder);
+    else if (o.name !== m.name || memberText(o) !== memberText(m)) add(`${o.name === m.name ? m.name : `${o.name} → ${m.name}`}: ${roles ? `${memberText(o)} → ` : ""}${memberText(m)}${why}${tech}${svc}`, more.length > 0 || !!svc || roles, holder);
   }
-  for (const m of f.members) if (!now.has(m.key)) add(`Remove ${m.name}: their key stops working on every relay that gets this document`);
+  for (const m of f.members) if (!now.has(m.key)) add(`Remove ${m.name}${m.manage?.length ? ` (${memberText(m)})` : ""}: their key stops working on every relay that gets this document`, !!m.manage?.length, !!m.manage?.includes("key-holder"));
   // Security-relevant first; the order within each part stays.
   return [...out.filter((c) => c.risk), ...out.filter((c) => !c.risk)];
 }

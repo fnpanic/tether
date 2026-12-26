@@ -215,8 +215,8 @@ pub struct Oidc {
     pub scope: String,
 }
 
-/// A Tether Manage role (design 12.4): what a signed-in person may read, operate and propose in
-/// Manage and at the relay's admin routes. None of them signs: signing needs a key holder's vault.
+/// A Tether Manage role (design 12.4): what a signed-in person or a key entry may read, operate and
+/// propose in Manage and at the relay's admin routes. None of them signs: signing needs a key holder's vault.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum ManageRole {
@@ -270,6 +270,11 @@ pub struct TeamMember {
     /// A service identity (the bridge, a script): keeps working with `oidc_only`.
     #[serde(default)]
     pub service: bool,
+    /// Tether Manage roles of this key (from 0.8.0): it signs requests for the admin routes they
+    /// allow, as a signed-in person's key does, and is no team member (validated). Left out when
+    /// empty: versions before 0.8.0 refuse a document that has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manage: Vec<ManageRole>,
 }
 
 /// The fields every [`TeamMember`] must name.
@@ -385,6 +390,17 @@ impl TeamDoc {
         let mut names = HashSet::new();
         for m in &self.members {
             check_patterns(&format!("member {}", m.name), &m.customers)?;
+            if !m.manage.is_empty() {
+                if m.write || m.audit || m.sbom || m.agent || !m.customers.is_empty() {
+                    return Err(format!("member {}: an entry with Tether Manage roles grants no team permissions (use another key for them)", m.name));
+                }
+                if m.manage.iter().collect::<HashSet<_>>().len() != m.manage.len() {
+                    return Err(format!("member {}: a Tether Manage role is listed twice", m.name));
+                }
+                if m.name.eq_ignore_ascii_case("admin") {
+                    return Err(format!("member {}: this name stands for the admin key in the team audit log", m.name));
+                }
+            }
             if !names.insert(m.name.as_str()) {
                 return Err(format!("member name {:?} is listed twice", m.name));
             }
@@ -607,6 +623,13 @@ mod tests {
             (doc_json(1, m(serde_json::json!({"customers": vec!["47.*"; 65]})), serde_json::json!({})), "too many patterns"),
             (doc_json(1, m(serde_json::json!({"admin": true})), serde_json::json!({})), "unknown member field"),
             (doc_json(1, m(serde_json::json!({})), serde_json::json!({"x": 1})), "unknown field"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor"]})), serde_json::json!({})), "manage with team permissions"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor"], "sbom": false, "agent": false})), serde_json::json!({})), "manage with customers"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor"], "sbom": false, "agent": false, "customers": [], "write": true})), serde_json::json!({})), "manage with write"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor"], "sbom": false, "agent": false, "customers": [], "audit": true})), serde_json::json!({})), "manage with audit"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor", "auditor"], "sbom": false, "agent": false, "customers": []})), serde_json::json!({})), "manage role twice"),
+            (doc_json(1, m(serde_json::json!({"manage": ["admin"], "sbom": false, "agent": false, "customers": []})), serde_json::json!({})), "unknown manage role of an entry"),
+            (doc_json(1, m(serde_json::json!({"manage": ["auditor"], "sbom": false, "agent": false, "customers": [], "name": "Admin"})), serde_json::json!({})), "manage entry named as the admin key"),
             (doc_json(1, m(serde_json::json!({})), serde_json::json!({"deny": [""]})), "empty oid"),
             (doc_json(1, m(serde_json::json!({})), serde_json::json!({"roles": {"": {}}})), "empty role"),
             (doc_json(1, m(serde_json::json!({})), serde_json::json!({"roles": {"Tether.Manage.Operator": {"manage": "operator", "write": true}}})), "manage role with a team permission"),
@@ -630,6 +653,22 @@ mod tests {
         let many: Vec<serde_json::Value> = (0..=MAX_MEMBERS).map(|i| serde_json::json!({"name": format!("m{i}"), "key": key_to_b64(&generate_key().verifying_key()), "sbom": true, "agent": true, "customers": ["*"]})).collect();
         assert!(ok(doc_json(1, serde_json::json!(many[..MAX_MEMBERS]), serde_json::json!({}))).is_ok(), "2000 fit in 256 KiB");
         assert!(ok(doc_json(1, serde_json::json!(many), serde_json::json!({}))).is_err());
+    }
+
+    /// A document without `manage` keeps the bytes earlier versions wrote (they refuse the field).
+    #[test]
+    fn manage_roles_of_a_key_entry() {
+        let a = key_to_b64(&generate_key().verifying_key());
+        let entry = |extra: &str| format!(r#"{{"name":"Anna","key":"{a}","write":false,"audit":false,"sbom":false,"agent":false,"customers":[],"service":false{extra}}}"#);
+        for (extra, roles) in [("", vec![]), (r#","manage":["operator","key-holder"]"#, vec![ManageRole::Operator, ManageRole::KeyHolder])] {
+            let raw = format!(r#"{{"serial":1,"roles":{{}},"deny":[],"oidc_only":false,"members":[{}]}}"#, entry(extra));
+            let d: TeamDoc = serde_json::from_str(&raw).unwrap();
+            d.validate().unwrap();
+            assert_eq!(d.members[0].manage, roles);
+            assert_eq!(serde_json::to_string(&d).unwrap(), raw);
+        }
+        let none: TeamMember = serde_json::from_str(&entry(r#","manage":[]"#)).unwrap();
+        assert_eq!(serde_json::to_string(&none).unwrap(), entry(""), "an empty list is left out");
     }
 
     #[test]

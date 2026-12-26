@@ -54,7 +54,7 @@ is left.
 | Stolen technician laptop | Remembered peer passwords (obfuscated with the machine uid, so readable), trusted-device tokens, the team member key | Admin actions: the technician app has no admin key; if Tether Manage is on the same laptop, its vault still needs the passphrase | Unattended access to remembered hosts until their passwords change; the team key: its key entry's rights until removed from the team document, or a signed-in person's session until it ends (sign-out, deny list; [Team access](#team-access)) |
 | Malicious update server (compromised relay serving `/download/`) | Withhold updates; serve an old copy of the signed release index (a device that already accepted a newer serial refuses it) | Make a client run code not signed by the updater key (minisign key `1AD0C3FBDCA3B4EA`, verified before install); change version, minimum version or rollout (the release index is signed by the admin key; the unsigned `latest.json` is not read by builds with `REQUIRE_SIGNED_INDEX`); offer an older signed build under a higher version (the signed trusted comment names file and version) | Denial of service: no updates while the device reaches no other source (after 30 days the app warns that the update information is out of date). Builds before the signed index: W9 |
 | Holder of an enrolment grant (public: it is in the policy) | Enrol agents for Tether IDs whose identity key it holds, up to 30 new pins a minute per IP and `STATUS_MAX_DEVICES` | Enrol or link anything without a Tether proof by the key hbbs holds for the ID named; read anything | Many fake agents for IDs it registered itself (hbbs accepts new IDs freely): revoke the grant, remove their devices, renew |
-| Person with a Tether Manage role (signed in, no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
+| Person with a Tether Manage role (signed in, or a key entry with the role; no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session or key entry on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
 | Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; in apps built with the agent switch, set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
 | Mac build runner sender | Run signed jobs on the build Mac | Run unsigned jobs, act as another sender, replay jobs ([docs/mac-build-runner.md](docs/mac-build-runner.md#security-model)) | A job is arbitrary code as the Mac user |
 
@@ -184,7 +184,8 @@ belongs to, and what it may do, comes from one of two places:
 - **A key entry** in the team document: services (the bridge, scripts) and break-glass staff, and,
   until everyone signs in, technicians as before 0.7.0. The administrator adds the public key with
   a name after comparing its fingerprint out of band. With `oidc_only` only entries marked as a
-  service keep working.
+  service keep working. From 0.8.0 an entry can have Tether Manage roles instead of team rights,
+  never both (below).
 
 **The signed mapping.** Who is a member and with what rights (`write`, `audit`, `sbom`, `agent`,
 `customers`), which directory roles map to which rights or Tether Manage roles, the deny list and the
@@ -248,15 +249,22 @@ state a current one, so the list of changes in the publish sheet is the check th
 address and SHA-256 values of a release proposal are shown as not verified: a matching file is the
 proposed one, not necessarily the built one. The key holder confirms with a tick that the file comes
 from the build run and matches its `SHA256SUMS`; Tether Manage cannot check that itself. The same person may propose and sign (a key holder can publish alone anyway);
-the record says so (`same_person`). A publish without a sign-in (break-glass) is recorded under the
+the record says so (`same_person`; `null` when the relay cannot know it). A publish without a sign-in (break-glass) is recorded under the
 admin key only, naming no person ([docs/management.md](docs/management.md#sign-in-and-roles)).
+
+From 0.8.0 a key entry of the team document can have these roles too
+([docs/management.md](docs/management.md#tether-manage-roles-of-a-key-entry)): the same routes, the same refusals,
+the same records, under the entry's name and key id. Unlike a session such a key has no end date: whoever holds it has
+the roles until a document without the entry reaches the relay, then at once no more. A sign-in can ask for Tether Manage
+alone (`manage_only`): that session never has technician rights, even when the person does, also after the document changes.
 
 **The team audit log.** Every member and admin request that reads or changes a device's data,
 every sign-in (and refusal) and every admin change is one JSON line in
 `team-audit/<day>.jsonl` on the relay that served it (`0600`): time, person (name, `oid`, user name,
 key id), IP address, event, device, a short detail, result; never report or list contents, search
 hits or tokens. Events the desktop reports about itself (exports, session starts, agent requests)
-are marked `self_reported`. One writer thread with a bounded queue: a full queue or a write error
+are marked `self_reported`, and so are the log heads a Tether Manage service leaves there (the relay checks only their
+form). One writer thread with a bounded queue: a full queue or a write error
 drops records, counted in the log, the metrics and the journal; the relay keeps serving (fails
 open) and refuses to start without a writable audit folder. **Tamper limits:** each line carries
 the SHA-256 of the line before (`prev`), so an edited, removed or inserted line shows as a break,
