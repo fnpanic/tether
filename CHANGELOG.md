@@ -80,17 +80,18 @@ Update the relays first, then Tether Manage, then the apps.
 - Docs: an operator guide without assumptions about one installation, a page about mass deployment, and one table
   with the order of updates.
 
-### 0.7.2 (in work)
+## [0.7.2] — 2026-12-26
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
 PCs that several people use, and check the group of shared PCs once.
 
-#### Two-factor sign-in
+### Two-factor sign-in
 - Connecting with a password to a computer that has two-factor sign-in on works: the session window and the file
   transfer window ask for the 6-digit code. Before, the session ended with "2FA Required".
+- A wrong code is asked for again, also on a fast network, and a failure to send it is shown.
 
-#### Tether as a Windows service
+### Tether as a Windows service
 - The password, two-factor sign-in, permissions, approval and server settings belong to the PC. Changing them needs
   an administrator: Windows asks once per change. Picture quality, codec, microphone and the one-time password stay
   free. See [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows).
@@ -98,6 +99,8 @@ PCs that several people use, and check the group of shared PCs once.
   one user. It works for the whole profile or by machine policy; a group can only turn it off.
 - The service no longer gives its device key, password data or two-factor secret to the windows of signed-in users,
   and old copies in their profiles are removed.
+- When another administrator's credentials were typed, a question names the change. It opens in front and can be
+  answered with the keyboard.
 - A change is refused with a message when the service does not answer. If the service is installed but stopped,
   Tether says that the PC is not reachable; Settings starts it again.
 - A PC with the service has one device id in Tether Manage, whoever is signed in. Installing the service again keeps
@@ -106,7 +109,7 @@ PCs that several people use, and check the group of shared PCs once.
 - Tether and TetherQS check their own program file before they ask for administrator rights, and the app and its
   helper check each other. Three upstream fixes for that helper are included.
 
-#### Device keys
+### Device keys
 - Relay: when a device registers a known Tether ID with a different key, the relay counts and lists it. With
   `HOST_KEYS=enforce` it refuses the change until an administrator allows that device; the default `count` accepts it
   as before.
@@ -117,7 +120,7 @@ PCs that several people use, and check the group of shared PCs once.
 - `tether --set-id` also accepts the numeric IDs a relay gives out.
 - Heartbeats are signed: the device list no longer changes on unsigned reports about a device that signs its own.
 
-#### Tether Manage
+### Tether Manage
 - After a change of the admin key, the policy, the team document and the server key list can be published again with
   the new key; what the previous key signed is marked and listed in full. The steps are in
   [docs/management.md](docs/management.md).
@@ -136,7 +139,7 @@ PCs that several people use, and check the group of shared PCs once.
 - Publishing from a second PC keeps the files on the download CDN that another PC put there.
 - A policy editor without the keys can load older policy versions that were published from another PC.
 
-#### Downloads and relay
+### Downloads and relay
 - While a release is halted, private links and the standard download page go back to the newest version that was
   published and not halted itself, or say that there is none.
 - The download page is not published to a relay that lacks one of its files.

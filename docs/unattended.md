@@ -79,7 +79,8 @@ From 0.7.2, while the service is installed (running or not), its settings belong
 - When the service does not say within a second which settings are in force (it is starting or very
   busy), nothing is changed and Settings shows the error. Try again.
 - When another account's credentials were typed at the prompt, one more window names the change and
-  asks before it is made. No relay connection is needed.
+  asks before it is made. It opens in front of all other windows; **No** is selected. No relay
+  connection is needed.
 - With UAC off, or as the built-in Administrator, the window is elevated and nothing is asked.
 - Policy `security.user-settings` = on brings back the old behaviour for PCs with one user: for the
   whole profile, or for one PC by machine policy (GPO/MDM). A group can turn it off but not on.

@@ -41,6 +41,7 @@ const SCRIPTS = [
   ["secure", "vm-secure-e2e.mjs"], // the same and the mouse in a browser, a UAC prompt and the lock screen; restarts the VM
   ["restart", "vm-restart-e2e.mjs"], // TetherQS back once after a restart; restarts the VM
   ...(flag("--windows") ? [["rec", "vm-e2e.mjs", "--skip-reconnect"], ["fileclip", "vm-fileclip-e2e.mjs"]] : []),
+  ...(process.env.OLD_SETUP ? [["service", "vm-service-e2e.mjs", "--no-checkpoint"]] : []), // Windows service, real prompts; needs the env in its header, turns the VM off at the end
 ];
 const only = value("--only")?.split(",");
 const env = { ...process.env, QS_CDP: process.env.QS_CDP || "9334", TECH_EXE: tech, TECH_IN_VM: "1" };
@@ -56,9 +57,9 @@ for (const f of [tech, qs]) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${basename(f)} loads its libraries from System32 only`);
 }
 for (const [name, file, ...args] of SCRIPTS.filter(([n]) => !only || only.includes(n))) {
-  vm("vm-uac-qs.ps1", "-Action", "restart");
+  if (name !== "service") vm("vm-uac-qs.ps1", "-Action", "restart"); // that one wants none running
   const t0 = Date.now();
-  const r = spawnSync("node", [join(HERE, file), ...args], { env, encoding: "utf8", timeout: 900_000 });
+  const r = spawnSync("node", [join(HERE, file), ...args], { env, encoding: "utf8", timeout: name === "service" ? 3_600_000 : 900_000 });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   writeFileSync(join(LOGS, `${name}.log`), out);
   const count = (w) => (out.match(new RegExp(`^${w}  `, "gm")) ?? []).length;

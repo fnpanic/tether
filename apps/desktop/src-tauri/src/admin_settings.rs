@@ -83,7 +83,10 @@ pub mod win {
         process::ExitCode,
         time::Duration,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL};
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{SendInput, INPUT},
+        WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL},
+    };
 
     pub const ARG: &str = "--apply-settings";
     const PIPE: &str = "tether-settings-";
@@ -181,7 +184,12 @@ pub mod win {
     fn confirmed(question: &str) -> bool {
         let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (text, title) = (w(question), w(crate::APP_NAME));
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDYES }
+        unsafe {
+            // When another window took the focus meanwhile, only the process with the last input may come to the front:
+            // an empty mouse event (all zero, it moves nothing) counts. Without the focus no key reaches the question.
+            SendInput(1, &std::mem::zeroed::<INPUT>(), size_of::<INPUT>() as i32);
+            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDYES
+        }
     }
 
     #[cfg(test)]
