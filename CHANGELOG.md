@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.7.2 (in work)
+### 0.7.2 (2026-12-26)
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
@@ -16,6 +16,7 @@ PCs that several people use, and check the group of shared PCs once.
 #### Two-factor sign-in
 - Connecting with a password to a computer that has two-factor sign-in on works: the session window and the file
   transfer window ask for the 6-digit code. Before, the session ended with "2FA Required".
+- A wrong code is asked for again, also on a fast network, and a failure to send it is shown.
 
 #### Tether as a Windows service
 - The password, two-factor sign-in, permissions, approval and server settings belong to the PC. Changing them needs
@@ -25,6 +26,8 @@ PCs that several people use, and check the group of shared PCs once.
   one user. It works for the whole profile or by machine policy; a group can only turn it off.
 - The service no longer gives its device key, password data or two-factor secret to the windows of signed-in users,
   and old copies in their profiles are removed.
+- When another administrator's credentials were typed, a question names the change. It opens in front and can be
+  answered with the keyboard.
 - A change is refused with a message when the service does not answer. If the service is installed but stopped,
   Tether says that the PC is not reachable; Settings starts it again.
 - A PC with the service has one device id in Tether Manage, whoever is signed in. Installing the service again keeps
