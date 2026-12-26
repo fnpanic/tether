@@ -340,8 +340,8 @@ release from it is a proposal that a key holder signs on a PC. Its command list 
 - **Network.** It listens on 127.0.0.1. The web server in front lets in only the networks in `MANAGE_ALLOW`, for which the
   installer has no default; opening the page to everybody needs `MANAGE_ALLOW=all` and gives a warning on each run. With an own web
   server that limit is the administrator's task.
-- **The server.** Its own system user without any capability, `0700` data, a read-only system, a system call filter, no core dumps and
-  a memory limit (`server/manage/tether-manage.service`). `manage.env` is readable by root only, the TLS key by root
+- **The server.** Its own system user without any capability, `0700` data, a read-only system, a system call filter, no core dumps, a
+  memory limit and nothing of it in the swap (`server/manage/tether-manage.service`). `manage.env` is readable by root only, the TLS key by root
   and the web server.
 
 Whoever has root on that server, or runs code as the service's user, acts as the people signed in
