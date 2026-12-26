@@ -100,6 +100,15 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether Manage 0.6.5.exe (`7e3eb5e25f657ab6`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.4 | not reported (minor engine); not published to devices |
 | – | Tether_0.7.2_x64-setup.exe (`2e7e6e5bc4a28b1c`), a test build of 2026-12-26 | Microsoft `Trojan:Win32/Bearfoos.B!ml` (Defender in the test VM, after the file had been installed there several times), a machine-learning verdict like for 0.5.14 and 0.5.30; the `tether.exe` in it is not flagged, Defender on the build PC is clean, and an hour later the VM took the same file again | not published; the release build needs its own check |
 
+Real sessions with the 0.7.1 files, 2026-12-25 (build `9d0c522`): `release-check.mjs --windows` passed, 8 of 8
+scripts, in the test VM. A double click on **Allow admin access** gives one administrator prompt, and the
+fingerprint is the same on both sides. The relay tests passed, and both relays ran 0.7.1 before the apps were
+published. Not checked: the finished Mac apps were not started by the tests, the German texts by a native speaker.
+Known fault, also in earlier versions: the technician app has no field for the two-factor code, so a computer with
+two-factor sign-in cannot be reached with its password. VirusTotal: Sophos `Generic ML PUA` on
+`Tether_0.7.1_x64-setup.exe` (1/70) and Trapmine on `TetherQS-0.7.1.exe` (1/70), both machine-learning verdicts as
+for earlier versions; Tether Manage and the three Mac files are clean. Defender clean on the Windows files.
+
 Real sessions with the 0.7.0 files, 2026-12-25 (build `5140c8b`): `release-check.mjs --windows` passed
 (pw, ft, drop, rec, noremote, elevpol, uac, fileclip); `rec` only after a fix of the test, which clicked
 **Allow** within the half second in which 0.7.0 ignores it. `vm-host-e2e` passed: silent update from 0.6.5
