@@ -25,6 +25,11 @@ use crate::{accounts, err, service, signin, App, R};
 /// What a worker may allocate. Measured: 75 MB at the sign-in (the password calculation takes 64 MiB),
 /// 18 MB after it, most of that the program file all workers share.
 const MEMORY: u64 = 256 << 20;
+/// Beyond so many threads of the service's user a worker starts none. The unit allows the service
+/// more (`TasksMax`), so that the front has its own whatever a worker does.
+const THREADS: u64 = 2000;
+/// Characters of a worker's reason for ending: it goes to the log and to the page.
+const WHY: usize = 500;
 /// The front trusts no worker to behave: one that says more than this in a line, or does not take a
 /// line within this time, is ended.
 // shortcut: several workers taken over at once can still fill the front's memory with answers; count them together if more people work here.
@@ -120,15 +125,60 @@ pub fn not_dumpable() -> R<()> {
     if ok { Ok(()) } else { Err(format!("prctl: {}", std::io::Error::last_os_error())) }
 }
 
-fn memory_limit() -> R<()> {
-    let max = libc::rlimit { rlim_cur: MEMORY, rlim_max: MEMORY };
-    // SAFETY: a valid struct.
-    if unsafe { libc::setrlimit(libc::RLIMIT_DATA, &max) } == 0 { Ok(()) } else { Err(format!("setrlimit: {}", std::io::Error::last_os_error())) }
+fn limits() -> R<()> {
+    for (what, max) in [(libc::RLIMIT_DATA, MEMORY), (libc::RLIMIT_NPROC, THREADS)] {
+        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: a valid struct.
+        let ok = unsafe {
+            libc::getrlimit(what, &mut l) == 0 && {
+                let max = l.rlim_max.min(max);
+                libc::setrlimit(what, &libc::rlimit { rlim_cur: max, rlim_max: max }) == 0
+            }
+        };
+        if !ok {
+            return Err(format!("setrlimit: {}", std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+const ARCH: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const ARCH: u32 = 0xC000_00B7;
+
+/// From here on this thread, and those it starts, make threads but no copy of the process, which
+/// would keep the person's key when the front ends this one; and they change no limits of another
+/// process: the front has the same user.
+fn no_copies() -> R<()> {
+    let op = |code: u32, k: u32, no: u8| libc::sock_filter { code: code as u16, jt: 0, jf: no, k };
+    // Words of `struct seccomp_data`; both processors are little-endian.
+    let load = |at: u32| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, at, 0);
+    let (number, arch, first) = (load(0), load(4), load(16));
+    // Goes on with the next instruction, or leaves out `no` of them.
+    let is = |k: u32, no: u8| op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, k, no);
+    let end = |k: u32| op(libc::BPF_RET | libc::BPF_K, k, 0);
+    let (allow, refuse) = (end(libc::SECCOMP_RET_ALLOW), end(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32));
+    let mut f = vec![arch, libc::sock_filter { jt: 1, ..is(ARCH, 0) }, end(libc::SECCOMP_RET_KILL_PROCESS), number];
+    // The other numbers of x86_64 (x32).
+    f.extend([op(libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K, 0x4000_0000, 1), refuse]);
+    #[cfg(target_arch = "x86_64")]
+    f.extend([is(libc::SYS_fork as u32, 1), refuse, is(libc::SYS_vfork as u32, 1), refuse]);
+    // Its flags are out of reach here; the C library then takes `clone`.
+    f.extend([is(libc::SYS_clone3 as u32, 1), end(libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32)]);
+    f.extend([is(libc::SYS_clone as u32, 4), first, op(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, libc::CLONE_THREAD as u32, 1), allow, refuse]);
+    f.extend([is(libc::SYS_prlimit64 as u32, 4), first, is(0, 1), allow, refuse]);
+    f.push(allow);
+    let p = libc::sock_fprog { len: f.len() as u16, filter: f.as_mut_ptr() };
+    // SAFETY: `p` and the filter it points to live through the call, which copies them.
+    let ok = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &p) == 0 };
+    if ok { Ok(()) } else { Err(format!("seccomp: {}", std::io::Error::last_os_error())) }
 }
 
 pub fn run() -> R<()> {
     not_dumpable()?;
-    memory_limit()?;
+    limits()?;
+    no_copies()?;
     let mut lines = std::io::stdin().lines();
     let mut next = || lines.next().and_then(Result::ok);
     let mut line = next().ok_or("this is started by the service itself")?;
@@ -427,16 +477,17 @@ impl Worker {
         let w = Worker { shared: shared.clone(), lines, next: AtomicU64::new(1) };
         writeln!(stdin, "{first}").map_err(err)?;
         // A worker that does not read holds this thread, not one that serves requests.
-        std::thread::spawn(move || {
+        let thread = |e| format!("no thread for a worker: {e}");
+        std::thread::Builder::new().spawn(move || {
             for (line, taken) in told {
                 if writeln!(stdin, "{line}").is_err() {
                     break;
                 }
                 let _ = taken.send(());
             }
-        });
+        }).map_err(thread)?;
         let (tx, rx) = sync_channel(1);
-        std::thread::spawn(move || listen(BufReader::new(stdout), &shared, tx));
+        std::thread::Builder::new().spawn(move || listen(BufReader::new(stdout), &shared, tx)).map_err(thread)?;
         let hello = rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "a worker did not start; the lines above say why".to_owned())?;
         Ok((w, hello))
     }
@@ -478,7 +529,10 @@ impl Worker {
 }
 
 impl Shared {
+    /// Without waiting for the end of the worker's pipe: whoever else holds it could keep it open.
     fn kill(&self) {
+        lock(&self.over).get_or_insert_with(|| "You are signed out: the part of the service that worked for you has stopped. Sign in again.".into());
+        lock(&self.waiting).clear();
         let mut c = lock(&self.child);
         let _ = c.kill();
         let _ = c.wait();
@@ -503,13 +557,11 @@ fn listen(mut out: impl BufRead, s: &Shared, hello: SyncSender<Value>) {
                     }
                 }
                 (_, Some("person")) => *lock(&s.person) = l.person.unwrap_or_default(),
-                (_, Some("ended")) => *lock(&s.over) = l.why,
+                (_, Some("ended")) => *lock(&s.over) = Some(l.why.unwrap_or_default().chars().filter(|c| !c.is_control()).take(WHY).collect()),
                 _ => {}
             }
         }
     }
-    lock(&s.over).get_or_insert_with(|| "You are signed out: the part of the service that worked for you has stopped. Sign in again.".into());
-    lock(&s.waiting).clear();
     s.kill();
 }
 
@@ -559,8 +611,14 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Never answers: until somebody ends it.
-        let w = start("read l; echo {}; exec sleep 60");
+        // Its reason goes to the log.
+        let w = start(r#"read l; echo {}; printf '{"event":"ended","why":"a\\nb%0900d"}\n' 0; exec sleep 60"#);
+        while w.over().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(w.over(), Some(format!("ab{}", "0".repeat(WHY - 2))));
+        // Never answers, and a copy keeps its pipes: until somebody ends it.
+        let (w, t) = (start("read l; echo {}; sleep 9 2>/dev/null & exec sleep 60"), Instant::now());
         std::thread::scope(|s| {
             let call = s.spawn(|| w.call("x", &Value::Null, Duration::from_secs(60)));
             std::thread::sleep(Duration::from_millis(200));
@@ -568,6 +626,34 @@ mod tests {
             w.kill();
             assert!(matches!(call.join().unwrap(), Err(Failed::Silent)));
         });
+        assert!(t.elapsed() < Duration::from_secs(5) && w.over().is_some(), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_worker_makes_threads_and_no_copy_of_itself() {
+        // Holds for the thread that asks for it, not the other tests'.
+        std::thread::spawn(|| {
+            no_copies().unwrap();
+            // SAFETY: a copy would end itself at once.
+            let copy = unsafe {
+                let p = libc::fork();
+                if p == 0 {
+                    libc::_exit(0);
+                }
+                p
+            };
+            assert_eq!((copy, std::io::Error::last_os_error().raw_os_error()), (-1, Some(libc::EPERM)));
+            assert!(Command::new("/bin/true").status().is_err());
+            assert_eq!(std::thread::spawn(|| 7).join().unwrap(), 7);
+            let limits = |pid: i32| {
+                let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                // SAFETY: a valid struct, only written to.
+                unsafe { libc::prlimit(pid, libc::RLIMIT_NPROC, std::ptr::null(), &mut l) }
+            };
+            assert_eq!((limits(0), limits(std::os::unix::process::parent_id() as i32)), (0, -1));
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

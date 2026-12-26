@@ -241,7 +241,7 @@ Without a backup you lose no signing key: install again, add the accounts and ap
    ```bash
    sudo systemctl disable --now tether-manage tether-manage-backup.timer
    sudo rm -f /etc/tether/sites.d/manage.caddy /etc/tether/sites.d/manage.conf
-   sudo rm -f /etc/tether/tls/manage.* /etc/tether/manage.env*
+   sudo rm -f /etc/tether/tls/manage.crt /etc/tether/tls/manage.key /etc/tether/manage.env*
    sudo rm -f /etc/systemd/system/tether-manage.service /etc/systemd/system/tether-manage-backup.*
    sudo systemctl daemon-reload
    sudo rm -f /usr/local/bin/tether-manage-server* /usr/local/bin/tether-manage-backup

@@ -56,6 +56,8 @@ const DELETES: usize = 20;
 /// Days after which the folder of somebody who no longer signs in is removed.
 const UNUSED_DAYS: u64 = 90;
 const DIAG_MAX: usize = 2 << 20;
+/// What a record says of a command, at most: teamaudit.rs takes a line over 16 KiB for damaged.
+const DETAIL: usize = 8 << 10;
 const COOKIE: &str = "__Host-tether-manage";
 /// A saved draft is a record of its own when the log was last known to be writable longer ago than this.
 const WRITABLE: u64 = 10;
@@ -248,8 +250,8 @@ fn status_in(e: &str) -> u16 {
 }
 
 /// A change's answer names each relay: the result as a whole (207: only some took it), and the
-/// relays that did not.
-fn outcome(answer: &str) -> (u16, Vec<String>) {
+/// of `relays` that did not. Whatever else a worker names is left out.
+fn outcome(answer: &str, relays: &str) -> (u16, Vec<String>) {
     #[derive(serde::Deserialize)]
     struct Relay {
         server: String,
@@ -264,7 +266,7 @@ fn outcome(answer: &str) -> (u16, Vec<String>) {
         Some(_) if failed.len() < all.len() => 207,
         Some(r) => status_in(r.error.as_deref().unwrap_or("")),
     };
-    (code, failed.into_iter().map(|r| r.server.clone()).collect())
+    (code, relays.split(',').filter(|r| failed.iter().any(|f| f.server == *r)).map(str::to_owned).collect())
 }
 
 /// The same of a command that failed as a whole; a ticket can be on some relays all the same.
@@ -318,6 +320,11 @@ fn detail(cmd: &str, args: &Value, relays: &str) -> Option<Value> {
     }
 }
 
+/// `detail`, unless it is so long that it could push older days out of the log.
+fn short(detail: Value) -> Value {
+    if detail.to_string().len() > DETAIL { json!({"left_out": "too long"}) } else { detail }
+}
+
 /// An address as the limits count it: an IPv6 network has a whole /64 of them.
 fn network(ip: &str) -> String {
     match ip.parse() {
@@ -340,7 +347,7 @@ impl Drop for Call<'_> {
 impl Front {
     fn handle(&self, rq: &mut Request) -> Reply {
         let peer = rq.remote_addr().map(|a| a.ip().to_canonical());
-        if !peer.is_some_and(|p| p.is_loopback() || self.set.proxies.contains(&p)) {
+        if !peer.is_some_and(|p| p.is_loopback() || p == self.set.listen.ip().to_canonical() || self.set.proxies.contains(&p)) {
             return no(403, "Only the web server in front of it may ask this service.");
         }
         let (method, path) = (rq.method().to_string(), rq.url().split('?').next().unwrap_or("").to_owned());
@@ -424,7 +431,7 @@ impl Front {
     // ---- the log ----
 
     fn rec(&self, event: &'static str, actor: Option<&Actor>, ip: &str, detail: Value) -> Rec {
-        Rec::new(event, actor.cloned(), Some(ip.to_owned()).filter(|i| !i.is_empty()), Target::default(), detail)
+        Rec::new(event, actor.cloned(), Some(ip.to_owned()).filter(|i| !i.is_empty()), Target::default(), short(detail))
     }
 
     /// Whether `r` is in the log now, on the disk.
@@ -449,8 +456,8 @@ impl Front {
     /// later change of what is before it. `last`: nobody works with `w` any longer, so it is ended
     /// then, also one that is stuck or does not want to; a command under way gets a moment.
     fn send_head(&self, w: Arc<Worker>, last: bool) {
-        let (log, key) = (self.log.clone(), self.key.clone());
-        std::thread::spawn(move || {
+        let (log, key, stays) = (self.log.clone(), self.key.clone(), Arc::downgrade(&w));
+        let started = std::thread::Builder::new().spawn(move || {
             if w.over().is_none() {
                 log.flush(Duration::from_secs(10));
                 let head = service::sign_head(&key, &log.head());
@@ -466,6 +473,12 @@ impl Front {
                 w.kill();
             }
         });
+        if let Err(e) = started {
+            eprintln!("error: no thread for the head of the log: {e}");
+            if let Some(w) = stays.upgrade().filter(|_| last) {
+                w.kill();
+            }
+        }
     }
 
     // ---- tries ----
@@ -604,7 +617,7 @@ impl Front {
             return r;
         }
         // The account as well: a relay may call two people the same.
-        (actor.name, actor.upn) = (w.person()["name"].as_str().unwrap_or(&name).to_owned(), Some(name.clone()));
+        (actor.name, actor.upn) = (w.person()["name"].as_str().unwrap_or(&name).chars().take(64).collect(), Some(name.clone()));
         let last = self.set.state.join("people").join(&folder).join("last-sign-in");
         let person = lock(&self.people).entry(folder.clone()).or_insert_with(|| Arc::new(Person { folder, ..Default::default() })).clone();
         let token = hex(&random::<32>());
@@ -783,21 +796,6 @@ impl Front {
         if before >= CALLS {
             return no_code(503, "Busy with your other requests. Trying again.", "busy");
         }
-        if matches!(logged, Logged::Change | Logged::Each) {
-            let t = now();
-            let mut r = lock(&person.recorded);
-            if t >= r.0 + 3600 {
-                *r = (t, 0);
-            }
-            if r.1 >= RECORDS {
-                let wait = (r.0 + 3600 - t).div_ceil(60);
-                if let Some(r) = lock(&self.folded).answered("command-refused", Some(429), actor, Some(ip.to_owned()), t) {
-                    self.log.submit(r);
-                }
-                return no(429, format!("One person can make at most {RECORDS} changes, exports and opened support files in an hour. Wait {wait} minutes, or use Tether Manage on a PC."));
-            }
-            r.1 += 1;
-        }
         self.run(&worker, &person, &actor, cmd, &args, about, (logged, event), get(rq, "X-Tether-Tab"), ip)
     }
 
@@ -844,6 +842,22 @@ impl Front {
             }
             d.push(t);
         }
+        // Counted once nothing else refuses it.
+        if matches!(logged, Logged::Change | Logged::Each) {
+            let t = now();
+            let mut r = lock(&person.recorded);
+            if t >= r.0 + 3600 {
+                *r = (t, 0);
+            }
+            if r.1 >= RECORDS {
+                let wait = (r.0 + 3600 - t).div_ceil(60);
+                if let Some(r) = lock(&self.folded).answered("command-refused", Some(429), actor.clone(), Some(ip.to_owned()), t) {
+                    self.log.submit(r);
+                }
+                return no(429, format!("One person can make at most {RECORDS} changes, exports and opened support files in an hour. Wait {wait} minutes, or use Tether Manage on a PC."));
+            }
+            r.1 += 1;
+        }
         // Before it is sent.
         let first = match logged {
             Logged::Change => Some(self.rec(event, Some(actor), ip, about.clone())),
@@ -863,7 +877,7 @@ impl Front {
         let ticket = about["ticket"].as_str().unwrap_or("").to_owned();
         if matches!(logged, Logged::Change | Logged::Each) {
             let code = match &got {
-                Ok(v) => outcome(v),
+                Ok(v) => outcome(v, &self.set.relays),
                 Err(Failed::Said(e)) => failed(e["err"].as_str().unwrap_or(""), &self.set.relays),
                 Err(Failed::Silent) => (504, vec![]),
             };
@@ -1091,10 +1105,15 @@ pub fn run() -> R<()> {
                 BUSY.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
-            std::thread::spawn(move || {
-                let _place = other.then(|| Call(&BUSY));
+            let place = other.then(|| Call(&BUSY));
+            // Without a thread this connection closes, and the next one tries again.
+            let started = std::thread::Builder::new().spawn(move || {
+                let _place = place;
                 f.hear(&s);
             });
+            if let Err(e) = started {
+                eprintln!("error: no thread for the command line: {e}");
+            }
         }
     });
     std::thread::spawn(move || {
@@ -1188,7 +1207,7 @@ mod tests {
 
     #[test]
     fn a_change_the_relays_refused_is_not_logged_as_done() {
-        let relays = |r: &[Option<&str>]| outcome(&json!(r.iter().enumerate().map(|(i, e)| json!({"server": format!("r{i}"), "ok": e.is_none(), "error": e, "detail": null})).collect::<Vec<_>>()).to_string());
+        let relays = |r: &[Option<&str>]| outcome(&json!(r.iter().enumerate().map(|(i, e)| json!({"server": format!("r{i}"), "ok": e.is_none(), "error": e, "detail": null})).collect::<Vec<_>>()).to_string(), "r0,r1");
         assert_eq!(relays(&[None, None]), (200, vec![]));
         assert_eq!(relays(&[None, Some("The server failed. (HTTP 500: x)")]), (207, vec!["r1".into()]));
         assert_eq!(relays(&[Some("no (HTTP 403: x)"), Some("offline")]), (403, vec!["r0".into(), "r1".into()]));
@@ -1199,7 +1218,19 @@ mod tests {
         assert_eq!(failed(&format!("{}https://b.example: offline; try later", crate::PARTLY), two), (207, vec!["https://b.example".to_owned()]));
         assert_eq!(failed("https://a.example: no (HTTP 403: x)", two), (403, vec![]));
         // Commands that answer with something else, or nothing, failed as a whole or not at all.
-        assert_eq!((outcome("null").0, outcome(r#"{"ticket":"AAAAAAAA"}"#).0), (200, 200));
+        assert_eq!((outcome("null", two).0, outcome(r#"{"ticket":"AAAAAAAA"}"#, two).0), (200, 200));
+    }
+
+    /// A worker that was taken over answers as it likes.
+    #[test]
+    fn a_worker_cannot_fill_the_log() {
+        let two = "https://a.example,https://b.example";
+        let no = |server: &str| json!({"server": server, "ok": false});
+        let answer = json!([no(&"x".repeat(1 << 20)), no("https://b.example"), no("https://b.example"), no("the relays")]);
+        assert_eq!(outcome(&answer.to_string(), two), (500, vec!["https://b.example".to_owned()]));
+        assert_eq!(short(json!({"failed": ["x".repeat(DETAIL)]})), json!({"left_out": "too long"}));
+        assert_eq!(short(json!({"kind": "team"})), json!({"kind": "team"}));
+        assert_eq!(short(Value::Null), Value::Null);
     }
 
     /// Else a client that does not read its answer holds a thread for good.

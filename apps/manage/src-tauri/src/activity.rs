@@ -290,9 +290,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
     let (head, done, w, newest) = read_since(app, relay, since, pages, &mut walk).await?;
     let expired = stored.is_some() && done && kept_days(relay).is_some_and(|d| walk.expired(d, crate::api::now()));
     let stored = stored.filter(|_| !expired);
-    if expired {
-        warnings.push(format!("{relay}: the lines last checked here are older than the log is kept (AUDIT_DAYS), so there is nothing to compare with. The check starts again from the lines there are."));
-    }
+    let note = expired.then(|| format!("{relay}: the lines last checked here are older than the log is kept (AUDIT_DAYS), so there is nothing to compare with. The check starts again from the lines there are."));
     let mut chain = None;
     if let Some(h) = &stored {
         let c = walk.finish(&head, done);
@@ -331,7 +329,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
             r
         })
         .collect();
-    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "chain": state, "broken": state == "broken"});
+    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "note": note, "chain": state, "broken": state == "broken"});
     Ok((records, info, new))
 }
 

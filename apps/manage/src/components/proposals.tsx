@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useApp, type Proposal } from "../App";
 import { ago, host, inTauri, invoke, SERVICE, SIGN_ON_PC, visible, when, type RelayResult } from "../lib/ipc";
+import { isMe } from "../lib/roles";
 import { RelayResults } from "./publish";
 import { Badge, Button, ErrorText, Label, Modal, TextArea } from "./ui";
 
@@ -33,17 +34,13 @@ export async function removeProposal(p: Proposal) {
   if (left.length) throw new Error(`Not removed: ${left.map((r) => `${host(r.server)}: ${r.error}`).join("; ")}`);
 }
 
-/** Fingerprints as relays write them (hex) and as people read them (upper case, in groups). */
-const plain = (fp: string) => fp.replace(/-/g, "").toLowerCase();
-
 /** The proposals of one kind. `review`: what a key holder does with one (load it to sign). `start`:
  *  loads one as the own draft, with what it was started from; `dirty`: that replaces changes. */
 export function Proposals({ kind, list, error, reload, review, start, dirty }: { kind: Proposal["kind"]; list: Proposal[] | null; error: string | null; reload: () => void; review?: (p: Proposal) => void; start?: (p: Proposal) => void; dirty?: boolean }) {
   const { state, toast, can, access } = useApp();
   const [notRemoved, setNotRemoved] = useState<string | null>(null);
   if (!list?.length && !error && !notRemoved) return null;
-  const me = state.signin.signed_in ? state.signin : null;
-  const mine = (a: Proposal["author"]) => !!me && ((!!me.upn && a.upn === me.upn) || (!!me.key && plain(a.key_fingerprint) === plain(me.key)));
+  const mine = (a: Proposal["author"]) => isMe(state.signin, a);
   const startFrom = async (p: Proposal) => {
     if (dirty && inTauri && !(await ask(`Start from the proposal of ${visible(p.author.name)}? It replaces the unpublished changes in your draft.`, { title: "Start from this", kind: "warning" }))) return;
     start!(p);

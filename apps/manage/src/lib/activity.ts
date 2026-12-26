@@ -29,6 +29,8 @@ export interface RelayState {
   /** The chain check since this PC's stored head (activity.rs): first, ok, partly, undecided, broken. */
   chain?: string;
   warnings: string[];
+  /** Said without an alarm. */
+  note?: string | null;
 }
 
 // Events of admin routes only (docs/api.md): a technician entry may be called "admin" too, so the name says nothing on the others.

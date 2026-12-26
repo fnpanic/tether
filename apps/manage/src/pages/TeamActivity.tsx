@@ -123,6 +123,11 @@ export function TeamActivity() {
           )}
         </div>
       ))}
+      {data?.relays.map((r) => r.note && (
+        <p key={r.server} role="status" className="mb-2 select-text text-caption text-muted">
+          {r.note}
+        </p>
+      ))}
       {data?.relays
         .filter((r) => !r.ok)
         .map((r) => (

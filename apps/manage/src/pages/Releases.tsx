@@ -8,6 +8,7 @@ import { adoption } from "../lib/devices";
 import { idle, percent, track, type Progress } from "../lib/progress";
 import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
+import { isMe } from "../lib/roles";
 import { PublishSheet, RelayResults } from "../components/publish";
 import { CleanupSheet } from "../components/cleanup";
 import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, haltNote, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
@@ -762,7 +763,7 @@ export function Releases() {
       {fromProposal && (
         <p className="mb-3 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the release proposal of {fromProposal.author.name}
-          {state.signin.upn && fromProposal.author.upn === state.signin.upn && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
+          {isMe(state.signin, fromProposal.author) && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
 . The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({visible(expect?.map((f) => f.name).join(", ") || "none")}).{" "}
           <span className="text-warn">
             {(fromProposal.doc as ReleaseDoc).where ? `Not verified: the proposer says the files are at “${visible((fromProposal.doc as ReleaseDoc).where)}”, and the SHA-256 values are the proposer's too.` : "Not verified: the SHA-256 values are the proposer's."} Take the files from the build run itself and compare them with its SHA256SUMS.

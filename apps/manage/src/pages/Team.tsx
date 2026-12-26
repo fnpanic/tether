@@ -6,7 +6,7 @@ import { host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type RelayResult } fr
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
 import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
-import { ROLES, ROLE_TEXT, type Role } from "../lib/roles";
+import { isMe, ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
 import { Proposals, ProposeSheet, removeProposal, StaleTick, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
@@ -246,6 +246,11 @@ export function Team() {
   useEffect(() => () => void (changed.current || setTeamDraft(null)), []);
   // Until the relays' document is there to compare, a draft kept from an earlier visit counts as changed.
   teamEdited.current = !!draft && (!loaded || !sameDoc(loaded.doc, draft)) && !(teamDraft?.proposed && sameDoc(teamDraft.proposed, draft));
+  // Its proposal is gone from the relays: the draft is only here again.
+  useEffect(() => {
+    const waiting = proposals.list;
+    if (waiting) setTeamDraft((d) => (d?.proposed && !waiting.some((p) => !p.unreadable && sameDoc(p.doc, d.proposed!)) ? { ...d, proposed: undefined } : d));
+  }, [proposals.list]);
   const reloadAll = async () => {
     if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
@@ -312,7 +317,7 @@ export function Team() {
         <p className="mb-4 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the proposal of {reviewing.author.name} ({when(reviewing.created)})
           {reviewing.stale.length > 0 && <span className="text-warn"> · it was not started from what is live now</span>}
-          {state.signin.upn && reviewing.author.upn === state.signin.upn && <span className="text-warn"> · you proposed it yourself</span>}
+          {isMe(state.signin, reviewing.author) && <span className="text-warn"> · you proposed it yourself</span>}
         </p>
       )}
       {loaded && !loaded.signed && (

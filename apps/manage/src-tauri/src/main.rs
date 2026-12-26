@@ -431,6 +431,7 @@ fn signin_json() -> Value {
     let mut v = oidc::status_json();
     v["signed_in"] = json!(signin::person().is_some());
     v["manage"] = json!(signin::roles());
+    v["oid"] = signin::person().map_or(Value::Null, |p| p["oid"].clone());
     v
 }
 

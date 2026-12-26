@@ -308,7 +308,8 @@ release from it is a proposal that a key holder signs on a PC. Its command list 
   refusal of a name, password or code reads the same.
 - **One process per person.** Only it holds the opened key. It gets the password over a pipe, may
   allocate 256 MiB, and shuts itself in with Landlock: it can open that person's folder, read the
-  service's log and the system's files, and start no program. It asks the relays again every 50
+  service's log and the system's files, and start no program. A seccomp filter keeps it from copying itself, so
+  that nothing with the key is left when the front ends it, and it has a limit of threads. It asks the relays again every 50
   seconds and after each refused request, and ends when the entry is gone, or after ten minutes
   without any relay's answer. That needs Linux 6.2: before it Landlock does not cover emptying
   a file, so a worker taken over could empty the log or somebody else's files, though not read or
@@ -319,6 +320,8 @@ release from it is a proposal that a key holder signs on a PC. Its command list 
   worker that sends a line over 32 MB or takes none for 30 seconds is ended, and with the last session
   of a person their worker always. One person has at most eight requests at once and 300 recorded changes, exports
   and opened support files in an hour; refused sign-ins of one address are recorded one by one up to 20 an hour, then counted.
+  Of a worker's answers the log takes the results, names of configured relays and, when it ends a session
+  itself, its reason (at most 500 characters, in its own words).
   Limit: a worker that was taken over can talk to the service as the web server in front does. Browser
   addresses in the log and the limits per address hold only while none is.
 - **Browser.** The session is a random token in a `__Host-` cookie (`Secure`, `HttpOnly`,

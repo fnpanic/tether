@@ -220,4 +220,13 @@ CONF
   [ "$(from 10.20.1.5 /healthz)" = "ok 200" ] || fail "nginx: the office gets $(from 10.20.1.5 /healthz)"
   case "$(from 192.0.2.7 /healthz)" in *" 403") ;; *) fail "nginx: open to everybody" ;; esac
 else echo "NOT TESTED: the nginx sample (no nginx here)"; fi
+
+machine five
+# The web server on another computer: the service is there, and this computer may ask it, too.
+run 1.0.0 "${OK[@]}" LISTEN=10.9.0.1:21130 TRUSTED_PROXY=10.20.1.5 MANAGE_TLS_CERT= MANAGE_TLS_KEY= && fail "content without a page"
+has "Tether Manage runs on this server" "$out" && has "Set up your web server for 10.9.0.1:21130" "$out" && ! has "does not run" "$out" || fail "for a web server elsewhere: $out"
+straight() { curl -s --noproxy '*' --max-time 5 --interface "$1" -H "Host: manage.test" -o /dev/null -w '%{http_code}' http://10.9.0.1:21130/healthz; }
+[ "$(straight 10.20.1.5)" = 200 ] || fail "the web server elsewhere gets $(straight 10.20.1.5)"
+[ -z "$REAL" ] || [ "$(straight 192.0.2.7)" = 403 ] || fail "somebody else gets $(straight 192.0.2.7)"
+echo "ok: a web server on another computer"
 echo "Tether Manage as a service, installer: all passed"

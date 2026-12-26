@@ -501,6 +501,9 @@ fn two_people_work_side_by_side() {
         let line = std::fs::read(format!("/proc/{p}/cmdline")).unwrap();
         assert_eq!(line, b"/proc/self/exe\0worker\0");
         assert!(std::fs::read(format!("/proc/{p}/environ")).is_err(), "its memory is closed to others of the same user");
+        assert!(std::fs::read_to_string(format!("/proc/{p}/status")).unwrap().contains("Seccomp:\t2\n"), "it can copy itself");
+        let limits = std::fs::read_to_string(format!("/proc/{p}/limits")).unwrap();
+        assert!(limits.lines().any(|l| l.starts_with("Max processes") && l.split_whitespace().nth(3) == Some("2000")), "{limits}");
     }
     Command::new("kill").args(["-9", &anna_worker.first().unwrap().to_string()]).status().unwrap();
     let t = Instant::now();
@@ -623,7 +626,7 @@ fn nobody_floods_the_log() {
     relays.publish(&[("Flo", &flo.key, &[ManageRole::PolicyEditor])]);
     let f = flo.open(&s);
     // What there cannot be is refused before it is recorded, and does not count.
-    for (cmd, args) in [("proposal_delete", json!({"kind": "x".repeat(5000), "ids": {}})), ("audit_export", json!({"what": "x", "rows": 1})), ("admin", json!({"method": "POST", "path": TICKET, "body": "x"}))] {
+    for (cmd, args) in [("proposal_delete", json!({"kind": "x".repeat(5000), "ids": {}})), ("audit_export", json!({"what": "x", "rows": 1})), ("admin", json!({"method": "POST", "path": TICKET, "body": "x"})), ("diag_zip", json!({}))] {
         f.refused(cmd, args, 400);
     }
     let got: Vec<u16> = (0..600).map(|_| f.cmd("proposal_delete", json!({"kind": "policy", "ids": {}})).status).collect();
@@ -641,6 +644,40 @@ fn nobody_floods_the_log() {
     let refused: Vec<Value> = s.log().into_iter().filter(|r| r["event"] == "sign-in-refused").collect();
     assert_eq!((refused.len(), refused[20]["detail"].clone(), refused[20]["ip"].clone()), (21, json!({"why": "more from this address", "tries": 1}), json!("192.0.2.77")));
     assert!(old.exists(), "the day before is gone");
+}
+
+/// Out of threads for a moment, the front refuses what needs one, still ends workers, and goes on after.
+#[test]
+fn without_threads_for_a_moment_the_front_goes_on() {
+    let Some(mut relays) = Relays::start(1) else { return };
+    let s = Service::start(&relays, &[], |_| {});
+    let mut hal = Person::enrol(&s, "hal", "192.0.2.9");
+    relays.publish(&[("Hal", &hal.key, &[ManageRole::Auditor])]);
+    let h = hal.open(&s);
+    let threads = |n: libc::rlim_t| {
+        // SAFETY: valid structs.
+        unsafe {
+            let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            assert_eq!(libc::prlimit(s.0.child.id() as i32, libc::RLIMIT_NPROC, std::ptr::null(), &mut l), 0);
+            l.rlim_cur = n.min(l.rlim_max);
+            assert_eq!(libc::prlimit(s.0.child.id() as i32, libc::RLIMIT_NPROC, &l, std::ptr::null_mut()), 0);
+        }
+    };
+    // Its head of the sign-in is sent.
+    std::thread::sleep(Duration::from_secs(1));
+    threads(1);
+    // SAFETY: a plain system call. The kernel does not hold root to this limit.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!s.cli(&["user", "list"]).status.success());
+    }
+    assert_eq!(s.post("/api/signout", &[("Cookie", &h.cookie)], &json!({})).status, 200);
+    let t = Instant::now();
+    while !s.workers().is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(10), "the worker of an ended session goes on");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    threads(libc::RLIM_INFINITY);
+    assert!(s.text(&["user", "list"]).contains("hal\t"));
 }
 
 /// A relay that takes the connection and never answers does not put off the end of a removed person's session.

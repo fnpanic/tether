@@ -289,17 +289,30 @@ async function run(name) {
   // ---- A proposed team change is not lost with a sign-out.
   ctx = await context();
   p = await enter(ctx, "erika");
-  await go(p, "Team");
-  await p.getByRole("textbox", { name: "Object id to deny" }).fill(denied);
-  await button(p, "Deny").click();
-  await button(p.locator("header"), "Propose…").click();
-  await until(() => button(sheet(p), "Propose").isEnabled());
-  await button(sheet(p), "Propose").click();
-  await seen(sheet(p).getByText("proposal stored"));
-  await button(sheet(p), "Done").click();
+  const proposeTeam = async () => {
+    await go(p, "Team");
+    await p.getByRole("textbox", { name: "Object id to deny" }).fill(denied);
+    await button(p, "Deny").click();
+    await button(p.locator("header"), "Propose…").click();
+    await until(() => button(sheet(p), "Propose").isEnabled());
+    await button(sheet(p), "Propose").click();
+    await seen(sheet(p).getByText("proposal stored"));
+    await button(sheet(p), "Done").click();
+  };
+  await proposeTeam();
   asked.length = 0;
   await button(p, "Sign out").click();
   check(tag("a proposed team change: a sign-out does not ask"), (await seen(p.getByRole("heading", { name: "Sign in to Tether Manage" }))) && !asked.length, asked.join());
+  await signIn(p, "erika");
+  await proposeTeam();
+  const waiting = p.getByRole("listitem").filter({ hasText: "yours" });
+  await until(async () => (await waiting.count()) === 2);
+  for (let n = 2; n; n--) {
+    await button(waiting.first(), "Remove").click();
+    await until(async () => (await waiting.count()) < n);
+  }
+  await button(p, "Sign out").click();
+  check(tag("its proposal removed again: a sign-out asks"), (await until(() => asked.length === 1)) && asked[0].includes("team document"), asked.join());
   await ctx.close();
 
   // ---- Files: downloads, and hashes made in the browser.
@@ -309,6 +322,11 @@ async function run(name) {
   await go(p, "Team activity");
   check(tag("Team activity has this service"), await seen(p.getByRole("cell", { name: "This service" })));
   let [file, data] = await saveAs(button(p, "Export CSV…"));
+  const aged = "This service: the lines last checked here are older than the log is kept (AUDIT_DAYS).";
+  svc.answer = async (cmd, a) => (cmd === "team_activity" ? [200, { ...(await mockInvoke(cmd, a)), relays: [{ server: "This service", ok: true, chain: "first", warnings: [], note: aged }] }] : null);
+  await button(p, "Read again").click();
+  check(tag("lines removed for their age: said without an alarm"), (await seen(p.getByRole("status").getByText(aged))) && !(await p.getByRole("alert").count()));
+  svc.answer = () => null;
   check(tag("Team activity as CSV"), file === "tether-team-activity.csv" && data.toString().includes("This service,Erika Editor"), file);
   await go(p, "Sessions");
   await until(() => button(p, "Export CSV").isEnabled());
