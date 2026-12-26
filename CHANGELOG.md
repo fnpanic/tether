@@ -13,6 +13,10 @@ Update the relays first, then Tether Manage, then the apps. Publish a policy wit
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
 PCs that several people use, and check the group of shared PCs once.
 
+#### Two-factor sign-in
+- Connecting with a password to a computer that has two-factor sign-in on works: the session window and the file
+  transfer window ask for the 6-digit code. Before, the session ended with "2FA Required".
+
 #### Tether as a Windows service
 - The password, two-factor sign-in, permissions, approval and server settings belong to the PC. Changing them needs
   an administrator: Windows asks once per change. Picture quality, codec, microphone and the one-time password stay

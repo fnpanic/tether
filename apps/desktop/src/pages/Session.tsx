@@ -30,6 +30,7 @@ import { CODEC, FPS_MAX, Pace, probeCodecs, VideoPipeline, watchdog, watchNative
 import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
 import { Button, Fingerprint, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
+import { CodeForm } from "../components/CodeForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
@@ -78,6 +79,7 @@ interface Quality {
 type Phase =
   | { kind: "connecting"; text: string }
   | { kind: "password"; wrong: boolean; why: string | null }
+  | { kind: "code"; wrong: boolean }
   | { kind: "connected" }
   | { kind: "windows-sessions"; q: WinQuestion }
   | { kind: "reconnecting"; attempt: number; text: string }
@@ -540,6 +542,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       else show();
       return;
     }
+    // The password is right, and the host has two-factor authentication on.
+    if (type === "input-2fa") {
+      series.current = null;
+      clearTimeout(retryTimer.current);
+      clearTimeout(pwTimer.current);
+      return setPhase({ kind: "code", wrong: title === "Wrong 2FA Code" });
+    }
     // A copy here or there was too large to be sent.
     if (type === "info" && title === "tether-clipboard-large") return toast.show(fromCore(text), 8000);
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
@@ -876,7 +885,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         {phase.kind === "reconnecting" ? (
           <ReconnectOverlay attempt={phase.attempt} text={phase.text} />
         ) : phase.kind !== "connected" || !frameSize.w ? (
-          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} />
+          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} onCode={() => setPhase({ kind: "connecting", text: t("connecting") })} />
         ) : null}
         {rec.state === "on" && connected && <RecPill since={rec.since} />}
         {rec.state !== "on" && connected && recMode === "always" && (
@@ -1388,7 +1397,7 @@ function QualityMenu({ value, onChange, sharpen, onSharpen }: { value: string; o
   );
 }
 
-function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: { phase: Phase; name: string; peer: string; sessionKey: string; hostMissing: string[]; onLogin: () => void }) {
+function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin, onCode }: { phase: Phase; name: string; peer: string; sessionKey: string; hostMissing: string[]; onLogin: () => void; onCode: () => void }) {
   const [pw, setPw] = useState("");
   const [remember, setRemember] = useState(false);
   const close = closeWindow;
@@ -1419,6 +1428,8 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
           )}
 
           {phase.kind === "connected" && <FirstImage hostMissing={hostMissing} />}
+
+          {phase.kind === "code" && <CodeForm sessionKey={key} wrong={phase.wrong} onSent={onCode} className="mt-7 text-white" />}
 
           {phase.kind === "password" && (
             <form

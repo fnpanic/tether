@@ -150,12 +150,18 @@ fn tfa_begin(window: tauri::WebviewWindow) -> R<String> {
     Ok(api::generate2fa())
 }
 
+fn check_code(code: &str) -> R<()> {
+    if code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()) {
+        Ok(())
+    } else {
+        Err("Enter the 6-digit code.".to_owned())
+    }
+}
+
 #[tauri::command]
 async fn tfa_confirm(window: tauri::WebviewWindow, code: String) -> R<()> {
     main_only(&window)?;
-    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Enter the 6-digit code.".to_owned());
-    }
+    check_code(&code)?;
     let value = api::checked_2fa(&code).ok_or("That code is not valid. Check the time on your phone and try again.")?;
     change_option("2fa", value).await
 }
@@ -314,6 +320,13 @@ fn session_login(key: String, password: String, remember: bool) -> R<()> {
         return Err("password too long".to_owned());
     }
     with_session(&key, |s| s.login(String::new(), String::new(), password, remember))
+}
+
+/// The answer to the host's `input-2fa`.
+#[tauri::command]
+fn session_2fa(key: String, code: String) -> R<()> {
+    check_code(&code)?;
+    with_session(&key, |s| s.send2fa(code, false))
 }
 
 #[tauri::command]
@@ -914,6 +927,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_reconnect,
         session_parent,
         session_login,
+        session_2fa,
         session_mouse,
         session_key,
         session_keyboard,
@@ -1461,6 +1475,7 @@ mod tests {
         assert!(super::conn_type(Some("port-forward")).is_err());
         assert!(super::check_chat(&"x".repeat(super::CHAT_MAX + 1)).is_err());
         assert!(super::session_login("k".into(), "p".repeat(129), false).unwrap_err().contains("too long"));
+        assert!(super::session_2fa("k".into(), "12345x".into()).unwrap_err().contains("6-digit"));
         assert!(super::session_type_text("k".into(), "t".repeat(4097)).unwrap_err().contains("too long"));
         // Characters, not bytes: this one only fails for the missing session.
         assert!(!super::session_type_text("k".into(), "ä".repeat(4096)).unwrap_err().contains("too long"));
