@@ -32,7 +32,14 @@ const SIZES = {
 const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
 // Layout is checked here, not speed: ten windows with 5000 hosts each keep a small CI machine busy for seconds.
 const CLICK = 20000;
-const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: CLICK });
+/** The session toolbar hides 2.2 s after the start, sooner than a busy PC gets here: its handle brings it back. */
+const btn = async (p, name) => {
+  const b = p.getByRole("button", { name, exact: typeof name === "string" }).first();
+  const handle = p.getByRole("button", { name: /^(Show toolbar|Symbolleiste anzeigen)$/ });
+  await b.or(handle).first().waitFor({ timeout: CLICK });
+  if (!(await b.isVisible()) && (await handle.isVisible())) await handle.click();
+  await b.click({ timeout: CLICK });
+};
 const txt = (p, re) => p.getByText(re).first().click({ timeout: CLICK });
 
 /** Desktop: an event from the backend, sent through the mock. */
