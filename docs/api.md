@@ -6,7 +6,9 @@ in `crates/tether-trust`; do not reimplement them.
 
 Base URL: `https://<relay>`. With several servers
 (compiled-in `TETHER_SERVER` list plus policy `servers.list`) clients use the first one that answers,
-the last one that answered first; every server must serve the same API and releases. Caddy routes:
+the last one that answered first; every server must serve the same API and releases. The policy, the
+server key list (from 0.8.0) and the release index are asked for on **every** server, and the highest
+validly signed serial wins, so a server with an old document hides nothing. Caddy routes:
 - `/api/*` → `tether-api` on `127.0.0.1:21120`
 - `/download/*` → static files in `/var/lib/tether-api/download/` (served by Caddy `file_server`;
   `latest.json` with `Cache-Control: no-cache`)
@@ -45,7 +47,7 @@ Response header `ETag: "<serial>"`; clients send `If-None-Match` and get `304` w
 The signed server key list (`404` if none was published), served and cached like the policy:
 `ETag: "<serial>"`, `If-None-Match` → `304`. Clients verify it with the admin keys
 (`serverkeys::KeyList::open`), reject a serial lower than the cached one or the stored floor
-(`serverkeys::accept`, `server-keys.serial`), fetch it before every policy check and cache it as
+(`serverkeys::accept`, `server-keys.serial`), fetch it with every policy check and cache it as
 `server-keys.json`. Clients stop reading after 16 KiB + 1 byte (`tether_trust::read_limited`); the
 policy is read the same way with its own limit. See
 [key-rotation.md](key-rotation.md).

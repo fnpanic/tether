@@ -1,5 +1,6 @@
-//! Admin policy client (profile `technician`): signed bundle from `GET /api/policy`, cached in the
-//! config dir, resolved with the machine layer (GPO/MDM) and applied to the core options.
+//! Admin policy client (profile `technician`): signed bundle from `GET /api/policy` of every relay
+//! (the highest serial wins), cached in the config dir, resolved with the machine layer (GPO/MDM)
+//! and applied to the core options.
 //! Contract: docs/api.md; model and crypto: crates/tether-trust; feature list: docs/policy.md.
 //!
 //! Every process role loads the cached bundle at startup without network (`init`); the main UI and
@@ -7,12 +8,12 @@
 //! The signed server key list (docs/key-rotation.md) travels the same way: `server-keys.json`.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         LazyLock, RwLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use hbb_common::{
@@ -23,8 +24,7 @@ use serde_json::{json, Value};
 use tether_trust::{
     envelope,
     policy::{parse_servers, resolve, server_host, Bundle, Effective, Layer, FEATURES, FLOOR, PROFILE_TECHNICIAN, SERVERS_LIST, DIRECT},
-    serverkeys::{self, KeyList},
-    VerifyingKey,
+    relays, serverkeys, VerifyingKey,
 };
 
 pub const PROFILE: &str = PROFILE_TECHNICIAN;
@@ -255,8 +255,8 @@ fn open(raw: &[u8], keys: &[VerifyingKey]) -> Result<Bundle, String> {
     Bundle::from_json(&envelope::open_json(raw, keys)?)
 }
 
-fn last_serial() -> u64 {
-    std::fs::read_to_string(Config::path("policy-serial"))
+fn last_serial(dir: &Path) -> u64 {
+    std::fs::read_to_string(dir.join("policy-serial"))
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
@@ -284,20 +284,81 @@ fn api_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// `GET /api/server-keys`: a newer list signed by the admin key replaces the cached one.
-fn refresh_server_keys(keys: &[VerifyingKey]) -> Result<Option<KeyList>, String> {
-    let serial = SERVER_KEYS_SERIAL.load(Ordering::Relaxed);
-    let r = api(|c, base| {
-        let rq = c.get(format!("{base}/api/server-keys"));
-        if serial > 0 { rq.header("If-None-Match", format!("\"{serial}\"")) } else { rq }
+/// A signed document of one relay. `Ok(None)`: the one with `serial` (304), or none (404: nothing
+/// published, or a relay API without the endpoint).
+fn signed_doc(relay: &str, path: &str, serial: Option<u64>, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let r = api_via(&[relay.to_owned()], |c, base| {
+        let rq = c.get(format!("{base}{path}"));
+        match serial {
+            Some(s) => rq.header("If-None-Match", format!("\"{s}\"")),
+            None => rq,
+        }
     })?;
     match r.status().as_u16() {
-        304 | 404 => return Ok(None), // 404: nothing published, or a relay API without the endpoint
-        200 => {}
-        s => return Err(format!("server key list: server answered {s}")),
+        304 | 404 => Ok(None),
+        200 => tether_trust::read_limited(r, limit).map(Some).map_err(|e| format!("{path}: {e}")),
+        s => Err(format!("{path}: server answered {s}")),
     }
-    let raw = tether_trust::read_limited(r, 16 * 1024).map_err(|e| format!("server key list: {e}"))?;
-    serverkeys::accept(&Config::path("server-keys.json"), &raw, keys)
+}
+
+/// A fetched policy: stored in `dir` when it is newer than the `applied` one. `Ok(None)`: the same.
+fn accept(dir: &Path, raw: &[u8], keys: &[VerifyingKey], applied: Option<u64>) -> Result<Option<Bundle>, String> {
+    let bundle = open(raw, keys)?;
+    let last = last_serial(dir).max(applied.unwrap_or(0));
+    if bundle.serial < last {
+        return Err(format!("policy serial {} is older than the last accepted {last}", bundle.serial));
+    }
+    if applied == Some(bundle.serial) {
+        return Ok(None);
+    }
+    write_atomic(&dir.join("policy.json"), raw).map_err(|e| e.to_string())?;
+    write_atomic(&dir.join("policy-serial"), bundle.serial.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Some(bundle))
+}
+
+/// Asks every relay for the server key list and the policy: the highest serial wins, whichever relay
+/// has it. Each newer document is stored in `dir` and handed to `new` at once: a policy, or None for
+/// a key list. An error only when no relay had a usable answer about the policy.
+fn check(dir: &Path, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial): (Option<u64>, Option<u64>), mut new: impl FnMut(Option<Bundle>)) -> Result<(), String> {
+    let (asked, mut answered, mut errors) = (serial, false, Vec::new());
+    relays::ask_all(
+        relays,
+        |relay| match signed_doc(relay, "/api/server-keys", list_serial, 16 * 1024) {
+            // Not twice through every route to a relay that is gone.
+            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e)),
+            list => (list, signed_doc(relay, "/api/policy", asked, 512 * 1024)),
+        },
+        |relay, (list, policy)| {
+            match list.and_then(|raw| raw.map_or(Ok(None), |raw| serverkeys::accept(&dir.join("server-keys.json"), &raw, keys))) {
+                Ok(Some(l)) => {
+                    log::info!("server key list {} of {relay} applied", l.serial);
+                    new(None);
+                }
+                Ok(None) => {}
+                Err(e) => log::info!("server key list of {relay}: {e}"),
+            }
+            match policy.and_then(|raw| raw.map_or(Ok(None), |raw| accept(dir, &raw, keys, serial))) {
+                Ok(bundle) => {
+                    answered = true;
+                    if let Some(b) = bundle {
+                        log::info!("policy {} of {relay} applied", b.serial);
+                        serial = Some(b.serial);
+                        new(Some(b));
+                    }
+                }
+                Err(e) => {
+                    log::info!("policy of {relay}: {e}");
+                    errors.push(e);
+                }
+            }
+        },
+    );
+    if answered {
+        return Ok(());
+    }
+    // What a relay said tells more than that another one was not reached.
+    let i = errors.iter().position(|e| !e.starts_with("offline:")).unwrap_or(0);
+    Err(errors.into_iter().nth(i).unwrap_or_else(|| "offline: no server compiled into this build".into()))
 }
 
 /// Startup, every role, no network: cached bundle (if still valid) + machine layer.
@@ -308,7 +369,7 @@ pub fn init() {
         open(&raw, &keys)
             .map_err(|e| log::warn!("cached policy ignored: {e}"))
             .ok()
-            .filter(|b| b.serial >= last_serial())
+            .filter(|b| b.serial >= last_serial(&Config::path("")))
     });
     apply(bundle);
 }
@@ -567,7 +628,10 @@ pub(crate) fn api_via(
             for base in [format!("https://{host}"), format!("https://{host}:80")] {
                 match build(&client, &base).send() {
                     Ok(r) => {
-                        *LAST_API_HOST.write().unwrap() = host.clone();
+                        // Checks that ask every relay say nothing about which one to prefer.
+                        if hosts.len() > 1 {
+                            *LAST_API_HOST.write().unwrap() = host.clone();
+                        }
                         return Ok(r);
                     }
                     Err(e) => last = e.to_string(),
@@ -607,45 +671,29 @@ pub(crate) fn fetch(url: &str, timeout: Duration) -> Result<reqwest::blocking::R
     Err(format!("download failed: {last}"))
 }
 
-/// One policy check (and server key list check). `Ok(true)` when a newer bundle was applied.
+/// One check of the policy and the server key list. `Ok(true)` when a newer policy was applied.
 pub fn refresh() -> Result<bool, String> {
     let keys = trusted_keys();
     if keys.is_empty() {
         // Debug builds without TETHER_ADMIN_PUB_KEY run with defaults (+ machine layer) only.
         return Ok(apply(None));
     }
-    match refresh_server_keys(&keys) {
-        Ok(Some(l)) => log::info!("server key list {} applied", l.serial),
-        Ok(None) => {}
-        Err(e) => log::info!("server key list check: {e}"),
-    }
-    apply_server_keys(&keys);
-    let serial = STATE.read().unwrap().bundle.as_ref().map(|b| b.serial);
-    let r = api(|c, base| {
-        let rq = c.get(format!("{base}/api/policy"));
-        match serial {
-            Some(s) => rq.header("If-None-Match", format!("\"{s}\"")),
-            None => rq,
+    let relays: Vec<String> = relay_bases().into_iter().map(|(host, _)| host).collect();
+    let list = Some(SERVER_KEYS_SERIAL.load(Ordering::Relaxed)).filter(|s| *s > 0);
+    let policy = STATE.read().unwrap().bundle.as_ref().map(|b| b.serial);
+    let mut new = false;
+    let checked = check(&Config::path(""), &relays, &keys, (list, policy), |doc| match doc {
+        None => apply_server_keys(&keys),
+        Some(b) => {
+            apply(Some(b));
+            new = true;
         }
-    })?;
+    });
+    apply_server_keys(&keys);
+    checked?;
+    // Also without a newer one: the machine layer may have changed.
     let cached = STATE.read().unwrap().bundle.clone();
-    match r.status().as_u16() {
-        304 | 404 => return Ok(apply(cached)),
-        200 => {}
-        s => return Err(format!("policy server answered {s}")),
-    }
-    let raw = tether_trust::read_limited(r, 512 * 1024).map_err(|e| format!("policy document: {e}"))?;
-    let bundle = open(&raw, &keys)?;
-    if bundle.serial < last_serial() {
-        return Err(format!("policy serial {} is older than the last accepted {}", bundle.serial, last_serial()));
-    }
-    let new = serial != Some(bundle.serial);
-    if new {
-        write_atomic(&Config::path("policy.json"), &raw).map_err(|e| e.to_string())?;
-        write_atomic(&Config::path("policy-serial"), bundle.serial.to_string().as_bytes()).map_err(|e| e.to_string())?;
-        log::info!("policy {} applied", bundle.serial);
-    }
-    Ok(apply(Some(bundle)) || new)
+    Ok(apply(cached) || new)
 }
 
 /// For a decision that must not rest on a policy never asked for (a fresh install): asks the
@@ -736,12 +784,21 @@ pub fn start(ui: bool) {
     #[cfg(windows)]
     store_service_uuid();
     let mut uuid_asked = false;
+    let (mut failed, mut full) = (0, None::<Instant>);
     std::thread::spawn(move || loop {
-        match refresh() {
+        let checked = refresh();
+        failed = if checked.is_ok() { 0 } else { failed + 1 };
+        match checked {
             Ok(true) => crate::update::on_policy_change(),
             Ok(_) => {}
             Err(e) => log::info!("policy check: {e}"),
         }
+        // Everything below keeps its normal pace while failed checks are repeated sooner.
+        if failed > 0 && full.is_some_and(|t| t.elapsed() < interval()) {
+            std::thread::sleep(relays::pause(failed, interval()));
+            continue;
+        }
+        full = Some(Instant::now());
         // The health agent: inert unless the policy asks and this is the LocalSystem service.
         if !ui {
             let eff = effective();
@@ -761,7 +818,7 @@ pub fn start(ui: bool) {
         if ui {
             publish_uuid();
         }
-        std::thread::sleep(interval());
+        std::thread::sleep(relays::pause(failed, interval()));
     });
 }
 
@@ -880,6 +937,78 @@ mod tests {
         assert!(may(Some(true), None, None));
         assert!(may(None, None, Some(true)));
         assert!(!may(Some(true), Some(false), None), "a group turns it off");
+    }
+
+    /// A stand-in relay: `(policy, server key list)`, each with its serial, or a status for both. It
+    /// answers 304 to its own serial, and keeps the requests.
+    fn stand_in(answer: Result<[(u64, Vec<u8>); 2], u16>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read as _, Write as _};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let seen = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, mut head) = (s.unwrap(), Vec::new());
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let (code, body) = match &answer {
+                    Err(code) => (*code, &[][..]),
+                    Ok(docs) => {
+                        let (serial, doc) = &docs[head.contains("/api/server-keys") as usize];
+                        if head.contains(&format!("if-none-match: \"{serial}\"")) { (304, &[][..]) } else { (200, &doc[..]) }
+                    }
+                };
+                log.lock().unwrap().push(head);
+                let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = s.write_all(body);
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn the_newest_document_of_all_relays_wins() {
+        let _g = crate::oidc::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tether-policy-relays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let admin = tether_trust::generate_key();
+        let keys = [admin.verifying_key()];
+        let sign = |json: String| serde_json::to_vec(&envelope::sign(json.as_bytes(), &admin)).unwrap();
+        let server_key = tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key());
+        let docs = |policy: u64, list: u64| {
+            Ok([(policy, sign(json!({"serial": policy, "issued_at": 0}).to_string())), (list, sign(json!({"serial": list, "issued_at": 0, "keys": [{"key": server_key}]}).to_string()))])
+        };
+        let (stuck, _) = stand_in(Err(304));
+        let (old, _) = stand_in(docs(3, 1));
+        let (new, seen) = stand_in(docs(7, 5));
+        let (broken, _) = stand_in(Err(500));
+        let gone = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+        let relays = [stuck, old.clone(), broken, gone, new];
+        std::env::set_var("TETHER_DEV_API", relays.join(","));
+        let run = |relays: &[String], serials| {
+            let mut got = Vec::new();
+            let r = check(&dir, relays, &keys, serials, |doc| got.push(doc.map(|b| b.serial)));
+            (r, got)
+        };
+        let first = run(&relays, (None, Some(2)));
+        let list = serverkeys::load(&dir.join("server-keys.json"), &keys).map(|l| l.serial);
+        seen.lock().unwrap().clear();
+        let again = run(&relays, (Some(5), Some(7)));
+        let only_old = run(&[old], (Some(5), Some(7)));
+        std::env::remove_var("TETHER_DEV_API");
+        let floor = last_serial(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first.0, Ok(()));
+        assert_eq!(first.1.iter().flatten().last(), Some(&7), "{:?}", first.1);
+        assert_eq!((list, floor), (Some(5), 7));
+        assert_eq!(again, (Ok(()), vec![]));
+        let seen = seen.lock().unwrap();
+        assert!(seen.len() == 2 && seen.iter().all(|h| h.contains("if-none-match: ")), "{seen:?}");
+        assert!(only_old.0.unwrap_err().contains("older") && only_old.1.is_empty());
     }
 
     #[test]

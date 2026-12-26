@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Copy, Eye, EyeOff, FolderSync, LayoutList, Lock, MoreHorizontal, RefreshCw, Search, Settings as SettingsIcon, Trash2, Video } from "lucide-react";
-import { api, formatId, invoke, proxyText, type Peer, type Status } from "../lib/ipc";
+import { api, formatId, invoke, proxyText, subscribe, type Peer, type Status } from "../lib/ipc";
 import { Button, copyText, IconButton, Logo, PlatformIcon, StatusDot, TitleBar, useToast } from "../components/ui";
 import { Settings } from "./Settings";
 import { UpdateCard } from "../components/UpdateCard";
@@ -31,7 +31,12 @@ function useStatus() {
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 1500);
-    return () => clearInterval(t);
+    // A new one-time password shows at once: the one before no longer works.
+    const { off } = subscribe("password", refresh);
+    return () => {
+      clearInterval(t);
+      off();
+    };
   }, [refresh]);
   return { s, refresh };
 }

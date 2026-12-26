@@ -6717,7 +6717,7 @@ index c934a79..0817458 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index cf60c1d..4a4fac1 100644
+index cf60c1d..d627a10 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -3,6 +3,12 @@ mod ipc_auth;
@@ -6785,7 +6785,7 @@ index cf60c1d..4a4fac1 100644
      /// Digest info from CM for overwrite detection
      FileDigestFromCM {
          id: i32,
-@@ -642,6 +664,12 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
+@@ -642,9 +664,26 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                              continue;
                          }
                      }
@@ -6796,9 +6796,24 @@ index cf60c1d..4a4fac1 100644
 +                    #[cfg(not(windows))]
 +                    let privileged = true;
                      tokio::spawn(async move {
++                        // Tether: a window that asked for the one-time password gets each new one at once.
++                        let mut password_changed: Option<tokio::sync::watch::Receiver<()>> = None;
                          loop {
-                             match stream.next().await {
-@@ -664,7 +692,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
+-                            match stream.next().await {
++                            let received = tokio::select! {
++                                received = stream.next() => received,
++                                _ = async { password_changed.as_mut().unwrap().changed().await }, if password_changed.is_some() => {
++                                    if stream.send_config("temporary-password", password::temporary_password()).await.is_err() {
++                                        break;
++                                    }
++                                    continue;
++                                }
++                            };
++                            match received {
+                                 Err(err) => {
+                                     log::trace!("ipc '{}' connection closed: {}", postfix, err);
+                                     break;
+@@ -664,7 +703,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                      #[cfg(any(target_os = "linux", target_os = "macos"))]
                                      if postfix == crate::POSTFIX_SERVICE {
                                          if matches!(&data, Data::SyncConfig(_)) {
@@ -6807,16 +6822,19 @@ index cf60c1d..4a4fac1 100644
                                          } else {
                                              log::warn!(
                                                  "Rejected non-sync data on protected _service IPC channel: postfix={}, data_kind={:?}, peer_uid={:?}",
-@@ -678,7 +706,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
+@@ -678,7 +717,10 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                          }
                                          continue;
                                      }
 -                                    handle(data, &mut stream).await;
++                                    if password_changed.is_none() && matches!(&data, Data::Config((name, None)) if name == "temporary-password") {
++                                        password_changed = Some(password::TEMPORARY_PASSWORD_CHANGED.subscribe());
++                                    }
 +                                    handle(data, &mut stream, privileged).await;
                                  }
                                  Ok(None) => {
                                      // `Ok(None)` means a complete frame arrived but did not
-@@ -850,7 +878,23 @@ impl Drop for CheckIfRestart {
+@@ -850,7 +892,23 @@ impl Drop for CheckIfRestart {
      }
  }
  
@@ -6841,7 +6859,7 @@ index cf60c1d..4a4fac1 100644
      match data {
          Data::SystemInfo(_) => {
              let info = format!(
-@@ -923,7 +967,14 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -923,7 +981,14 @@ async fn handle(data: Data, stream: &mut Connection) {
          }
          Data::Socks(s) => match s {
              None => {
@@ -6857,7 +6875,7 @@ index cf60c1d..4a4fac1 100644
              }
              Some(data) => {
                  let _nat = CheckTestNatType::new();
-@@ -938,10 +989,17 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -938,10 +1003,17 @@ async fn handle(data: Data, stream: &mut Connection) {
          },
          Data::SocksWs(s) => match s {
              None => {
@@ -6876,7 +6894,7 @@ index cf60c1d..4a4fac1 100644
                              Config::get_option(OPTION_ALLOW_WEBSOCKET)
                          )))))
                          .await
-@@ -1008,6 +1066,8 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1008,6 +1080,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                      value = crate::audio_service::get_voice_call_input_device();
                  } else if name == "unlock-pin" {
                      value = Some(Config::get_unlock_pin());
@@ -6885,7 +6903,7 @@ index cf60c1d..4a4fac1 100644
                  } else {
                      value = None;
                  }
-@@ -1023,6 +1083,14 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1023,6 +1097,14 @@ async fn handle(data: Data, stream: &mut Connection) {
                      } else {
                          Config::set_key_confirmed(false);
                          Config::set_id(&value);
@@ -6900,7 +6918,7 @@ index cf60c1d..4a4fac1 100644
                      }
                  } else if name == "temporary-password" {
                      password::update_temporary_password();
-@@ -1048,8 +1116,18 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1048,8 +1130,18 @@ async fn handle(data: Data, stream: &mut Connection) {
                      // Explicitly ACK/NACK permanent-password writes. This allows UIs/FFI to
                      // distinguish "accepted by daemon" vs "IPC send succeeded" without
                      // reading back any secret.
@@ -6921,7 +6939,7 @@ index cf60c1d..4a4fac1 100644
                  } else if name == "salt" {
                      let affected =
                          Config::get_local_permanent_password_storage_and_salt().1 != value;
-@@ -1080,13 +1158,46 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1080,13 +1172,46 @@ async fn handle(data: Data, stream: &mut Connection) {
          },
          Data::Options(value) => match value {
              None => {
@@ -6970,7 +6988,7 @@ index cf60c1d..4a4fac1 100644
                      crate::privacy_mode::switch(v);
                  }
                  if let Err(error) = crate::trusted_devices::config::update_options(value).await {
-@@ -1097,6 +1208,15 @@ async fn handle(data: Data, stream: &mut Connection) {
+@@ -1097,6 +1222,15 @@ async fn handle(data: Data, stream: &mut Connection) {
                      );
                      return;
                  }
@@ -6986,7 +7004,7 @@ index cf60c1d..4a4fac1 100644
                  allow_err!(stream.send(&Data::Options(None)).await);
              }
          },
-@@ -1431,6 +1551,7 @@ where
+@@ -1431,6 +1565,7 @@ where
  #[cfg(target_os = "windows")]
  pub(crate) async fn portable_service_ipc_handshake_as_server<T, F>(
      stream: &mut ConnectionTmpl<T>,
@@ -6994,7 +7012,7 @@ index cf60c1d..4a4fac1 100644
      mut validate_token: F,
  ) -> ResultType<()>
  where
-@@ -1439,10 +1560,13 @@ where
+@@ -1439,10 +1574,13 @@ where
      // fixed-length comparison; this handshake is part of the privilege boundary.
      F: FnMut(&str) -> bool,
  {
@@ -7012,7 +7030,7 @@ index cf60c1d..4a4fac1 100644
          Some(Data::DataPortableService(DataPortableService::AuthToken(token))) => {
              validate_token(&token)
          }
-@@ -1565,7 +1689,15 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
+@@ -1565,7 +1703,15 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
          let path = Config::ipc_path(postfix);
          return connect_with_path(ms_timeout, &path).await;
      }
@@ -7029,7 +7047,7 @@ index cf60c1d..4a4fac1 100644
      {
          let path = Config::ipc_path(postfix);
          connect_with_path(ms_timeout, &path).await
-@@ -1840,9 +1972,15 @@ pub fn get_fingerprint() -> String {
+@@ -1840,9 +1986,15 @@ pub fn get_fingerprint() -> String {
          .unwrap_or_default()
  }
  
@@ -7046,7 +7064,7 @@ index cf60c1d..4a4fac1 100644
      }
      if set_permanent_password_with_ack(v)? {
          Ok(())
-@@ -1851,6 +1989,85 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
+@@ -1851,6 +2003,85 @@ pub fn set_permanent_password(v: String) -> ResultType<()> {
      }
  }
  
@@ -7132,7 +7150,7 @@ index cf60c1d..4a4fac1 100644
  #[tokio::main(flavor = "current_thread")]
  pub async fn set_permanent_password_with_ack(v: String) -> ResultType<bool> {
      set_permanent_password_with_ack_async(v).await
-@@ -1864,6 +2081,13 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
+@@ -1864,6 +2095,13 @@ async fn set_permanent_password_with_ack_async(v: String) -> ResultType<bool> {
      if let Some(Data::Config((name2, Some(v)))) = c.next_timeout(ms_timeout).await? {
          if name2 == "permanent-password" {
              let v = v.trim();
@@ -7146,7 +7164,7 @@ index cf60c1d..4a4fac1 100644
              let ok = v == "Y";
              if ok {
                  #[cfg(target_os = "windows")]
-@@ -1945,12 +2169,20 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
+@@ -1945,12 +2183,20 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String>
      Ok(response)
  }
  
@@ -7167,7 +7185,7 @@ index cf60c1d..4a4fac1 100644
      const TIMEOUT_MS: u64 = 1000;
      // MSI removal can reactivate this user copy without running our uninstall hooks.
      async {
-@@ -1968,7 +2200,7 @@ async fn sync_security_config_from_server(
+@@ -1968,7 +2214,7 @@ async fn sync_security_config_from_server(
          }
      }
      .await
@@ -7176,7 +7194,7 @@ index cf60c1d..4a4fac1 100644
  }
  
  pub fn get_id() -> String {
-@@ -1979,6 +2211,8 @@ pub fn get_id() -> String {
+@@ -1979,6 +2225,8 @@ pub fn get_id() -> String {
      if let Ok(Some(v)) = get_config("id") {
          if !v.is_empty() {
              // update salt also, so that next time reinstallation not causing first-time auto-login failure
@@ -7185,7 +7203,7 @@ index cf60c1d..4a4fac1 100644
              if let Ok(Some(v2)) = get_config("salt") {
                  Config::set_salt(&v2);
              }
-@@ -2010,7 +2244,7 @@ async fn get_options_(ms_timeout: u64) -> ResultType<HashMap<String, String>> {
+@@ -2010,7 +2258,7 @@ async fn get_options_(ms_timeout: u64) -> ResultType<HashMap<String, String>> {
      let mut c = connect(ms_timeout, "").await?;
      c.send(&Data::Options(None)).await?;
      if let Some(Data::Options(Some(value))) = c.next_timeout(ms_timeout).await? {
@@ -7194,7 +7212,7 @@ index cf60c1d..4a4fac1 100644
          Ok(value)
      } else {
          Ok(Config::get_options())
-@@ -2035,7 +2269,13 @@ pub async fn get_option_async(key: &str) -> String {
+@@ -2035,7 +2283,13 @@ pub async fn get_option_async(key: &str) -> String {
  }
  
  pub fn set_option(key: &str, value: &str) {
@@ -7209,7 +7227,7 @@ index cf60c1d..4a4fac1 100644
      if value.is_empty() {
          options.remove(key);
      } else {
-@@ -2047,7 +2287,9 @@ pub fn set_option(key: &str, value: &str) {
+@@ -2047,7 +2301,9 @@ pub fn set_option(key: &str, value: &str) {
  #[tokio::main(flavor = "current_thread")]
  pub async fn set_options(value: HashMap<String, String>) -> ResultType<()> {
      let _nat = CheckTestNatType::new();
@@ -7220,7 +7238,7 @@ index cf60c1d..4a4fac1 100644
      let connection = connect(1000, "").await;
      if affected && connection.is_err() {
          bail!("The host is unavailable; authentication settings were not changed");
-@@ -2067,7 +2309,7 @@ pub async fn set_options(value: HashMap<String, String>) -> ResultType<()> {
+@@ -2067,7 +2323,7 @@ pub async fn set_options(value: HashMap<String, String>) -> ResultType<()> {
              _ => {}
          }
      }
@@ -7229,7 +7247,7 @@ index cf60c1d..4a4fac1 100644
      Ok(())
  }
  
-@@ -2101,7 +2343,9 @@ async fn get_socks_(ms_timeout: u64) -> ResultType<Option<config::Socks5Server>>
+@@ -2101,7 +2357,9 @@ async fn get_socks_(ms_timeout: u64) -> ResultType<Option<config::Socks5Server>>
      let mut c = connect(ms_timeout, "").await?;
      c.send(&Data::Socks(None)).await?;
      if let Some(Data::Socks(value)) = c.next_timeout(ms_timeout).await? {
@@ -7240,7 +7258,7 @@ index cf60c1d..4a4fac1 100644
          Ok(value)
      } else {
          Ok(Config::get_socks())
-@@ -2136,7 +2380,9 @@ async fn get_socks_ws_(ms_timeout: u64) -> ResultType<(Option<config::Socks5Serv
+@@ -2136,7 +2394,9 @@ async fn get_socks_ws_(ms_timeout: u64) -> ResultType<(Option<config::Socks5Serv
      let mut c = connect(ms_timeout, "").await?;
      c.send(&Data::SocksWs(None)).await?;
      if let Some(Data::SocksWs(Some(value))) = c.next_timeout(ms_timeout).await? {
@@ -7251,7 +7269,7 @@ index cf60c1d..4a4fac1 100644
          Config::set_option(OPTION_ALLOW_WEBSOCKET.to_string(), value.1.clone());
          Ok(*value)
      } else {
-@@ -2417,9 +2663,84 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
+@@ -2417,9 +2677,111 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
  
  #[cfg(test)]
  mod test {
@@ -7278,6 +7296,33 @@ index cf60c1d..4a4fac1 100644
 +        // client/io_loop.rs formats the key it verified with the same function.
 +        assert_eq!(own, crate::common::pk_to_fingerprint(Config::get_key_pair().1));
 +        assert_eq!(own.split(' ').map(str::len).collect::<Vec<_>>(), [4; 16]);
++    }
++
++    /// Tether: a window that shows the one-time password gets a new one without asking again.
++    #[tokio::test]
++    async fn a_new_one_time_password_reaches_the_window_at_once() {
++        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        let postfix = "_password_test";
++        let incoming = new_listener(postfix).await.unwrap();
++        let host = tokio::spawn(start_with_listener(postfix, incoming));
++        let mut window = connect(1000, postfix).await.unwrap();
++        let mut other = connect(1000, postfix).await.unwrap();
++        window.send(&Data::Config(("temporary-password".to_owned(), None))).await.unwrap();
++        other.send(&Data::Config(("id".to_owned(), None))).await.unwrap();
++        let first = window.next_timeout(3000).await;
++        let id = other.next_timeout(3000).await;
++        let shown = |answer: ResultType<Option<Data>>| match answer {
++            Ok(Some(Data::Config((name, Some(value))))) if name == "temporary-password" => value,
++            other => panic!("no password: {other:?}"),
++        };
++        let first = shown(first);
++        password::update_temporary_password();
++        // Tests beside this one may change it too.
++        while shown(window.next_timeout(3000).await) != password::temporary_password() {}
++        assert_ne!(first, password::temporary_password());
++        let nothing = other.next_timeout(300).await;
++        host.abort();
++        assert!(id.is_ok() && nothing.is_err(), "only who asked for it gets it");
 +    }
 +
 +    /// Tether: what an ordinary user's window gets from the installed service.
@@ -10944,7 +10989,7 @@ index c331cd5..9ecc899 100644
  #[cfg(target_os = "linux")]
  mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 4b2eec8..128a965 100644
+index 4b2eec8..b0470a1 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -28,6 +28,7 @@ use cidr_utils::cidr::IpCidr;
@@ -11701,6 +11746,19 @@ index 4b2eec8..128a965 100644
      pub(super) fn normalize_port_forward_target(pf: &mut PortForward) -> (String, bool) {
          let mut is_rdp = false;
          if pf.host == "RDP" && pf.port == 0 {
+@@ -1907,9 +2112,9 @@ impl Connection {
+         self.lr.trusted_device_v2_token.clear();
+         self.authorized = true;
+         self.unauthorized_id = None;
+-        // One-time means gone once it has let a peer in, not once that peer
+-        // leaves. This session's later logins come in on the password the
+-        // session remembers, so they are not affected.
++        // One-time means gone once it has let a peer in. It changes again when the last remote
++        // session ends (`AuthedConnID::drop`). This session's later logins come in on the
++        // password the session remembers, so they are not affected.
+         password::update_temporary_password();
+         // Releases the budget `check_id_whitelist` charges against this address: only a peer
+         // that got this far proved more than a self-reported id.
 @@ -1932,6 +2137,19 @@ impl Connection {
              self.tx_from_authed.clone(),
              self.lr.clone(),
@@ -12556,7 +12614,19 @@ index 4b2eec8..128a965 100644
  }
  
  pub enum FileAuditType {
-@@ -7231,7 +7844,50 @@ mod test {
+@@ -7092,6 +7705,11 @@ mod raii {
+                 .filter(|c| c.conn_type == AuthConnType::Remote)
+                 .count();
+             if remote_count == 0 {
++                // Tether: whoever read the one-time password on the screen during the session cannot
++                // use it afterwards. A dropped session comes back by its ticket (`ResumeTicket`).
++                if self.1 == AuthConnType::Remote {
++                    password::update_temporary_password();
++                }
+                 #[cfg(any(target_os = "windows", target_os = "linux"))]
+                 {
+                     *WALLPAPER_REMOVER.lock().unwrap() = None;
+@@ -7231,7 +7849,50 @@ mod test {
  
      // The registry is process-global and the harness runs tests in parallel threads, so every
      // test that admits connections holds this first; a poisoned lock is still a lock.
@@ -12608,7 +12678,7 @@ index 4b2eec8..128a965 100644
  
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-@@ -7901,3 +8557,857 @@ mod test {
+@@ -7901,3 +8562,915 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
@@ -13179,6 +13249,64 @@ index 4b2eec8..128a965 100644
 +        drop(cm);
 +        while let Some(Ok(_)) = viewer.next_timeout(10_000).await {}
 +        assert!(!known());
++    }
++
++    #[tokio::test]
++    async fn the_one_time_password_seen_in_a_session_ends_with_the_last_one() {
++        let _settings = Settings::new();
++        let remotes = || AUTHED_CONNS.lock().unwrap().iter().filter(|c| c.conn_type == AuthConnType::Remote).count();
++        async fn until(what: &str, f: impl Fn() -> bool) {
++            for _ in 0..100 {
++                if f() {
++                    return;
++                }
++                sleep(0.1).await;
++            }
++            panic!("{what}");
++        }
++        /// Let in by a person, or (not `ask`) as a dropped session or a file transfer window of it comes back.
++        async fn enter(pipe: &mut parity_tokio_ipc::Incoming, m: Message, ask: bool) -> (Stream, ipc::ConnectionTmpl<parity_tokio_ipc::Connection>, super::super::ServerPtr) {
++            let (mut viewer, _, _, server, _) = viewer_of(Default::default()).await;
++            viewer.send(&m).await.unwrap();
++            let mut cm = ipc::Connection::new(hbb_common::timeout(10_000, pipe.next()).await.unwrap().unwrap().unwrap());
++            while ask && !matches!(cm.next_timeout(10_000).await.unwrap(), Some(ipc::Data::Login { .. })) {}
++            if ask {
++                cm.send(&ipc::Data::Authorize).await.unwrap();
++            }
++            loop {
++                match next(&mut viewer).await.union {
++                    Some(message::Union::LoginResponse(r)) if r.has_peer_info() => return (viewer, cm, server),
++                    Some(message::Union::LoginResponse(r)) => assert!(ask, "{}", r.error()),
++                    _ => {}
++                }
++            }
++        }
++        until("sessions of earlier tests end", || remotes() == 0).await;
++        let mut h = asking_with(in_session(90, None, &SECRET)).await;
++        h.accept().await;
++        let seen = password::temporary_password();
++        // A file transfer window that closes is no end of the session.
++        let files = enter(&mut h.pipe, in_session(90, file_transfer(), &SECRET), false).await;
++        let seen_later = password::temporary_password();
++        assert_ne!(seen, seen_later, "used up by a login, as before");
++        drop(files);
++        until("the file transfer ends", || AUTHED_CONNS.lock().unwrap().len() == 1).await;
++        assert_eq!(password::temporary_password(), seen_later, "the session still runs");
++        // The connection drops: what was on the screen is useless, and the session comes back.
++        let Host { mut pipe, viewer, cm, _server, .. } = h;
++        drop((viewer, cm));
++        until("the connection ends", || remotes() == 0).await;
++        until("a new password after the drop", || password::temporary_password() != seen_later).await;
++        let first = enter(&mut pipe, in_session(90, None, &SECRET), false).await;
++        // A second technician stays connected when the first one leaves.
++        let second = enter(&mut pipe, in_session(91, None, &[6; 16]), true).await;
++        drop((first, _server));
++        until("one session is left", || remotes() == 1).await;
++        let shown = password::temporary_password();
++        sleep(0.3).await;
++        assert_eq!(password::temporary_password(), shown, "the other session still runs");
++        drop(second);
++        until("a new password after the last one", || password::temporary_password() != shown).await;
 +    }
 +
 +    #[tokio::test]
@@ -18161,10 +18289,10 @@ index 0000000..ba954ee
 +}
 diff --git a/src/tauri_ui/mod.rs b/src/tauri_ui/mod.rs
 new file mode 100644
-index 0000000..c48788d
+index 0000000..9b68d14
 --- /dev/null
 +++ b/src/tauri_ui/mod.rs
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,577 @@
 +//! Tether (Tauri) UI bridge. Replaces the Sciter `ui` module when built with `--features tauri`.
 +//!
 +//! The embedding app installs a [`UiSink`]; every UI callback from the session layer, the
@@ -18208,6 +18336,8 @@ index 0000000..c48788d
 +    fn video(&self, session: &str, packet: Vec<u8>);
 +    /// Incoming-connection manager event (host side).
 +    fn cm_event(&self, name: &str, payload: Value);
++    /// The one-time password in [`api::temporary_password`] is a new one.
++    fn password_changed(&self) {}
 +}
 +
 +pub fn set_sink(sink: Arc<dyn UiSink>) {
@@ -19676,7 +19806,7 @@ index 64e1370..8d40171 100644
      #[cfg(not(any(target_os = "ios")))]
      fn read_dir_reports_success_and_error() {
 diff --git a/src/ui_interface.rs b/src/ui_interface.rs
-index 995d6d0..c92f82e 100644
+index 995d6d0..641849d 100644
 --- a/src/ui_interface.rs
 +++ b/src/ui_interface.rs
 @@ -70,6 +70,7 @@ lazy_static::lazy_static! {
@@ -19828,10 +19958,16 @@ index 995d6d0..c92f82e 100644
              let mut timer = crate::rustdesk_interval(time::interval(time::Duration::from_secs(1)));
              loop {
                  tokio::select! {
-@@ -1436,6 +1434,21 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+@@ -1435,7 +1433,27 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+                                         id = value;
                                      }
                                  } else if name == "temporary-password" {
++                                    let new = *TEMPORARY_PASSWD.lock().unwrap() != value;
                                      *TEMPORARY_PASSWD.lock().unwrap() = value;
++                                    #[cfg(feature = "tauri")]
++                                    if let Some(sink) = crate::ui::sink().filter(|_| new) {
++                                        sink.password_changed();
++                                    }
 +                                } else if name == "fingerprint" {
 +                                    #[cfg(windows)]
 +                                    if std::mem::take(&mut forget) {
@@ -19850,7 +19986,7 @@ index 995d6d0..c92f82e 100644
                                  }
                              }
                              #[cfg(feature = "flutter")]
-@@ -1446,6 +1459,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+@@ -1446,6 +1464,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                  if x > 0 {
                                      x = 1
                                  }
@@ -19862,7 +19998,7 @@ index 995d6d0..c92f82e 100644
                                  #[cfg(not(feature = "flutter"))]
                                  {
                                      key_confirmed = _c;
-@@ -1486,6 +1504,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
+@@ -1486,6 +1509,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                          c.send(&ipc::Data::Options(None)).await.ok();
                          c.send(&ipc::Data::Config(("id".to_owned(), None))).await.ok();
                          c.send(&ipc::Data::Config(("temporary-password".to_owned(), None))).await.ok();
@@ -19875,7 +20011,7 @@ index 995d6d0..c92f82e 100644
                          #[cfg(feature = "flutter")]
                          c.send(&ipc::Data::VideoConnCount(None)).await.ok();
                          c.send(&ipc::Data::ControlPermissionsRemoteModify(None)).await.ok();
-@@ -1549,8 +1573,16 @@ pub async fn change_id_shared(id: String, old_id: String) -> String {
+@@ -1549,8 +1578,16 @@ pub async fn change_id_shared(id: String, old_id: String) -> String {
      res
  }
  
@@ -19893,7 +20029,7 @@ index 995d6d0..c92f82e 100644
          log::debug!(
              "debugging invalid id: \"{id}\", len: {}, base64: \"{}\"",
              id.len(),
-@@ -1577,7 +1609,13 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
+@@ -1577,7 +1614,13 @@ pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
      }
  
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -19908,7 +20044,7 @@ index 995d6d0..c92f82e 100644
      #[cfg(any(target_os = "android", target_os = "ios"))]
      let rendezvous_servers = Config::get_rendezvous_servers();
  
-@@ -1688,6 +1726,11 @@ pub fn support_remove_wallpaper() -> bool {
+@@ -1688,6 +1731,11 @@ pub fn support_remove_wallpaper() -> bool {
  
  pub fn has_valid_2fa() -> bool {
      let raw = get_option("2fa");
@@ -19920,7 +20056,7 @@ index 995d6d0..c92f82e 100644
      crate::auth_2fa::get_2fa(Some(raw)).is_some()
  }
  
-@@ -1696,11 +1739,8 @@ pub fn generate2fa() -> String {
+@@ -1696,11 +1744,8 @@ pub fn generate2fa() -> String {
  }
  
  pub fn verify2fa(code: String) -> bool {
@@ -19934,7 +20070,7 @@ index 995d6d0..c92f82e 100644
  }
  
  pub fn has_valid_bot() -> bool {
-@@ -1769,6 +1809,14 @@ pub fn is_remote_modify_enabled_by_control_permissions() -> Option<bool> {
+@@ -1769,6 +1814,14 @@ pub fn is_remote_modify_enabled_by_control_permissions() -> Option<bool> {
  mod tests {
      use super::validate_windows_service_video_save_directory;
  

@@ -3,7 +3,7 @@ import type { Evt } from "./ipc";
 import { lang } from "./lang";
 
 type Cb = (e: Evt) => void;
-const listeners: Record<string, Cb[]> = { session: [], cm: [] };
+const listeners: Record<string, Cb[]> = { session: [], cm: [], password: [] };
 
 /** A device key's fingerprint as the core formats it (pk_to_fingerprint). */
 const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0";

@@ -44,16 +44,20 @@ try {
   }, 40000, 200);
   const active = await until("Session active", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Session active"), 10000).catch(() => false);
   record("password login: session starts without Accept, TetherQS shows it", !askedAccept && !!active, { ms: Date.now() - t0, askedAccept, active: !!active });
-  // The core hands out a new one-time password after a login.
+  // The core hands out a new one-time password after a login, and another one after the last session.
+  const during = await until("the password in the session", async () => {
+    const now = (await qs.evaluate(() => window.__TAURI_INTERNALS__.invoke("state"))).password;
+    return now !== pw && now;
+  }, 5000, 100);
   await qs.getByRole("button", { name: "Disconnect" }).click();
   await until("idle", async () => (await qs.locator('[data-testid="qs-status"]').innerText()).includes("Ready"), 15000);
   // The window reads the password shortly after "Ready" (seen on a busy PC): give it 5 s.
   const t1 = Date.now();
   const pw2 = await until("a new password", async () => {
     const now = await qs.locator('[data-testid="qs-password"]').getAttribute("data-password");
-    return now && now !== pw && now;
+    return now && now !== pw && now !== during && now;
   }, 5000, 100).catch(() => "");
-  record("after the session the one-time password is new", pw2 !== "", { ms: Date.now() - t1 });
+  record("after the session the one-time password is new, also against the one during it", pw2 !== "", { ms: Date.now() - t1 });
 } catch (e) {
   record("run", false, { error: e.message });
 } finally {

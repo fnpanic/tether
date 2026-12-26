@@ -26,7 +26,7 @@ export interface Evt<T = any> {
 
 /** Events the core sent to this window only: a plain `listen` (target Any) also receives every
  *  other session window's events in the same process. */
-export async function listen(event: "session" | "cm", cb: (e: Evt) => void): Promise<UnlistenFn> {
+export async function listen(event: "session" | "cm" | "password", cb: (e: Evt) => void): Promise<UnlistenFn> {
   if (!inTauri) return mock.listen(event, cb);
   const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
   const label = getCurrentWebviewWindow().label;
@@ -36,7 +36,7 @@ export async function listen(event: "session" | "cm", cb: (e: Evt) => void): Pro
 /** `listen` for effects: `off` is synchronous and also works before the listener is registered
  *  (React StrictMode runs cleanup right away), so no listener leaks and no event arrives twice.
  *  `ready` resolves once events are delivered; it rejects when `off` came first. */
-export function subscribe(event: "session" | "cm", cb: (e: Evt) => void): { off: () => void; ready: Promise<void> } {
+export function subscribe(event: "session" | "cm" | "password", cb: (e: Evt) => void): { off: () => void; ready: Promise<void> } {
   let un: UnlistenFn | null = null;
   let dead = false;
   const ready = listen(event, (e) => !dead && cb(e)).then((u) => {

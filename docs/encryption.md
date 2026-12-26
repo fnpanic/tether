@@ -245,7 +245,8 @@ sequenceDiagram
   and the host sends it to hbbs in `RegisterPk`), so treat this as obfuscation, not encryption.
 - **One-time password.** 10 characters by default (`apps/desktop/src-tauri/src/security.rs:26-29`)
   from a 32-character alphabet (`config.rs:111-114`), i.e. 50 bits. The user (Settings) or admin
-  policy may set 6 or 8 ([policy.md](policy.md)). It rotates after 10 consecutive wrong attempts from any address
+  policy may set 6 or 8 ([policy.md](policy.md)). It changes when it has let somebody in, when the last remote session
+  ends or drops (`AuthedConnID::drop`; from 0.8.0), and after 10 consecutive wrong attempts from any address
   (`connection.rs:2656-2700`).
 - **Brute-force limits** (`connection.rs:4661-4745`), per source address as the host sees it
   (for relayed sessions: the address hbbs reports, `rendezvous_mediator.rs:772`): more than 6
