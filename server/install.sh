@@ -7,7 +7,7 @@
 # RELAY_SERVERS (every relay hbbs hands out, for several relays; default: the list installed
 # before, else this host; see docs/relay-ha.md),
 # PROXY=caddy|nginx (front end; default: the one installed before, else caddy; nginx comes from
-# nginx.org's signed repository, see docs/proxy-benchmark.md), CADDY_VERSION (default below),
+# nginx.org's signed repository, see docs/proxy-benchmark.md), CADDY_VERSION (default in caddy/get-caddy.sh),
 # TLS_PORT_80=on|off (serve the apps on port 80 as well, for networks that block 443; default: as
 # installed before, else off; docs/deployment.md "Port 80").
 # Safe to re-run; an existing /etc/tether/api.env is kept, ADMIN_PUB_KEY replaces only its own line.
@@ -15,7 +15,6 @@
 set -euo pipefail
 HOST="${1:?usage: install.sh <public-host-name> [bin-dir]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
 # nginx-prometheus-exporter (PROXY=nginx): official release, SHA-256 from its checksums file.
 NGX_EXPORTER_VERSION=1.5.3
 declare -A NGX_EXPORTER_SUM=(
@@ -54,22 +53,13 @@ install -d -o tether-https -g tether-https -m 0750 /var/lib/tether-https
 install -d -m 0755 /etc/tether
 # Optional Caddy snippets (the monitoring installer puts /_metrics/* and /grafana/* there).
 install -d -m 0755 /etc/tether/caddy.d
+# Sites of other programs on this server, with names of their own (server/manage/install.sh).
+install -d -m 0755 /etc/tether/sites.d
 install -m 0755 "$BIN/hbbs" "$BIN/hbbr" "$BIN/tether-api" /usr/local/bin/
 install -m 0755 "$HERE/backup.sh" /usr/local/bin/tether-backup
 
-# Caddy: official static release binary, checked against the release's checksum file. Installed
-# with PROXY=nginx too, so switching back is a re-run without downloads.
-if ! /usr/local/bin/caddy version 2>/dev/null | grep -q "^v$CADDY_VERSION "; then
-  tmp="$(mktemp -d)"
-  base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION"
-  tarball="caddy_${CADDY_VERSION}_linux_$GOARCH.tar.gz"
-  curl -fsSL -o "$tmp/$tarball" "$base/$tarball"
-  curl -fsSL -o "$tmp/sums" "$base/caddy_${CADDY_VERSION}_checksums.txt"
-  (cd "$tmp" && grep " $tarball\$" sums | sha512sum -c -)
-  tar -xzf "$tmp/$tarball" -C "$tmp" caddy
-  install -m 0755 "$tmp/caddy" /usr/local/bin/caddy
-  rm -rf "$tmp"
-fi
+# Installed with PROXY=nginx too, so switching back is a re-run without downloads.
+bash "$HERE/caddy/get-caddy.sh"
 
 if [ "$PROXY" = nginx ]; then
   # nginx mainline + its ACME module from nginx.org (signed packages; the OS's automatic updates
@@ -223,6 +213,8 @@ fi
 # The services exit or lose data when they cannot read their files (e.g. restored as root).
 chown -R tether:tether /var/lib/tether
 chown -R tether-api:tether-api /var/lib/tether-api
+# The certificate of Tether Manage as a service (server/manage/install.sh): the front end does not start without it.
+[ ! -d /etc/tether/tls ] || chown -R root:tether-https /etc/tether/tls
 for f in /var/lib/tether/id_ed25519*; do
   case "$f" in *.pub) ;; *) [ ! -e "$f" ] || chmod 0600 "$f" ;; esac
 done

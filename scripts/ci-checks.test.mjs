@@ -11,7 +11,10 @@ test("only the jobs that read a changed file run", () => {
   assert.equal(on("apps/desktop/src/lib/ipc.ts"), "desktop ui");
   assert.equal(on("apps/manage/src-tauri/src/main.rs"), "manage");
   assert.equal(on("deploy/helm/tether-relay/values.yaml"), "server");
+  assert.equal(on("server/hbbs.txt"), "server");
   // Read across folders.
+  assert.equal(on("server/manage/install.sh"), "manage server");
+  assert.equal(on("server/api/src/teamaudit.rs"), "manage server");
   assert.equal(on("docs/policy.md"), "desktop");
   assert.equal(on("docs/examples/download-template.html"), "ui");
   assert.equal(on("apps/manage/src-tauri/src/keys.rs"), "manage server");
@@ -47,8 +50,8 @@ test("the workflow has a job for each area, and the summary needs every job", ()
   for (const a of Object.keys(areas([]))) assert.ok(jobs.includes(a) && yml.includes(`${a}: \${{ steps.areas.outputs.${a} }}`), a);
 });
 
-test("the relay scripts of the install guides can be run as ./install.sh, also from the packed bundle", () => {
-  const files = ["server/backup.sh", "server/install.sh", "server/rotate-key.sh"];
+test("the server scripts of the install guides can be run as ./install.sh, also from the packed bundle", () => {
+  const files = ["server/backup.sh", "server/install.sh", "server/manage/backup.sh", "server/manage/install.sh", "server/rotate-key.sh"];
   const listed = execFileSync("git", ["ls-files", "-s", ...files], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim().split("\n");
   assert.deepEqual(listed.map((l) => `${l.slice(0, 6)} ${l.split("\t")[1]}`), files.map((f) => `100755 ${f}`));
 });

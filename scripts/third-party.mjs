@@ -1,7 +1,8 @@
 // Licence notices of the third-party code inside a download: Rust crates, npm packages, vcpkg
 // libraries. Runs as a part of every app build (npm run licenses, tauri.conf.json) and of
 // scripts/package-relay.sh. Tests: node --test scripts/third-party.test.mjs
-//   node scripts/third-party.mjs <out.html|out.txt> <Cargo.toml>... [--npm <dir>] [--vcpkg] [--target <triple>]
+//   node scripts/third-party.mjs <out.html|out.txt> <Cargo.toml>... [--npm <dir>] [--vcpkg] [--target <triple>] [--features <list>]
+// --features: the crates of a build with only these features (Tether Manage as a service has no Tauri).
 // Fails rather than leaving something out: without the sources of a dependency there are no notices.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -39,8 +40,8 @@ export function shipped(meta) {
   return meta.packages.filter((p) => seen.has(p.id));
 }
 
-function crates(manifest, target) {
-  const args = ["metadata", "--format-version", "1", "--locked", "--manifest-path", manifest, ...(target ? ["--filter-platform", target] : [])];
+function crates(manifest, target, features) {
+  const args = ["metadata", "--format-version", "1", "--locked", "--manifest-path", manifest, ...(target ? ["--filter-platform", target] : []), ...(features ? ["--no-default-features", "--features", features] : [])];
   const meta = JSON.parse(execFileSync("cargo", args, { maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "inherit"] }));
   return shipped(meta).map((p) => {
     const dir = dirname(p.manifest_path);
@@ -99,15 +100,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const npmDir = option("--npm");
   // Tauri names the target of the build; a universal Mac app holds the same crates for both processors.
   const target = (option("--target") ?? process.env.TAURI_ENV_TARGET_TRIPLE)?.replace("universal-", "aarch64-");
+  const features = option("--features");
   const native = args.includes("--vcpkg") && args.splice(args.indexOf("--vcpkg"), 1);
   const [out, ...manifests] = args;
   if (!out || !manifests.length) {
-    console.error("usage: third-party.mjs <out.html|out.txt> <Cargo.toml>... [--npm <dir>] [--vcpkg] [--target <triple>]");
+    console.error("usage: third-party.mjs <out.html|out.txt> <Cargo.toml>... [--npm <dir>] [--vcpkg] [--target <triple>] [--features <list>]");
     process.exit(2);
   }
   const root = process.env.VCPKG_INSTALLED_ROOT ?? (process.env.VCPKG_ROOT && join(process.env.VCPKG_ROOT, "installed"));
   if (native && !root) throw new Error("set VCPKG_ROOT: the licences of the native libraries are read there");
-  const all = [...manifests.flatMap((m) => crates(m, target)), ...(npmDir ? npm(npmDir) : []), ...(native ? vcpkg(root) : [])];
+  const all = [...manifests.flatMap((m) => crates(m, target, features)), ...(npmDir ? npm(npmDir) : []), ...(native ? vcpkg(root) : [])];
   const text = render(all);
   writeFileSync(out, out.endsWith(".html") ? html(text) : text);
   console.log(`${out}: ${all.length} packages, ${all.filter((p) => !p.texts.length).length} without a licence text of their own`);

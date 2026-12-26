@@ -478,7 +478,8 @@ and, unless issued for one Tether ID, reusable until they expire or are revoked.
 Relays, Tether Manage and the apps may run different versions for a while. This order never stops anybody:
 
 1. **Every relay**, one at a time, the backup first ([deployment.md](deployment.md#updating-a-relay)).
-2. **Every copy of Tether Manage**, on every administrator's PC, before anything new is published.
+2. **Every copy of Tether Manage**, on every administrator's PC, before anything new is published. Then the
+   [service](manage-service.md#updating), if you run one.
 3. **The apps**, with a staged rollout.
 4. **Last, what only new versions understand:** the first signed team document, the first key entry with Tether
    Manage roles (0.8.0), policy features of the new version, stricter relay settings (`TETHER_SIG_V1=off`,
@@ -497,6 +498,7 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
 | Newer Tether Manage, relay before 0.7.0 | A policy with `health.agent` and every team document are refused with 400; the rest works |
 | Relay before 0.8.0, team document with [Tether Manage roles of a key entry](management.md#tether-manage-roles-of-a-key-entry) | It refuses the document, and a proposal of one, with 400 (``unknown field `manage` ``) and keeps the one it has |
 | Tether Manage before 0.8.0, such a document live | On every relay: its Team page does not open and cannot publish the team document; everything else works. **While one relay still serves the old document** it opens that one and can publish it over the new one: update every copy first, and publish until every relay has the new one |
+| [Tether Manage as a service](manage-service.md) (0.8.0), relay before 0.8.0 | Local accounts cannot get a role, because that relay refuses the document (above) |
 | Apps (Tether, TetherQS) of any version, such a document live | No difference: they read only the sign-in settings, which are signed apart |
 | Relays of different versions | Devices keep the newest policy they saw. Sign-in is refused while one relay offers it and another does not |
 | Relay of 0.7.2 or newer, app before 0.7.2 | Works with `HOST_KEYS=count`. With `enforce` a refused older app takes a new ID ([deployment.md](deployment.md#changed-device-keys-host_keys)) |

@@ -19,6 +19,7 @@ is left.
 | Device identity key (Ed25519) | Each device's config file (`Tether.toml`), unencrypted, `0600` on Unix |
 | Server key (Ed25519) | `/var/lib/tether/id_ed25519` on every relay node |
 | Admin key, updater key | Tether Manage vault on the admin's PC (argon2id + XChaCha20-Poly1305) |
+| Accounts of Tether Manage as a service (optional) | `/var/lib/tether-manage` on its server (`0700`): each person's key, sealed with their password; drafts; the service's log and its key. Never the admin or updater key |
 | Host secrets at rest | Permanent password hash, 2FA secret, remembered passwords (obfuscated, see below) |
 | Metadata | Device IDs, IPs, machine uuids, connection times on hbbs/hbbr/tether-api; audit log |
 | Device health reports | `status/` on each relay: pinned device keys, the last report and the history of each device that runs a monitoring agent; readable by the relay operator and team members |
@@ -33,7 +34,10 @@ is left.
    server key), which is the one place a relay node is trusted with more than availability.
 3. **Admin PC ↔ everything**: the admin key signs policies, server key lists, team documents and
    custom apps; the updater key signs code. Clients verify both against compiled-in public keys.
-4. **Local user ↔ Tether processes**: the local IPC and config folder; Tether's own windows are
+4. **Browser ↔ Tether Manage as a service ↔ relays** (optional): HTTPS from the office network or VPN only. The service acts at the
+   relays for the people signed in, with their roles; the relays refuse it every signing route
+   ([below](#tether-manage-as-a-service)).
+5. **Local user ↔ Tether processes**: the local IPC and config folder; Tether's own windows are
    guarded against remote input ([below](#tethers-own-windows-are-for-the-local-user-only-056)).
 
 ### Actors
@@ -55,6 +59,7 @@ is left.
 | Malicious update server (compromised relay serving `/download/`) | Withhold updates; serve an old copy of the signed release index (a device that already accepted a newer serial refuses it) | Make a client run code not signed by the updater key (minisign key `1AD0C3FBDCA3B4EA`, verified before install); change version, minimum version or rollout (the release index is signed by the admin key; the unsigned `latest.json` is not read by builds with `REQUIRE_SIGNED_INDEX`); offer an older signed build under a higher version (the signed trusted comment names file and version) | Denial of service: no updates while the device reaches no other source (after 30 days the app warns that the update information is out of date). Builds before the signed index: W9 |
 | Holder of an enrolment grant (public: it is in the policy) | Enrol agents for Tether IDs whose identity key it holds, up to 30 new pins a minute per IP and `STATUS_MAX_DEVICES` | Enrol or link anything without a Tether proof by the key hbbs holds for the ID named; read anything | Many fake agents for IDs it registered itself (hbbs accepts new IDs freely): revoke the grant, remove their devices, renew |
 | Person with a Tether Manage role (signed in, or a key entry with the role; no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session or key entry on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
+| Whoever controls the server of Tether Manage as a service (intruder or its administrator) | Act as the people signed in at that time, within their Tether Manage roles: read device lists, session logs and support files, delete tickets, remove devices, revoke tokens, store or remove proposals; show false pages; learn passwords typed meanwhile | Sign or publish anything, give anyone a role, start or see a session, run code on a device (it has no admin or updater key; the relays refuse a session or key entry on every signing route); change what a relay recorded | A key holder who signs a false proposal; accounts' keys work until their entries are removed from the team document ([after a break-in](docs/manage-service.md#after-a-break-in)) |
 | Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; in apps built with the agent switch, set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
 | Mac build runner sender | Run signed jobs on the build Mac | Run unsigned jobs, act as another sender, replay jobs ([docs/mac-build-runner.md](docs/mac-build-runner.md#security-model)) | A job is arbitrary code as the Mac user |
 
@@ -283,6 +288,27 @@ refused tokens a minute per key; requests without `kid` (desktops before 0.7.0) 
 every key entry outside the state lock, at most two at a time (`429 busy` beyond); at most 2 000
 entries and 256 KiB per document (a plain roster 500 and 64 KiB), 5 000 sessions; body limit 512 KiB
 (tags); `team/team.json`, `team/sessions.json` and `team/tags.json` are `0600`.
+
+### Tether Manage as a service
+
+Optional, from 0.8.0 ([docs/manage-service.md](docs/manage-service.md)): the pages of Tether Manage for several people in a browser,
+from a Linux server of the organisation. Its design rule: **it holds no key that signs for the organisation**, so a break-in
+there gives an intruder the roles of the people signed in and nothing more. Review and signing happen in the app on a
+key holder's PC, because a server somebody controls can show a false comparison.
+
+- **Commands.** It offers a fixed list (`apps/manage/src-tauri/src/service.rs::COMMANDS`; a test compares it with the
+  app's commands). Relays and admin public key come from its configuration file only; there is no built-in value.
+- **People.** A local account has its own key, sealed with the person's password (argon2id, XChaCha20-Poly1305), and a one-time
+  code at sign-in. It has rights only when a key holder has entered the key in the signed team document. The code
+  protects the sign-in page only: from a copy of the disk or a backup a password can be guessed offline.
+- **Network.** It listens on 127.0.0.1. The web server in front lets in only the networks in `MANAGE_ALLOW`, for which the
+  installer has no default; opening the page to everybody needs `MANAGE_ALLOW=all` and gives a warning on each run. With an own web
+  server that limit is the administrator's task.
+- **The server.** Its own system user without any capability, `0700` data, a read-only system, a system call filter, no core dumps and
+  a memory limit (`server/manage/tether-manage.service`). `manage.env` is readable by root only, the TLS key by root
+  and the web server.
+- **Its log.** Chained like the team audit log, with signed heads left on the relays. If it cannot be written, sign-ins and changes are
+  refused. From a break-in on, new entries can be false or missing.
 
 ### Device status (health reports)
 
@@ -955,6 +981,8 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
   ([docs/sign-in.md](docs/sign-in.md#what-was-checked)).
 - The team audit log shows changes only against a chain head kept elsewhere: whoever controls a
   relay can rewrite or stop its log ([Team access](#team-access)).
+- Tether Manage as a service gives no protection against the people who administer its server, and its local accounts have no
+  end date ([Tether Manage as a service](#tether-manage-as-a-service)).
 - A device's Tether ID in the health view rests on a Tether proof (which rests on hbbs's record of
   the ID's key, W8), or on a token issued for that ID or a technician's confirmation, both the word
   of a trusted person ([Device status](#device-status-health-reports)). On a machine with Tether's
