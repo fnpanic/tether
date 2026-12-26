@@ -45,7 +45,7 @@ const cell = (s: string) => (/[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[
 
 /** CSV of the records (one line each, header first); cells that a spreadsheet would run are quoted. */
 export function activityCsv(rs: ActivityRecord[]): string {
-  const head = ["time (UTC)", "relay", "person", "oid", "event", "target", "detail", "result", "self-reported", "ip"];
-  const rows = rs.map((r) => [new Date(r.ts * 1000).toISOString(), r.relay, who(r), r.actor?.oid ?? "", r.event, targetText(r), detailText(r), r.result?.toString() ?? "", r.self_reported ? "yes" : "", r.ip ?? ""]);
+  const head = ["time (UTC)", "relay", "person", "oid", "event", "target", "detail", "result", "self-reported", "ip", "key id"];
+  const rows = rs.map((r) => [new Date(r.ts * 1000).toISOString(), r.relay, who(r), r.actor?.oid ?? "", r.event, targetText(r), detailText(r), r.result?.toString() ?? "", r.self_reported ? "yes" : "", r.ip ?? "", r.actor?.key_fingerprint ?? ""]);
   return [head, ...rows].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

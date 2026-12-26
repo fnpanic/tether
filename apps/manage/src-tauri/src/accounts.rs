@@ -284,8 +284,13 @@ pub fn ask(what: &str, name: &str) -> R<()> {
     let key = std::fs::read_to_string(dir.join("admin.key")).map_err(no)?;
     let mut s = std::os::unix::net::UnixStream::connect(dir.join("admin.sock")).map_err(no)?;
     writeln!(s, "{}", json!({"key": key, "do": what, "name": name})).map_err(no)?;
+    // Longer than one waits for a password that is being calculated.
+    s.set_read_timeout(Some(std::time::Duration::from_secs(60))).map_err(no)?;
     let mut line = String::new();
-    BufReader::new(s.take(1 << 20)).read_line(&mut line).map_err(no)?;
+    BufReader::new(s.take(1 << 20)).read_line(&mut line).map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock => "The service did not answer within a minute. Restarting it (systemctl restart tether-manage) signs everybody out; then try again.".into(),
+        _ => no(e),
+    })?;
     let v: Value = serde_json::from_str(&line).map_err(|_| "The service sent no answer.".to_owned())?;
     match v["error"].as_str() {
         Some(e) => Err(e.to_owned()),

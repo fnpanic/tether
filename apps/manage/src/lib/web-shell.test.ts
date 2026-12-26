@@ -4,14 +4,15 @@ import { after, beforeEach, test } from "node:test";
 import { createServer } from "vite";
 
 type Seen = { path: string; tab: string; active: string; args: any };
+type Answer = [number, unknown, Record<string, string>?];
 let seen: Seen[] = [];
 /** The service's answers, by path; a list is used up one by one. */
-let answers: Record<string, (args: any) => [number, unknown] | Promise<[number, unknown]>> = {};
+let answers: Record<string, (args: any) => Answer | Promise<Answer>> = {};
 globalThis.fetch = async (path: any, init: any = {}) => {
   const args = init.body ? JSON.parse(init.body) : undefined;
   seen.push({ path, tab: init.headers?.["X-Tether-Tab"], active: init.headers?.["X-Tether-Active"], args });
-  const [status, body] = await (answers[path] ?? (() => [200, null] as [number, unknown]))(args);
-  return new Response(JSON.stringify(body), { status });
+  const [status, body, headers] = await (answers[path] ?? (() => [200, null] as [number, unknown]))(args);
+  return new Response(JSON.stringify(body), { status, headers });
 };
 const me = (name: string) => ({ signed_in: true, version: "0.8.0", methods: ["local"], person: { name, roles: ["policy-editor"], source: "local", key: `key-${name}` }, idle_s: 900, ends_at: 0, renew_at: null, warning: null });
 const ended: [number, unknown] = [401, { error: "Your session has ended.", ended: true }];
@@ -68,6 +69,29 @@ test("a request refused at the end of the session is sent again after the sign-i
   assert.equal(await sent, "stored");
   await later;
   assert.deepEqual(cmds().filter((c) => c.path.endsWith("proposal_put")).map((c) => c.args), [{ note: "typed" }, { note: "typed" }]);
+});
+
+test("why the session ended: from a refused request, from the service, and gone after the sign-in", async () => {
+  answers["/api/cmd/features"] = () => [401, { error: "Removed.", ended: true }];
+  void ipc.invoke("features");
+  await tick();
+  assert.equal(shell.current().why, "Removed.");
+  answers["/api/cmd/features"] = () => [200, null];
+  await signIn("anna");
+  assert.equal(shell.current().why, null);
+  answers["/api/me"] = () => [200, { signed_in: false, version: "0.8.0", why: "Too old." }];
+  await shell.refresh();
+  assert.deepEqual([shell.current().live, shell.current().why], [false, "Too old."]);
+});
+
+test("the end of a long sign-in is counted from now, whatever this PC's clock says", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 86_400_000 });
+  const ending = async (ends_in: number) => {
+    answers["/api/me"] = () => [200, { ...me("anna"), ends_at: 1_795_000_000, ends_in }];
+    await shell.refresh();
+    return shell.current().ending;
+  };
+  assert.deepEqual([await ending(3600), await ending(100)], [null, "longest"]);
 });
 
 test("what one person left unsent never goes out under another name", async () => {
@@ -152,8 +176,7 @@ test("a sign-out does not wait for ever", async (t) => {
 });
 
 test("a support file is only saved when it is the one on the page", async () => {
-  answers["/api/cmd/diag_open"] = () => [200, { size: 999 }];
-  answers["/api/cmd/diag_zip"] = () => [200, "another tab's"];
+  answers["/api/cmd/diag_zip"] = () => [200, "opened later", { "Content-Disposition": 'attachment; filename="diagnostics-B.zip"' }];
   await assert.rejects(ipc.invoke("diag_save", { path: "a.zip", ticket: "A", relay: "r" }), /another upload was opened/);
   assert.deepEqual(cmds().map((c) => c.args), [{ ticket: "A", relay: "r" }, {}]);
 });

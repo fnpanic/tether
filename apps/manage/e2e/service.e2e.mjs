@@ -6,53 +6,19 @@
 // Browsers from apps/desktop (npx playwright-core install); without CI one that is not installed is left out.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { addGroup, button, check, download, ended, enrol, failures, go, nav, playwright, seen, sheet, signIn as fill, until, watched } from "./browser.mjs";
 import { CODE, HEADERS, mockInvoke, PASSWORD, startService } from "./service-mock.mjs";
 
-const playwright = createRequire(new URL("../../desktop/package.json", import.meta.url))("playwright-core");
 const engines = process.argv[2] ? [process.argv[2]] : ["chromium", "firefox", "webkit"];
 const SHOTS = process.env.SHOTS;
-let failures = 0;
-const check = (what, ok, detail = "") => {
-  console.log(`${ok ? "PASS" : "FAIL"} ${what}${!ok && detail ? `  (${detail})` : ""}`);
-  if (!ok) failures++;
-};
-const until = async (fn, timeout = 10_000) => {
-  for (const end = Date.now() + timeout; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await Promise.resolve(fn()).catch(() => false)) return true;
-  return false;
-};
-const seen = (l) => l.first().waitFor({ timeout: 10_000 }).then(() => true, () => false);
 
 async function run(name) {
   const browser = await playwright[name].launch();
   const svc = await startService();
   const tag = (s) => `[${name}] ${s}`;
-  const problems = [];
-  /** The questions the pages asked, and whether the next ones are answered with Cancel. */
-  const asked = [];
-  let refuse = false;
-  const context = async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
-    ctx.setDefaultTimeout(15_000);
-    ctx.on("request", (r) => /^(blob:|data:)/.test(r.url()) || new URL(r.url()).origin === svc.url || problems.push(`request to ${r.url()}`));
-    // WebKit reports every <select> as an inline style, also one on an empty page: its own inner element.
-    await ctx.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => (e.target.tagName === "SELECT" && !e.target.hasAttribute("style")) || console.log(`BLOCKED ${e.violatedDirective} ${e.blockedURI} ${e.target.outerHTML?.slice(0, 100)}`)));
-    ctx.on("page", (p) => {
-      p.on("pageerror", (e) => problems.push(`script error: ${e}`));
-      p.on("console", (m) => m.text().startsWith("BLOCKED") && problems.push(m.text()));
-      p.on("dialog", (d) => (asked.push(d.message()), refuse ? d.dismiss() : d.accept()));
-    });
-    return ctx;
-  };
-  const button = (p, n) => p.getByRole("button", { name: n, exact: typeof n === "string" });
-  const signIn = async (p, who, code = CODE, password = PASSWORD) => {
-    await p.getByRole("textbox", { name: "Name", exact: true }).fill(who);
-    await p.getByRole("textbox", { name: "Password", exact: true }).fill(password);
-    await p.getByRole("textbox", { name: /^Code/ }).fill(code);
-    await button(p, "Sign in").click();
-  };
-  const nav = (p) => p.getByRole("navigation", { name: "Sections" });
-  const go = (p, page) => nav(p).getByRole("button", { name: new RegExp(`^${page}( ?\\d+)?$`) }).click();
+  const w = watched(browser, svc.url);
+  const { problems, asked, context } = w;
+  const signIn = (p, who, code = CODE, password = PASSWORD) => fill(p, who, password, code);
   const enter = async (ctx, who) => {
     const p = await ctx.newPage();
     await p.goto(svc.url);
@@ -60,7 +26,6 @@ async function run(name) {
     await nav(p).waitFor();
     return p;
   };
-  const ended = (p) => p.getByRole("dialog", { name: "Your session has ended" });
   const saved = () => svc.log.filter((r) => r.path === "/api/cmd/policy_save_draft" && r.status === 200);
 
   /** Every request answered, and no new one for a moment. */
@@ -78,20 +43,14 @@ async function run(name) {
   await p.goto(`${svc.url}/enrol#good-link`);
   check(tag("the secret is shown, as QR code and as text"), (await seen(p.getByRole("img", { name: /^QR code/ }))) && (await p.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP").isVisible()));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/enrol-${name}.png`, fullPage: true });
-  const enrol = async (password, again, code) => {
-    await p.getByRole("textbox", { name: /^Password/ }).fill(password);
-    await p.getByRole("textbox", { name: "Repeat password" }).fill(again);
-    await p.getByRole("textbox", { name: "Code" }).fill(code);
-    await button(p, "Set up the account").click();
-  };
-  await enrol("short", "short", CODE);
+  await enrol(p, "short", "short", CODE);
   check(tag("a short password is refused"), await seen(p.getByRole("alert").getByText("The password needs at least 14 characters.")));
-  await enrol(PASSWORD, `${PASSWORD}x`, CODE);
+  await enrol(p, PASSWORD, `${PASSWORD}x`, CODE);
   check(tag("a mistyped password is refused"), await seen(p.getByText("The passwords do not match.")));
   check(tag("nothing was sent for them"), !svc.log.some((r) => r.path === "/api/enrol/finish"));
-  await enrol(PASSWORD, PASSWORD, "999999");
+  await enrol(p, PASSWORD, PASSWORD, "999999");
   check(tag("a wrong code can be corrected"), (await seen(p.getByText(/^The code is wrong/))) && (await p.getByRole("textbox", { name: /^Password/ }).inputValue()) === PASSWORD);
-  await enrol(PASSWORD, PASSWORD, "123 456");
+  await enrol(p, PASSWORD, PASSWORD, "123 456");
   check(tag("the fingerprint to read to the key holder"), (await seen(p.getByText("0A11-0000-0000-0007"))) && (await p.getByText("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").isVisible()));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/enrolled-${name}.png`, fullPage: true });
   check(tag("the used link is out of the address"), p.url() === `${svc.url}/`);
@@ -144,12 +103,13 @@ async function run(name) {
   await button(p, "Deny").click();
   await go(p, "Policy");
   await quiet();
-  svc.endSessions();
+  const removed = "You are signed out: this account is no longer accepted.";
+  svc.endSessions(removed);
   let count = saved().length;
   await button(p, "New group").click();
   await p.getByRole("textbox", { name: /^Name / }).fill("Night shift");
   await button(p, "Create").click();
-  check(tag("the end of the session shows on top"), await seen(ended(p)));
+  check(tag("the end of the session shows on top, with its reason"), (await seen(ended(p).getByText(removed))) && !(await ended(p).getByText(/without use/).count()));
   await p.keyboard.press("Escape");
   await p.keyboard.press("Escape");
   check(tag("and cannot be closed; the change is still there"), (await seen(ended(p))) && (await p.getByText("Night shift").first().isVisible()) && saved().length === count);
@@ -177,9 +137,16 @@ async function run(name) {
   check(tag("a used page says so once a minute"), (await minute()).some((r) => r.path.startsWith("/api/cmd/") && r.active === "1"));
   await quiet();
   check(tag("an unused one only asks"), (await minute()).every((r) => r.path === "/api/me"));
-  svc.endSessions();
+  const soon = q.getByText(/^You will be signed out in about two minutes/);
+  check(tag("no notice while there is time"), !(await soon.count()));
+  await q.clock.fastForward(12 * 60_000);
+  check(tag("shortly before the end an unused page says so"), await seen(soon));
+  let asks = svc.log.length;
+  await q.mouse.move(310, 310);
+  check(tag("and use keeps the session, at once"), (await until(() => svc.log.slice(asks).some((r) => r.path.startsWith("/api/cmd/") && r.active === "1"))) && (await until(async () => !(await soon.count()))));
+  svc.endSessions("You were signed out after 15 minutes without use.");
   await minute();
-  check(tag("and finds the session ended"), await seen(ended(q)));
+  check(tag("and finds the session ended, and why"), await seen(ended(q).getByText("You were signed out after 15 minutes without use.")));
   await signIn(ended(q), "erika");
   await nav(q).waitFor();
   await q.close();
@@ -187,7 +154,7 @@ async function run(name) {
   // ---- Somebody else signs in instead.
   await go(p, "Policy");
   await quiet();
-  svc.endSessions();
+  svc.endSessions(removed);
   count = saved().length;
   await button(p, "New group").click();
   await p.getByRole("textbox", { name: /^Name / }).fill("Only Erika");
@@ -210,11 +177,6 @@ async function run(name) {
 
   // ---- Two tabs of one person: only the one that loaded the draft last saves it.
   await go(p, "Policy");
-  const addGroup = async (t, g) => {
-    await button(t, "New group").click();
-    await t.getByRole("textbox", { name: /^Name / }).fill(g);
-    await button(t, "Create").click();
-  };
   await go(q, "Policy");
   await addGroup(q, "From the new tab");
   await until(() => "From the new tab" in (saved().at(-1)?.args.bundle.groups ?? {}));
@@ -230,7 +192,6 @@ async function run(name) {
 
   // ---- Two people: a proposal, and a colleague who builds on it.
   await button(p, "Propose…").click();
-  const sheet = (t) => t.getByRole("dialog", { name: /^Propose/ });
   const note = `Two groups (${name})`; // the browsers share one service
   await sheet(p).getByRole("textbox").fill(note);
   await until(() => button(sheet(p), "Propose").isEnabled());
@@ -253,6 +214,17 @@ async function run(name) {
   check(tag("proposing says that another one waits"), await seen(sheet(q).getByText(/already waiting, from .*Paul Planner/)));
   if (SHOTS) await q.screenshot({ path: `${SHOTS}/propose-${name}.png` });
   await button(sheet(q), "Cancel").click();
+  check(tag("somebody else's proposal has no Remove"), !(await button(row, "Remove").count()));
+
+  // ---- A relay that keeps a proposal somebody removes.
+  const own = p.getByRole("listitem").filter({ hasText: note });
+  svc.answer = (cmd) => (cmd === "proposal_delete" ? [200, [{ server: "https://r.example", ok: false, error: "Refused by the relay (HTTP 403: no)" }, { server: "https://gone.example", ok: false, error: "Not found (HTTP 404: no)" }]] : null);
+  await button(own, "Remove").click();
+  const kept = p.getByRole("alert").getByText("Not removed: r.example: Refused by the relay (HTTP 403: no)", { exact: true });
+  check(tag("a refused removal says so, and the proposal stays"), (await seen(kept)) && (await own.isVisible()));
+  svc.answer = () => null;
+  await button(own, "Remove").click();
+  check(tag("removed: it is gone, and so is the message"), await until(async () => !(await own.count()) && !(await kept.count())));
 
   // ---- "Start from this" and a sign-out ask before they drop an unsent team draft.
   const denied = "22222222-2222-3333-4444-555555555555";
@@ -267,7 +239,12 @@ async function run(name) {
   await q.getByRole("textbox", { name: "Object id to deny" }).fill(denied);
   await button(q, "Deny").click();
   const damaged = q.getByRole("listitem").filter({ hasText: "Unreadable proposal" });
-  check(tag("an unreadable proposal can only be removed"), (await seen(damaged)) && (await damaged.getByRole("button").allInnerTexts()).join() === "Remove");
+  check(tag("an unreadable proposal is a key holder's to remove"), (await seen(damaged)) && !(await damaged.getByRole("button").count()));
+  const holder = await context();
+  const k = await enter(holder, "karl");
+  await go(k, "Team");
+  check(tag("who can do only that with it"), (await seen(k.getByRole("listitem").filter({ hasText: "Unreadable proposal" }))) && (await k.getByRole("listitem").filter({ hasText: "Unreadable proposal" }).getByRole("button").allInnerTexts()).join() === "Remove");
+  await holder.close();
   await go(q, "Devices");
   await button(q, "Propose…").click();
   await until(() => button(sheet(q), "Propose").isEnabled());
@@ -279,7 +256,7 @@ async function run(name) {
   const held = new Promise((ok) => (arrive = ok));
   svc.answer = async (cmd, a) => (cmd === "team_load" ? (await held, null) : answer(cmd, a));
   await go(q, "Team");
-  refuse = true;
+  w.refuse = true;
   asked.length = 0;
   await button(q, "Start from this").click();
   check(tag("Start from this asks while the page still loads"), await until(() => asked.some((m) => m.startsWith("Start from this"))));
@@ -291,7 +268,7 @@ async function run(name) {
   check(tag("a sign-out asks about the team draft"), await until(() => asked.some((m) => m.includes("team document"))));
   await quiet();
   check(tag("refused: still signed in"), (await nav(q).isVisible()) && (await q.getByText(denied).isVisible()));
-  refuse = false;
+  w.refuse = false;
   await go(q, "Policy");
 
   // ---- The service's warning, on every page.
@@ -309,20 +286,33 @@ async function run(name) {
   await ctx.close();
   svc.warning = null;
 
+  // ---- A proposed team change is not lost with a sign-out.
+  ctx = await context();
+  p = await enter(ctx, "erika");
+  await go(p, "Team");
+  await p.getByRole("textbox", { name: "Object id to deny" }).fill(denied);
+  await button(p, "Deny").click();
+  await button(p.locator("header"), "Propose…").click();
+  await until(() => button(sheet(p), "Propose").isEnabled());
+  await button(sheet(p), "Propose").click();
+  await seen(sheet(p).getByText("proposal stored"));
+  await button(sheet(p), "Done").click();
+  asked.length = 0;
+  await button(p, "Sign out").click();
+  check(tag("a proposed team change: a sign-out does not ask"), (await seen(p.getByRole("heading", { name: "Sign in to Tether Manage" }))) && !asked.length, asked.join());
+  await ctx.close();
+
   // ---- Files: downloads, and hashes made in the browser.
   ctx = await context();
   p = await enter(ctx, "otto");
-  const download = async (b) => {
-    const [d] = await Promise.all([p.waitForEvent("download"), b.click()]);
-    return [d.suggestedFilename(), readFileSync(await d.path())];
-  };
+  const saveAs = (b) => download(p, b, readFileSync);
   await go(p, "Team activity");
   check(tag("Team activity has this service"), await seen(p.getByRole("cell", { name: "This service" })));
-  let [file, data] = await download(button(p, "Export CSV…"));
+  let [file, data] = await saveAs(button(p, "Export CSV…"));
   check(tag("Team activity as CSV"), file === "tether-team-activity.csv" && data.toString().includes("This service,Erika Editor"), file);
   await go(p, "Sessions");
   await until(() => button(p, "Export CSV").isEnabled());
-  [file, data] = await download(button(p, "Export CSV"));
+  [file, data] = await saveAs(button(p, "Export CSV"));
   check(tag("Sessions as CSV"), /^tether-sessions-.*\.csv$/.test(file) && data.length > 100, file);
   check(tag("exports are recorded"), await until(() => svc.log.filter((r) => r.path === "/api/cmd/audit_export" && r.status === 200).length === 2));
   await go(p, "Diagnostics");
@@ -330,7 +320,7 @@ async function run(name) {
   await button(p, "Save zip…").waitFor();
   // Another tab of the same person opens another customer's upload.
   await p.evaluate(() => fetch("/api/cmd/diag_open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: "OTHER234", relay: "https://r.example" }) }));
-  [file, data] = await download(button(p, "Save zip…"));
+  [file, data] = await saveAs(button(p, "Save zip…"));
   check(tag("a support file as zip, the one on the page"), file === "tether-diagnostics-K7Q2M9XD.zip" && data.toString("latin1").startsWith("PK") && data.toString("latin1").includes("K7Q2M9XD"), `${file} ${data.toString("latin1")}`);
   await button(p, "Close").click().catch(() => p.keyboard.press("Escape"));
   asked.length = 0;

@@ -36,9 +36,11 @@ export const PEOPLE = {
   karl: { name: "Karl Keys", roles: ["key-holder"], key: "0A11-0000-0000-0006" },
   // The layout audit shows the service's warning with this one.
   vera: { name: "Vera Viewer", roles: ["auditor"], key: "0A11-0000-0000-0008", warning: "The audit log of this server cannot be written: sign-ins and changes are refused until there is room again." },
+  // Its session is always about to end: the notice for the layout audit.
+  ida: { name: "Ida Idle", roles: ["auditor"], key: "0A11-0000-0000-0009", idle: 100 },
   nina: { name: "Nina New", roles: [], key: "0A11-0000-0000-0007", pending: true },
 };
-/** The headers of every answer: files of its own only, no inline script or style, no framing. */
+/** The headers of every answer (front.rs `reply`): files of its own only, no inline script or style, no framing. */
 export const HEADERS = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
@@ -47,19 +49,20 @@ export const HEADERS = {
   "Cache-Control": "no-store",
   "Strict-Transport-Security": "max-age=31536000",
   "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
 };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
 const now = () => Math.floor(Date.now() / 1000);
 
-/** `log`: every request; `warning`, `answer(cmd, args, person)` (an own [status, body]): set by a test. */
+/** `log`: every request; `endSessions(why)`; `warning`, `answer(cmd, args, person)` (an own [status, body]): set by a test. */
 export async function startService(port = 0) {
-  const s = { url: "", log: [], warning: null, answer: () => null, sessions: new Map(), endSessions: () => s.sessions.clear(), stop: () => (server.closeAllConnections(), server.close()) };
+  const s = { url: "", log: [], warning: null, answer: () => null, sessions: new Map(), ended: new Map(), endSessions: (why) => { for (const id of s.sessions.keys()) s.ended.set(id, why); s.sessions.clear(); }, stop: () => (server.closeAllConnections(), server.close()) };
   // Everybody has an own policy draft, the tab that last loaded it, and one opened support file for all tabs.
   const drafts = {}, tabs = {}, uploads = {}, tokens = new Set(["good-link", "layout-audit"]);
 
-  const me = (who) => ({
-    signed_in: !!who, version: "0.8.0", methods: ["local"],
-    ...(who && { person: { name: PEOPLE[who].name, roles: PEOPLE[who].roles, source: "local", key: PEOPLE[who].key }, idle_s: 900, ends_at: now() + 36_000, renew_at: null, warning: s.warning ?? PEOPLE[who].warning ?? null }),
+  const me = (who, why) => ({
+    signed_in: !!who, version: "0.8.0", methods: ["local"], why,
+    ...(who && { person: { name: PEOPLE[who].name, roles: PEOPLE[who].roles, source: "local", key: PEOPLE[who].key }, idle_s: PEOPLE[who].idle ?? 900, ends_at: now() + 36_000, ends_in: 36_000, renew_at: null, warning: s.warning ?? PEOPLE[who].warning ?? null }),
   });
   const run = async (who, cmd, args, tab) => {
     const own = await s.answer(cmd, args, who);
@@ -81,7 +84,7 @@ export async function startService(port = 0) {
       drafts[who] = [args.bundle, args.base];
       return [200, null];
     }
-    if (cmd === "diag_zip") return uploads[who] ? [200, uploads[who]] : [400, { error: "Open a diagnostics upload first." }];
+    if (cmd === "diag_zip") return uploads[who] ? [200, uploads[who], { "Content-Disposition": `attachment; filename="diagnostics-${/[A-Z0-9]{8}/.exec(uploads[who].toString("latin1"))[0]}.zip"` }] : [400, { error: "Open a diagnostics upload first." }];
     const v = structuredClone(await mockInvoke(cmd, args));
     if (cmd === "state") return [200, { ...v, exists: false, unlocked: false, admin_pub: null, updater_pub: null, signin: {}, data_dir: "" }];
     if (cmd === "diag_open") {
@@ -112,7 +115,7 @@ export async function startService(port = 0) {
     };
     if (req.method === "GET") {
       if (pathname === "/healthz") return send(200, "ok", { "Content-Type": "text/plain" });
-      if (pathname === "/api/me") return send(200, me(who));
+      if (pathname === "/api/me") return send(200, me(who, s.ended.get(sid)));
       const file = pathname === "/" || pathname === "/enrol" ? "index.html" : pathname.slice(1);
       try {
         const data = readFileSync(resolve(DIST, file.replace(/\.\./g, "")));
@@ -143,7 +146,7 @@ export async function startService(port = 0) {
       return send(200, { name: "nina", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", fingerprint: PEOPLE.nina.key });
     }
     if (!pathname.startsWith("/api/cmd/")) return send(404, { error: "Not found." });
-    if (!who) return send(401, { error: "Your session has ended. Sign in again.", ended: true });
+    if (!who) return send(401, { error: s.ended.get(sid) ?? "You are not signed in.", ended: true });
     try {
       send(...(await run(who, pathname.slice(9), a, entry.tab)));
     } catch (e) {

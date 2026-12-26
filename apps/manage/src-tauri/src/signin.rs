@@ -129,6 +129,10 @@ fn signed(relay: &str, method: &str, path: &str, body: &[u8]) -> R<(u16, Vec<u8>
     let sig = reqauth::sign_request_for_kid(&SESSION_KEY, relay, method, path, body, crate::api::now());
     let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let mut rq = client(relay)?.request(m, format!("{}{path}", relay.trim_end_matches('/'))).header(reqauth::HEADER, sig);
+    if method == "GET" {
+        // Asked while somebody waits, and again and again.
+        rq = rq.timeout(crate::api::QUICK);
+    }
     if !body.is_empty() {
         rq = rq.header("Content-Type", "application/json").body(body.to_vec());
     }

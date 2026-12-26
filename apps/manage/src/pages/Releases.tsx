@@ -864,7 +864,7 @@ export function Releases() {
             setFile("");
             // A reviewed proposal is published now: it leaves the relays' list (as the person, when signed in).
             if (fromProposal && r.some((x) => x.ok)) {
-              removeProposal(fromProposal).catch(() => {});
+              removeProposal(fromProposal).catch((e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
               setFromProposal(null);
             }
             return r;

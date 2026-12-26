@@ -3,98 +3,12 @@
 # Caddy, empty folders over /etc and so on, and stand-ins for systemd and the user accounts:
 #   scripts/test-manage-service-install.sh [tools-dir] [tether-manage-server]
 #                                          (scripts/fetch-monitoring-tools.sh <dir> files)
-# Without the second argument the service is a stand-in, too, and three checks look at what it was sent.
+# Without the second argument the service is a stand-in, too, and says what it was sent.
 # Clean install, who gets in, settings kept, update and way back, backup and restore, beside a relay.
 set -euo pipefail
-if [ "${3:-}" != inside ]; then exec unshare -rmn bash "$0" "${1:-$HOME/mon-tools}" "${2:-}" inside; fi
-SRC="$(cd "$(dirname "$0")/.." && pwd)"
-W=$(mktemp -d)
-trap 'kill $(cat "$W"/pid.* 2>/dev/null) 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$W"' EXIT
-ip link set lo up
-# The server, somebody in the office, somebody elsewhere.
-for a in 10.9.0.1 10.20.1.5 192.0.2.7; do ip addr add $a/32 dev lo; done
-fail() { echo "FAIL: $1"; tail -n 5 "$W"/log.* 2>/dev/null; exit 1; }
-has() { grep -qF -- "$1" <<<"$2"; }
-export W REAL="${2:-}"
-mkdir -p "$W"/{fake,bin}
-cp "$(find "$1" -name caddy -type f | head -n1)" "$W/caddy" || fail "no caddy under $1"
-
-# The bundle as scripts/build-manage-service.sh packs it, with a certificate of Caddy's own for the relay.
-bundle() { # version
-  B=$W/bundle-$1; mkdir -p "$B"; cp -R "$SRC/server/manage" "$SRC/server/caddy" "$B/"; mkdir -p "$B/manage/bin"
-  if [ -n "$REAL" ]; then cp "$REAL" "$B/manage/bin/tether-manage-server"; echo "$1" >>"$B/manage/bin/tether-manage-server"
-  else sed "s/@V@/$1/" "$W/stand-in" >"$B/manage/bin/tether-manage-server"; fi
-  chmod +x "$B/manage/bin/tether-manage-server"
-}
-cat >"$W/stand-in" <<'PY'
-#!/usr/bin/env python3
-import http.server, os, sys
-if sys.argv[1] == "--version":
-    print("tether-manage-server @V@")
-elif sys.argv[1] == "log-key":
-    print("LOGKEY")
-elif sys.argv[1] == "run":
-    for k in ("PUBLIC_URL", "RELAYS", "ADMIN_PUB_KEY"):
-        if not os.environ.get(k):
-            sys.exit(k + " is missing")
-    class H(http.server.BaseHTTPRequestHandler):
-        def do_GET(s):
-            body = {"/healthz": "ok", "/seen": "%s %s %s" % (s.headers["X-Forwarded-For"], s.headers["X-Real-IP"], s.headers["Host"]), "/": "page @V@"}.get(s.path)
-            s.send_response(200 if body else 404); s.end_headers(); s.wfile.write((body or "").encode())
-        def log_message(s, *a): pass
-    host, port = os.environ.get("LISTEN", "127.0.0.1:21130").rsplit(":", 1)
-    http.server.ThreadingHTTPServer((host, int(port)), H).serve_forever()
-PY
-bundle 1.0.0; bundle 2.0.0; bundle 3.0.0
+. "$(dirname "$0")/manage-service-machine.sh"
+bundle 2.0.0; bundle 3.0.0
 printf '#!/bin/sh\n[ "$1" = run ] && exit 1\necho tether-manage-server 3.0.0\n' >"$W/bundle-3.0.0/manage/bin/tether-manage-server"
-
-fake() { printf '#!/bin/bash\n%s\n' "$2" >"$W/fake/$1"; chmod +x "$W/fake/$1"; }
-# Starts the two services as their units say; everything else only counts as started.
-fake systemctl 'unit() { echo "/etc/systemd/system/$1.service"; }
-stop() { [ ! -e "$W/pid.$1" ] || { kill "$(cat "$W/pid.$1")" 2>/dev/null; while kill -0 "$(cat "$W/pid.$1")" 2>/dev/null; do /bin/sleep 0.05; done; rm "$W/pid.$1"; }; }
-start() {
-  stop "$1"; echo "$1" >>"$W/calls"
-  case $1 in tether-manage | tether-https) ;; *) echo $$ >"$W/on.$1"; return ;; esac
-  mapfile -t e < <(for f in $(sed -n "s/^EnvironmentFile=-\{0,1\}//p" "$(unit "$1")"); do grep -v "^ *\(#\|$\)" "$f"; done; sed -n "s/^Environment=//p" "$(unit "$1")" | tr " " "\n")
-  mkdir -p /run/tether-manage
-  env -i PATH="$PATH" "${e[@]}" $(sed -n "s/^ExecStart=//p" "$(unit "$1")") >"$W/log.$1" 2>&1 9>&- &
-  echo $! >"$W/pid.$1"
-}
-active() { [ -e "$W/on.$1" ] || { [ -e "$W/pid.$1" ] && kill -0 "$(cat "$W/pid.$1")" 2>/dev/null; }; }
-cmd=$1; shift; [ "$1" != -q ] && [ "$1" != --quiet ] && [ "$1" != --now ] || shift
-case $cmd in is-active) active "${1%.service}" ;; restart) for u; do start "$u"; done ;; stop) for u; do stop "$u"; done ;; esac'
-fake install 'args=(); while [ $# -gt 0 ]; do case $1 in -o | -g) shift 2;; *) args+=("$1"); shift;; esac; done; exec /usr/bin/install "${args[@]}"'
-fake runuser 'shift 3; exec "$@"'
-fake journalctl 'cat "$W/log.$2"'
-fake sleep 'exec /bin/sleep 0.05'
-for c in useradd usermod chown sysctl modprobe restorecon ufw iptables; do fake $c :; done
-# $W/cut: a run stops here, after the files were replaced and before anything is started.
-fake firewall-cmd '[ ! -e "$W/cut" ] || [ "${@: -1}" != --reload ]'
-export PATH="$W/fake:$PATH"
-
-machine() { # name: an empty computer
-  local d m
-  kill $(cat "$W"/pid.* 2>/dev/null) 2>/dev/null || true
-  rm -f "$W"/pid.* "$W"/on.* "$W"/calls; : >"$W/calls"
-  for d in /usr/local/bin /var/backups /var/lib /etc; do
-    m=$W/$1${d//\//_}; mkdir -p "$m"
-    [ $d != /etc ] || cp -dR /etc/passwd /etc/group /etc/alternatives /etc/ssl "$m/" 2>/dev/null || true
-    umount $d 2>/dev/null || true
-    mount --bind "$m" $d
-  done
-  mount -t tmpfs none /run
-  mkdir -p /etc/systemd/system /etc/sysctl.d
-  cp "$W/caddy" /usr/local/bin/
-}
-M=/usr/local/bin/tether-manage-server
-E=/etc/tether/manage.env
-run() { local v=$1; shift; out="$(env "$@" bash "$W/bundle-$v/manage/install.sh" 2>&1)"; }
-from() { # address path: what somebody there gets
-  curl -sk --noproxy '*' --max-time 5 --interface "$1" --resolve manage.test:443:10.9.0.1 -H "X-Forwarded-For: 1.2.3.4" -H "X-Real-IP: 1.2.3.4" -w ' %{http_code}' "https://manage.test$2"
-}
-cert() { # name for file
-  openssl req -x509 -newkey rsa:2048 -nodes -days "${3:-90}" -subj "/CN=$1" -addext "subjectAltName=DNS:$1" -keyout "$W/$2.key" -out "$W/$2.crt" 2>/dev/null
-}
 v=$(sed -n 's/^CADDY_VERSION=.*:-\(.*\)}"$/\1/p' "$SRC/server/caddy/get-caddy.sh")
 case "$("$W/caddy" version)" in "v$v "*) ;; *) fail "the tools have $("$W/caddy" version), server/caddy/get-caddy.sh installs $v" ;; esac
 cert manage.test ok; cert other.test other; cert manage.test soon 5
@@ -124,12 +38,28 @@ for l in 21130 localhost:21130; do refused "LISTEN=$l" "LISTEN must be"; done
 refused TRUSTED_PROXY=proxy "is not an IP address"
 for n in 0 x -1; do refused "AUDIT_DAYS=$n" "AUDIT_DAYS must be"; refused "AUDIT_MB=$n" "AUDIT_MB must be"; done
 
+mv "$W/bundle-1.0.0/caddy/get-caddy.sh" "$W/get-caddy"; echo 'echo "curl: (6) no such host" >&2; exit 6' >"$W/bundle-1.0.0/caddy/get-caddy.sh"
+refused AUDIT_DAYS=90 "downloaded from github.com"
+mv "$W/get-caddy" "$W/bundle-1.0.0/caddy/get-caddy.sh"
+
 run 1.0.0 "${OK[@]}" HTTPS_PROXY=http://user:SECRET@127.0.0.1:9 || fail "clean install: $out"
 [ "$(from 10.20.1.5 /healthz)" = "ok 200" ] || fail "the office cannot open the page: $(from 10.20.1.5 /healthz)"
 case "$(from 192.0.2.7 /healthz)" in "This page can only"*" 403") ;; *) fail "somebody elsewhere gets: $(from 192.0.2.7 /healthz)" ;; esac
-[ -n "$REAL" ] || [ "$(from 10.20.1.5 /seen)" = "10.20.1.5 10.20.1.5 manage.test 200" ] || fail "the service sees another address: $(from 10.20.1.5 /seen)"
+if [ -z "$REAL" ]; then
+  [ "$(from 10.20.1.5 /seen)" = "10.20.1.5 10.20.1.5 manage.test 200" ] || fail "the service sees another address: $(from 10.20.1.5 /seen)"
+  has LOGKEY "$out" || fail "the log key is not shown: $out"
+else
+  # The refused sign-in is in the service's log, from the address in the office; its key is the one shown.
+  case "$(from 10.20.1.5 /api/signin -H "Origin: https://manage.test" -H 'Content-Type: application/json' -d '{"name":"nobody","password":"x","code":"1"}')" in *" 401") ;; *) fail "a wrong sign-in is not refused" ;; esac
+  for _ in $(seq 100); do ! grep -qs '"sign-in-refused".*"ip":"10.20.1.5"' /var/lib/tether-manage/audit/*.jsonl || break; sleep 1; done
+  grep -q '"sign-in-refused".*"ip":"10.20.1.5"' /var/lib/tether-manage/audit/*.jsonl || fail "the log has another address: $(cat /var/lib/tether-manage/audit/*.jsonl)"
+  has "Public key of the service's log (keep it outside this server; audit-check needs it): $($M log-key)" "$out" || fail "the log key is not shown: $out"
+  ! grep -i "error\|warning" "$W/log.tether-manage" || fail "the service complains"
+  [ "$(from 10.20.1.5 / | grep -c '<div id="root">')" = 1 ] || fail "no page"
+fi
+# sudo of RHEL and its like does not look into /usr/local/bin.
+! grep -rn 'sudo tether-manage-' "$SRC/docs" "$SRC/server/manage" || fail "a command without its folder"
 has "answers on https://manage.test" "$out" && has "Only these addresses can open it: 10.20.0.0/16" "$out" && has "user add" "$out" || fail "last words: $out"
-[ -n "$REAL" ] || has LOGKEY "$out" || fail "the log key is not shown: $out"
 ! has SECRET "$out" && ! has WARNING "$out" || fail "warns, or shows the proxy password: $out"
 [ "$(stat -c %a $E) $(stat -c %a /var/lib/tether-manage) $(stat -c %a /etc/tether/tls/manage.key)" = "600 700 640" ] || fail "modes: $(stat -c '%a %n' $E /var/lib/tether-manage /etc/tether/tls/manage.key)"
 ! find /etc/tether /etc/systemd /usr/local/bin -type f -perm -004 -exec grep -l 'SECRET\|PRIVATE KEY' {} + | grep -v 'manage-server\|caddy$' || fail "secrets everybody can read"
@@ -261,9 +191,33 @@ run 1.0.0 && fail "took a relay that does not serve the page"
 has "update it first" "$out" || fail "old relay: $out"
 sed -i 's/^PROXY=.*/PROXY=nginx/' /etc/tether/server.env
 rm -r /etc/tether/tls
+# The name leads nowhere from here, as behind a router; the web server on this computer has the page.
+run 1.0.0 || fail "does not find the page of the web server here: $out"
+systemctl stop tether-https
 run 1.0.0 MANAGE_ALLOW=10.20.0.0/16 && fail "content without a page"
 has "Set up your web server" "$out" && has "cannot check" "$out" || fail "a relay with nginx: $out"
 has "systemctl reload tether-https" "$out" && cmp -s "$W/ok.crt" /etc/tether/tls/manage.crt && cmp -s "$W/ok.key" /etc/tether/tls/manage.key &&
   [ "$(stat -c %a /etc/tether/tls/manage.key)" = 640 ] || fail "no certificate for the relay's nginx: $out"
 for f in crt key; do grep -q " /etc/tether/tls/manage.$f;" "$W/bundle-1.0.0/manage/site.nginx.conf" || fail "the nginx sample names another $f"; done
+nginx=$(command -v nginx || find "${1:-$HOME/mon-tools}" -path '*/sbin/nginx' -type f | head -n 1)
+if [ -n "$nginx" ]; then
+  # The sample as it is, but for the name and the networks.
+  sed 's/manage\.example\.com/manage.test/; s|allow 10\.0\.0\.0/8|allow 10.20.0.0/16|' "$W/bundle-1.0.0/manage/site.nginx.conf" >"$W/site.conf"
+  mkdir "$W/nginx"
+  cat >"$W/nginx.conf" <<CONF
+user root;
+pid $W/nginx/pid;
+events {}
+http {
+	access_log off;
+	client_body_temp_path $W/nginx/body; proxy_temp_path $W/nginx/proxy; fastcgi_temp_path $W/nginx/f; uwsgi_temp_path $W/nginx/u; scgi_temp_path $W/nginx/s;
+	include $W/site.conf;
+}
+CONF
+  "$nginx" -e "$W/log.nginx" -c "$W/nginx.conf" -g "daemon off;" 2>"$W/log.nginx" & echo $! >"$W/pid.nginx"
+  for _ in $(seq 100); do [ "$(from 10.20.1.5 /healthz)" != "ok 200" ] || break; sleep 1; done
+  run 1.0.0 || fail "behind nginx with the sample: $out"
+  [ "$(from 10.20.1.5 /healthz)" = "ok 200" ] || fail "nginx: the office gets $(from 10.20.1.5 /healthz)"
+  case "$(from 192.0.2.7 /healthz)" in *" 403") ;; *) fail "nginx: open to everybody" ;; esac
+else echo "NOT TESTED: the nginx sample (no nginx here)"; fi
 echo "Tether Manage as a service, installer: all passed"

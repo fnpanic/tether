@@ -245,7 +245,7 @@ export function Team() {
   changed.current = !!draft && (!loaded || dirty);
   useEffect(() => () => void (changed.current || setTeamDraft(null)), []);
   // Until the relays' document is there to compare, a draft kept from an earlier visit counts as changed.
-  teamEdited.current = !!draft && (!loaded || !sameDoc(loaded.doc, draft));
+  teamEdited.current = !!draft && (!loaded || !sameDoc(loaded.doc, draft)) && !(teamDraft?.proposed && sameDoc(teamDraft.proposed, draft));
   const reloadAll = async () => {
     if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
@@ -493,7 +493,7 @@ export function Team() {
           }}
         />
       )}
-      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={proposals.load} />}
+      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={() => (setTeamDraft((t) => t && { ...t, proposed: t.doc }), proposals.load())} />}
       {!SERVICE && sheet === "publish" && loaded && draft && (
         <PublishSheet
           title="Sign and publish the team document"
@@ -506,7 +506,7 @@ export function Team() {
               throw e;
             });
             if (r.relays.some((x) => x.ok) && reviewing) {
-              removeProposal(reviewing).then(proposals.load, () => {});
+              removeProposal(reviewing).then(proposals.load, (e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
               setReviewing(null);
             }
             load(true);

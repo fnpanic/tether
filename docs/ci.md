@@ -59,6 +59,7 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | SCTP and TURN | `cargo test --locked --lib` in `crates/webrtc-sctp` and `server/patched/turn` |
 | Chart and alert rules | `scripts/fetch-monitoring-tools.sh <tools> files`, then `scripts/test-deploy-files.sh <tools>` (needs `helm` too) |
 | Tether Manage as a service | `scripts/build-manage-service.sh <dir> [file.tar.gz]` (Linux: `musl-gcc`, `rsync`, Node 20.19), then `scripts/test-manage-service-install.sh <tools> <dir>/bin/tether-manage-server` (no root; without the program a stand-in takes its place) |
+| Tether Manage as a service, whole | `scripts/test-manage-service.sh <tools> <dir>/bin/tether-manage-server <tether-api> <unit tests>`: installed as above, with two relays, five people in a browser (its head says what it needs) |
 | Monitoring installer | `scripts/test-monitoring-install.sh <tools>` (Linux, no root; installs nothing) |
 | TLS on port 80 | `scripts/test-port80.sh <caddy> [nginx]` (Linux, no root) |
 | Licence notices | `node --test scripts/third-party.test.mjs`; `npm run licenses` in an app after `npm run build` |

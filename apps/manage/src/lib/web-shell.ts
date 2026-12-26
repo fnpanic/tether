@@ -15,6 +15,10 @@ interface Me {
   version: string;
   person?: Person;
   idle_s?: number;
+  /** Seconds until the sign-in is too old: a time of day would need this PC's clock to be right. */
+  ends_in?: number;
+  /** Why the session of this browser ended. */
+  why?: string;
   warning?: string | null;
 }
 export interface Session {
@@ -22,6 +26,8 @@ export interface Session {
   person: Person | null;
   /** The service accepts requests of `person` now. */
   live: boolean;
+  /** Why not, when the service ended it. */
+  why: string | null;
   /** The service answered once. */
   ready: boolean;
   /** Why it did not answer. */
@@ -29,13 +35,15 @@ export interface Session {
   version: string;
   /** Seconds without use after which the session ends. */
   idle: number;
+  /** Why the session ends within the next minutes. */
+  ending: "idle" | "longest" | null;
   /** The service's own warning (audit log, isolation), for every page. */
   warning: string | null;
   /** Requests that wait because the service does one of their kind at a time. */
   waiting: number;
 }
 
-let session: Session = { person: null, live: false, ready: false, error: null, version: "", idle: 0, warning: null, waiting: 0 };
+let session: Session = { person: null, live: false, why: null, ready: false, error: null, version: "", idle: 0, ending: null, warning: null, waiting: 0 };
 const watchers = new Set<() => void>();
 export const current = () => session;
 export function watch(f: () => void) {
@@ -51,6 +59,20 @@ const set = (s: Partial<Session>) => {
 const TAB = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 /** Keyboard or pointer used since the last command. */
 let used = true;
+/** When the service last heard of use, in any tab; when it ends the session in any case. */
+let heard = Date.now();
+let endsAt = 0;
+/** How long before its end a session says so; looked at once a minute. */
+const ENDING_MS = 150_000;
+function ending(): Session["ending"] {
+  const now = Date.now();
+  if (endsAt && now > endsAt - ENDING_MS) return "longest";
+  return session.idle && now > heard + session.idle * 1000 - ENDING_MS ? "idle" : null;
+}
+const inUse = () => {
+  heard = Date.now();
+  if (session.ending === "idle") set({ ending: null });
+};
 /** The browser's other tabs share the cookie: they ask again who is signed in. */
 let others: BroadcastChannel | null = null;
 /** The wait before a busy service is asked again. */
@@ -89,7 +111,9 @@ function adopt(me: Me) {
   const person = me.signed_in && me.person ? me.person : session.person;
   // What the person before still had to save stays unsent.
   if (person?.key !== session.person?.key) dropDrafts();
-  set({ person, live: me.signed_in && !!me.person, ready: true, error: null, version: me.version, idle: me.idle_s ?? session.idle, warning: me.signed_in ? (me.warning ?? null) : null });
+  endsAt = me.ends_in ? Date.now() + me.ends_in * 1000 : 0;
+  set({ person, live: me.signed_in && !!me.person, why: me.signed_in ? null : (me.why ?? session.why), ready: true, error: null, version: me.version, idle: me.idle_s ?? session.idle, warning: me.signed_in ? (me.warning ?? null) : null });
+  set({ ending: session.live ? ending() : null });
 }
 
 /** Asks the service who is signed in. */
@@ -106,6 +130,7 @@ export async function refresh() {
 export async function signIn(name: string, password: string, code: string) {
   const me: Me = await (await post("/api/signin", { name, password, code })).json();
   asked++;
+  heard = Date.now();
   adopt(me);
   others?.postMessage(null);
 }
@@ -122,12 +147,15 @@ async function signOut() {
 
 /** Runs while the page is open: notes use, and asks once a minute whether the session goes on. */
 export function start() {
-  const use = () => void (used = true);
+  const use = () => {
+    used = true;
+    if (session.ending === "idle") inUse(), void invoke("features").catch(() => {});
+  };
   const events = ["pointerdown", "pointermove", "wheel", "keydown"];
   for (const e of events) addEventListener(e, use, { capture: true, passive: true });
   others = new BroadcastChannel("tether-manage");
   // Not a request until it is known who this tab now works as.
-  others.onmessage = () => (set({ live: false }), void refresh());
+  others.onmessage = (m) => (m.data === "used" ? inUse() : (set({ live: false }), void refresh()));
   const timer = setInterval(async () => {
     // Reading or typing without a request counts as use too.
     if (session.live && used) await invoke("features").catch(() => {});
@@ -163,11 +191,13 @@ async function command(cmd: string, args: unknown, key: string): Promise<Respons
     used = false;
     const n = asked;
     try {
-      return await post(`/api/cmd/${cmd}`, args, { "X-Tether-Tab": TAB, "X-Tether-Active": active });
+      const r = await post(`/api/cmd/${cmd}`, args, { "X-Tether-Tab": TAB, "X-Tether-Active": active });
+      if (active === "1") inUse(), others?.postMessage("used");
+      return r;
     } catch (e: any) {
       if (e.status === 401) {
         // An answer from before a new sign-in does not end that one.
-        if (n === asked) set({ live: false });
+        if (n === asked) set({ live: false, why: e.message });
       } else if (e.code === "busy" && busy++ < 30) {
         set({ waiting: session.waiting + 1 });
         await new Promise((r) => setTimeout(r, BUSY_MS));
@@ -189,11 +219,11 @@ const LOCAL: Record<string, (args: any) => Promise<unknown>> = {
   text_save: async ({ path, text }) => download(new Blob([text], { type: "text/csv;charset=utf-8" }), path),
   // The service keeps one opened upload per person, for all their tabs: this page's is opened again first.
   diag_save: async ({ path, ticket, relay }) => {
-    const { size } = await invoke<{ size: number }>("diag_open", { ticket, relay });
-    const zip = await (await command("diag_zip", {}, session.person!.key)).blob();
-    // shortcut: tells two uploads apart by size only, until diag_zip takes the ticket and the relay.
-    if (zip.size !== size) throw new Error("Not saved: another upload was opened in the meantime. Try again.");
-    download(zip, path);
+    await invoke("diag_open", { ticket, relay });
+    const r = await command("diag_zip", {}, session.person!.key);
+    // Another tab's the service refuses; one opened in this tab meanwhile it names.
+    if (!r.headers.get("Content-Disposition")?.includes(`-${ticket}.zip`)) throw new Error("Not saved: another upload was opened in the meantime. Try again.");
+    download(await r.blob(), path);
   },
   file_hashes: ({ paths }) => Promise.all((paths as string[]).map(hash)),
 };

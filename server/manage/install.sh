@@ -22,6 +22,7 @@ refuse() { printf '%s\n' "$@" "Nothing was changed." >&2; exit 1; }
 [ "$(id -u)" = 0 ] || refuse "Run as root (sudo)."
 [ -x "$NEW" ] || refuse "Missing: $NEW"
 "$NEW" --version >/dev/null 2>&1 || refuse "$NEW does not run on this computer ($(uname -m))."
+command -v curl >/dev/null || refuse "curl is needed to check the page: install it."
 
 # Settings: as given now, else as in manage.env.
 given=()
@@ -118,7 +119,10 @@ if [ "$web" != other ]; then
     [ -z "$HTTPS_PROXY" ] || export HTTPS_PROXY
     # Beside the one in use, and not in /tmp, where many servers let no program run.
     rm -f $CADDY.new
-    bash "$HERE/../caddy/get-caddy.sh" $CADDY.new
+    bash "$HERE/../caddy/get-caddy.sh" $CADDY.new ||
+      refuse "The web server Caddy could not be downloaded from github.com (above)." \
+        "Through a proxy: give HTTPS_PROXY. Without internet: put the caddy program of the version named in" \
+        "$(cd "$HERE/.." && pwd)/caddy/get-caddy.sh at $CADDY yourself, executable, and run this again."
     [ ! -e $CADDY.new ] || caddy=$CADDY.new
   else
     config=/etc/tether/Caddyfile
@@ -252,7 +256,9 @@ fi
 
 missing=()
 case "$web" in
-  other) answers -k "$PUBLIC_URL/healthz" ||
+  other)
+    # Also straight at the web server on this computer: many networks do not lead a server back to its own public address.
+    answers -k "$PUBLIC_URL/healthz" || { [[ "$LISTEN" =~ ^(127\.|\[::1\]) ]] && answers -k --resolve "$HOST:443:127.0.0.1" "$PUBLIC_URL/healthz"; } ||
     missing+=("$PUBLIC_URL does not answer from here ($(tr '\n' ' ' <"$T/why")). Set up your web server for $LISTEN: samples site.nginx.conf and site.caddy in $HERE.") ;;
   *)
     # A certificate of the organisation's own authority: this server need not know that one, the browsers must.
@@ -294,11 +300,11 @@ fi
 if key="$(runuser -u tether-manage -- "$BIN" log-key 2>/dev/null)" && [ -n "$key" ]; then
   echo "Public key of the service's log (keep it outside this server; audit-check needs it): $key"
 else
-  echo "Note: the public key of the service's log could not be read. Try: sudo tether-manage-server log-key"
+  echo "Note: the public key of the service's log could not be read. Try: sudo $BIN log-key"
 fi
 if [ -n "$first" ]; then
   echo "Next: update every relay and every Tether Manage to 0.8.0, then add the first person:"
-  echo "  sudo tether-manage-server user add <name>"
+  echo "  sudo $BIN user add <name>"
   echo "The rest: docs/manage-service.md"
 fi
 [ ${#missing[@]} = 0 ]
