@@ -1,8 +1,9 @@
 // Proposals (design 12.4): the list a key holder reviews (author, time, note, stale where the
 // relays serve something else now) and the sheet in which a policy editor or publisher stores one.
 import { useEffect, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { useApp, type Proposal } from "../App";
-import { ago, host, invoke, visible, when, type RelayResult } from "../lib/ipc";
+import { ago, host, inTauri, invoke, SERVICE, SIGN_ON_PC, visible, when, type RelayResult } from "../lib/ipc";
 import { RelayResults } from "./publish";
 import { Badge, Button, ErrorText, Label, Modal, TextArea } from "./ui";
 
@@ -13,7 +14,8 @@ export function useProposals(kind: Proposal["kind"], enabled: boolean) {
     if (!enabled) return;
     invoke<{ proposals: Proposal[]; failed: string[] }>("proposals_list", { kind }).then(
       (r) => {
-        setList(r.proposals.map((p) => ({ ...p, kind })));
+        // A relay names a damaged file by its id alone.
+        setList(r.proposals.map((p) => (p.author ? { ...p, kind } : { ...p, kind, unreadable: true, author: { name: "", key_fingerprint: "" }, note: "", stale: [] })));
         setError(r.failed.length ? r.failed.join("; ") : null);
       },
       (e) => setError(e.message),
@@ -25,21 +27,32 @@ export function useProposals(kind: Proposal["kind"], enabled: boolean) {
 
 export const removeProposal = (p: Proposal) => invoke<RelayResult[]>("proposal_delete", { kind: p.kind, ids: p.ids });
 
-/** The proposals of one kind. `review`: what a key holder does with one (load it to sign). */
-export function Proposals({ kind, list, error, reload, review }: { kind: Proposal["kind"]; list: Proposal[] | null; error: string | null; reload: () => void; review?: (p: Proposal) => void }) {
-  const { state, toast } = useApp();
+/** Fingerprints as relays write them (hex) and as people read them (upper case, in groups). */
+const plain = (fp: string) => fp.replace(/-/g, "").toLowerCase();
+
+/** The proposals of one kind. `review`: what a key holder does with one (load it to sign). `start`:
+ *  loads one as the own draft, with what it was started from; `dirty`: that replaces changes. */
+export function Proposals({ kind, list, error, reload, review, start, dirty }: { kind: Proposal["kind"]; list: Proposal[] | null; error: string | null; reload: () => void; review?: (p: Proposal) => void; start?: (p: Proposal) => void; dirty?: boolean }) {
+  const { state, toast, can, access } = useApp();
   if (!list?.length && !error) return null;
   const me = state.signin.signed_in ? state.signin : null;
+  const mine = (a: Proposal["author"]) => !!me && ((!!me.upn && a.upn === me.upn) || (!!me.key && plain(a.key_fingerprint) === plain(me.key)));
+  const startFrom = async (p: Proposal) => {
+    if (dirty && inTauri && !(await ask(`Start from the proposal of ${visible(p.author.name)}? It replaces the unpublished changes in your draft.`, { title: "Start from this", kind: "warning" }))) return;
+    start!(p);
+    toast(`The proposal of ${visible(p.author.name)} is your draft now. Change it and propose it again.`);
+  };
   return (
     <section className="mb-6 rounded-xl border border-hairline p-4" aria-label={`${kind} proposals`}>
       <h2 className="text-callout font-semibold">Proposals waiting for a key holder</h2>
+      {SERVICE && access.roles.includes("key-holder") && <p className="text-caption text-muted">{SIGN_ON_PC}</p>}
       <ErrorText error={error} />
       <ul className="mt-2 flex flex-col gap-2">
         {list?.map((p) => (
           <li key={Object.values(p.ids).join()} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
-            <span className="font-semibold">{visible(p.author.name)}</span>
-            <span className="text-muted" title={when(p.created)}>
-              {ago(p.created)}
+            <span className="font-semibold">{p.unreadable ? "Unreadable proposal" : visible(p.author.name)}</span>
+            <span className="text-muted" title={p.unreadable ? undefined : when(p.created)}>
+              {p.unreadable ? `on ${p.relays.map(host).join(", ")}` : ago(p.created)}
             </span>
             {p.serial != null && <Badge tone="muted">based on serial {p.serial}</Badge>}
             {p.stale.length > 0 && (
@@ -47,12 +60,17 @@ export function Proposals({ kind, list, error, reload, review }: { kind: Proposa
                 stale on {p.stale.map(host).join(", ")}
               </Badge>
             )}
-            {me?.upn && p.author.upn === me.upn && <Badge tone="muted">yours</Badge>}
+            {mine(p.author) && <Badge tone="muted">yours</Badge>}
             {p.note && <span className="w-full select-text text-muted">“{visible(p.note)}”</span>}
             <span className="ml-auto flex gap-2">
-              {review && (
+              {review && !p.unreadable && (
                 <Button size="sm" variant="primary" onClick={() => review(p)}>
                   Review…
+                </Button>
+              )}
+              {start && !review && !p.unreadable && can(kind === "team" ? "propose-team" : "propose-policy") && (
+                <Button size="sm" onClick={() => startFrom(p)}>
+                  Start from this
                 </Button>
               )}
               <Button
@@ -95,6 +113,7 @@ export function ProposeSheet({ kind, doc, base, stale, check, pending, unread, c
   const [results, setResults] = useState<RelayResult[] | null>(null);
   const [reading, setReading] = useState(!!check);
   useEffect(() => void check?.().finally(() => setReading(false)), []);
+  const waiting = (useProposals(kind, true).list ?? []).filter((p) => !p.unreadable);
   const checking = reading || !!pending;
   const go = async () => {
     setBusy(true);
@@ -136,6 +155,11 @@ export function ProposeSheet({ kind, doc, base, stale, check, pending, unread, c
           <ul className="flex max-h-64 flex-col gap-1 overflow-auto text-caption">
             {changes.length ? changes.map((c, i) => <li key={i}>{c}</li>) : <li>No changes against what is live.</li>}
           </ul>
+          {waiting.length > 0 && (
+            <p className="text-caption text-warn">
+              {waiting.length === 1 ? "Another proposal is" : `${waiting.length} other proposals are`} already waiting, from {waiting.map((p) => `${visible(p.author.name)} (${ago(p.created)})`).join(", ")}. {kind === "release" ? "A key holder publishes them one by one." : "Once a key holder publishes one of them, the others are stale. To add to one, choose “Start from this” beside it."}
+            </p>
+          )}
           {stale && (
             <p className="text-caption text-warn">
               This draft was not started from what is live now, so it can undo a newer change. The key holder sees it marked as stale. To start from the live {kind === "team" ? "document, reload it on the Team page" : "policy, load the live version under Policy, History"} and make your changes again.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { host, inTauri, invoke, when, type RelayResult } from "../lib/ipc";
+import { host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type RelayResult } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
 import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
@@ -205,7 +205,7 @@ export function Team() {
   const { state, can, toast } = useApp();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // In the app's state: unpublished changes are still here after a visit to another page.
-  const { teamDraft, setTeamDraft } = useApp();
+  const { teamDraft, setTeamDraft, teamEdited } = useApp();
   const draft = teamDraft?.doc ?? null;
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -244,6 +244,8 @@ export function Team() {
   const changed = useRef(false);
   changed.current = !!draft && (!loaded || dirty);
   useEffect(() => () => void (changed.current || setTeamDraft(null)), []);
+  // Until the relays' document is there to compare, a draft kept from an earlier visit counts as changed.
+  teamEdited.current = !!draft && (!loaded || !sameDoc(loaded.doc, draft));
   const reloadAll = async () => {
     if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
@@ -280,12 +282,12 @@ export function Team() {
           <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => (accept(), setSheet("publish"), load())} title={problem ?? undefined}>
             Sign and publish…
           </Button>
+        ) : can("propose-team") ? (
+          <Button variant="primary" disabled={!dirty || !!problem} onClick={() => setSheet("propose")} title={problem ?? "Stored for a key holder to sign and publish"}>
+            Propose…
+          </Button>
         ) : (
-          can("propose-team") && (
-            <Button variant="primary" disabled={!dirty || !!problem} onClick={() => setSheet("propose")} title={problem ?? "Stored for a key holder to sign and publish"}>
-              Propose…
-            </Button>
-          )
+          SERVICE && <span className="text-caption text-muted">{SIGN_ON_PC}</span>
         )}
       </PageHeader>
       <ErrorText error={error} />
@@ -303,6 +305,8 @@ export function Team() {
               }
             : undefined
         }
+        start={(p) => setTeamDraft({ doc: p.doc as TeamDoc, base: p.base })}
+        dirty={teamEdited.current}
       />
       {reviewing && (
         <p className="mb-4 text-caption" role="status">
@@ -490,7 +494,7 @@ export function Team() {
         />
       )}
       {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={proposals.load} />}
-      {sheet === "publish" && loaded && draft && (
+      {!SERVICE && sheet === "publish" && loaded && draft && (
         <PublishSheet
           title="Sign and publish the team document"
           action="Sign and publish"

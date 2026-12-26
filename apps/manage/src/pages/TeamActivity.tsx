@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ask, save } from "@tauri-apps/plugin-dialog";
 import { Download, RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { host, inTauri, invoke, when } from "../lib/ipc";
+import { host, inTauri, invoke, SERVICE, when } from "../lib/ipc";
 import { activityCsv, detailText, refused, targetText, who, type ActivityRecord, type RelayState } from "../lib/activity";
 import { Badge, Button, ErrorText, IconButton, Label, PageHeader, Select, Table, TextField } from "../components/ui";
 
@@ -43,8 +43,8 @@ export function TeamActivity() {
   const accept = async (server: string, chain?: string) => {
     const risk =
       chain === "undecided"
-        ? "This PC could not check that the log still continues from the point it last read. Accepting takes whatever the relay holds now as the new starting point: if its log was rewritten, that is accepted for good. Read further back first, or compare with a copy kept elsewhere (the relay's journal)."
-        : "The relay's log no longer continues from the point this PC last read: records were removed or rewritten. Accepting takes the rewritten log as the new starting point. Compare with a copy kept elsewhere (the relay's journal) first.";
+        ? `${SERVICE ? "This service" : "This PC"} could not check that the log still continues from the point it last read. Accepting takes whatever the relay holds now as the new starting point: if its log was rewritten, that is accepted for good. Read further back first, or compare with a copy kept elsewhere (the relay's journal).`
+        : `The relay's log no longer continues from the point ${SERVICE ? "this service" : "this PC"} last read: records were removed or rewritten. Accepting takes the rewritten log as the new starting point. Compare with a copy kept elsewhere (the relay's journal) first.`;
     if (inTauri && !(await ask(risk, { title: `Accept the state of ${host(server)}`, kind: "warning", okLabel: "Accept the risk" }))) return;
     try {
       await invoke("team_activity_accept", { server });
@@ -69,7 +69,7 @@ export function TeamActivity() {
 
   return (
     <>
-      <PageHeader title="Team activity" sub="What staff did on every relay: sign-ins, host opens, searches, changes, Tether Manage actions. Kept on the relays; this PC keeps only each relay's last chain head.">
+      <PageHeader title="Team activity" sub={`What staff did on every relay: sign-ins, host opens, searches, changes, Tether Manage actions. ${SERVICE ? "The relays keep it. “This service” is the log this server keeps itself: who signed in here and what they did, with the address of their browser." : "Kept on the relays; this PC keeps only each relay's last chain head."}`}>
         <IconButton label="Read again" onClick={() => load()}>
           <RefreshCw size={16} />
         </IconButton>

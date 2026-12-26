@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp } from "../App";
-import { api, bytes, host, type RelayResult } from "../lib/ipc";
+import { api, bytes, host, SERVICE, type RelayResult } from "../lib/ipc";
 import { liveCount, noRelay, unchecked } from "../lib/live";
 import { Badge, Button, Card, ErrorText, IconButton, PageHeader, StatusDot, Table, TextField } from "../components/ui";
 
@@ -55,7 +55,7 @@ function Relays() {
         <div>
           <h2 className="text-headline font-semibold">Relays</h2>
           <p className="mt-1 max-w-[640px] text-caption text-muted">
-            Every publish (policy, releases, download page, custom apps) goes to all of these. Reads use the first one that answers. Each relay keeps its own full copy, so any of them can serve devices alone.
+            {SERVICE && "Set in the configuration file of this server. "}Every publish (policy, releases, download page, custom apps) goes to all of these. Reads use the first one that answers. Each relay keeps its own full copy, so any of them can serve devices alone.
           </p>
         </div>
         <IconButton label="Check again" onClick={check}>
@@ -76,8 +76,8 @@ function Relays() {
       {live?.unconfigured.length ? (
         <p className="mt-3 rounded-xl border border-warn/60 p-3 text-caption">
           <span className="font-semibold text-warn">The policy sends devices to {live.unconfigured.join(", ")}, which is not in this list.</span>{" "}
-          <span className="text-muted">Publishes do not reach it, so its devices keep old policies and releases. Add it below.</span>{" "}
-          {live.unconfigured.map((h) => (
+          <span className="text-muted">Publishes do not reach it, so its devices keep old policies and releases. {SERVICE ? "The administrator of this server adds it to RELAYS." : "Add it below."}</span>{" "}
+          {!SERVICE && live.unconfigured.map((h) => (
             <button key={h} className="text-accent" onClick={() => !list.includes(`https://${h}`) && setList([...list, `https://${h}`])}>
               Add {h}
             </button>
@@ -85,7 +85,7 @@ function Relays() {
         </p>
       ) : null}
       <div className="mt-4">
-        <Table head={["Relay", "Health", "Relay API", "Policy", "Devices", "Free disk", "Uptime", ""]}>
+        <Table head={["Relay", "Health", "Relay API", "Policy", "Devices", "Free disk", "Uptime", ...(SERVICE ? [] : [""])]}>
           {list.map((sv, i) => {
             const h = hp(sv);
             const p = pol(sv);
@@ -103,7 +103,7 @@ function Relays() {
                     <span className="text-muted">Checking…</span>
                   ) : h?.ok ? (
                     <span className="flex items-center gap-2">
-                      <StatusDot tone="ok" /> Admin key accepted
+                      <StatusDot tone="ok" /> {SERVICE ? "Answers" : "Admin key accepted"}
                     </span>
                   ) : (
                     <span className="flex items-center gap-2 text-danger" title={h?.error}>
@@ -119,37 +119,41 @@ function Relays() {
                 <td>{h?.detail?.devices ?? "–"}</td>
                 <td className={h?.detail?.disk_free < 2 * 1024 ** 3 ? "text-warn" : ""}>{h?.ok ? bytes(h.detail.disk_free) : "–"}</td>
                 <td>{h?.ok ? uptime(h.detail.uptime) : "–"}</td>
-                <td className="w-12">
-                  <IconButton label={`Remove ${host(sv)}`} disabled={list.length === 1} onClick={() => setList(list.filter((x) => x !== sv))}>
-                    <Trash2 size={15} />
-                  </IconButton>
-                </td>
+                {!SERVICE && (
+                  <td className="w-12">
+                    <IconButton label={`Remove ${host(sv)}`} disabled={list.length === 1} onClick={() => setList(list.filter((x) => x !== sv))}>
+                      <Trash2 size={15} />
+                    </IconButton>
+                  </td>
+                )}
               </tr>
             );
           })}
         </Table>
       </div>
-      <form
-        className="mt-4 flex items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          addOne();
-        }}
-      >
-        <TextField className="max-w-sm" placeholder="relay.example.com" aria-label="Relay to add" value={add} onChange={(e) => setAdd(e.target.value)} />
-        <Button type="submit" disabled={!add.trim()}>
-          <Plus size={14} /> Add relay
-        </Button>
-        <span className="flex-1" />
-        {changed && (
-          <Button type="button" onClick={() => setList(state.servers)}>
-            Discard
+      {!SERVICE && (
+        <form
+          className="mt-4 flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addOne();
+          }}
+        >
+          <TextField className="max-w-sm" placeholder="relay.example.com" aria-label="Relay to add" value={add} onChange={(e) => setAdd(e.target.value)} />
+          <Button type="submit" disabled={!add.trim()}>
+            <Plus size={14} /> Add relay
           </Button>
-        )}
-        <Button type="button" variant="primary" disabled={!changed} onClick={save}>
-          Save relay list
-        </Button>
-      </form>
+          <span className="flex-1" />
+          {changed && (
+            <Button type="button" onClick={() => setList(state.servers)}>
+              Discard
+            </Button>
+          )}
+          <Button type="button" variant="primary" disabled={!changed} onClick={save}>
+            Save relay list
+          </Button>
+        </form>
+      )}
       <div className="mt-3">
         <ErrorText error={error} />
       </div>
@@ -158,7 +162,7 @@ function Relays() {
 }
 
 export function Home() {
-  const { live, liveError, changes, dirty, go, publish, invalid } = useApp();
+  const { state, live, liveError, changes, dirty, go, publish, invalid } = useApp();
   const { on, of } = liveCount(live);
   // Nothing found where the relays could not be read is not "None published".
   const why = live?.serial == null && !noRelay(liveError) ? (unchecked(live) ?? (live ? null : liveError)) : null;
@@ -182,14 +186,25 @@ export function Home() {
           </div>
           {dirty && (
             <Button variant="primary" disabled={!!invalid} onClick={publish}>
-              Review and publish…
+              {SERVICE ? "Review…" : "Review and publish…"}
             </Button>
           )}
         </Card>
-        <details className="text-caption text-muted">
-          <summary className="cursor-pointer text-accent">Third-party licences</summary>
-          <iframe src="/third-party.html" sandbox="" loading="lazy" title="Third-party licences" className="mt-2 h-64 w-full rounded-lg border border-hairline" />
-        </details>
+        {SERVICE ? (
+          <p className="flex gap-4 text-caption">
+            <a className="text-accent" href={state.source} target="_blank" rel="noreferrer">
+              Source code
+            </a>
+            <a className="text-accent" href="/third-party.html" target="_blank">
+              Third-party licences
+            </a>
+          </p>
+        ) : (
+          <details className="text-caption text-muted">
+            <summary className="cursor-pointer text-accent">Third-party licences</summary>
+            <iframe src="/third-party.html" sandbox="" loading="lazy" title="Third-party licences" className="mt-2 h-64 w-full rounded-lg border border-hairline" />
+          </details>
+        )}
       </div>
     </>
   );

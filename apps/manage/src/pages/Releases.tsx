@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronRight, RefreshCw, Trash2, X } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { api, bytes, host, inTauri, invoke, target, visible, when, type Device, type RelayResult } from "../lib/ipc";
+import { api, bytes, host, inTauri, invoke, SERVICE, target, visible, when, type Device, type RelayResult } from "../lib/ipc";
 import { adoption } from "../lib/devices";
 import { idle, percent, track, type Progress } from "../lib/progress";
 import { mockListen } from "../lib/mock";
@@ -220,7 +220,7 @@ function Overview() {
       </div>
       <ErrorText error={error} />
       {data?.errors.map((e) => <ErrorText key={e} error={e} />)}
-      <Table head={["Release", "Latest", ...servers.map(host), ""]} empty={data && !data.rows.length ? "No releases yet." : false}>
+      <Table head={["Release", "Latest", ...servers.map(host), ...(SERVICE ? [] : [""])]} empty={data && !data.rows.length ? "No releases yet." : false}>
         {data?.rows.map((row) => {
           const missing = row.relays.filter((r) => r.published !== row.latest);
           const source = row.relays.some((r) => r.published === row.latest);
@@ -235,16 +235,18 @@ function Overview() {
                   <Published r={r} latest={row.latest} />
                 </td>
               ))}
-              <td className="text-right">
-                {missing.length > 0 &&
-                  (source ? (
-                    <Button size="sm" variant="secondary" title="Publish to missing relays" aria-label="Publish to missing relays" onClick={() => setSync(row)}>
-                      Publish to missing
-                    </Button>
-                  ) : (
-                    <span className="block min-w-28 text-footnote text-muted">Not published anywhere: use Sign and publish</span>
-                  ))}
-              </td>
+              {!SERVICE && (
+                <td className="text-right">
+                  {missing.length > 0 &&
+                    (source ? (
+                      <Button size="sm" variant="secondary" title="Publish to missing relays" aria-label="Publish to missing relays" onClick={() => setSync(row)}>
+                        Publish to missing
+                      </Button>
+                    ) : (
+                      <span className="block min-w-28 text-footnote text-muted">Not published anywhere: use Sign and publish</span>
+                    ))}
+                </td>
+              )}
             </tr>
           );
         })}
@@ -738,10 +740,10 @@ export function Releases() {
 
   const target = fileName(kind, platform, version || "<version>");
 
-  if (!can("sign"))
+  if (SERVICE || !can("sign"))
     return (
       <>
-        <PageHeader title="Releases" sub="What each relay publishes. Signing and publishing new installers needs a key holder's keys." />
+        <PageHeader title="Releases" sub={`What each relay publishes. ${SERVICE ? "A key holder signs and publishes new installers, and stops a rollout, in Tether Manage on their PC." : "Signing and publishing new installers needs a key holder's keys."}`} />
         <ReleaseProposals />
         <Overview key={round} />
         <Rollouts key={`r${round}`} />
@@ -1031,8 +1033,8 @@ function Rollouts() {
             {view?.relays.map((r) => ` · ${host(r.server)}: ${r.error ? "error" : (r.serial ?? "none")}`).join("")}
           </p>
           {view?.relays.filter((r) => r.error).map((r) => <ErrorText key={r.server} error={`${host(r.server)}: ${r.error}`} />)}
-          {view?.stale && <ErrorText error="The release index has expired: devices show 'update information is out of date'. Unlock the keys to re-sign it." />}
-          {view?.days_left !== undefined && view.days_left < 7 && !view.stale && <p className="text-caption text-warn">The release index expires in {view.days_left} days; it is re-signed when you unlock the keys.</p>}
+          {view?.stale && <ErrorText error={`The release index has expired: devices show 'update information is out of date'. ${SERVICE ? "A key holder re-signs it by unlocking the keys on their PC." : "Unlock the keys to re-sign it."}`} />}
+          {view?.days_left !== undefined && view.days_left < 7 && !view.stale && <p className="text-caption text-warn">The release index expires in {view.days_left} days; it is re-signed when {SERVICE ? "a key holder unlocks the keys on their PC" : "you unlock the keys"}.</p>}
         </div>
         <div className="flex items-center gap-2">
           <TextField className="w-28" value={channel} onChange={(e) => setChannel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} aria-label="Channel" />
@@ -1042,7 +1044,7 @@ function Rollouts() {
         </div>
       </div>
       <ErrorText error={error} />
-      <Table head={["Release", "Version", "Rollout", "Ramp and devices", ""]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
+      <Table head={["Release", "Version", "Rollout", "Ramp and devices", ...(SERVICE ? [] : [""])]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
         {view?.entries.map((e) => {
           const [kind, platform] = e.key.split("/") as [Kind, Platform];
           const n = devices && adoption(devices.list, e.key, e.version, Date.now() / 1000);
@@ -1069,24 +1071,26 @@ function Rollouts() {
                   </>
                 )}
               </td>
-              <td>
-                <div className="flex flex-col items-end gap-1">
-                  {e.halted ? (
-                    <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "resume")}>
-                      Resume
-                    </Button>
-                  ) : (
-                    <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "halt")}>
-                      Halt
-                    </Button>
-                  )}
-                  {!e.security && e.percent < 100 && (
-                    <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => control(e.key, "ramp", "now")}>
-                      Everyone now
-                    </Button>
-                  )}
-                </div>
-              </td>
+              {!SERVICE && (
+                <td>
+                  <div className="flex flex-col items-end gap-1">
+                    {e.halted ? (
+                      <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "resume")}>
+                        Resume
+                      </Button>
+                    ) : (
+                      <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "halt")}>
+                        Halt
+                      </Button>
+                    )}
+                    {!e.security && e.percent < 100 && (
+                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => control(e.key, "ramp", "now")}>
+                        Everyone now
+                      </Button>
+                    )}
+                  </div>
+                </td>
+              )}
             </tr>
           );
         })}
@@ -1103,7 +1107,7 @@ function Rollouts() {
           </div>
         </Modal>
       )}
-      <CdnSettings />
+      {!SERVICE && <CdnSettings />}
     </section>
   );
 }

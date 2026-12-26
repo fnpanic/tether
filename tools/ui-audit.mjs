@@ -1,8 +1,8 @@
-// Layout audit (docs/ui-audit.md): node tools/ui-audit.mjs <desktop|quick|manage> <label> [scenario-regex]
+// Layout audit (docs/ui-audit.md): node tools/ui-audit.mjs <desktop|quick|manage|service> <label> [scenario-regex]
 // Every window state x window size x light/dark in Edge (mock mode; TetherQS with a Tauri IPC stand-in).
 // Screenshots and findings.json -> $UIAUDIT_OUT (default C:/vms/uiaudit)/<app>/<label>/. Needs `npm ci` per app.
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 const CLONE = process.env.CLONE ?? new URL("..", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
 const require = createRequire(`${CLONE}/apps/desktop/package.json`);
@@ -311,6 +311,27 @@ const APPS = {
       ["proposal-release-publish", "manage", "/?stale", { page: "Releases", act: async (p) => { await btn(p, "Review…"); await p.evaluate(() => (window.__TAURI_INTERNALS__ = { invoke: async () => "C:/build/TetherQS.exe" })); await p.getByRole("textbox", { name: "File", exact: true }).locator("..").getByRole("button").click(); await btn(p, "Review and publish…"); await p.getByRole("dialog").getByText(/SHA256SUMS/).scrollIntoViewIfNeeded(); } }],
       ["propose-stale", "manage", "/?signin=policy-editor&stale", { noUnlock: true, act: async (p) => { await btn(p, "Propose…"); await p.getByRole("dialog").getByText(/can undo a newer change/).waitFor({ timeout: CLICK }); } }],
       ["signed-in", "manage", "/?signin=policy-editor", { noUnlock: true }],
+      ["proposal-start", "manage", "/?signin=policy-editor", { noUnlock: true, page: "Policy", act: async (p) => { await btn(p, "Start from this"); await btn(p, "Propose…"); await p.getByRole("dialog").getByText(/already waiting, from/).waitFor({ timeout: CLICK }); } }],
+    ],
+  },
+  // Tether Manage as a service: its own build, served by a stand-in under the real headers. `as`: who signs in.
+  service: {
+    dir: "manage", port: 5234, mock: "e2e/service-mock.mjs", build: ["build", "--mode", "service"],
+    scenarios: [
+      ["signin", "manage", "/"],
+      ["signin-refused", "manage", "/", { as: "nobody" }],
+      ["signin-pending", "manage", "/", { as: "nina", act: (p) => p.getByText(/^Read this fingerprint/).waitFor({ timeout: CLICK }) }],
+      ["enrol", "manage", "/enrol#good-link"],
+      ["enrol-short", "manage", "/enrol#good-link", { act: async (p) => { await p.getByRole("textbox", { name: /^Password/ }).fill("short"); await p.getByRole("textbox", { name: "Repeat password" }).fill("short"); await p.getByRole("textbox", { name: /^Code/ }).fill("123456"); await btn(p, "Set up the account"); await p.getByRole("alert").scrollIntoViewIfNeeded(); } }],
+      ["enrol-done", "manage", "/enrol#layout-audit", { act: async (p) => { for (const n of [/^Password/, "Repeat password"]) await p.getByRole("textbox", { name: n }).fill("correct horse battery"); await p.getByRole("textbox", { name: /^Code/ }).fill("123456"); await btn(p, "Set up the account"); await p.getByText(/^Read this fingerprint/).waitFor({ timeout: CLICK }); } }],
+      ["enrol-used", "manage", "/enrol#used-link"],
+      ...["Status and relays", "Policy", "Devices", "Sessions", "Team activity", "Team", "Releases"].map((n) => [`page-${n.replace(/ and.*/, "").replace(" ", "-").toLowerCase()}`, "manage", "/", { as: "erika", page: n }]),
+      ["page-diagnostics", "manage", "/", { as: "otto", page: "Diagnostics" }],
+      ["page-releases-publisher", "manage", "/", { as: "rita", page: "Releases" }],
+      ...["Policy", "Team", "Releases"].map((n) => [`key-holder-${n.toLowerCase()}`, "manage", "/", { as: "karl", page: n }]),
+      ["warning", "manage", "/", { as: "vera" }],
+      ["session-ended", "manage", "/", { as: "erika", act: async (p) => { await p.context().clearCookies(); await btn(p, "Check the live policy again"); await p.getByRole("dialog", { name: "Your session has ended" }).waitFor({ timeout: CLICK }); } }],
+      ["other-tab", "manage", "/", { as: "paul", page: "Policy", act: async (p) => { const q = await p.context().newPage(); await q.goto(p.url()); await q.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: CLICK }); await sleep(1500); await p.getByRole("main").getByRole("radio", { name: "Off", exact: true }).first().click({ timeout: CLICK }); await p.getByRole("button", { name: "Load it again" }).waitFor({ timeout: CLICK }); } }],
     ],
   },
 };
@@ -435,6 +456,7 @@ function audit() {
 const KNOWN = [
   ["manage", /^(page-)?team-activity/, "hscroll: Time Relay Person"], // the table is wider than its card
   ["manage", /^gate-error$/, "clipped: Sign in"], // at 1366x768, 150 %
+  ["service", /^page-team-activity$/, "hscroll: Time Relay Person"],
   ["manage", /policy/, "placeholder-cut: Customer reference for the grant"],
   ["desktop", /^hosts-tag-rules$/, "placeholder-cut: Rule tag"], // by a pixel or two
   ["desktop", /^hosts-tag-rules-de$/, "placeholder-cut: Tag der Regel"],
@@ -444,7 +466,9 @@ const KNOWN = [
 const cfg = APPS[app];
 const cwd = `${CLONE}/apps/${cfg.dir}`;
 if (process.env.UIAUDIT_PORT) cfg.port = +process.env.UIAUDIT_PORT; // a second run next to another one
-const vite = spawn(process.execPath, [`${cwd}/node_modules/vite/bin/vite.js`, "--port", String(cfg.port), "--strictPort"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+const VITE = `${cwd}/node_modules/vite/bin/vite.js`;
+if (cfg.build) execFileSync(process.execPath, [VITE, ...cfg.build], { cwd, stdio: ["ignore", "ignore", "inherit"] });
+const vite = spawn(process.execPath, cfg.mock ? [`${cwd}/${cfg.mock}`, String(cfg.port)] : [VITE, "--port", String(cfg.port), "--strictPort"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
 await new Promise((ok, fail) => { vite.stdout.on("data", (d) => String(d).includes("Local") && ok()); setTimeout(() => fail(new Error("vite timeout")), 60000); });
 const browser = await chromium.launch({ channel: "msedge" });
 const findings = [];
@@ -470,6 +494,13 @@ try {
             await p.locator("input[type=password]").first().fill("x");
             await p.locator("input[type=password]").first().press("Enter");
             await sleep(500);
+          }
+          if (o.as) {
+            await p.getByRole("textbox", { name: "Name", exact: true }).fill(o.as);
+            await p.getByRole("textbox", { name: "Password", exact: true }).fill("correct horse battery");
+            await p.getByRole("textbox", { name: /^Code/ }).fill("123456");
+            await btn(p, "Sign in");
+            await sleep(900);
           }
           if (o.page) { await p.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: new RegExp(`^${o.page}( ?\\d+)?$`) }).click(); await sleep(700); }
           if (o.emit) await p.waitForFunction(() => window.__listeners?.cm !== undefined, null, { timeout: 60000 });
