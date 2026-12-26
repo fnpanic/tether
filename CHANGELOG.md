@@ -49,6 +49,11 @@ Update the relays first, then Tether Manage, then the apps.
   not seen for 180 days or listed by no relay from the draft.
 - Rollouts shows how many devices run a release and how many failed to update.
 - A policy over 256 KiB is named before publishing, with what takes up the room.
+- A key entry on the Team page can have Tether Manage roles instead of team permissions, for people without an
+  organisation sign-in. No role signs or publishes. Update every relay and every copy of Tether Manage to 0.8.0
+  before you publish the first such entry, and publish until every relay has it.
+- Team activity shows "admin (signer not named)" for changes signed with the admin key alone.
+- One author can have at most 3 open proposals of each kind. The record of a removed proposal names its author.
 
 #### Relay and operation
 - Optional TLS on port 80 for networks that block 443 (`TLS_PORT_80=on` in `install.sh`, off by default).
