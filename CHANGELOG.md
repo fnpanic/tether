@@ -55,9 +55,23 @@ Update the relays first, then Tether Manage, then the apps.
 - Team activity shows "admin (signer not named)" for changes signed with the admin key alone.
 - One author can have at most 3 open proposals of each kind. The record of a removed proposal names its author.
 
+#### Tether Manage as a service (optional)
+- Tether Manage can also run on a small Linux server of your own, for several people in a browser
+  ([docs/manage-service.md](docs/manage-service.md)). It holds no signing keys: policies, team documents and releases
+  from it are proposals that a key holder signs with Tether Manage on a PC.
+- Local accounts: a one-time link, a password and an authenticator app. An account can do nothing until a key holder has
+  added its key to the team document with Tether Manage roles. Every person works in a separate process.
+- Its own audit log. Sign-ins and changes are refused when they cannot be recorded. Signed marks of the log are kept on
+  the relays, `audit-check` compares a copy with them, and Team activity shows it as "This service".
+- `server/manage/install.sh` installs and updates it, on a server of its own or beside a relay. It opens the page only
+  for the networks you name, makes a daily backup and keeps the program before an update.
+- In every Tether Manage: "Start from this" loads a waiting policy or team proposal as your own draft, a proposal a relay
+  cannot read is listed and can be removed, and you are told when another proposal of the same kind is waiting.
+
 #### Relay and operation
 - Optional TLS on port 80 for networks that block 443 (`TLS_PORT_80=on` in `install.sh`, off by default).
 - Install and update restart the HTTPS front end at once. The connection tracking limit also holds after a reboot.
+- A relay ends the connection of a client that stops reading its answer.
 - Every release has a ready-made relay archive for Linux x86_64. The Helm chart checks its settings for several
   relays.
 - Monitoring works with one relay or more, also on Debian and Ubuntu. Alerts go to Telegram and/or a webhook, a
