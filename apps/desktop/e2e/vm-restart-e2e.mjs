@@ -74,7 +74,9 @@ async function restart({ b, qs, id, pw }, agree) {
 }
 async function signedInAgain(ok) {
   await until("the customer signed in again", () => { const s = state(); return s.signedin && ok(s); }, 300000, 5000);
-  await sleep(30000); // Windows runs the start entries within seconds
+  // Windows runs the start entries when it finds the time: measured 10 to 70 s after the sign-in.
+  await until("the start entry used", () => !state().entries.length, 180000, 5000).catch(() => {});
+  await sleep(30000);
   return state();
 }
 

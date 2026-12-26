@@ -196,7 +196,7 @@ Nothing stays behind:
 
 - The entry carries the time of the restart. It opens TetherQS only when the computer really started
   after that time and the sign-in is within an hour of it. After a sign-out without a restart Windows
-  uses the entry up at the next sign-in and nothing opens.
+  uses the entry up at the next sign-in (up to about a minute after it) and nothing opens.
 - When Windows refuses the restart, the entry goes at once; when the restart has not come after a
   minute, or TetherQS is started by hand, it goes too. When TetherQS closes before that (by the customer, or
   policy `customer.close-after-session`), it takes the entry with it unless Windows is shutting down.

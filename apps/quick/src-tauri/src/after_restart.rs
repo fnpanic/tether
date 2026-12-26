@@ -45,15 +45,24 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// What Windows runs at the next sign-in. It takes at most 260 characters.
-fn command(exe: &str, now: u64) -> Option<String> {
-    let c = format!("\"{exe}\" {ARG} {now}");
+fn command(exe: &str, mark: u64) -> Option<String> {
+    let c = format!("\"{exe}\" {ARG} {mark}");
     (c.encode_utf16().count() <= 260).then_some(c)
 }
 
-/// The computer started after `at`, the time of the restart, and that is not long ago. A minute of
-/// tolerance: the clock may be set right in between.
-fn due(at: u64, now: u64, up: u64) -> bool {
-    now.saturating_sub(up) + 60 >= at && now.saturating_sub(at) <= VALID
+/// The time the entry carries: only a start of the computer after it is the restart. Up to a minute before
+/// the restart, as the clock may be set right in between, but well after the start `up` seconds ago.
+fn mark(now: u64, up: u64) -> u64 {
+    now.saturating_sub((up / 2).min(60))
+}
+
+/// The computer started after `mark`, and that is not long ago.
+fn due(mark: u64, now: u64, up: u64) -> bool {
+    now.saturating_sub(up) >= mark && now.saturating_sub(mark) <= VALID
+}
+
+fn uptime() -> u64 {
+    unsafe { GetTickCount64() / 1000 }
 }
 
 /// Started by Windows from the list: open TetherQS if a restart was due. None: any other start.
@@ -63,8 +72,7 @@ pub fn signed_in() -> Option<ExitCode> {
         return None;
     }
     let at = args.next().and_then(|a| a.parse().ok()).unwrap_or(0);
-    let up = unsafe { GetTickCount64() } / 1000;
-    if due(at, unix_now(), up) {
+    if due(at, unix_now(), uptime()) {
         // A plain start: the window opens only without arguments.
         let _ = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
     }
@@ -137,7 +145,7 @@ fn restarting(id: i32, begins: bool) {
     if !agreed(id) || !possible() || !policy::current().on("permission.restart") {
         return;
     }
-    let Some(cmd) = std::env::current_exe().ok().and_then(|e| command(&e.to_string_lossy(), unix_now())) else { return };
+    let Some(cmd) = std::env::current_exe().ok().and_then(|e| command(&e.to_string_lossy(), mark(unix_now(), uptime()))) else { return };
     match write(&cmd) {
         Ok(()) => log::info!("TetherQS opens once after this restart, as the customer asked"),
         Err(e) => return log::warn!("TetherQS cannot open after this restart: {e}"),
@@ -168,12 +176,20 @@ mod tests {
 
     #[test]
     fn opens_only_after_the_restart_it_was_written_for() {
-        let at = 1_800_000_000;
-        assert!(due(at, at + 90, 40), "restarted, signed in a moment later");
+        let now = 1_800_000_000;
+        let at = mark(now, 80_000);
+        assert!(due(at, now + 90, 40), "restarted, signed in a moment later");
+        assert!(due(at, now + 60, 100), "the clock was set back 40 s in between");
         assert!(due(at, at + 3000, 2950), "signed in later");
         assert!(!due(at, at + 90, 80_000), "signed out and in, no restart");
         assert!(!due(at, at + 90_000, 200), "the next day");
         assert!(!due(0, at, 100), "no time given");
+        // Asked for soon after the computer started.
+        for up in [10, 47, 90, 130] {
+            let at = mark(now, up);
+            assert!(!due(at, now + 70, up + 70), "signed out and in, no restart, {up}");
+            assert!(due(at, now + 40, 30), "restarted, {up}");
+        }
     }
 
     #[test]
