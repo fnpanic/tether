@@ -1,5 +1,6 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { t } from "./lang";
 import { mock } from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -84,11 +85,11 @@ export interface Status {
 export function proxyText(notice: string | undefined): string {
   switch (notice) {
     case "sign-in":
-      return "The proxy of this network asks for a sign-in that Tether cannot give. Ask your IT to let Tether's server through without a sign-in.";
+      return t("proxy.signin");
     case "pac":
-      return "This Mac uses an automatic proxy configuration (PAC) that Tether could not read. Ask your IT to check its address, or enter the HTTPS proxy in System Settings › Network.";
+      return t("proxy.pac");
     case "wpad":
-      return "This Mac looks for a proxy by itself (Auto Proxy Discovery). Tether does not use that; if this network needs a proxy, enter it in System Settings › Network.";
+      return t("proxy.wpad");
     default:
       return "";
   }

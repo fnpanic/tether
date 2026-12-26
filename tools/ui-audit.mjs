@@ -45,10 +45,10 @@ async function englishLeft() {
   const all = [];
   for (const el of document.querySelectorAll("#root *")) {
     if (el.closest("[role=option], pre, [data-check], table")) continue;
-    for (const n of el.childNodes) if (n.nodeType === 3) all.push(n.textContent.trim());
+    if (el.tagName !== "TEXTAREA") for (const n of el.childNodes) if (n.nodeType === 3) all.push(n.textContent.trim());
     for (const a of ["aria-label", "title", "placeholder"]) if (el.hasAttribute(a)) all.push(el.getAttribute(a).trim());
   }
-  return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s)).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
+  return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s.replace(/\S+:\S+/g, ""))).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
 }
 
 /** In the page of a Windows contrast theme (`*-contrast`): what is a switch, on or selected can be told apart. */
@@ -104,34 +104,49 @@ const APPS = {
   desktop: {
     dir: "desktop", port: 5231,
     scenarios: [
-      ["home", "main", "/#/"],
-      ["home-many", "main", "/?hosts=200#/"],
-      ["home-empty", "main", "/?recent=0#/"],
-      ["home-id-refused", "main", "/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/", { act: (p) => btn(p, "Use a new ID") }],
-      ["hosts-id-refused", "adv", "/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts"],
-      ["home-more-menu", "main", "/#/", { act: (p) => btn(p, /^More for /) }],
-      ["home-longid", "main", "/#/", { act: (p) => p.getByRole("combobox", { name: "Remote device ID" }).fill("1234567890123456789012345678901234567890") }],
-      ["home-search-none", "main", "/?hosts=200#/", { act: (p) => p.getByRole("textbox", { name: "Search recent devices" }).fill("zzzzzz") }],
-      ...["Security", "Unattended access", "Recording", "Appearance", "Network", "Diagnostics", "About"].map((s) => [`settings-${s.split(" ")[0].toLowerCase()}`, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: s, exact: true }).click(); } }]),
-      ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Diagnostics", exact: true }).click(); await p.getByRole("textbox", { name: "Support ticket code" }).fill(code); await btn(p, "Send to support"); await sleep(400); await p.getByRole("button", { name: "Send to support" }).scrollIntoViewIfNeeded(); } }]),
-      ["settings-contrast", "main", "/#/", { contrast: true, act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Security" }).click(); }, expect: contrast }],
-      ["hosts-contrast", "adv", "/?hosts=50#/hosts", { contrast: true, act: (p) => p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(), expect: contrast }],
+      // The main window in both languages.
+      ...["en", "de"].flatMap((lang) => {
+        const tr = (en, de) => (lang === "de" ? de : en);
+        const at = (path) => path + tr("", "?lang=de");
+        const SECTIONS = [["security", "Security", "Sicherheit"], ["unattended", "Unattended access", "Unbeaufsichtigt"], ["recording", "Recording", "Aufzeichnung"], ["appearance", "Appearance", "Darstellung"], ["network", "Network", "Netzwerk"], ["diagnostics", "Diagnostics", "Diagnose"], ["about", "About", "Info"]];
+        return [
+          ["home", "main", at("/#/")],
+          ["home-many", "main", at("/?hosts=200#/")],
+          ["home-empty", "main", at("/?recent=0#/")],
+          ["home-id-refused", "main", at("/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/"), { act: (p) => btn(p, tr("Use a new ID", "Neue ID verwenden")) }],
+          ["hosts-id-refused", "adv", at("/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts")],
+          ["home-more-menu", "main", at("/#/"), { act: (p) => btn(p, tr(/^More for /, /^Mehr zu /)) }],
+          ["home-longid", "main", at("/#/"), { act: (p) => p.getByRole("combobox", { name: tr("Remote device ID", "ID des entfernten Computers") }).fill("1234567890123456789012345678901234567890") }],
+          ["home-search-none", "main", at("/?hosts=200#/"), { act: (p) => p.getByRole("textbox", { name: tr("Search recent devices", "Zuletzt verwendete Geräte durchsuchen") }).fill("zzzzzz") }],
+          ...SECTIONS.map(([id, en, de]) => [`settings-${id}`, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr(en, de), exact: true }).click(); } }]),
+          ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Diagnostics", "Diagnose"), exact: true }).click(); await p.getByRole("textbox", { name: tr("Support ticket code", "Ticket-Code vom Support") }).fill(code); await btn(p, tr("Send to support", "An den Support senden")); await sleep(400); await p.getByRole("button", { name: tr("Send to support", "An den Support senden") }).scrollIntoViewIfNeeded(); } }]),
+          ["settings-contrast", "main", at("/#/"), { contrast: true, act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Security", "Sicherheit") }).click(); }, expect: contrast }],
+          ["hosts-contrast", "adv", at("/?hosts=50#/hosts"), { contrast: true, act: (p) => p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(), expect: contrast }],
+          ["recordings", "main", at("/#/"), { act: (p) => btn(p, tr("Recordings", "Aufzeichnungen")) }],
+          ["hosts", "adv", at("/?hosts=5000#/hosts")],
+          ["hosts-empty", "adv", at("/?hosts=0#/hosts")],
+          ["hosts-none-found", "adv", at("/?hosts=5000#/hosts"), { act: (p) => p.getByRole("combobox", { name: tr("Search hosts", "Hosts suchen") }).fill("zzzzzzzz") }],
+          ["hosts-detail", "adv", at("/?hosts=5000#/hosts"), { act: async (p) => { await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); } }],
+          ["hosts-selection", "adv", at("/?hosts=5000#/hosts"), { act: async (p) => { await p.getByRole("checkbox", { name: tr("Select all shown", "Alle angezeigten auswählen") }).click(); } }],
+          ["hosts-palette", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Open command palette", "Befehlspalette öffnen")) }],
+          ["hosts-tag-rules", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Tag rules", "Tag-Regeln")) }],
+          ["hosts-tag-colours", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Tag colours", "Tag-Farben")) }],
+          ["hosts-team", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, "Team") }],
+          ["hosts-open-sessions", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Open sessions", "Offene Sitzungen")) }],
+          ["hosts-shortcuts", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Keyboard shortcuts", "Tastenkürzel")) }],
+          ["hosts-settings", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Settings", "Einstellungen")) }],
+          ["home-invite", "main", at("/?invites=locked#/"), { act: (p) => btn(p, tr("Invite customer", "Kunden einladen")) }],
+          ...[["add", "Add host", "Host hinzufügen"], ["import", "Import", "Importieren"], ["export", "Export", "Exportieren"]].map(([id, en, de]) => [`hosts-${id}`, "adv", at("/?hosts=200#/hosts"), { act: async (p) => { await btn(p, tr("Open command palette", "Befehlspalette öffnen")); await p.keyboard.type(tr(en, de)); await p.keyboard.press("Enter"); } }]),
+          ["hosts-health", "adv", at("/?hosts=200#/hosts"), { act: async (p) => {
+            const id = await p.evaluate(async () => (await (await import("/src/lib/mock.ts")).mock.invoke("team_status"))[0].hosts.find((h) => h.overall === "crit").tether_id);
+            await p.getByRole("combobox", { name: tr("Search hosts", "Hosts suchen") }).fill(id); await sleep(400);
+            await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); await p.getByTestId("health-section").scrollIntoViewIfNeeded();
+          } }],
+        ].map(([name, set, path, o = {}]) => (lang === "de" ? [`${name}-de`, set, path, { ...o, expect: o.expect ?? englishLeft }] : [name, set, path, o]));
+      }),
       ["cm-contrast", "cm", "/#/cm", { contrast: true, act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click(), expect: contrast }],
       ["session-options-contrast", "session", "/#/session/mock?peer=184392571", { contrast: true, act: (p) => btn(p, "Session options"), expect: contrast }],
-      ["recordings", "main", "/#/", { act: (p) => btn(p, "Recordings") }],
-      ["hosts", "adv", "/?hosts=5000#/hosts"],
-      ["hosts-empty", "adv", "/?hosts=0#/hosts"],
-      ["hosts-none-found", "adv", "/?hosts=5000#/hosts", { act: (p) => p.getByRole("combobox", { name: "Search hosts" }).fill("zzzzzzzz") }],
-      ["hosts-detail", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); } }],
-      ["hosts-selection", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("checkbox", { name: "Select all shown" }).click(); } }],
-      ["hosts-palette", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open command palette") }],
-      ["hosts-tag-rules", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Tag rules") }],
-      ["hosts-tag-colours", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Tag colours") }],
-      ["hosts-team", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Team") }],
-      ["hosts-open-sessions", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open sessions") }],
-      ["hosts-shortcuts", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Keyboard shortcuts") }],
-      ["hosts-settings", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Settings") }],
-      // The windows of a connection: every state in both languages (the main window is English).
+      // The windows of a connection: every state in both languages.
       ...["en", "de"].flatMap((lang) => {
         const tr = (en, de) => (lang === "de" ? de : en);
         const m = (o) => emitMock("session", "msgbox", { title: "Connection Error", text: "", retry: false, ...o });
@@ -409,6 +424,7 @@ const KNOWN = [
   ["manage", /^gate-error$/, "clipped: Sign in"], // at 1366x768, 150 %
   ["manage", /policy/, "placeholder-cut: Customer reference for the grant"],
   ["desktop", /^hosts-tag-rules$/, "placeholder-cut: Rule tag"], // by a pixel or two
+  ["desktop", /^hosts-tag-rules-de$/, "placeholder-cut: Tag der Regel"],
 ];
 
 // ---- run

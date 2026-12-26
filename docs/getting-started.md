@@ -169,12 +169,14 @@ request on its screen.
 If it stays offline: **Settings → Diagnostics → Test connection**, then
 [troubleshooting.md](troubleshooting.md).
 
-The windows of a connection (session, file transfer, and the window on the computer being helped)
-are in German when the system's language is German, and in English otherwise; the host list and
-Settings are in English. Texts your organisation writes itself are not translated, and details
-from the system or an unknown server answer are shown as they come. The texts are in
+Tether is in German when the system's language is German, and in English otherwise. **Settings →
+Appearance → Language** sets one of the two for this user (System, Deutsch, English): the main
+window changes at once, session windows that are already open keep their language. Logs, the command
+line, exported files and Tether Manage are in English. Texts your organisation writes itself are not
+translated, and details from the system or an unknown server answer are shown as they come. The texts are in
 `apps/desktop/src/lib/lang.ts`; the `core.` ones repeat sentences of the Rust code word for word,
-and `cargo test` fails when one no longer matches. The variable `TETHER_LANG=de` or `en` overrides the system language (for tests).
+and `cargo test` fails when one no longer matches. The variable `TETHER_LANG=de` or `en` overrides
+both the setting and the system language (for tests).
 
 ## 6. Hand it to your users
 

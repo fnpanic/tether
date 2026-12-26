@@ -501,6 +501,23 @@ struct Loopback {
 const PAGE_OK: &str = concat!("Sign-in finished. You can close this tab and return to ", product!(), ".");
 const PAGE_FAIL: &str = concat!("Sign-in did not finish. Return to ", product!(), " to see why.");
 
+/// What the browser shows at the end, in the app's language (Tether Manage has only English).
+fn page(ok: bool) -> &'static str {
+    #[cfg(not(tether_manage))]
+    if crate::lang::german() {
+        return if ok {
+            concat!("Die Anmeldung ist abgeschlossen. Sie können diesen Tab schließen und zu ", product!(), " zurückkehren.")
+        } else {
+            concat!("Die Anmeldung wurde nicht abgeschlossen. Den Grund sehen Sie in ", product!(), ".")
+        };
+    }
+    if ok {
+        PAGE_OK
+    } else {
+        PAGE_FAIL
+    }
+}
+
 impl Loopback {
     fn bind() -> R<Self> {
         Self::bind_with(|port| TcpListener::bind(("::1", port)))
@@ -561,11 +578,11 @@ impl Loopback {
             };
             let q: BTreeMap<String, String> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
             if q.get("state").map(String::as_str) != Some(state) {
-                answer(&mut s, "400 Bad Request", PAGE_FAIL);
+                answer(&mut s, "400 Bad Request", page(false));
                 continue;
             }
             let r = callback(&q, state);
-            answer(&mut s, "200 OK", if r.is_ok() { PAGE_OK } else { PAGE_FAIL });
+            answer(&mut s, "200 OK", page(r.is_ok()));
             return r;
         }
     }
@@ -1112,8 +1129,8 @@ pub(crate) mod tests {
         let t = std::thread::spawn(move || lb.wait("st4te", Instant::now() + Duration::from_secs(20), || true));
         drop(TcpStream::connect(("127.0.0.1", port)).unwrap());
         assert!(get(port, false, "/favicon.ico").starts_with("HTTP/1.1 404"));
-        let page = get(port, v6, "/?code=c0de&state=st4te");
-        assert!(page.starts_with("HTTP/1.1 200") && page.contains(PAGE_OK) && page.contains("history.replaceState") && page.contains("no-store") && !page.contains("c0de"), "{page}");
+        let got = get(port, v6, "/?code=c0de&state=st4te");
+        assert!(got.starts_with("HTTP/1.1 200") && got.contains(page(true)) && got.contains("history.replaceState") && got.contains("no-store") && !got.contains("c0de"), "{got}");
         assert_eq!(t.join().unwrap().unwrap(), "c0de");
         // The listeners are closed after the one request.
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
@@ -1123,10 +1140,10 @@ pub(crate) mod tests {
         let port = lb.port;
         let t = std::thread::spawn(move || lb.wait("st4te", Instant::now() + Duration::from_secs(20), || true));
         for bad in ["/?code=c0de&state=other", "/?error=access_denied", "/"] {
-            let page = get(port, false, bad);
-            assert!(page.starts_with("HTTP/1.1 400") && page.contains(PAGE_FAIL), "{bad}: {page}");
+            let got = get(port, false, bad);
+            assert!(got.starts_with("HTTP/1.1 400") && got.contains(page(false)), "{bad}: {got}");
         }
-        assert!(get(port, false, "/?code=g00d&state=st4te").contains(PAGE_OK));
+        assert!(get(port, false, "/?code=g00d&state=st4te").contains(page(true)));
         assert_eq!(t.join().unwrap().unwrap(), "g00d");
         let q = |s: &str| url::form_urlencoded::parse(s.as_bytes()).into_owned().collect::<BTreeMap<String, String>>();
         assert!(callback(&q("code=c&state=other"), "s").unwrap_err().contains("(state)"));
@@ -1437,8 +1454,8 @@ pub(crate) mod tests {
                     let r = c.get(&url).send().unwrap();
                     let to = r.headers().get("location").unwrap().to_str().unwrap().to_owned();
                     assert!(to.starts_with("http://localhost:"), "{to}");
-                    let page = c.get(&to).send().unwrap().text().unwrap();
-                    assert!(page.contains(PAGE_OK), "{page}");
+                    let got = c.get(&to).send().unwrap().text().unwrap();
+                    assert!(got.contains(page(true)), "{got}");
                 });
             }
         }));

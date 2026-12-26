@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, Trash2 } from "lucide-react";
 import { Button, copyText, IconButton, PlatformIcon } from "../ui";
 import { formatId, invoke } from "../../lib/ipc";
-import { label, osFamily, type Host, type StatusSummary, type Store } from "../../lib/hosts/model";
+import { label, type Host, type StatusSummary, type Store } from "../../lib/hosts/model";
 import { actions, useHosts, useReadOnly } from "../../lib/hosts/store";
 import { errorText } from "../../lib/policy";
-import { uiLang } from "../../lib/hosts/health";
-import { ago, OnlineDot, TagChip, TagInput } from "./bits";
+import { lang, locale, t } from "../../lib/lang";
+import { ago, OnlineDot, osName, TagChip, TagInput } from "./bits";
 import { HealthSection, useStatusHost } from "./Health";
 
 interface AuditRow {
@@ -24,7 +24,7 @@ interface AuditLog {
   missing: string[];
 }
 
-const CONN: Record<string, string> = { default: "Remote control", "file-transfer": "File transfer", "view-only": "View only", remote: "Remote control", file_transfer: "File transfer", terminal: "Terminal", port_forward: "Port forward", view_camera: "Camera" };
+const CONN: Record<string, string> = { default: t("conn.control"), "file-transfer": t("ft.title"), "view-only": t("viewonly"), remote: t("conn.control"), file_transfer: t("ft.title"), terminal: t("conn.terminal"), port_forward: t("conn.port"), view_camera: t("conn.camera") };
 
 export function Detail({
   h,
@@ -69,16 +69,16 @@ export function Detail({
   useEffect(() => save, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadAudit = () => {
-    setAudit("Loading…");
+    setAudit(t("loading"));
     invoke<AuditLog>("team_audit", { device: h.id, since: Math.floor(Date.now() / 1000) - 90 * 86400 })
       .then(setAudit)
       .catch((e) => setAudit(errorText(e)));
   };
-  const why = canConnect ? undefined : "Your organisation does not allow connecting to other devices.";
+  const why = canConnect ? undefined : t("hosts.noconnect");
   const history = entry?.history ?? [];
 
   return (
-    <aside aria-label="Host details" className="flex w-[320px] shrink-0 flex-col overflow-y-auto *:shrink-0 border-l border-hairline bg-canvas px-5 py-5">
+    <aside aria-label={t("detail")} className="flex w-[320px] shrink-0 flex-col overflow-y-auto *:shrink-0 border-l border-hairline bg-canvas px-5 py-5">
       <div className="flex items-start gap-3">
         <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-parchment text-muted">
           <PlatformIcon platform={h.os} size={22} />
@@ -91,16 +91,16 @@ export function Detail({
             <OnlineDot s={h.online} />
             {formatId(h.id)}
             <IconButton
-              label="Copy ID"
+              label={t("home.id.copy")}
               className="!h-6 !w-6"
-              onClick={() => copyText(h.id, "ID copied", onToast)}
+              onClick={() => copyText(h.id, t("copied", { what: "ID" }), onToast)}
             >
               <Copy size={12} />
             </IconButton>
           </div>
         </div>
         {!h.agentOnly && (
-          <IconButton label={h.pinned ? "Unpin" : "Pin"} active={h.pinned} onClick={() => actions.setPinned([h.id], !h.pinned)}>
+          <IconButton label={h.pinned ? t("unpin") : t("pin")} active={h.pinned} onClick={() => actions.setPinned([h.id], !h.pinned)}>
             {h.pinned ? <PinOff size={16} /> : <Pin size={16} />}
           </IconButton>
         )}
@@ -109,27 +109,27 @@ export function Detail({
       {h.agentOnly ? (
         <div className="mt-4 rounded-xl bg-parchment px-3 py-2 text-footnote text-muted">
           {h.conflict
-            ? `In conflict with another agent for host ${nameOf?.(h.status?.tether_id ?? "") || h.status?.tether_id || ""}.`
+            ? t("detail.agent.conflict", { name: nameOf?.(h.status?.tether_id ?? "") || h.status?.tether_id || "" })
             : h.status?.claimed_id
-              ? "This agent is not linked to a host yet. Its health is reported by the monitor agent."
+              ? t("detail.agent.unlinked")
               : h.status?.no_claim || (typeof report === "object" && report?.no_claim)
-                ? "Link dismissed. This agent is not linked to a host."
-                : "No remote access: Tether is not installed on this machine. Its health is reported by the monitor agent."}
+                ? t("detail.agent.dismissed")
+                : t("detail.agent.only")}
         </div>
       ) : (
         <>
           <div className="mt-4 flex gap-2" title={why}>
             <Button variant="primary" size="md" className="flex-1" disabled={!canConnect} onClick={() => onConnect(h.id, "default")}>
-              Connect <ArrowRight size={15} />
+              {t("login.connect")} <ArrowRight size={15} />
             </Button>
-            <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "file-transfer")} aria-label="Transfer files" title="Transfer files (Shift+Enter)">
+            <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "file-transfer")} aria-label={t("files")} title={t("detail.files.keys")}>
               <FolderSync size={16} />
             </Button>
-            <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "view-only")} aria-label="View only" title="View only (Alt+Enter)">
+            <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "view-only")} aria-label={t("viewonly")} title={t("detail.view.keys")}>
               <Eye size={16} />
             </Button>
           </div>
-          <div className="mt-2 text-footnote text-muted">Enter connects · Shift+Enter files · Alt+Enter view only</div>
+          <div className="mt-2 text-footnote text-muted">{t("detail.keys")}</div>
         </>
       )}
 
@@ -137,12 +137,12 @@ export function Detail({
       {!h.agentOnly && (
         <>
       <label className="mt-6 flex items-center justify-between text-footnote font-semibold text-muted" htmlFor="host-name">
-        Name {ro && <span className="font-normal">Managed by your team</span>}
+        {t("software.name")} {ro && <span className="font-normal">{t("team.managed")}</span>}
       </label>
       <input
         id="host-name"
         value={name}
-        placeholder={h.hostname || "Name this host"}
+        placeholder={h.hostname || t("detail.name")}
         disabled={ro}
         onChange={(e) => setName((edit.current.name = e.target.value.slice(0, 64)))}
         onBlur={save}
@@ -154,7 +154,7 @@ export function Detail({
       />
 
       <div className="mt-5 flex items-center justify-between text-footnote font-semibold text-muted">
-        Tags {ro && <span className="font-normal">Managed by your team</span>}
+        {t("tags")} {ro && <span className="font-normal">{t("team.managed")}</span>}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-1">
         {h.tags.map((t) => (
@@ -166,7 +166,7 @@ export function Detail({
       </div>
       {!ro && (
         <div className="mt-2">
-          <TagInput inputId="detail-tag" known={known} onAdd={(t) => actions.addTags([h.id], [t])} placeholder="Add tag (site:berlin)" />
+          <TagInput inputId="detail-tag" known={known} onAdd={(t) => actions.addTags([h.id], [t])} placeholder={t("detail.tag")} />
         </div>
       )}
         </>
@@ -174,21 +174,21 @@ export function Detail({
 
       {h.conflict && !h.status && (
         <div data-testid="health-conflict-host" role="alert" className="mt-5 rounded-xl bg-parchment px-3 py-2 text-footnote text-danger">
-          Health link conflict: two devices are linked to this host on different relays, so no health is shown here. Open the rows of the two agents (search <span className="font-mono">id:m:</span>) and unlink or remove the one that is not this computer.
+          {t("detail.conflict.1")} <span className="font-mono">id:m:</span>{t("detail.conflict.2")}
         </div>
       )}
-      {h.status && <HealthSection h={h} reply={report} lang={uiLang()} nameOf={nameOf} holderOf={holderOf} />}
+      {h.status && <HealthSection h={h} reply={report} lang={lang} nameOf={nameOf} holderOf={holderOf} />}
 
       {!h.agentOnly && (
         <>
       <label className="mt-5 flex items-center justify-between text-footnote font-semibold text-muted" htmlFor="host-notes">
-        Notes <span className="font-normal">Only on this PC</span>
+        {t("detail.notes")} <span className="font-normal">{t("detail.notes.local")}</span>
       </label>
       <textarea
         id="host-notes"
         value={notes}
         rows={4}
-        placeholder="Anything worth remembering. Do not store passwords here."
+        placeholder={t("detail.notes.hint")}
         onChange={(e) => setNotes((edit.current.notes = e.target.value.slice(0, 4000)))}
         onBlur={save}
         onKeyDown={(e) => {
@@ -203,13 +203,13 @@ export function Detail({
       <dl className="mt-5 grid grid-cols-[88px_1fr] gap-x-3 gap-y-1.5 text-footnote">
         {(
           [
-            ["Hostname", h.hostname],
-            ["User", h.user],
-            ["OS", h.os && `${osFamily(h.os)} · ${h.os}`],
-            ["Version", h.version],
-            ["Last session", h.last ? `${ago(h.last)} · ${new Date(h.last * 1000).toLocaleString()}` : ""],
-            ["Heartbeat", h.seen ? ago(h.seen) : ""],
-            ["Source", [h.recent || h.last ? "Recent" : "", h.manual ? "Added by hand" : "", h.org ? `Organisation (${h.profile})` : ""].filter(Boolean).join(" · ")],
+            [t("detail.hostname"), h.hostname],
+            [t("detail.user"), h.user],
+            [t("detail.os"), h.os && `${osName(h.os)} · ${h.os}`],
+            [t("software.version"), h.version],
+            [t("detail.last"), h.last ? `${ago(h.last)} · ${new Date(h.last * 1000).toLocaleString(locale)}` : ""],
+            [t("detail.heartbeat"), h.seen ? ago(h.seen) : ""],
+            [t("detail.source"), [h.recent || h.last ? t("hosts.recent") : "", h.manual ? t("detail.source.manual") : "", h.org ? `${t("hosts.org")} (${h.profile})` : ""].filter(Boolean).join(" · ")],
           ] as const
         )
           .filter(([, v]) => v)
@@ -224,9 +224,9 @@ export function Detail({
       </dl>
 
       <div className="mt-5 flex items-center gap-2 text-footnote font-semibold text-muted">
-        <History size={13} /> Session history
+        <History size={13} /> {t("detail.history")}
       </div>
-      {history.length === 0 && <div className="mt-1 text-footnote text-muted">No sessions from this app yet.</div>}
+      {history.length === 0 && <div className="mt-1 text-footnote text-muted">{t("detail.history.none")}</div>}
       <ul className="mt-1 space-y-0.5">
         {history.slice(0, 8).map((x) => (
           <li key={x.t + x.conn} className="flex justify-between text-footnote">
@@ -239,18 +239,18 @@ export function Detail({
         <div className="mt-3">
           {audit === null ? (
             <Button size="sm" variant="pearl" onClick={loadAudit}>
-              Load organisation log
+              {t("detail.log.load")}
             </Button>
           ) : typeof audit === "string" ? (
             <div className="text-footnote text-muted">{audit}</div>
           ) : (
-            <ul aria-label="Organisation log" className="space-y-0.5">
-              {audit.missing.length > 0 && <li className="text-footnote text-muted">Records of {audit.missing.join(", ")} are missing: the server could not be read.</li>}
-              {audit.rows.length === 0 && <li className="text-footnote text-muted">{audit.missing.length ? "No other records in the last 90 days." : "Nothing in the last 90 days."}</li>}
+            <ul aria-label={t("detail.log")} className="space-y-0.5">
+              {audit.missing.length > 0 && <li className="text-footnote text-muted">{t("detail.log.missing", { relays: audit.missing.join(", ") })}</li>}
+              {audit.rows.length === 0 && <li className="text-footnote text-muted">{audit.missing.length ? t("detail.log.noother") : t("detail.log.none")}</li>}
               {audit.rows.slice(0, 20).map((r, i) => (
                 <li key={i} className="flex justify-between gap-2 text-footnote">
                   <span className="truncate text-ink-80" title={r.ip}>
-                    {r.action === "login" ? `${r.peer_name || r.peer_id || "Someone"} · ${CONN[r.conn_type ?? ""] ?? "session"}` : r.action === "disconnect" ? "Disconnected" : r.action}
+                    {r.action === "login" ? `${r.peer_name || r.peer_id || t("detail.log.someone")} · ${CONN[r.conn_type ?? ""] ?? t("detail.log.session")}` : r.action === "disconnect" ? t("detail.log.disconnect") : r.action}
                   </span>
                   <span className="shrink-0 text-muted">{ago(r.ts)}</span>
                 </li>
@@ -263,7 +263,7 @@ export function Detail({
       {!h.agentOnly && (
         <div className="mt-auto pt-6">
           <Button size="sm" variant="danger" onClick={() => onRemove([h.id])}>
-            <Trash2 size={14} /> Remove host
+            <Trash2 size={14} /> {t("detail.remove")}
           </Button>
         </div>
       )}

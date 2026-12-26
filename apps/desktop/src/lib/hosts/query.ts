@@ -1,6 +1,7 @@
 // Host query language (docs/advanced.md#query-syntax): fuzzy words, #tags, field filters,
 // AND (space) / OR (|) / NOT (- or !), parentheses. Never throws: a broken query still filters by
 // what could be read, and `error` says what was ignored.
+import { t as text } from "../lang";
 import { needsAttention, notSince } from "./health";
 import { osFamily, type Host, type StatusProduct } from "./model";
 
@@ -123,7 +124,7 @@ export function parse(q: string, rule = false): Parsed {
       pos++;
       const b = and();
       if (b) parts.push(b);
-      else error ??= "Nothing after OR";
+      else error ??= text("query.or");
     }
     return parts.length === 0 ? null : parts.length === 1 ? parts[0] : { k: "or", c: parts };
   };
@@ -144,7 +145,7 @@ export function parse(q: string, rule = false): Parsed {
   const unary = (): Node | null => {
     const t = toks[pos];
     if ((t?.t === "not" || t?.t === "(") && depth >= MAX_DEPTH) {
-      error ??= "Too many nested brackets";
+      error ??= text("query.deep");
       pos++;
       return null;
     }
@@ -153,7 +154,7 @@ export function parse(q: string, rule = false): Parsed {
       depth++;
       const u = unary();
       depth--;
-      if (!u) error ??= "Nothing after NOT";
+      if (!u) error ??= text("query.not");
       return u ? { k: "not", c: u } : null;
     }
     if (t?.t === "(") {
@@ -162,7 +163,7 @@ export function parse(q: string, rule = false): Parsed {
       const e = or();
       depth--;
       if (toks[pos]?.t === ")") pos++;
-      else error ??= "Missing )";
+      else error ??= text("query.missing");
       return e;
     }
     pos++;
@@ -175,7 +176,7 @@ export function parse(q: string, rule = false): Parsed {
   let node = or();
   while (pos < toks.length) {
     // A stray `)`: skip it and keep reading, AND-ing the rest.
-    error ??= "Unmatched )";
+    error ??= text("query.stray");
     pos++;
     const rest = or();
     if (rest) node = node ? { k: "and", c: [node, rest] } : rest;

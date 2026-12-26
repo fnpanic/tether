@@ -3,6 +3,7 @@ import qrcode from "qrcode-generator";
 import { Activity, Info, KeyRound, Lock, Monitor, Moon, Network, Palette, Shield, Sun, Video, X } from "lucide-react";
 import { api, invoke, type Status } from "../lib/ipc";
 import { practiceLine, type AgentAnswer } from "../lib/agent";
+import { lang, t } from "../lib/lang";
 import { errorText, isHidden, isLocked, isOn, usePolicy } from "../lib/policy";
 import { Diagnostics } from "./Diagnostics";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
@@ -16,13 +17,13 @@ import { recordingsApi, retentionText, uploadText, type RecordingsState } from "
 type Section = "security" | "access" | "recording" | "appearance" | "network" | "diagnostics" | "about";
 
 const NAV: { id: Section; label: string; icon: typeof Shield }[] = [
-  { id: "security", label: "Security", icon: Shield },
-  { id: "access", label: "Unattended access", icon: KeyRound },
-  { id: "recording", label: "Recording", icon: Video },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "network", label: "Network", icon: Network },
-  { id: "diagnostics", label: "Diagnostics", icon: Activity },
-  { id: "about", label: "About", icon: Info },
+  { id: "security", label: t("set.security"), icon: Shield },
+  { id: "access", label: t("set.access"), icon: KeyRound },
+  { id: "recording", label: t("set.recording"), icon: Video },
+  { id: "appearance", label: t("set.appearance"), icon: Palette },
+  { id: "network", label: t("set.network"), icon: Network },
+  { id: "diagnostics", label: t("set.diagnostics"), icon: Activity },
+  { id: "about", label: t("set.about"), icon: Info },
 ];
 
 /** The Settings dialog's toast, for the option controls inside it. */
@@ -51,13 +52,13 @@ function useOption(key: string, def = "") {
 
 /** Only where Windows will ask: the service protects these settings from standard users. */
 function AdminHint({ status }: { status: Status | null }) {
-  return status?.needs_admin ? <div data-testid="admin-hint" className="mt-1">Windows asks for an administrator when you change these settings.</div> : null;
+  return status?.needs_admin ? <div data-testid="admin-hint" className="mt-1">{t("set.admin")}</div> : null;
 }
 
 function Managed() {
   return (
     <span className="mt-1 inline-flex items-center gap-1 text-footnote text-muted">
-      <Lock size={12} /> Managed by your organisation
+      <Lock size={12} /> {t("set.managed")}
     </span>
   );
 }
@@ -98,27 +99,26 @@ function Security({ status }: { status: Status | null }) {
       <div className="flex items-start gap-3 rounded-2xl bg-parchment p-4">
         <Lock size={16} className="mt-0.5 shrink-0 text-ok" />
         <div className="text-caption text-muted">
-          <span className="font-semibold text-ink">End-to-end encryption is always on.</span> Every session is encrypted between the two devices. Connections
-          that cannot be encrypted are refused, and the relay server cannot see your screen, keystrokes or files.
+          <span className="font-semibold text-ink">{t("set.e2e")}</span> {t("set.e2e.text")}
           <AdminHint status={status} />
         </div>
       </div>
-      <Row title="How others get in" desc="Choose whether incoming sessions need you to click Accept, a password, or either." feature="security.approve-mode" busy={approveBusy}>
+      <Row title={t("set.approve")} desc={t("set.approve.hint")} feature="security.approve-mode" busy={approveBusy}>
         <Segmented
           value={approve as "both" | "click" | "password"}
           onChange={setApprove}
           options={[
-            { value: "both", label: "Either" },
-            { value: "click", label: "Accept only" },
-            { value: "password", label: "Password only" },
+            { value: "both", label: t("set.approve.both") },
+            { value: "click", label: t("set.approve.click") },
+            { value: "password", label: t("set.approve.password") },
           ]}
         />
       </Row>
-      <BoolOption k="enable-keyboard" f="permission.control" title="Allow control" desc="Remote users can use mouse and keyboard." />
-      <BoolOption k="enable-clipboard" f="permission.clipboard" title="Allow clipboard" />
-      <BoolOption k="enable-file-transfer" f="permission.file-transfer" title="Allow file transfer" />
-      <BoolOption k="enable-audio" f="permission.audio" title={isMac ? "Microphone" : "Share audio"} desc={isMac ? "Remote users hear this Mac's microphone. The sound it plays is not sent." : undefined} />
-      {!isMac && <BoolOption k="enable-block-input" f="permission.block-input" title="Allow blocking mouse and keyboard" desc="Remote users can block this PC's own mouse and keyboard during a session. Only where Tether is installed for unattended access. Ctrl+Alt+Del always works here." />}
+      <BoolOption k="enable-keyboard" f="permission.control" title={t("set.control")} desc={t("set.control.hint")} />
+      <BoolOption k="enable-clipboard" f="permission.clipboard" title={t("set.clipboard")} />
+      <BoolOption k="enable-file-transfer" f="permission.file-transfer" title={t("set.files")} />
+      <BoolOption k="enable-audio" f="permission.audio" title={isMac ? t("perm.microphone") : t("set.audio")} desc={isMac ? t("set.mic.hint") : undefined} />
+      {!isMac && <BoolOption k="enable-block-input" f="permission.block-input" title={t("set.block")} desc={t("set.block.hint")} />}
       <InvitationLinks />
       <OwnFingerprint />
       <HealthAgentLine />
@@ -138,11 +138,11 @@ function InvitationLinks() {
   };
   return (
     <Row
-      title="Invitation links"
-      desc="Optional. Adds “Invite customer” to the main window: a link that gives a customer TetherQS and shows you when they are ready. ID and one-time password work as before. Switching this off withdraws your open invitations."
+      title={t("set.invite")}
+      desc={t("set.invite.hint")}
       feature="connect.invitations"
     >
-      <Toggle label="Invitation links" checked={on} disabled={busy} onChange={set} />
+      <Toggle label={t("set.invite")} checked={on} disabled={busy} onChange={set} />
     </Row>
   );
 }
@@ -153,8 +153,8 @@ function OwnFingerprint() {
     invoke<string>("device_fingerprint").then(setV, () => setV(""));
   }, []);
   return (
-    <Row title="Fingerprint of this device" desc="To make sure a session really reaches this device, compare it with the one the other person sees under Statistics in their session toolbar.">
-      <div className="text-footnote">{v ? <Fingerprint v={v} /> : v === "" && <span className="text-muted">Shown once this device has been Ready.</span>}</div>
+    <Row title={t("set.fingerprint")} desc={t("set.fingerprint.hint")}>
+      <div className="text-footnote">{v ? <Fingerprint v={v} /> : v === "" && <span className="text-muted">{t("set.fingerprint.none")}</span>}</div>
     </Row>
   );
 }
@@ -187,12 +187,12 @@ function Access({ status }: { status: Status | null }) {
   return (
     <>
       <div className="rounded-2xl bg-parchment p-4 text-caption text-muted">
-        Unattended access lets you reach this device any time with a permanent password, without anyone in front of it.
-        {status && !status.installed && " Installing Tether as a service also lets you reach the sign-in screen and administrator prompts."}
+        {t("set.access.text")}
+        {status && !status.installed && t("set.access.service")}
         <AdminHint status={status} />
       </div>
       {isOn(eff, "security.permanent-password") ? (
-      <Row title="Permanent password" desc={st.hint} feature="security.permanent-password" busy={saving}>
+      <Row title={t("set.pw")} desc={st.hint} feature="security.permanent-password" busy={saving}>
         <form
           className="flex w-[280px] flex-col gap-2"
           onSubmit={async (e) => {
@@ -201,7 +201,7 @@ function Access({ status }: { status: Status | null }) {
             setMsg(null);
             try {
               await api.setPermanentPassword(pw);
-              setMsg({ ok: true, text: "Password saved." });
+              setMsg({ ok: true, text: t("set.pw.saved") });
               setPw("");
               setPw2("");
             } catch (err) {
@@ -210,48 +210,48 @@ function Access({ status }: { status: Status | null }) {
             setSaving(false);
           }}
         >
-          <TextField type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="New password" aria-label="New password" className="!h-9" />
+          <TextField type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={t("home.password.new")} aria-label={t("home.password.new")} className="!h-9" />
           <TextField
             type="password"
             autoComplete="new-password"
             value={pw2}
             onChange={(e) => setPw2(e.target.value)}
-            placeholder="Repeat password"
-            aria-label="Repeat password"
+            placeholder={t("set.pw.repeat")}
+            aria-label={t("set.pw.repeat")}
             aria-invalid={!!pw2 && !match}
             className={`!h-9 ${pw2 && !match ? "!border-danger" : ""}`}
           />
           <Button size="sm" variant="primary" type="submit" disabled={!st.ok || !match}>
-            Set password
+            {t("set.pw.set")}
           </Button>
           {msg && <div className={`text-footnote ${msg.ok ? "text-ok" : "text-danger"}`}>{msg.text}</div>}
         </form>
       </Row>
       ) : (
         !isHidden(eff, "security.permanent-password") && (
-          <Row title="Permanent password" desc="Your organisation does not allow a permanent password on this device.">
+          <Row title={t("set.pw")} desc={t("set.pw.off")}>
             <Managed />
           </Row>
         )
       )}
-      <Row title="Accepted passwords" feature="security.verification-method" busy={verifyBusy}>
+      <Row title={t("set.verify")} feature="security.verification-method" busy={verifyBusy}>
         <Segmented
           value={verify as "both" | "use-temporary-password" | "use-permanent-password"}
           onChange={setVerify}
           options={[
-            { value: "both", label: "Both" },
-            { value: "use-temporary-password", label: "One-time" },
-            { value: "use-permanent-password", label: "Permanent" },
+            { value: "both", label: t("set.verify.both") },
+            { value: "use-temporary-password", label: t("set.verify.once") },
+            { value: "use-permanent-password", label: t("set.verify.permanent") },
           ]}
         />
       </Row>
       <TwoFactor />
       {status && !status.installed && isOn(eff, "security.unattended") && (
-        <Row title="Install as service" desc="Starts with the computer and stays reachable when nobody is logged in. Requires administrator rights." feature="security.unattended">
+        <Row title={t("set.service")} desc={t("set.service.hint")} feature="security.unattended">
           <div className="flex flex-col items-end gap-1">
             {/* On success Tether restarts with the service; the call only returns on failure or cancel. */}
             <Button size="sm" onClick={() => { setSvcErr(null); api.installService().catch((e) => setSvcErr(errorText(e))); }}>
-              Install
+              {t("agent.ask.install.do")}
             </Button>
             {svcErr && <div className="text-footnote text-danger">{svcErr}</div>}
           </div>
@@ -289,14 +289,14 @@ function TwoFactor() {
   };
   const secret = uri ? new URLSearchParams(uri.split("?")[1] ?? "").get("secret") : null;
   return (
-    <Row title="Two-factor authentication" desc="Incoming sessions also need a 6-digit code from an authenticator app." busy={busy}>
+    <Row title={t("set.2fa")} desc={t("set.2fa.hint")} busy={busy}>
       {enabled ? (
         <div className="flex flex-col items-end gap-1">
           {ask ? (
             <div className="flex items-center gap-2">
-              <span className="text-footnote text-muted">Turn off two-factor authentication?</span>
+              <span className="text-footnote text-muted">{t("set.2fa.ask")}</span>
               <Button size="sm" variant="ghost" onClick={() => setAsk(false)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button
                 size="sm"
@@ -307,12 +307,12 @@ function TwoFactor() {
                   api.tfaDisable().then(() => (setEnabled(false), setErr(null)), failed).finally(() => setBusy(false));
                 }}
               >
-                Turn off
+                {t("turnoff")}
               </Button>
             </div>
           ) : (
             <Button size="sm" variant="danger" onClick={() => setAsk(true)}>
-              Turn off
+              {t("turnoff")}
             </Button>
           )}
           {err && <div className="text-footnote text-danger">{err}</div>}
@@ -337,7 +337,7 @@ function TwoFactor() {
           <Qr text={uri} />
           {secret && (
             <div className="text-footnote text-muted">
-              Or enter the key <span className="select-all font-mono text-ink">{secret}</span>
+              {t("set.2fa.key")} <span className="select-all font-mono text-ink">{secret}</span>
             </div>
           )}
           <TextField
@@ -346,24 +346,24 @@ function TwoFactor() {
             maxLength={6}
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ""))}
-            placeholder="6-digit code"
-            aria-label="Authenticator code"
+            placeholder={t("set.2fa.code")}
+            aria-label={t("set.2fa.code.label")}
             className="!h-9 font-mono tracking-[0.3em]"
           />
           {err && <div className="text-footnote text-danger">{err}</div>}
           <div className="flex gap-2">
             <Button size="sm" type="button" onClick={() => setUri(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button size="sm" variant="primary" type="submit" disabled={code.length !== 6}>
-              Verify and turn on
+              {t("set.2fa.on")}
             </Button>
           </div>
         </form>
       ) : (
         <div className="flex flex-col items-end gap-1">
           <Button size="sm" variant="secondary" disabled={enabled === null} onClick={() => api.tfaBegin().then((u) => (setErr(null), setUri(u)), (e) => setErr(errorText(e)))}>
-            Set up
+            {t("set.2fa.setup")}
           </Button>
           {err && <div className="text-footnote text-danger">{err}</div>}
         </div>
@@ -376,13 +376,13 @@ function HomeView() {
   const m = useMode();
   if (m.policy === "off") return null;
   return (
-    <Row title="Home view" desc="Advanced shows all your hosts with search, tags, saved searches and sessions instead of the ID box and recent cards." feature="ui.advanced">
+    <Row title={t("set.home")} desc={t("set.home.hint")} feature="ui.advanced">
       <Segmented
         value={m.mode}
         onChange={(v) => m.set(v)}
         options={[
-          { value: "simple", label: "Simple" },
-          { value: "advanced", label: "Advanced" },
+          { value: "simple", label: t("set.home.simple") },
+          { value: "advanced", label: t("set.home.advanced") },
         ]}
       />
     </Row>
@@ -391,16 +391,30 @@ function HomeView() {
 
 function Appearance() {
   const [theme, setTheme] = useState<ThemePref>(getThemePref());
+  const [language, setLanguage] = useState<"" | "de" | "en" | null>(null);
+  const toast = useToast();
+  useEffect(() => void invoke<"" | "de" | "en">("language").then(setLanguage, () => {}), []);
+  const chooseLanguage = (v: "" | "de" | "en") =>
+    void invoke<boolean>("set_language", { language: v }).then(
+      (german) => {
+        setLanguage(v);
+        if (german === (lang === "de")) return;
+        // The texts are read once at start.
+        location.hash = german ? "/?lang=de" : "/";
+        location.reload();
+      },
+      (e) => toast.show(errorText(e)),
+    );
   return (
     <>
     <HomeView />
-    <Row title="Theme">
+    <Row title={t("set.theme")}>
       <div className="flex gap-2">
         {(
           [
-            ["system", "System", Monitor],
-            ["light", "Light", Sun],
-            ["dark", "Dark", Moon],
+            ["system", t("set.system"), Monitor],
+            ["light", t("set.theme.light"), Sun],
+            ["dark", t("set.theme.dark"), Moon],
           ] as const
         ).map(([v, label, Icon]) => (
           <button
@@ -417,6 +431,20 @@ function Appearance() {
         ))}
       </div>
     </Row>
+    <Row title={t("set.lang")} desc={t("set.lang.hint")}>
+      {language !== null && (
+        <Segmented
+          value={language}
+          onChange={chooseLanguage}
+          options={[
+            { value: "", label: t("set.system") },
+            { value: "de", label: "Deutsch" },
+            { value: "en", label: "English" },
+          ]}
+        />
+      )}
+    </Row>
+    {toast.node}
     </>
   );
 }
@@ -445,7 +473,7 @@ function NetworkSection() {
   return (
     <>
       <div className="rounded-2xl bg-parchment p-4 text-caption leading-relaxed text-muted">
-        Tether uses your organisation's built-in server. Override it only if your administrator asked you to.
+        {t("set.server")}
         {!allowed && (
           <div>
             <Managed />
@@ -453,14 +481,14 @@ function NetworkSection() {
         )}
       </div>
       <div className="mt-4 space-y-3">
-        {field("ID server", "server", "built-in")}
-        {field("Relay server", "relay", "same as ID server")}
-        {field("Public key", "key", "built-in")}
+        {field(t("set.server.id"), "server", t("set.server.builtin"))}
+        {field(t("set.server.relay"), "relay", t("set.server.same"))}
+        {field(t("set.server.key"), "key", t("set.server.builtin"))}
       </div>
       <div className="mt-4 flex justify-end gap-2">
         {draft && (
           <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
-            Discard
+            {t("discard")}
           </Button>
         )}
         <Button
@@ -474,7 +502,7 @@ function NetworkSection() {
             setDraft(null);
           }}
         >
-          Apply
+          {t("apply")}
         </Button>
       </div>
     </>
@@ -482,9 +510,9 @@ function NetworkSection() {
 }
 
 const MODE: Record<string, string> = {
-  off: "Off. Your organisation does not allow recording sessions.",
-  "on-request": "When you click the camera button in a session's toolbar.",
-  always: "Every session, from the start.",
+  off: t("set.rec.off"),
+  "on-request": t("set.rec.request"),
+  always: t("set.rec.always"),
 };
 
 function RecordingSection() {
@@ -500,46 +528,45 @@ function RecordingSection() {
   return (
     <>
       <div className="rounded-2xl bg-parchment p-4 text-caption leading-relaxed text-muted">
-        Recordings are standard video files (WebM or MP4) saved on this computer; any video player opens them. The other person is always asked
-        first and sees that the session is recorded. Your recordings are listed on the main window.
+        {t("set.rec.text")}
       </div>
       <div className="border-b border-hairline py-4">
         <div className="flex items-center gap-6">
           <div className="min-w-0 flex-1">
-            <div className="text-callout">Recording folder</div>
+            <div className="text-callout">{t("set.rec.folder")}</div>
             <div data-testid="recording-folder" className="mt-1 break-all font-mono text-caption text-ink-80">
               {st?.folder ?? "…"}
             </div>
-            {st?.locked ? <Managed /> : st?.custom && <div className="mt-0.5 text-footnote text-muted">Chosen by you</div>}
+            {st?.locked ? <Managed /> : st?.custom && <div className="mt-0.5 text-footnote text-muted">{t("set.rec.custom")}</div>}
           </div>
           <div className="flex shrink-0 gap-2">
             {st && !st.locked && st.custom && (
               <Button size="sm" variant="ghost" onClick={() => act(recordingsApi.resetFolder())}>
-                Use default
+                {t("set.rec.default")}
               </Button>
             )}
             {st && !st.locked && (
               <Button size="sm" onClick={() => act(recordingsApi.pickFolder())}>
-                Change…
+                {t("set.rec.change")}
               </Button>
             )}
             <Button size="sm" onClick={() => act(recordingsApi.openFolder())}>
-              Open folder
+              {t("folder.open")}
             </Button>
           </div>
         </div>
         {err && <div className="mt-2 text-footnote text-danger">{err}</div>}
       </div>
-      <Row title="Record" desc={MODE[v("recording.mode")] ?? v("recording.mode")} feature="recording.mode">
+      <Row title={t("set.rec.when")} desc={MODE[v("recording.mode")] ?? v("recording.mode")} feature="recording.mode">
         {null}
       </Row>
-      <Row title="Upload" desc={uploadText(v("recording.upload"), v("recording.upload-target"), v("recording.keep-local") !== "N")} feature="recording.upload">
+      <Row title={t("ft.upload")} desc={uploadText(v("recording.upload"), v("recording.upload-target"), v("recording.keep-local") !== "N")} feature="recording.upload">
         {null}
       </Row>
-      <Row title="Keep recordings" desc={retentionText(v("recording.max-days"))} feature="recording.max-days">
+      <Row title={t("set.rec.keep")} desc={retentionText(v("recording.max-days"))} feature="recording.max-days">
         {null}
       </Row>
-      <p className="mt-3 text-footnote text-muted">Recording mode, upload and retention are set by your organisation's policy.</p>
+      <p className="mt-3 text-footnote text-muted">{t("set.rec.policy")}</p>
     </>
   );
 }
@@ -554,25 +581,25 @@ function About({ status }: { status: Status | null }) {
       </div>
       {eff && (
         <div>
-          Policy {eff.serial ? `serial ${eff.serial}` : "defaults"}
-          {eff.group ? `, group ${eff.group}` : ""} · {eff.sources.join(", ")}
+          {t("policy")} {eff.serial ? t("policy.serial", { n: eff.serial }) : t("policy.defaults")}
+          {eff.group ? t("policy.group", { name: eff.group }) : ""} · {eff.sources.join(", ")}
         </div>
       )}
       <div className="flex items-center gap-3">
         <Button
           size="sm"
           onClick={() => {
-            setUp("Checking…");
+            setUp(t("set.checking"));
             updateApi.check().then(setUp).catch((e) => setUp(errorText(e)));
           }}
         >
-          Check for updates
+          {t("set.check")}
         </Button>
         {up && <span className={typeof up !== "string" && up.stale ? "text-warn" : ""}>{typeof up === "string" ? up : updateLine(up)}</span>}
       </div>
-      <p>Fast, private remote desktop. Built on the RustDesk open-source core.</p>
+      <p>{t("set.about.text")}</p>
       <p>
-        Licensed under the GNU Affero General Public License v3. You can get the complete source code of this build, including our changes:
+        {t("set.license")}
       </p>
       {status && (
         <a
@@ -583,12 +610,12 @@ function About({ status }: { status: Status | null }) {
             invoke("source_open").catch(() => {});
           }}
         >
-          Source code: {status.source}
+          {t("set.source", { url: status.source })}
         </a>
       )}
       <details>
-        <summary className="cursor-pointer text-accent">Third-party licences</summary>
-        <iframe src="/third-party.html" sandbox="" loading="lazy" title="Third-party licences" className="mt-2 h-64 w-full rounded-lg border border-hairline" />
+        <summary className="cursor-pointer text-accent">{t("set.licenses")}</summary>
+        <iframe src="/third-party.html" sandbox="" loading="lazy" title={t("set.licenses")} className="mt-2 h-64 w-full rounded-lg border border-hairline" />
       </details>
     </div>
   );
@@ -600,10 +627,10 @@ export function Settings({ onClose, status }: { onClose: () => void; status: Sta
   const nav = NAV.filter((n) => n.id !== "diagnostics" || isOn(eff, "diagnostics.page"));
   const toast = useToast();
   return (
-    <Modal label="Settings" onClose={onClose} width="min(860px,94vw)" className="flex h-[min(600px,92vh)] overflow-hidden rounded-2xl">
+    <Modal label={t("settings")} onClose={onClose} width="min(860px,94vw)" className="flex h-[min(600px,92vh)] overflow-hidden rounded-2xl">
       <Notify.Provider value={toast.show}>
         <nav className="flex w-56 shrink-0 flex-col gap-0.5 border-r border-hairline bg-parchment p-3">
-          <div className="px-3 pb-3 pt-2 text-callout font-semibold">Settings</div>
+          <div className="px-3 pb-3 pt-2 text-callout font-semibold">{t("settings")}</div>
           {nav.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -619,7 +646,7 @@ export function Settings({ onClose, status }: { onClose: () => void; status: Sta
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-between px-7 pb-2 pt-5">
             <h2 className="text-title font-semibold">{NAV.find((n) => n.id === sec)!.label}</h2>
-            <IconButton label="Close settings" onClick={onClose}>
+            <IconButton label={t("set.close")} onClick={onClose}>
               <X size={18} />
             </IconButton>
           </div>

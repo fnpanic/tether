@@ -15,6 +15,7 @@ mod instance;
 mod invites;
 mod keys;
 mod lang;
+mod mac_menu;
 mod netpolicy;
 mod oidc;
 mod policy;

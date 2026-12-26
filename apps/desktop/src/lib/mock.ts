@@ -211,6 +211,11 @@ export const mock = {
         if (q("invites")) return { profile: "technician", serial: 1, group: null, values: { "connect.invitations": invites.on() ? "Y" : "N" }, locked: ["connect.invitations"], hidden: [], sources: ["profile"] } as T;
         return (ui ? { profile: "technician", serial: 1, group: null, values: { "ui.advanced": ui }, locked: ["ui.advanced"], hidden: [], sources: ["profile"] } : undefined) as T;
       }
+      case "language":
+        return (state.options["tether-language"] ?? "") as T;
+      case "set_language":
+        state.options["tether-language"] = String(a.language);
+        return (a.language === "de") as T;
       case "invites_enabled":
         return invites.on() as T;
       case "invites_switch":

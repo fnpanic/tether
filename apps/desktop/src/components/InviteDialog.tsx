@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Link2, X } from "lucide-react";
 import { formatId, invoke } from "../lib/ipc";
+import { locale, t } from "../lib/lang";
 import { errorText } from "../lib/policy";
 import { createInvite, note, now, phase, refresh, useInvites, withdraw, type Invite, type Note } from "../lib/invite";
 import { Button, copyText, IconButton, Modal, Segmented, TextField, useToast } from "./ui";
@@ -12,17 +13,17 @@ export function InviteButton() {
   if (!on) return null;
   const ready = rows.filter((r) => phase(r, notes[r.id], now()) === "ready").length;
   return (
-    <Button size="sm" variant="ghost" className="no-drag" onClick={() => useInvites.setState({ dialog: true })} title="Create a link that gives a customer TetherQS and shows you when they are ready">
-      <Link2 size={16} /> Invite customer
-      {ready > 0 && <span className="rounded-full bg-accent px-2 text-footnote text-on-accent">{ready} ready</span>}
+    <Button size="sm" variant="ghost" className="no-drag" onClick={() => useInvites.setState({ dialog: true })} title={t("invite.hint")}>
+      <Link2 size={16} /> {t("invite")}
+      {ready > 0 && <span className="rounded-full bg-accent px-2 text-footnote text-on-accent">{t("invite.ready.n", { n: ready })}</span>}
     </Button>
   );
 }
 
-const time = (t: number) => {
-  const d = new Date(t * 1000);
-  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString()} ${hm}`;
+const time = (at: number) => {
+  const d = new Date(at * 1000);
+  const hm = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString(locale)} ${hm}`;
 };
 
 interface RowProps {
@@ -43,9 +44,9 @@ export function InviteRow({ r, n, at, busy, onCopy, onConnect, onWithdraw, onDon
   return (
     <li data-phase={p} className={`rounded-xl border p-4 ${p === "ready" ? "border-accent" : "border-hairline"} ${p === "done" || p === "ended" ? "text-muted" : ""}`}>
       <div className="flex items-baseline gap-3">
-        <span className="min-w-0 flex-1 truncate text-callout font-semibold">{n?.label || (c ? c.name : "Invitation")}</span>
+        <span className="min-w-0 flex-1 truncate text-callout font-semibold">{n?.label || (c ? c.name : t("invite.one"))}</span>
         <span className="shrink-0 text-footnote text-muted">
-          {p === "open" ? `waiting, valid until ${time(r.expires)}` : p === "ended" ? `not used, ended ${time(r.expires)}` : `${p === "done" ? "done" : "ready"}, used ${time(c!.at)}`}
+          {p === "open" ? t("invite.waiting", { time: time(r.expires) }) : p === "ended" ? t("invite.unused", { time: time(r.expires) }) : t(p === "done" ? "invite.used.done" : "invite.used.ready", { time: time(c!.at) })}
         </span>
       </div>
       {c && (
@@ -53,49 +54,49 @@ export function InviteRow({ r, n, at, busy, onCopy, onConnect, onWithdraw, onDon
           <span className="font-semibold">{c.name}</span> · {formatId(c.tether_id)} · {c.os} · TetherQS {c.version}
         </div>
       )}
-      {p === "ready" && <p className="mt-2 text-caption text-muted">Ask the customer for the computer name shown in TetherQS. Connect only if it is the same. They still confirm the connection on their screen.</p>}
-      {r.refused > 0 && <p className="mt-2 text-caption text-warn">Another computer tried to use this link later and was refused. Check the computer name with the customer before you connect.</p>}
-      {c && r.opened_again > 0 && <p className="mt-2 text-footnote text-muted">The link was opened again after its use. That is usually the customer or their mail program.</p>}
+      {p === "ready" && <p className="mt-2 text-caption text-muted">{t("invite.check")}</p>}
+      {r.refused > 0 && <p className="mt-2 text-caption text-warn">{t("invite.refused")}</p>}
+      {c && r.opened_again > 0 && <p className="mt-2 text-footnote text-muted">{t("invite.opened")}</p>}
       {p === "open" && r.link && (
         <>
           <div className="mt-2 select-text break-all rounded-md bg-parchment px-3 py-2 font-mono text-footnote">{r.link}</div>
           <p className="mt-2 text-footnote text-muted">
-            TetherQS is running but nothing happens here? The customer can close it and start it again, type the code <span className="select-text font-mono">{r.code}</span> under “I have an invitation code”, or tell you their ID and password as usual.
+            {t("invite.help.1")} <span className="select-text font-mono">{r.code}</span> {t("invite.help.2")}
           </p>
         </>
       )}
-      {p === "open" && !r.link && <p className="mt-2 text-footnote text-muted">The link is shown only until Tether is closed. If you no longer have it, withdraw this one and create another.</p>}
-      {r.error && <p className="mt-2 text-footnote text-warn">This may be out of date. {errorText(r.error)}</p>}
+      {p === "open" && !r.link && <p className="mt-2 text-footnote text-muted">{t("invite.nolink")}</p>}
+      {r.error && <p className="mt-2 text-footnote text-warn">{t("invite.stale", { error: errorText(r.error) })}</p>}
       {p !== "ended" && (
         <div className="mt-3 flex flex-wrap gap-2">
           {p === "open" && r.link && (
             <>
-              <Button size="sm" variant="secondary" onClick={() => onCopy(r.link!, "Link copied")}>
-                Copy link
+              <Button size="sm" variant="secondary" onClick={() => onCopy(r.link!, t("invite.link.copied"))}>
+                {t("invite.link.copy")}
               </Button>
-              <Button size="sm" onClick={() => onCopy(r.code!, "Code copied")}>
-                Copy code
+              <Button size="sm" onClick={() => onCopy(r.code!, t("code.copied"))}>
+                {t("code.copy")}
               </Button>
             </>
           )}
           {p === "open" && (
             <Button size="sm" variant="danger" disabled={busy} onClick={onWithdraw}>
-              Withdraw
+              {t("invite.withdraw")}
             </Button>
           )}
           {p === "ready" && (
             <>
               <Button size="sm" variant="primary" disabled={busy} onClick={onConnect}>
-                The name matches, connect
+                {t("invite.connect")}
               </Button>
               <Button size="sm" onClick={onDone}>
-                Not needed any more
+                {t("invite.done")}
               </Button>
             </>
           )}
           {p === "done" && (
             <Button size="sm" disabled={busy} onClick={onConnect}>
-              Connect again
+              {t("invite.connect.again")}
             </Button>
           )}
         </div>
@@ -138,13 +139,13 @@ function Dialog() {
   return (
     <Modal onClose={close} width={640}>
       <div className="flex items-start gap-3">
-        <h2 className="flex-1 text-title font-semibold">Invite customer</h2>
-        <IconButton label="Close" onClick={close}>
+        <h2 className="flex-1 text-title font-semibold">{t("invite")}</h2>
+        <IconButton label={t("close")} onClick={close}>
           <X size={18} />
         </IconButton>
       </div>
       <p className="mt-1 text-caption text-muted">
-        The customer opens the link, downloads TetherQS and starts it; you see here when they are ready. Each link works for one computer. Send it only to the person you help.
+        {t("invite.how")}
       </p>
       <form
         className="mt-5 flex flex-wrap items-center gap-3"
@@ -153,22 +154,22 @@ function Dialog() {
           act(async () => {
             const r = await createInvite(Number(life), label.trim());
             setLabel("");
-            copy(r.link!, "Link created and copied");
+            copy(r.link!, t("invite.created"));
           });
         }}
       >
-        <TextField value={label} onChange={(e) => setLabel(e.target.value.slice(0, 60))} placeholder="For whom (optional, only on this computer)" aria-label="For whom (optional, only on this computer)" data-autofocus className="!h-9 min-w-64 flex-1" />
+        <TextField value={label} onChange={(e) => setLabel(e.target.value.slice(0, 60))} placeholder={t("invite.for")} aria-label={t("invite.for")} data-autofocus className="!h-9 min-w-64 flex-1" />
         <Segmented
           value={life}
           onChange={setLife}
           options={[
-            { value: "60", label: "1 hour" },
-            { value: "240", label: "4 hours" },
-            { value: "1440", label: "24 hours" },
+            { value: "60", label: t("invite.h1") },
+            { value: "240", label: t("invite.h4") },
+            { value: "1440", label: t("invite.h24") },
           ]}
         />
         <Button type="submit" variant="primary" disabled={busy}>
-          Create link
+          {t("invite.create")}
         </Button>
       </form>
       {(fail ?? err) && (
@@ -178,7 +179,7 @@ function Dialog() {
       )}
       {missing.map((m) => (
         <p key={m.relay} className="mt-3 text-caption text-warn">
-          Your invitations on {m.relay} cannot be shown. {errorText(m.error)}
+          {t("invite.missing", { relay: m.relay, error: errorText(m.error) })}
         </p>
       ))}
       {sorted.length > 0 && (
