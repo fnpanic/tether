@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const TECH = process.env.TECH || "C:\\Program Files\\Tether\\tether.exe";
 const MAC_ID = process.env.MAC_ID || "128974683";

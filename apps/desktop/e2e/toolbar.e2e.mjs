@@ -27,6 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const DEBUG_EXE = "C:\\cargo-target\\ux\\debug\\tether.exe";
@@ -263,7 +264,8 @@ async function main() {
     await s.getByRole("button", { name: /Sharp text/ }).click();
     await noToast(s);
     if (!(await s.getByTitle("Image quality").innerText()).includes("Sharp text")) throw new Error("label not updated");
-    const saved = await ipc(s, "get_option", { key: "image-quality" }).catch(() => "?");
+    const saved = await ipc(s, "session_quality_get", { key: s.url().match(/session\/([0-9a-f]+)/)[1] });
+    if (saved !== "best") throw new Error(`saved: ${saved}`);
     await s.getByTitle("Image quality").click();
     await s.getByRole("button", { name: /Balanced/ }).click();
     await noToast(s);

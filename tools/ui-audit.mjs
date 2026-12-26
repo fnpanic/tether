@@ -28,10 +28,28 @@ const SIZES = {
 };
 
 // ---- helpers for actions
+/** In the page: on how many lines the text of `el` stands. */
+const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
 // Layout is checked here, not speed: ten windows with 5000 hosts each keep a small CI machine busy for seconds.
 const CLICK = 20000;
 const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: CLICK });
 const txt = (p, re) => p.getByText(re).first().click({ timeout: CLICK });
+
+/** Desktop: an event from the backend, sent through the mock. */
+const emitMock = (event, name, payload) => (p) => p.evaluate(async ([event, name, payload]) => (await import("/src/lib/mock.ts")).emit(event, name, payload), [event, name, payload]);
+/** In the page of a German window: texts and labels that are still English. Names and texts of others are not. */
+async function englishLeft() {
+  const { TEXTS } = await import("/src/lib/lang.ts");
+  const en = new Set(Object.values(TEXTS).filter((x) => x.en !== x.de).map((x) => x.en.trim()));
+  const de = new Set(Object.values(TEXTS).map((x) => x.de.trim()));
+  const all = [];
+  for (const el of document.querySelectorAll("#root *")) {
+    if (el.closest("[role=option], pre, [data-check], table")) continue;
+    for (const n of el.childNodes) if (n.nodeType === 3) all.push(n.textContent.trim());
+    for (const a of ["aria-label", "title", "placeholder"]) if (el.hasAttribute(a)) all.push(el.getAttribute(a).trim());
+  }
+  return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s)).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
+}
 
 // ---- TetherQS stand-in for Tauri IPC
 function fakeTauri(state) {
@@ -46,8 +64,9 @@ function fakeTauri(state) {
       if (cmd === "plugin:event|listen") { (window.__listeners ??= {})[args.event] = args.handler; return ++n; }
       if (cmd === "health_agent_consent_pending") return state.agentAsk ?? null;
       if (cmd === "diag_upload") throw state.uploadError;
-      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
+      if (cmd === "diagnostics") return { version: "0.5.26", id: state.id, fingerprint: "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0", servers: ["https://relay-eu-west-1.support.example-company-name.com", "https://relay-us-east-2.support.example-company-name.com"], source: "https://github.com/example/tether/tree/v0.5.26", proxy: "http://proxy.corp.example-company-name.internal:3128", elevated: false, policy_serial: 12, policy_group: "Reception desks Hamburg" };
       if (cmd === "diagnostics_probe") return args.server.includes("us") ? { reachable: false, ms: null, error: "connection timed out after 5 s (tcp connect to 203.0.113.9:21116)" } : { reachable: true, ms: 23, error: null };
+      if (cmd === "elevate") return new Promise(() => {}); // the restart is running
       if (cmd === "update_check") return "TetherQS 0.5.26 is up to date";
       return cmd.startsWith("plugin:") ? (cmd.endsWith("listen") ? ++n : false) : null;
     },
@@ -90,16 +109,70 @@ const APPS = {
       ["hosts-open-sessions", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open sessions") }],
       ["hosts-shortcuts", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Keyboard shortcuts") }],
       ["hosts-settings", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Settings") }],
-      ["cm", "cm", "/#/cm"],
-      ["cm-second", "cm", "/#/cm", { act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click() }],
-      ["session", "session", "/#/session/mock?peer=184392571"],
-      ["session-keyboard", "session", "/#/session/mock?peer=184392571", { act: (p) => btn(p, "Keyboard") }],
-      ["session-actions", "session", "/#/session/mock?peer=184392571", { act: (p) => btn(p, "Remote actions") }],
-      ["session-lock-confirm", "session", "/#/session/mock?peer=184392571", { act: async (p) => { await btn(p, "Remote actions"); await p.getByText("Lock screen…").click(); } }],
-      ["session-quality", "session", "/#/session/mock?peer=184392571", { act: (p) => p.locator('button[title="Image quality"]').click() }],
-      ["session-stats", "session", "/#/session/mock?peer=184392571", { act: (p) => btn(p, "Statistics") }],
-      ["session-chat", "session", "/#/session/mock?peer=184392571", { act: (p) => btn(p, /^Chat/) }],
-      ["filetransfer", "session", "/#/session/mock?peer=184392571&conn=file-transfer"],
+      // The windows of a connection: every state in both languages (the main window is English).
+      ...["en", "de"].flatMap((lang) => {
+        const tr = (en, de) => (lang === "de" ? de : en);
+        const m = (o) => emitMock("session", "msgbox", { title: "Connection Error", text: "", retry: false, ...o });
+        const session = (q = "") => `/${q}#/session/mock?peer=184392571${tr("", "&lang=de")}`;
+        const files = session() + "&conn=file-transfer";
+        const cm = (q = "") => `/${q}#/cm${tr("", "?lang=de")}`;
+        const actions = (p) => btn(p, tr("Remote actions", "Aktionen am entfernten Computer"));
+        const pin = (p) => btn(p, tr("Pin toolbar", "Symbolleiste anheften")); // a state that takes longer than the toolbar stays
+        const agent = async (p) => { await pin(p); await actions(p); await btn(p, /^(Health monitoring agent|Überwachungsprogramm)/); await p.getByTestId("agent-dialog").getByRole("button").nth(1).waitFor(); };
+        const select = (p, pane, ...names) => (async () => { for (const n of names) await p.getByRole("listbox").nth(pane).getByRole("option", { name: n }).click({ modifiers: ["Control"] }); })();
+        const listing = emitMock("session", "folder_files", { id: 0, path: "C:\\Users\\maria", is_local: false, entries: [{ name: "Archive", type: 0, size: 0 }, { name: "Link", type: 2, size: 0 }, { name: "report-q3.pdf", type: 4, size: 2483021 }] });
+        const upload = async (p) => { await select(p, 0, "Documents", "report-q3.pdf"); await btn(p, tr(/^Upload/, /^Hochladen/)); await sleep(200); };
+        return [
+          ["cm", "cm", cm()],
+          ["cm-second", "cm", cm(), { act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click() }],
+          ["cm-chat", "cm", cm(), { act: async (p) => { await p.locator("button", { hasText: /@/ }).nth(1).click(); await p.getByRole("radio").nth(1).click(); } }],
+          ["cm-message", "cm", cm(), { act: emitMock("cm", "chat", { id: 2, text: "Hi, I am connecting now. " + "z".repeat(200) }) }],
+          ["cm-consent", "cm", cm(), { act: emitMock("cm", "record_consent_request", { conn_id: 2, peer_name: LONG, text: "The technician wants to record this session. Allow?" }) }],
+          ["cm-agent", "cm", cm(), { act: async (p) => { await p.locator("button", { hasText: /@/ }).nth(1).click(); await emitMock("cm", "health_agent", { id: 2, action: "install", outcome: "installed" })(p); } }],
+          ["cm-none", "cm", cm(), { act: async (p) => { for (const id of [1, 2]) await emitMock("cm", "remove_connection", { id })(p); } }],
+          ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`cm-${n}`, "cm", cm("?cm=1"), { act: emitMock("cm", "add_connection", { ...qclient(1, { authorized: false, name: LONG }), ...c }) }]),
+          ["session", "session", session()],
+          ["session-keyboard", "session", session(), { act: (p) => btn(p, tr("Keyboard", "Tastatur")) }],
+          ["session-local", "session", session(), { act: async (p) => { await p.locator("canvas").focus(); await p.keyboard.press("Control+Alt+Home"); } }],
+          ["session-actions", "session", session("?agentbuild=1"), { act: actions }],
+          ["session-lock-confirm", "session", session(), { act: async (p) => { await actions(p); await p.getByText(tr("Lock screen…", "Bildschirm sperren …")).click(); } }],
+          ["session-restart-confirm", "session", session(), { act: async (p) => { await actions(p); await p.getByText(tr("Restart…", "Neu starten …")).click(); } }],
+          ["session-quality", "session", session(), { act: (p) => p.locator(`button[title="${tr("Image quality", "Bildqualität")}"]`).click() }],
+          ["session-stats", "session", session(), { act: (p) => btn(p, tr("Statistics", "Statistik")) }],
+          ["session-chat", "session", session(), { act: (p) => btn(p, /^Chat/) }],
+          ["session-notes", "session", session(), { act: async (p) => { await emitMock("session", "permission", { name: "keyboard", value: false })(p); await m({ type: "custom-uac-nocancel" })(p); await m({ type: "custom-elevated-foreground-nocancel" })(p); } }],
+          ["session-notes-local", "session", session(), { act: async (p) => { await m({ type: "custom-uac-nocancel" })(p); await m({ type: "custom-elevated-foreground-nocancel" })(p); await p.locator("canvas").focus(); await p.keyboard.press("Control+Alt+Home"); await p.getByTestId("kbd-local").waitFor(); } }],
+          ["session-refused", "session", session("?rec=ask"), { act: async (p) => { await emitMock("session", "portable_service", { running: false })(p); await m({ type: "elevation-error", text: "it is turned off by policy on that computer." })(p); } }],
+          ["session-password", "session", session("?nohost=1"), { act: m({ type: "input-password", text: "saved-password-outdated" }) }],
+          ["session-waiting", "session", session("?nohost=1"), { act: m({ type: "wait-remote-accept-nook" }) }],
+          ["session-error", "session", session("?nohost=1"), { act: m({ type: "error", title: "Connection blocked", text: "This connection could not be end-to-end encrypted, so it was refused. Check that both devices use the same server key." }) }],
+          ["session-offline", "session", session("?nohost=1"), { act: m({ type: "error", text: "Remote desktop is offline" }) }],
+          ["session-reconnecting", "session", session(), { act: m({ type: "error", text: "Timeout", retry: true }) }],
+          ["session-restarting", "session", session(), { act: async (p) => { const text = "Connection in progress. Please wait."; await m({ type: "restarting", title: "Restarting remote device", text })(p); await p.getByText(tr(text, "Bitte warten Sie.")).waitFor(); } }],
+          ["session-mac", "session", session("?nohost=1"), { act: async (p) => { await m({ type: "tether-mac-permission", title: "screen-recording,accessibility" })(p); await emitMock("session", "close_success", {})(p); } }],
+          ["session-windows", "session", session("?wts=1")],
+          ["session-agent", "session", session("?agentbuild=1"), { act: agent }],
+          ["session-agent-install", "session", session("?agentbuild=1&agent=removed-locally"), { act: async (p) => { await agent(p); await p.getByTestId("agent-dialog").getByRole("button").first().click(); } }],
+          ["session-agent-busy", "session", session("?agentbuild=1&agent=busy"), { act: agent }],
+          ...[["installed", "not-installed", tr("Install", "Installieren")], ["removed", "installed", tr("Remove", "Entfernen")]].map(([n, state, name]) => [`session-agent-${n}`, "session", session(`?agentbuild=1&agent=${state}`), { act: async (p) => {
+            const d = p.getByTestId("agent-dialog");
+            await agent(p); await d.getByRole("button").first().click(); await d.getByRole("button", { name, exact: true }).click(); await d.getByText(tr(/^(Installed 0|Removed:)/, /^(Installiert|Entfernt:)/)).waitFor();
+          } }]),
+          // The first computer of the mock fleet that has a health report.
+          ["session-health", "session", session("?hosts=200"), { act: async (p) => {
+            const id = await p.evaluate(async () => (await (await import("/src/lib/mock.ts")).mock.invoke("team_status"))[0].hosts.find((h) => h.overall === "crit").tether_id);
+            await p.evaluate((id) => { location.hash = location.hash.replace("184392571", id); location.reload(); }, id);
+            await pin(p); await btn(p, tr(/^Health/, /^Zustand/)); await sleep(800); await p.evaluate(() => document.querySelectorAll("[data-testid=health-section] button[aria-expanded=false]").forEach((b) => /^(Raw|Roh)/.test(b.innerText) || b.click())); await sleep(500);
+          } }],
+          ["filetransfer", "session", files],
+          ["filetransfer-jobs", "session", files, { act: async (p) => { await upload(p); await emitMock("session", "job_error", { id: 1, err: "Not copied: a.txt (in use)" })(p); await emitMock("session", "job_done", { id: 2, file_num: 0 })(p); await select(p, 0, "Downloads"); await btn(p, tr(/^Upload/, /^Hochladen/)); } }],
+          ["filetransfer-exists", "session", files, { act: async (p) => { await upload(p); await emitMock("session", "override_file", { id: 1, file_num: 0, to: "C:\\Users\\maria\\report-q3.pdf", is_upload: true, is_identical: true })(p); } }],
+          ["filetransfer-delete", "session", files, { act: async (p) => { await listing(p); await select(p, 1, "Archive", "Link", "report-q3.pdf"); await btn(p, tr("Delete 3 items", "3 Elemente löschen")); } }],
+          ["filetransfer-newfolder", "session", files, { act: (p) => btn(p, tr("New folder", "Neuer Ordner")) }],
+          ["filetransfer-password", "session", files.replace("/#", "/?nohost=1#"), { act: m({ type: "re-input-password" }) }],
+          ["filetransfer-lost", "session", files, { act: async (p) => { await upload(p); await m({ type: "error", text: "Connection not allowed" })(p); } }],
+        ].map(([name, set, path, o = {}]) => (lang === "de" ? [`${name}-de`, set, path, { ...o, expect: englishLeft }] : [name, set, path, o]));
+      }),
     ],
   },
   quick: {
@@ -122,12 +195,21 @@ const APPS = {
         ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
         ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
         ["session-two-chat", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2)] }), act: (p) => p.getByTestId("qs-tab-chat").nth(1).click() }],
-        ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); } }],
+        ["help", "quick", "/", { state: qstate({}, { custom_app: LONG }, { stale: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await sleep(300); if (!/^([0-9a-f]{4} ){15}[0-9a-f]{4}$/.test(await p.getByTestId("fingerprint").textContent())) throw new Error("fingerprint not as in the technician's window"); if ((await p.getByTestId("fingerprint").evaluate(lines)) !== 4) throw new Error("fingerprint not on four lines as in the technician's window"); } }],
+        ["idle-no-host", "quick", "/", { state: qstate({ status: -1 }), act: (p) => p.getByTestId("qs-offline").getByText(/(open it again|öffnen Sie es noch einmal)\./).waitFor({ timeout: 8000 }) }],
+        // A lost connection is said after 5 s, a failed copy at once, and both can be read.
+        ["idle-offline", "quick", "/", { state: qstate({ status: -2 }), act: async (p) => { await p.getByTestId("qs-offline").waitFor({ timeout: 8000 }); await p.getByTestId("qs-offline").getByRole("button").click(); await p.getByTestId("fingerprint").waitFor(); await btn(p, /^(Back|Zurück)$/); } }],
+        ["idle-copy-refused", "quick", "/", { state: qstate(), act: async (p) => { await p.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("refused")) } })); await btn(p, /^(Copy ID|ID kopieren)$/); await p.getByText(/^(Could not copy|Kopieren hat nicht geklappt)/).waitFor(); } }],
         ["consent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "record_consent_request", payload: { conn_id: 1, peer_name: LONG, text: LONG + ". " + LONG + ". " + LONG } }] }],
         ["idle-elevated", "quick", "/", { state: qstate({ elevated: true }, {}, { available: "0.5.27", waiting_idle: true }) }],
+        ["idle-elevating", "quick", "/", { state: qstate(), act: (p) => btn(p, /^(Allow admin access|Adminzugriff erlauben)$/) }],
         ["idle-copied", "quick", "/", { state: qstate(), act: async (p) => { await btn(p, /^(Show password|Passwort anzeigen)$/); await btn(p, /^(Copy ID|ID kopieren)$/); } }],
         ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`request-${n}`, "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "", ...c })] }, { approve_mode: "click" }) }]),
-        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }] }],
+        // Still there after 4 s.
+        ["request-refused", "quick", "/", { state: qstate(), emit: [{ name: "refused", payload: { reason: "update-required" } }], act: async (p) => { await sleep(3600); if (!(await p.locator("[role=status][popover]").isVisible())) throw new Error("the message is gone"); } }],
+        ["idle-incoming-off", "quick", "/", { state: qstate({ incoming_off: true }) }],
+        ["idle-update-failed", "quick", "/", { state: qstate({ blocked: true }, {}, { available: "0.5.27", error: tr("Version 0.5.27 did not start, so version 0.5.26 stays in use: could not restart: no answer within 45 s", "Version 0.5.27 ist nicht gestartet. Version 0.5.26 bleibt in Betrieb: TetherQS konnte nicht neu starten: keine Antwort innerhalb von 45 s") }) }],
+        ["session-agent", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "health_agent", payload: { id: 1, action: "install", outcome: "installed" } }] }],
         ["session-files", "quick", "/", { state: qstate({ clients: [qclient(1, { recording: true }), qclient(2, { is_file_transfer: true, peer_id: "100000001" })] }) }],
         ["session-chat-empty", "quick", "/", { state: qstate({ clients: [qclient(1)] }), act: (p) => p.getByTestId("qs-tab-chat").click() }],
         ["help-send", "quick", "/", { state: qstate({ uploadError: tr("Could not reach the support server. Try again later; if it keeps failing, ask your support contact for a new code.", "Der Support-Server ist nicht erreichbar. Bitte versuchen Sie es später noch einmal. Klappt es weiterhin nicht, fragen Sie den Support nach einem neuen Code.") }, { diagnostics_upload: true }, { last_check: tr("relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out", "relay-eu-west-1.support.example-company-name.com: error sending request: connection timed out"), check_failed: true }), act: async (p) => { await btn(p, /^(Help|Hilfe)$/); await p.getByTestId("qs-diag-code").fill("K7Q2M9XD"); await p.getByTestId("qs-diag-code").press("Enter"); await p.getByTestId("qs-diag-result").scrollIntoViewIfNeeded(); } }],
@@ -150,6 +232,7 @@ const APPS = {
       ["team-activity-rewritten", "manage", "/?rewritten", { page: "Team activity" }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
+      ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: CLICK }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
       ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
@@ -275,6 +358,12 @@ function audit() {
       if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !(el.labels && [...el.labels].some((l) => l.contains(hit))) && layer(hit) === layer(el) && cs.pointerEvents !== "none") out.push(["covered", `${label(el)} covered by ${label(hit)}`]);
     }
   }
+  // Two notes on top of each other (they let clicks through, so nothing counts as covered).
+  const notes = [...document.querySelectorAll("[role=status]")].filter((el) => shown(el) && el.innerText.trim());
+  notes.forEach((x, i) => notes.slice(i + 1).forEach((y) => {
+    const a = x.getBoundingClientRect(), b = y.getBoundingClientRect();
+    if (!x.contains(y) && layer(x) === layer(y) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(["notes-overlap", `${label(x)} and ${label(y)}`]);
+  }));
   return out;
 }
 

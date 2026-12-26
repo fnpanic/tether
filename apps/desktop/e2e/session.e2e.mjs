@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const EXE = join(ROOT, "apps/desktop/src-tauri/target/debug/tether.exe");

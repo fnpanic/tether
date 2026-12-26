@@ -56,6 +56,8 @@ struct Branding {
 
 #[derive(Serialize)]
 pub struct State {
+    /// Policy `connect.incoming` is off: every connection is refused.
+    incoming_off: bool,
     /// `de` or `en`: the window's language.
     lang: &'static str,
     id: String,
@@ -68,6 +70,10 @@ pub struct State {
     update: update::State,
     blocked: bool,
     clients: Vec<Value>,
+    /// What to say about an invitation link, if one was used.
+    invite: Option<crate::invite::Shown>,
+    /// A code can be typed: the policy did not switch invitations off.
+    invite_code: bool,
     /// macOS only: what the Mac allows TetherQS (None elsewhere).
     mac: Option<MacPerms>,
 }
@@ -138,13 +144,31 @@ fn compute_elevated() -> bool {
     let Some(name) = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())) else {
         return false;
     };
-    let mut sys = hbb_common::sysinfo::System::new();
-    sys.refresh_processes();
-    let me = std::process::id() as usize;
+    let me = std::process::id();
+    // Another user's TetherQS on this PC runs in another session.
     // The helper runs as SYSTEM: its token cannot even be opened from here, which also means elevated.
-    sys.processes().iter().any(|(pid, p)| {
-        usize::from(*pid) != me && p.name().to_lowercase() == name && is_elevated(Some(usize::from(*pid) as u32)).unwrap_or(true)
-    })
+    session_processes().iter().any(|(pid, n)| *pid != me && *n == name && is_elevated(Some(*pid)).unwrap_or(true))
+}
+
+/// ID and lower-case name of the processes in this Windows session, those of SYSTEM too
+/// (`ProcessIdToSessionId` is refused for them).
+#[cfg(windows)]
+fn session_processes() -> Vec<(u32, String)> {
+    use windows_sys::Win32::System::RemoteDesktop::{WTSEnumerateProcessesW, WTSFreeMemory};
+    let Some(session) = librustdesk::platform::get_current_process_session_id() else {
+        return vec![];
+    };
+    let (mut list, mut n) = (std::ptr::null_mut(), 0);
+    unsafe {
+        if WTSEnumerateProcessesW(std::ptr::null_mut(), 0, 1, &mut list, &mut n) == 0 {
+            return vec![];
+        }
+        let name = |p: *const u16| if p.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(p, (0..).take_while(|i| *p.add(*i) != 0).count())).to_lowercase() };
+        let all = std::slice::from_raw_parts(list, n as usize);
+        let mine = all.iter().filter(|p| p.SessionId == session).map(|p| (p.ProcessId, name(p.pProcessName))).collect();
+        WTSFreeMemory(list as _);
+        mine
+    }
 }
 
 #[cfg(not(windows))]
@@ -156,18 +180,28 @@ fn compute_elevated() -> bool {
 fn state() -> State {
     let s = api::get_connect_status();
     State {
+        incoming_off: !policy::current().on("connect.incoming"),
         lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         password: api::temporary_password(),
-        status: s.status_num,
+        // Not ready while the relay has not confirmed this device's key.
+        status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },
         version: update::VERSION,
         elevated: elevated(),
         branding: branding(),
         update: update::state(),
         blocked: update::blocked(),
         clients: sink::clients(),
+        invite: crate::invite::shown().filter(|_| crate::invite::allowed()),
+        invite_code: crate::invite::allowed(),
         mac: mac_perms(),
     }
+}
+
+/// The code of an invitation link, typed.
+#[tauri::command]
+fn invite_code(code: String) -> R<()> {
+    crate::invite::typed(&code)
 }
 
 #[tauri::command]
@@ -269,8 +303,9 @@ fn cm_record_consent(connId: i32, allow: bool) -> R<()> {
 }
 
 /// Admin rights for UAC prompts. During a session: the core's portable service elevates in place
-/// (one UAC prompt, the session continues). Otherwise: restart elevated, keeping ID and password.
-#[tauri::command]
+/// (one UAC prompt, the session continues). Otherwise: restart elevated, keeping ID and password
+/// (`async`: `relaunch` waits for the new program, not on the window's thread).
+#[tauri::command(async)]
 fn elevate() -> R<()> {
     if !policy::current().on("customer.elevate") {
         return Err(not_allowed());
@@ -286,7 +321,7 @@ fn elevate() -> R<()> {
         }
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    crate::relaunch(&exe, true)
+    crate::relaunch(&exe, true, &crate::one_relaunch()?)
 }
 
 /// The health agent's pre-dialog waiting for an answer, if any (spec 11.2).
@@ -315,7 +350,7 @@ fn update_install() -> R<()> {
     }
     std::thread::spawn(|| {
         if let Err(e) = update::install() {
-            hbb_common::log::error!("update failed: {e}");
+            hbb_common::log::error!("update failed: {}", tether_trust::invite::mask(&e.to_string()));
         }
     });
     Ok(())
@@ -337,6 +372,7 @@ pub(crate) struct Diagnostics {
     source: &'static str,
     id: String,
     /// Every server this app registers with (compiled-in, then policy `servers.list`).
+    fingerprint: String,
     servers: Vec<String>,
     pub(crate) proxy: Both,
     elevated: bool,
@@ -351,6 +387,7 @@ pub(crate) fn diagnostics() -> Diagnostics {
         version: update::VERSION,
         source: SOURCE,
         id: api::get_id(),
+        fingerprint: api::get_fingerprint(),
         servers: policy::base_urls(),
         proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
         elevated: elevated(),
@@ -394,19 +431,20 @@ pub(crate) fn with_causes(e: &dyn std::error::Error) -> String {
 /// The network check, separate from `diagnostics` so a dead network never hides the local facts.
 #[tauri::command]
 async fn diagnostics_probe(server: String) -> Probe {
+    // Of one route; all of them (proxy, direct, port 80) three times that.
     const LIMIT: Duration = Duration::from_secs(5);
     let t = Instant::now();
     let job = tauri::async_runtime::spawn_blocking(move || -> R<()> {
         if !policy::base_urls().contains(&server) {
             return Err("not a server of this app".to_owned().into());
         }
-        policy::http()?.get(format!("{server}/api/policy")).timeout(LIMIT).send().map(|_| ()).map_err(|e| with_causes(&e).into())
+        Ok(policy::http().api_within(&format!("{server}/api/policy"), LIMIT, LIMIT * 3, |c, u| c.get(u)).map(|_| ())?)
     });
     // Proxy detection (WPAD/PAC) can hang before the request starts: bound the whole check.
-    let r = match hbb_common::tokio::time::timeout(LIMIT + Duration::from_secs(1), job).await {
+    let r = match hbb_common::tokio::time::timeout(LIMIT * 3 + Duration::from_secs(1), job).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => Err(e.to_string().into()),
-        Err(_) => Err(both!("no answer within {n} s", "keine Antwort innerhalb von {n} s", n = LIMIT.as_secs())),
+        Err(_) => Err(both!("no answer within {n} s", "keine Antwort innerhalb von {n} s", n = LIMIT.as_secs() * 3)),
     };
     Probe { reachable: r.is_ok(), ms: r.is_ok().then(|| t.elapsed().as_millis()), error: r.err() }
 }
@@ -415,6 +453,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
     tauri::generate_handler![
         state,
         refresh_password,
+        invite_code,
         cm_authorize,
         cm_close,
         cm_chat,
@@ -438,6 +477,16 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tether_trust::policy::{resolve, Bundle, PROFILE_CUSTOMER};
+
+    /// The elevated helper is a SYSTEM process of this session, which this process may not open.
+    #[cfg(windows)]
+    #[test]
+    fn sees_system_processes_of_this_session() {
+        let all = session_processes();
+        assert!(all.iter().any(|(pid, _)| *pid == std::process::id()));
+        // winlogon.exe: a user's session, services.exe: the services' session.
+        assert!(all.iter().any(|(_, n)| n == "winlogon.exe" || n == "services.exe"), "{all:?}");
+    }
 
     #[test]
     fn proxy_url_without_credentials() {

@@ -324,9 +324,10 @@ and the Accept click are all things a MITM can pass through, and it learns the `
   Accept click, or by one of the bearer secrets in section 6.
 - **No key pinning.** The viewer does not remember a host's key between sessions. It shows the
   host key's fingerprint (hex of the 32-byte public key, `common.rs:2184-2196`;
-  `io_loop.rs:259-260`; tooltip and stats in `apps/desktop/src/pages/Session.tsx:653, 761`), but
-  neither Tether nor TetherQS shows a device its own fingerprint, so there is no supported way to
-  compare it out of band. A trusted-device token is bound to the host key it was issued under
+  `io_loop.rs:259-260`; shield tooltip and Statistics in `apps/desktop/src/pages/Session.tsx`).
+  From 0.7.1 the host shows its own in the same form (Tether: Settings › Security; TetherQS: Help,
+  unless the policy hides that page), so two people can compare them over another channel, such as
+  the phone. Nothing makes them do so. A trusted-device token is bound to the host key it was issued under
   (`vendor/rustdesk/src/trusted_devices/client.rs:172-213`), so it is not handed to a different
   key; that is the only place a host key is remembered.
 
@@ -370,7 +371,7 @@ Why it works, from the code:
 
 - The only proof that the host key belongs to the ID is hbbs's signature (step 2 of section 3).
   Whoever has `server_sk` can sign any key for any ID.
-- The viewer pins nothing, and the host has no reference fingerprint on screen (section 7).
+- The viewer pins nothing; only people who compare the fingerprint notice another key (section 7).
 - The host does not authenticate viewers, so the attacker's second leg is an ordinary connection.
 - Challenge, 2FA code and Accept are relayed as they are.
 
@@ -519,7 +520,7 @@ Status: fixed and deployed on both relays (2026-11-07, relay 0.5.23): hbbs/hbbr 
 
 ### W6. Host authenticity rests on hbbs and the server key
 
-No host-key pinning, no own-fingerprint display, no viewer identity key. Whoever holds the server
+No host-key pinning, no viewer identity key; comparing fingerprints is manual (section 7). Whoever holds the server
 key and can answer rendezvous requests can impersonate hosts and run a MITM. Section 8.
 
 Status: open — by design today.

@@ -53,10 +53,10 @@ index 54ec24b..b82f006 100644
    }
  }
 diff --git a/src/config.rs b/src/config.rs
-index 9ee5cac..6870b2d 100644
+index 9ee5cac..944d75c 100644
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -60,6 +60,10 @@ lazy_static::lazy_static! {
+@@ -60,6 +60,20 @@ lazy_static::lazy_static! {
  type Size = (i32, i32, i32, i32);
  type KeyPair = (Vec<u8>, Vec<u8>);
  
@@ -64,10 +64,20 @@ index 9ee5cac..6870b2d 100644
 +/// differs from the technician app's on the same machine: two apps registering one id fight over it.
 +pub static AUTO_ID_SALT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 +
++/// Tether: command line argument that hands `IPC_SCOPE` to a process of another account (TetherQS's
++/// elevated helper runs as SYSTEM).
++pub const IPC_SCOPE_ARG: &str = "--ipc-scope=";
++
++lazy_static::lazy_static! {
++    /// Tether: part of every Windows pipe name; TetherQS sets its user's SID, so two signed-in users
++    /// can each run it. Empty: one name for the whole computer, as upstream.
++    pub static ref IPC_SCOPE: RwLock<String> = Default::default();
++}
++
  lazy_static::lazy_static! {
      static ref CONFIG: RwLock<Config> = RwLock::new(Config::load());
      static ref CONFIG2: RwLock<Config2> = RwLock::new(Config2::load());
-@@ -113,8 +117,55 @@ const CHARS: &[char] = &[
+@@ -113,8 +127,55 @@ const CHARS: &[char] = &[
      'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
  ];
  
@@ -125,7 +135,21 @@ index 9ee5cac..6870b2d 100644
  
  pub const RENDEZVOUS_PORT: i32 = 21116;
  pub const RELAY_PORT: i32 = 21117;
-@@ -1093,7 +1144,7 @@ impl Config {
+@@ -984,9 +1045,12 @@ impl Config {
+             // \\ServerName\pipe\PipeName
+             // where ServerName is either the name of a remote computer or a period, to specify the local computer.
+             // https://docs.microsoft.com/en-us/windows/win32/ipc/pipe-names
++            let scope = IPC_SCOPE.read().unwrap();
+             format!(
+-                "\\\\.\\pipe\\{}\\query{}",
++                "\\\\.\\pipe\\{}{}{}\\query{}",
+                 *APP_NAME.read().unwrap(),
++                if scope.is_empty() { "" } else { "-" },
++                scope,
+                 postfix
+             )
+         }
+@@ -1093,7 +1157,7 @@ impl Config {
                  return ss;
              }
          }
@@ -134,7 +158,7 @@ index 9ee5cac..6870b2d 100644
      }
  
      pub fn reset_online() {
-@@ -1194,12 +1245,8 @@ impl Config {
+@@ -1194,12 +1258,8 @@ impl Config {
  
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          {
@@ -148,7 +172,7 @@ index 9ee5cac..6870b2d 100644
                  log::info!("Generated id {}", id);
                  Some(id.to_string())
              } else {
-@@ -1208,6 +1255,87 @@ impl Config {
+@@ -1208,6 +1268,90 @@ impl Config {
          }
      }
  
@@ -177,10 +201,10 @@ index 9ee5cac..6870b2d 100644
 +    }
 +
 +    /// Tether: the id an app with `salt` (TetherQS) moves to when the technician app on this machine
-+    /// stores the same id (`technician_ids`); None: keep it. A fresh install never moves: its first id
-+    /// is already the salted one (`get_auto_id`).
-+    pub fn separated_id(stored: &str, technician_ids: &[String], mac: &[u8; 6], salt: u64) -> Option<String> {
-+        (salt != 0 && technician_ids.iter().any(|t| t == stored))
++    /// stores the same id, or another user's TetherQS runs with it (`others`); None: keep it. A fresh
++    /// install never moves: its first id is already the salted one (`get_auto_id`).
++    pub fn separated_id(stored: &str, others: &[String], mac: &[u8; 6], salt: u64) -> Option<String> {
++        (salt != 0 && others.iter().any(|t| t == stored))
 +            .then(|| Self::auto_id_from_mac(mac, salt).to_string())
 +            .filter(|id| id != stored)
 +    }
@@ -221,13 +245,16 @@ index 9ee5cac..6870b2d 100644
 +
 +    /// Tether: one-time switch for an app with an `AUTO_ID_SALT` (TetherQS), called at start before
 +    /// the rendezvous mediator runs: the next registration then is a RegisterPk for the new id with
-+    /// the unchanged key pair. Some(old id) when the id changed (runs before logging is set up).
++    /// the unchanged key pair. `taken`: another user's TetherQS runs with the stored id. Some(old id)
++    /// when the id changed (runs before logging is set up).
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-+    pub fn separate_auto_id() -> Option<String> {
++    pub fn separate_auto_id(taken: bool) -> Option<String> {
 +        let salt = AUTO_ID_SALT.load(std::sync::atomic::Ordering::Relaxed);
 +        let ma = mac_address::get_mac_address().ok().flatten().filter(|_| salt != 0)?;
 +        let stored = CONFIG.read().unwrap().id.clone();
-+        let id = Self::separated_id(&stored, &Self::technician_ids(), &ma.bytes(), salt)?;
++        let mut others = Self::technician_ids();
++        others.extend(taken.then(|| stored.clone()));
++        let id = Self::separated_id(&stored, &others, &ma.bytes(), salt)?;
 +        Config::set_key_confirmed(false);
 +        Config::set_id(&id);
 +        Some(stored)
@@ -236,7 +263,7 @@ index 9ee5cac..6870b2d 100644
      pub fn get_auto_password(length: usize) -> String {
          Self::get_auto_password_with_chars(length, CHARS)
      }
-@@ -3039,6 +3167,47 @@ impl Status {
+@@ -3039,6 +3183,63 @@ impl Status {
  mod tests {
      use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
  
@@ -263,6 +290,22 @@ index 9ee5cac..6870b2d 100644
 +        // Upstream derivation unchanged: last 4 bytes, 29 bits.
 +        assert_eq!(Config::auto_id_from_mac(&macs[0], 0), 0x029a3b7f);
 +        assert_ne!(Config::auto_id_from_mac(&macs[0], salt), Config::auto_id_from_mac(&macs[1], salt));
++    }
++
++    // Tether: two users' TetherQS on one computer do not share a pipe; without a scope the name is upstream's.
++    #[test]
++    #[cfg(windows)]
++    fn tether_ipc_scope_separates_pipe_names() {
++        let app = APP_NAME.read().unwrap().clone();
++        let path = |scope: &str| {
++            *IPC_SCOPE.write().unwrap() = scope.to_owned();
++            let p = Config::ipc_path("_cm");
++            IPC_SCOPE.write().unwrap().clear();
++            p
++        };
++        assert_eq!(path(""), format!(r"\\.\pipe\{app}\query_cm"));
++        assert_eq!(path("S-1-5-21-1-1001"), format!(r"\\.\pipe\{app}-S-1-5-21-1-1001\query_cm"));
++        assert_ne!(path("S-1-5-21-1-1001"), path("S-1-5-21-1-1002"));
 +    }
 +
 +    #[test]

@@ -21,6 +21,11 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-elevpol-e2e`, `vm-uac-e2e` | Admin access: off by policy, declined, unanswered, granted |
 | `vm-host-e2e` (on its own, see its header) | Installed host with service: silent update from the last version keeps ID and password, old and new version connect both ways, silent uninstall |
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
+| `vm-console-e2e` | **Type clipboard text** into consoles, Windows Terminal and a text field, German and English keyboard |
+| `vm-secure-e2e` | The same into a web page, the password field of an administrator prompt and the lock screen, with mouse clicks there; the VM restarts afterwards |
+| `vm-two-users-e2e` (on its own, see its header) | Two Windows users of one PC run TetherQS at the same time, each with its own ID; a session to one does not reach the other |
+| `qs-update-e2e` (on its own, on this PC, no VM) | A TetherQS update that does not start: the previous version comes back and says so, also when the window is closed or Windows signs out |
+| `invite-real-e2e` (on its own, on this PC with WSL, no VM; needs debug builds with test keys, see its header, so it says nothing about the release files) | Invitation links with the real programs: off by default, link, page and download, code from the file name (also started again, or while TetherQS is open) and typed, connect and **Accept**, a second computer refused, **Withdraw**; ID and one-time password work with the feature on and off |
 | `mac-pointer-e2e` (on its own, see its header) | A Mac host: its mouse pointer is not in the picture |
 
 `--only pw,drop` runs a part. The account needs membership in Hyper-V Administrators, not an elevated
@@ -85,11 +90,21 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.2_x64-setup.exe (`8bb485d05a10ae16`) | Sophos `Generic ML PUA` (VirusTotal, 1/68), same as 0.5.31 | not reported (see 0.5.31); Defender clean; published 2026-11-12 before the check finished |
 | – | Tether Manage 0.6.2.exe (`3e6a7eefbe0a58aa`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/71) | not reported (minor engine); not published to devices |
 | – | Tether_0.6.4_universal.dmg (`c4651ff3e4e95029`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, 1/61), a machine-learning verdict like for the 0.5.30, 0.5.31 and 0.6.2 dmg; Defender on the build PC, the update archive with the same app and the TetherQS zip are clean | to be reported to Microsoft before it is offered for download |
+| – | Tether_0.6.0_universal.dmg (`c7d5ba4b3111fd5b`), Tether_0.6.1_universal.dmg (`a88d75ffec941de7`) | Microsoft `Trojan:Script/Wacatac.C!ml` (VirusTotal, one engine), the same machine-learning verdict; the update archives with the same apps are clean | not attached to the GitHub releases. The 0.6.2 dmg, flagged in November, is clean now and attached |
 | – | Tether_0.6.4_x64-setup.exe (`37d90d3f59c49423`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.5.31 and 0.6.2 | not reported (see 0.5.31); Defender clean |
 | – | Tether Manage 0.6.4.exe (`b0fd4f23f44c957a`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.2 | not reported (minor engine); not published to devices |
 | – | TetherQS-0.6.5.exe (`a3725be971573337`) | Microsoft `Trojan:Win32/Wacatac.B!ml` and Trapmine `malicious.moderate.ml.score` (VirusTotal, 2/68), machine-learning verdicts; Defender on the build PC is clean, and the Windows code is that of 0.6.4 | to be reported to Microsoft; not published before that |
 | – | Tether_0.6.5_x64-setup.exe (`8083ac3c73c83eba`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.6.4 | not reported (see 0.5.31); Defender clean |
 | – | Tether Manage 0.6.5.exe (`7e3eb5e25f657ab6`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.4 | not reported (minor engine); not published to devices |
+
+Real sessions with the 0.7.1 files, 2026-12-25 (build `9d0c522`): `release-check.mjs --windows` passed, 8 of 8
+scripts, in the test VM. A double click on **Allow admin access** gives one administrator prompt, and the
+fingerprint is the same on both sides. The relay tests passed, and both relays ran 0.7.1 before the apps were
+published. Not checked: the finished Mac apps were not started by the tests, the German texts by a native speaker.
+Known fault, also in earlier versions: the technician app has no field for the two-factor code, so a computer with
+two-factor sign-in cannot be reached with its password. VirusTotal: Sophos `Generic ML PUA` on
+`Tether_0.7.1_x64-setup.exe` (1/70) and Trapmine on `TetherQS-0.7.1.exe` (1/70), both machine-learning verdicts as
+for earlier versions; Tether Manage and the three Mac files are clean. Defender clean on the Windows files.
 
 Real sessions with the 0.7.0 files, 2026-12-25 (build `5140c8b`): `release-check.mjs --windows` passed
 (pw, ft, drop, rec, noremote, elevpol, uac, fileclip); `rec` only after a fix of the test, which clicked

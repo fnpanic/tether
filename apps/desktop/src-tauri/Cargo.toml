@@ -1,6 +1,6 @@
 [package]
 name = "tether"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Tether remote desktop"
@@ -32,6 +32,7 @@ flate2 = "1"
 lzma-rs = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 url = "2"
+sys-locale = "0.3"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 # Staff sign-in (oidc.rs): PKCE values; all three already in the tree.

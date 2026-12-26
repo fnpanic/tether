@@ -255,6 +255,31 @@ mod with_the_mock {
         assert_eq!(s.sign_out(&k).status, 401, "nothing left to sign out: not a member");
     }
 
+    /// An invitation belongs to the person, not to the session or the key: it outlives a sign-out and
+    /// is seen from their next key, and ends when the team document denies them.
+    #[test]
+    fn invitations_belong_to_the_person() {
+        let m = mock();
+        let (s, admin) = relay(&m, json!([]), &[("HBBS_PEER_URL", "http://127.0.0.1:9")]);
+        let rel = s.dir.join("download/stable/customer/windows-x86_64");
+        std::fs::create_dir_all(&rel).unwrap();
+        std::fs::write(rel.join("TetherQS.exe"), b"MZ").unwrap();
+        std::fs::write(rel.join("latest.json"), json!({"version": "0.7.1", "platforms": {"windows-x86_64": {"url": "https://r/TetherQS.exe"}}}).to_string()).unwrap();
+        let (a, b) = (generate_key(), generate_key());
+        let code = tether_trust::invite::new_code();
+        assert_eq!(s.sign_in(&a, &m.token("technician@tether.test", None).unwrap()).status, 200);
+        let r = s.signed(&a, true, "POST", "/api/team/invites", json!({"hash": tether_trust::invite::hash(&code), "minutes": 60, "device": ""}).to_string().as_bytes());
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert_eq!(s.sign_out(&a).status, 204);
+        let state = || s.req("POST", "/api/invite/state", &[], json!({ "code": code }).to_string().as_bytes()).status;
+        assert_eq!(state(), 200);
+        assert_eq!(s.sign_in(&b, &m.token("technician@tether.test", None).unwrap()).status, 200);
+        assert_eq!(s.signed(&b, true, "GET", "/api/team/invites", b"").json()["invites"].as_array().unwrap().len(), 1);
+        let deny = |serial: u64, deny: Value| s.publish(&admin, &team_doc(&admin, serial, json!([]), json!({"oidc": oidc_of(&m), "roles": roles(), "deny": deny}))).status;
+        assert_eq!((deny(2, json!([])), state()), (204, 200));
+        assert_eq!((deny(3, json!([oid(1)])), state()), (204, 404));
+    }
+
     #[test]
     fn the_request_must_be_signed_by_the_key_it_binds() {
         let m = mock();

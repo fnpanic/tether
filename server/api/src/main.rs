@@ -3,6 +3,7 @@
 //! Layout: `policy.json`, `policy-history/<serial>.json`, `server-keys.json` (signed server key
 //! list, docs/key-rotation.md), `devices.json`, `nonces.json`,
 //! `diag/tickets.json` + `diag/<ticket>.zip`, `custom/<id>.json` (custom TetherQS apps),
+//! `invites.json` (invitation links, `invites.rs`),
 //! `audit/<YYYY-MM-DD>.jsonl` (session audit log, `audit.rs`), `team/roster.json` + `team/tags.json`
 //! (technician access, `team.rs`), `team-audit/<YYYY-MM-DD>.jsonl` + `team-audit/head` (what support
 //! staff read and changed, `teamaudit.rs`), `download/…` (served by Caddy; `download/<channel>/releases.json`,
@@ -11,6 +12,7 @@
 //! docs/update-design.md), `tmp/`.
 
 mod audit;
+mod invites;
 mod maczip;
 mod metrics;
 mod oidc;
@@ -373,6 +375,7 @@ struct App {
     policy_serial: Option<u64>,
     server_keys_serial: Option<u64>,
     team: team::Team,
+    invites: invites::Invites,
     /// The team audit log, and this request's record (submitted by `serve` with the answer's status).
     team_audit: teamaudit::Log,
     audit_pending: Option<teamaudit::Rec>,
@@ -1127,12 +1130,13 @@ impl App {
             }
         }
         let (nonces, nonces_logged) = load_nonces(&data);
-        Ok(App {
+        let mut app = App {
             q_hits: HashMap::new(),
             audit_ip_hits: HashMap::new(),
             audit_dev_hits: HashMap::new(),
             audit: audit::Log::open(data.join("audit"), audit_days, audit_max)?,
             team: team::Team::open(&data)?,
+            invites: invites::Invites::open(&data),
             team_audit: teamaudit::Log::start(data.join("team-audit"), team_audit.0, team_audit.1, true)?,
             audit_pending: None,
             status: status::Status::open(&data),
@@ -1157,7 +1161,9 @@ impl App {
             started: now(),
             keys,
             data,
-        })
+        };
+        app.invites_check_owners();
+        Ok(app)
     }
 
     /// Writes `dest` through a temp file, fsync and rename; `write` streams into it.
@@ -1319,6 +1325,7 @@ impl App {
             ("POST", "/api/audit/file") => self.audit_post(rq, body, "file"),
             ("POST", "/api/audit/alarm") => self.audit_post(rq, body, "alarm"),
             ("POST", p) if p.starts_with("/api/diag/") => self.diag_upload(body, &p["/api/diag/".len()..]),
+            ("POST", p) if p.starts_with("/api/invite/") => self.invite_public(rq, body, &p["/api/invite/".len()..]),
             ("GET", p) if p.starts_with("/q/") => self.q(rq, &p["/q/".len()..]),
             ("GET", "/api/team/config") => self.team_config(rq),
             (m, p) if p.starts_with("/api/team/") => self.team_route(rq, body, m, &url, &p["/api/team/".len()..]),
@@ -1679,6 +1686,7 @@ impl App {
         self.write_atomic(&hist.join(format!("{}.json", bundle.serial)), body, 0o600).map_err(internal)?;
         self.write_atomic(&self.data.join("policy.json"), body, 0o600).map_err(internal)?;
         self.policy_serial = Some(bundle.serial);
+        self.invites_check_owners();
         let mut serials = history_serials(&hist);
         serials.sort_unstable_by(|a, b| b.cmp(a));
         for s in serials.iter().skip(HISTORY_KEEP) {
@@ -1839,14 +1847,17 @@ impl App {
     }
 
     /// `GET /q/<token>` (Windows exe, or the macOS zip for a Mac browser), `/q/<token>/windows`,
-    /// `/q/<token>/mac`, and `/q/m/<mac id>` (the signed profile of a macOS custom app). One rate
-    /// limit for all of them.
+    /// `/q/<token>/mac`, `/q/m/<mac id>` (the signed profile of a macOS custom app), and `/q/i` (the
+    /// invitation page, invites.rs). One rate limit for all of them.
     fn q(&mut self, rq: &Request, rest: &str) -> Result<Resp, Resp> {
         if !rate_ok(&mut self.q_hits, rate_ip(rq), now(), Q_IP_PER_MIN) {
             return Err(text(429, "too many requests"));
         }
         if let Some(id) = rest.strip_prefix("m/") {
             return self.custom_profile(id);
+        }
+        if rest == "i" {
+            return self.invite_page();
         }
         let (token, mac) = match rest.split_once('/') {
             // Mac browsers (Safari, Chrome, Firefox, Edge) all say "Macintosh"; iPhones say "like Mac OS X".
@@ -2077,6 +2088,7 @@ impl App {
         self.audit_dev_hits.retain(|_, (start, _)| t < *start + 60);
         self.audit.prune(t);
         self.team.maintain(t);
+        self.invites_maintain(t);
         for r in self.team.reads.due(t, false) {
             self.team_audit.submit(r);
         }
@@ -2119,6 +2131,14 @@ impl App {
 }
 
 
+/// The file of the TetherQS published in `channel` for `platform`, and its version (`latest.json`).
+fn customer_release(data: &Path, channel: &str, platform: &str) -> Option<(PathBuf, String)> {
+    let dir = data.join("download").join(channel).join("customer").join(platform);
+    let m: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("latest.json")).ok()?).ok()?;
+    let file = dir.join(m["platforms"][platform]["url"].as_str()?.rsplit('/').next().filter(|f| valid_segment(f))?);
+    file.is_file().then(|| (file, m["version"].as_str().unwrap_or_default().to_owned()))
+}
+
 /// The `/q/` download of custom app `c` (no state lock held: reads the release and the profile,
 /// may prepare a copy).
 fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool) -> Result<Resp, Resp> {
@@ -2127,13 +2147,11 @@ fn custom_file(data: &Path, c: &CustomMeta, token: &str, mac: bool, accel: bool)
     } else {
         ("windows-x86_64", "application/vnd.microsoft.portable-executable", "exe")
     };
-    let dir = data.join("download").join(&c.channel).join("customer").join(platform);
     let exe = (|| {
-        let m: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("latest.json")).ok()?).ok()?;
-        let file = m["platforms"][platform]["url"].as_str()?.rsplit('/').next().filter(|f| valid_segment(f))?.to_owned();
-        let f = File::open(dir.join(&file)).ok()?;
-        let meta = f.metadata().ok().filter(|m| m.is_file())?;
-        Some((f, meta, file))
+        let (path, _) = customer_release(data, &c.channel, platform)?;
+        let f = File::open(&path).ok()?;
+        let meta = f.metadata().ok()?;
+        Some((f, meta, path.file_name()?.to_str()?.to_owned()))
     })();
     let Some((mut f, meta, file)) = exe else {
         eprintln!("custom app {} (token {}…): no {platform} TetherQS release in channel {}", c.id, token_hint(token), c.channel);
@@ -2506,6 +2524,7 @@ fn main() {
         std::thread::sleep(Duration::from_millis(50));
     }
     lock(&app).flush_devices();
+    lock(&app).invites_maintain(now());
     status::flush_at_exit(&app);
     let log = {
         let mut a = lock(&app);

@@ -13,6 +13,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const mode = process.argv[2] || "normal";
 const secs = Number(process.argv[3] || (mode === "normal" ? 120 : 40));

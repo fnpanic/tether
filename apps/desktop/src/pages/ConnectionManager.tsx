@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Clipboard, FolderSync, Keyboard, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, Video } from "lucide-react";
 import { formatId, invoke, subscribe } from "../lib/ipc";
-import { Button, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
+import { fromCore, t } from "../lib/lang";
+import { Button, isMac, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { agentLine, cmAdd, cmEmpty, cmNote, cmRemove, cmShow, requestText, type CmClient, type CmState } from "../lib/cm";
 
@@ -17,19 +18,20 @@ interface Client extends CmClient {
 }
 
 const PERMS: { key: keyof Client; perm: string; label: string; icon: typeof Keyboard }[] = [
-  { key: "keyboard", perm: "keyboard", label: "Control mouse and keyboard", icon: Keyboard },
-  { key: "clipboard", perm: "clipboard", label: "Use clipboard", icon: Clipboard },
-  { key: "file", perm: "file", label: "Transfer files", icon: FolderSync },
-  { key: "audio", perm: "audio", label: "Hear this computer's audio", icon: Mic },
-  { key: "restart", perm: "restart", label: "Restart this computer", icon: RotateCcw },
-  { key: "recording", perm: "recording", label: "Record the session", icon: Video },
+  { key: "keyboard", perm: "keyboard", label: t("perm.keyboard"), icon: Keyboard },
+  { key: "clipboard", perm: "clipboard", label: t("perm.clipboard"), icon: Clipboard },
+  { key: "file", perm: "file", label: t("perm.file"), icon: FolderSync },
+  // macOS gives apps no recording of what the speakers play: there the microphone is sent.
+  { key: "audio", perm: "audio", label: isMac ? t("perm.microphone") : t("perm.audio"), icon: Mic },
+  { key: "restart", perm: "restart", label: t("perm.restart"), icon: RotateCcw },
+  { key: "recording", perm: "recording", label: t("perm.recording"), icon: Video },
 ];
 
 function useElapsed(since: number) {
   const [, tick] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(timer);
   }, []);
   const s = Math.floor((Date.now() - since) / 1000);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -92,7 +94,7 @@ export function ConnectionManager() {
           <Logo size={20} />
           <span className="text-caption font-semibold">Tether</span>
         </TitleBar>
-        <div className="grid flex-1 place-items-center text-caption text-muted">No active connections</div>
+        <div className="grid flex-1 place-items-center text-caption text-muted">{t("cm.none")}</div>
       </div>
     );
   }
@@ -100,7 +102,7 @@ export function ConnectionManager() {
     <div className="flex h-full flex-col">
       <TitleBar>
         <Logo size={20} />
-        <span className="text-caption font-semibold">{c?.authorized ? "Session active" : "Incoming connection"}</span>
+        <span className="text-caption font-semibold">{c?.authorized ? t("cm.active") : t("cm.incoming")}</span>
       </TitleBar>
       {(clients.length > 1 || !c) && (
         <div className="flex gap-1 overflow-x-auto px-3 pb-2">
@@ -113,7 +115,7 @@ export function ConnectionManager() {
             >
               {cm.attention.includes(x.id) && <StatusDot tone="warn" />}
               {x.name || formatId(x.peer_id)}
-              {cm.attention.includes(x.id) && <span className="sr-only">{x.authorized ? " (new message)" : " (asks to connect)"}</span>}
+              {cm.attention.includes(x.id) && <span className="sr-only">{x.authorized ? t("cm.mark.message") : t("cm.mark.asks")}</span>}
             </button>
           ))}
         </div>
@@ -122,7 +124,7 @@ export function ConnectionManager() {
         <ClientView key={c.id} c={c} since={since.get(c.id) ?? Date.now()} agent={agent[c.id]} msgs={chat[c.id] ?? []} onMsg={(m) => setChat((x) => ({ ...x, [c.id]: [...(x[c.id] ?? []), m] }))} />
       ) : (
         // The shown connection ended and only requests are left: none is put under the pointer.
-        <div className="grid flex-1 place-items-center px-6 text-center text-caption text-muted">The connection ended. Choose a waiting request above.</div>
+        <div className="grid flex-1 place-items-center px-6 text-center text-caption text-muted">{t("cm.choose")}</div>
       )}
       {consents[0] && <RecordConsent key={consents[0].conn_id} r={consents[0]} onAnswer={(allow) => answerConsent(consents[0], allow)} />}
     </div>
@@ -146,15 +148,15 @@ function RecordConsent({ r, onAnswer }: { r: ConsentRequest; onAnswer: (allow: b
         <div className="grid h-12 w-12 place-items-center rounded-full bg-parchment">
           <Video size={22} className="text-danger" />
         </div>
-        <div className="mt-4 text-headline font-semibold">Recording request</div>
+        <div className="mt-4 text-headline font-semibold">{t("consent")}</div>
         {r.peer_name && <div className="mt-1 text-caption text-muted">{r.peer_name}</div>}
-        <p className="mt-3 text-callout">{r.text || "The technician wants to record this session. Allow?"}</p>
+        <p className="mt-3 text-callout">{fromCore(r.text) || t("core.rec.ask")}</p>
         <div className="mt-6 flex w-full gap-2">
-          <Button className="flex-1" onClick={() => onAnswer(false)}>
-            Deny
+          <Button className="flex-1 !px-2" onClick={() => onAnswer(false)}>
+            {t("consent.deny")}
           </Button>
           <Button variant="primary" className="flex-1" onClick={() => performance.now() - since > 500 && onAnswer(true)}>
-            Allow
+            {t("consent.allow")}
           </Button>
         </div>
       </div>
@@ -195,7 +197,7 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
         <div className="grid h-12 w-12 place-items-center rounded-full bg-accent text-callout font-semibold text-on-accent">{initials}</div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-callout font-semibold" title={c.name || undefined}>
-            {c.name || "Unknown"}
+            {c.name || t("cm.unknown")}
           </div>
           <div className="font-mono text-footnote text-muted">{formatId(c.peer_id)}</div>
         </div>
@@ -209,8 +211,8 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
           value={tab}
           onChange={setTab}
           options={[
-            { value: "perm", label: "Permissions" },
-            { value: "chat", label: `Chat${unread ? ` (${unread} new)` : ""}` },
+            { value: "perm", label: t("cm.tab.perm") },
+            { value: "chat", label: unread ? t("cm.tab.chat.new", { n: unread }) : t("cm.tab.chat") },
           ]}
         />
       </div>
@@ -221,7 +223,7 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
           <div className="mb-3 flex shrink-0 items-start gap-2 rounded-xl bg-warn/10 px-3 py-2.5 text-caption text-ink">
             <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
             <span>
-              {requestText(c, formatId(c.peer_id))} Accept only if you expect it; End session stops it at any time.
+              {requestText(c, formatId(c.peer_id))} {t("cm.ask.only")}
             </span>
           </div>
         )}
@@ -258,7 +260,7 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
               {msgs.length === 0 && (
                 <div className="flex flex-col items-center pt-8 text-caption text-muted">
                   <MessageSquare size={20} className="mb-2" />
-                  No messages
+                  {t("cm.nomessages")}
                 </div>
               )}
               {msgs.map((m, i) => (
@@ -272,17 +274,17 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
               className="mt-2 flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                const t = text.trim();
-                if (!t) return;
+                const msg = text.trim();
+                if (!msg) return;
                 // Shown and cleared only once it was sent (too long, or chat turned off: the text stays).
-                invoke("cm_chat", { id: c.id, text: t }).then(
-                  () => (onMsg({ me: true, text: t }), setText("")),
+                invoke("cm_chat", { id: c.id, text: msg }).then(
+                  () => (onMsg({ me: true, text: msg }), setText("")),
                   (e) => toast.show(errorText(e)),
                 );
               }}
             >
-              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message" aria-label="Message" className="h-9 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 text-caption outline-none focus-visible:border-focus" />
-              <button aria-label="Send" className="grid h-9 w-9 place-items-center rounded-full bg-accent text-on-accent">
+              <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("message")} aria-label={t("message")} className="h-9 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 text-caption outline-none focus-visible:border-focus" />
+              <button aria-label={t("send")} className="grid h-9 w-9 place-items-center rounded-full bg-accent text-on-accent">
                 <Send size={15} />
               </button>
             </form>
@@ -293,16 +295,16 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
       <div className="mt-4 flex shrink-0 gap-2">
         {c.authorized ? (
           <Button variant="danger" size="lg" className="flex-1" onClick={() => invoke("cm_close", { id: c.id })}>
-            End session
+            {t("cm.end")}
           </Button>
         ) : (
           <>
             <Button size="lg" className="flex-1" onClick={() => invoke("cm_close", { id: c.id })}>
-              Decline
+              {t("cm.decline")}
             </Button>
             {/* No initial focus: a key press meant for another window must not accept. */}
             <Button variant="primary" size="lg" className="flex-1" onClick={() => invoke("cm_authorize", { id: c.id })}>
-              Accept
+              {t("cm.accept")}
             </Button>
           </>
         )}

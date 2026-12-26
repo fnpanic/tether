@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VIEWER = process.env.VIEWER_EXE || "C:\\cargo-target\\tether-rel\\release\\tether.exe";
@@ -47,7 +48,8 @@ function killViewer() {
   execFileSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore" });
 }
 
-// The two MAC-derived IDs (hbb_common Config::auto_id_from_mac): plain for the technician app, salted for TetherQS.
+// The MAC-derived IDs (hbb_common Config::auto_id_from_mac): plain for the technician app, salted for TetherQS.
+// From 0.7.1 TetherQS mixes the user's SID in too, so a new ID is only checked not to be one of these two.
 function autoId(mac, salt) {
   let id = ((mac[2] << 24) | (mac[3] << 16) | (mac[4] << 8) | mac[5]) & 0x1fffffff;
   if (!salt) return id;
@@ -126,7 +128,7 @@ async function main() {
   const mac = state0.match(/^mac: ([0-9A-F-]{17})/m)[1].split("-").map((x) => parseInt(x, 16));
   const plain = String(autoId(mac, 0)), salted = String(autoId(mac, "TetherQS"));
   r.vm_mac = mac.map((x) => x.toString(16).padStart(2, "0")).join(":");
-  r.expected = { technician: plain, tetherqs: salted };
+  r.expected = { technician: plain };
 
   // Technician app (host) with its normal identity (%APPDATA%\Tether): permanent password, its ID first.
   vm("-Action", "backup");
@@ -155,9 +157,10 @@ async function main() {
   const tMove = Date.now();
   vm("-Action", "startqs");
   qs = await qsPage();
-  const moved = vm("-Action", "log", "-Value", "is the technician app's on this machine", "-Last", "5");
-  step("new TetherQS moved to its own ID", qs.id === salted && qs.id !== techId0 && /moved to \d+/.test(moved), {
-    qs_id: qs.id, expected: salted, log: moved.split(/\r?\n/).filter((l) => /moved to/.test(l)).map((l) => l.slice(0, 160)),
+  const moved = vm("-Action", "log", "-Value", "is the technician app's or another user's on this machine", "-Last", "5");
+  const own = qs.id;
+  step("new TetherQS moved to its own ID", /^\d{9}$/.test(own) && ![techId0, plain, salted].includes(own) && moved.includes(`moved to ${own}`), {
+    qs_id: own, shared_up_to_070: salted, log: moved.split(/\r?\n/).filter((l) => /moved to/.test(l)).map((l) => l.slice(0, 160)),
   });
   let back;
   for (let i = 0; i < 8 && !(back = await connect(techId0, TECH_PW, 25000)).ok; i++) await sleep(5000);
@@ -173,7 +176,7 @@ async function main() {
     restarts.push(q.id);
     q.b.close().catch(() => {});
   }
-  step("TetherQS keeps its new ID across restarts", restarts.every((x) => x === salted), { ids: restarts });
+  step("TetherQS keeps its new ID across restarts", restarts.every((x) => x === own), { ids: restarts });
 
   // 4. Each ID with its own password, alternating.
   qs = await qsPage();

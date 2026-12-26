@@ -76,16 +76,64 @@ export async function probeCodecs(): Promise<CodecName[]> {
   return out;
 }
 
-/** Ask again this often while no key frame has arrived (a request or its answer can be lost). */
+/** Ask again after this long while no key frame has arrived (a request or its answer can be lost),
+ * then after twice as long each time up to KEY_RETRY_MAX_MS: every request restarts the host's
+ * capture, and on a slow link the key frame itself takes longer than a second to arrive. */
 export const KEY_RETRY_MS = 1000;
+export const KEY_RETRY_MAX_MS = 8000;
 /** Drop deltas and resync only when the decoder is this many frames behind. Bursts of a few
  * frames are normal (relays and proxies coalesce packets) and decode in a few milliseconds. */
 export const MAX_DECODE_QUEUE = 24;
 
-/**
- * Key-frame recovery: once the pipeline needs a key frame it requests one right away and again every
- * KEY_RETRY_MS until a key frame arrives, so a lost request never freezes the picture.
- */
+/** The decoder is behind when this many frames wait for it without a break for BEHIND_MS: a burst
+ * drains faster. The slowest decoders pass MAX_DECODE_QUEUE before that, which counts as well. */
+export const BEHIND = 3;
+export const BEHIND_MS = 400;
+export const FPS_MAX = 60;
+export const FPS_MIN = 5;
+/** After a step down the queue needs this long to drain before the next one. */
+export const PACE_SETTLE_MS = 2000;
+/** Behind again this soon after a change of rate: no hiccup, the decoder is that slow. */
+export const PACE_REPEAT_MS = 10_000;
+
+/** Slow viewer: asks the host for a frame rate the decoder keeps up with, and tries more again
+ * after a while. Each method returns the rate to ask for now, or null. */
+export class Pace {
+  fps = FPS_MAX;
+  private changed = -Infinity;
+  private clean = 0;
+  private hold = 2; // clean seconds before the next try
+  private tried = false;
+
+  /** The decoder is behind and drew `drawn` pictures a second meanwhile. */
+  behind(drawn: number, now: number): number | null {
+    this.clean = 0;
+    const repeated = now - this.changed < PACE_REPEAT_MS;
+    // The first time it may be a pause of a decoder that is fast otherwise: half the rate at most.
+    const fps = Math.max(FPS_MIN, Math.floor(drawn * 0.8), repeated ? 0 : Math.floor(this.fps / 2));
+    // Slow enough already: the frames from before are still draining.
+    if (fps >= this.fps || now - this.changed < PACE_SETTLE_MS) return null;
+    // The last try was too much: wait longer before the next one.
+    if (this.tried && repeated) this.hold = Math.min(60, this.hold * 2);
+    this.tried = false;
+    return this.set(fps, now);
+  }
+
+  /** Once a second, with the pictures drawn in it. Only seconds that came near the limit show
+   * that the decoder keeps up with it; a still screen shows nothing. */
+  second(drawn: number, now: number): number | null {
+    if (this.fps === FPS_MAX || drawn < this.fps * 0.7 || ++this.clean < this.hold) return null;
+    this.clean = 0;
+    this.tried = true;
+    return this.set(Math.min(FPS_MAX, Math.ceil(this.fps * 1.25)), now);
+  }
+
+  private set(fps: number, now: number): number {
+    this.changed = now;
+    return (this.fps = fps);
+  }
+}
+
 /** Rows to draw at row `y` of the picture (RGBA, `h` rows). */
 export interface ExactRow {
   y: number;
@@ -169,11 +217,16 @@ export class ExactRows {
   }
 }
 
+/**
+ * Key-frame recovery: once the pipeline needs a key frame it requests one right away and again
+ * (KEY_RETRY_MS) until a key frame arrives, so a lost request never freezes the picture.
+ */
 export class KeyRecovery {
   waiting = false;
   requests = 0;
   private since = 0;
   private last = -Infinity;
+  private retry = KEY_RETRY_MS;
 
   /** Start (or keep) waiting; returns true when a request should be sent now. */
   need(now: number): boolean {
@@ -181,13 +234,16 @@ export class KeyRecovery {
       this.waiting = true;
       this.since = now;
       this.last = -Infinity;
+      this.retry = KEY_RETRY_MS;
     }
     return this.poll(now);
   }
 
   /** While waiting: true when the previous request is overdue and must be repeated. */
   poll(now: number): boolean {
-    if (!this.waiting || now - this.last < KEY_RETRY_MS) return false;
+    if (!this.waiting || now - this.last < this.retry) return false;
+    // The first request starts the clock; every repeat doubles the wait for the next.
+    if (this.last !== -Infinity) this.retry = Math.min(KEY_RETRY_MAX_MS, this.retry * 2);
     this.last = now;
     this.requests++;
     return true;
@@ -201,6 +257,7 @@ export class KeyRecovery {
       this.since = now;
     }
     this.last = now;
+    this.retry = KEY_RETRY_MS;
   }
 
   /** A key frame arrived: returns how long the picture waited for it (ms), or 0 if it did not. */
@@ -289,6 +346,10 @@ interface Callbacks {
   onSize: (w: number, h: number) => void;
   /** A natively decoded picture is on screen: the backend sends the next one only after this. */
   onRgbaDrawn?: () => void;
+  /** The decoder does not keep up (see Pace); `drawn`: the pictures a second it manages. */
+  onBehind?: (drawn: number) => void;
+  /** Another codec or decoder draws from now on: what `onBehind` said was about the one before. */
+  onDecoder?: () => void;
   /** The WebGL context was lost: attach a fresh canvas without WebGL. */
   onGlLost?: () => void;
 }
@@ -303,6 +364,8 @@ export class VideoPipeline {
   private codec = 0;
   private key = new KeyRecovery();
   private retryTimer: ReturnType<typeof setInterval> | undefined;
+  /** Since when the decoder has been behind, the pictures drawn until then, and the queue last seen. */
+  private late: { at: number; drawn: number; queued: number } | null = null;
   private lastDraw = 0;
   private maxGap = 0;
   private dropped = 0;
@@ -470,6 +533,7 @@ export class VideoPipeline {
   private configure(codec: number) {
     this.decoder?.state !== "closed" && this.decoder?.close();
     this.codec = codec;
+    this.late = null;
     this.pending.clear();
     const dec = new VideoDecoder({
       output: (frame) => this.output(frame),
@@ -486,6 +550,7 @@ export class VideoPipeline {
   }
 
   private decode(p: Packet) {
+    if (this.native || p.codec !== this.codec) this.cb.onDecoder?.();
     this.native = false;
     if (!this.decoder || this.decoder.state === "closed" || p.codec !== this.codec) {
       this.configure(p.codec);
@@ -502,9 +567,11 @@ export class VideoPipeline {
     } else if (dec.decodeQueueSize > MAX_DECODE_QUEUE) {
       // Hopelessly behind: showing every queued picture would only add latency, so resync.
       this.dropped++;
+      this.watchQueue(dec.decodeQueueSize);
       this.needKey(`decoder ${dec.decodeQueueSize} frames behind`);
       return;
     }
+    this.watchQueue(dec.decodeQueueSize);
     this.decodedSinceConfigure++;
     this.fed++;
     const ts = p.pts * 1000;
@@ -516,6 +583,20 @@ export class VideoPipeline {
       console.warn("[video] decode threw", e);
       this.needKey("decode threw");
     }
+  }
+
+  private watchQueue(queued: number) {
+    const now = performance.now();
+    if (queued < BEHIND) return void (this.late = null);
+    this.late ??= { at: now, drawn: this.drawn, queued };
+    const { at, drawn } = this.late;
+    // A queue that shrinks is a pause being caught up, and fewer than two pictures drawn say
+    // nothing about the rate (a decoder that starts up): wait.
+    const tells = queued >= this.late.queued && this.drawn - drawn >= 2;
+    this.late.queued = queued;
+    if (!tells || (now - at < BEHIND_MS && queued <= MAX_DECODE_QUEUE)) return;
+    this.cb.onBehind?.(((this.drawn - drawn) * 1000) / (now - at));
+    this.late = { at: now, drawn: this.drawn, queued };
   }
 
   private output(frame: VideoFrame) {
@@ -547,6 +628,7 @@ export class VideoPipeline {
   }
 
   private drawRgba(p: Packet) {
+    if (!this.native) this.cb.onDecoder?.();
     this.native = true;
     this.fed++;
     if (this.devStall === "native") return this.cb.onRgbaDrawn?.();
@@ -633,6 +715,9 @@ export class VideoPipeline {
 
   /** Switch the shown display; the next key frame repaints. */
   setDisplay(d: number) {
+    // A request still open was for the display before. The host confirms every switch, which
+    // calls this again for the same display: its request stays open.
+    if (d !== this.display) this.key.waiting = false;
     this.display = d;
     this.exactRows.clear();
     this.needKey("display switched");

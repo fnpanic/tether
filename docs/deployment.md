@@ -217,7 +217,7 @@ An archive (`/var/backups/tether-relay/<relay>-<UTC time>.tar.gz`) holds:
 | --- | --- |
 | `/var/lib/tether`: server key, peer database | A new key: a forced [key rotation](key-rotation.md). No peers: any computer can take the ID of a host that is offline |
 | `/etc/tether`: settings, admin public key, proxy configuration, DuckDNS token | Everything to be set up again |
-| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, diagnostics, session and team audit logs, release indexes | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
+| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, diagnostics, session and team audit logs, release indexes (not the open invitation links: withdrawn ones must not come back) | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
 
 Not in it: the release files (programs) under `download/`, certificates (Caddy gets new ones),
 monitoring data, and units or firewall rules added by hand. The peer database is copied with SQLite's

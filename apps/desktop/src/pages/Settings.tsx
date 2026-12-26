@@ -7,8 +7,9 @@ import { errorText, isHidden, isLocked, isOn, usePolicy } from "../lib/policy";
 import { Diagnostics } from "./Diagnostics";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
 import { getThemePref, setThemePref, type ThemePref } from "../lib/theme";
-import { Button, IconButton, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
+import { Button, Fingerprint, IconButton, isMac, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
 import { useMode } from "../lib/mode";
+import { setEnabled, useInvites } from "../lib/invite";
 import { passwordStrength } from "../lib/security";
 import { recordingsApi, retentionText, uploadText, type RecordingsState } from "../lib/recordings";
 
@@ -106,9 +107,44 @@ function Security() {
       <BoolOption k="enable-keyboard" f="permission.control" title="Allow control" desc="Remote users can use mouse and keyboard." />
       <BoolOption k="enable-clipboard" f="permission.clipboard" title="Allow clipboard" />
       <BoolOption k="enable-file-transfer" f="permission.file-transfer" title="Allow file transfer" />
-      <BoolOption k="enable-audio" f="permission.audio" title="Share audio" />
+      <BoolOption k="enable-audio" f="permission.audio" title={isMac ? "Microphone" : "Share audio"} desc={isMac ? "Remote users hear this Mac's microphone. The sound it plays is not sent." : undefined} />
+      <InvitationLinks />
+      <OwnFingerprint />
       <HealthAgentLine />
     </>
+  );
+}
+
+function InvitationLinks() {
+  const on = useInvites((s) => s.on);
+  const [busy, setBusy] = useState(false);
+  const say = useContext(Notify);
+  const set = (v: boolean) => {
+    setBusy(true);
+    setEnabled(v)
+      .then((left) => left && say(left), (e) => say(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Row
+      title="Invitation links"
+      desc="Optional. Adds “Invite customer” to the main window: a link that gives a customer TetherQS and shows you when they are ready. ID and one-time password work as before. Switching this off withdraws your open invitations."
+      feature="connect.invitations"
+    >
+      <Toggle label="Invitation links" checked={on} disabled={busy} onChange={set} />
+    </Row>
+  );
+}
+
+function OwnFingerprint() {
+  const [v, setV] = useState<string | null>(null);
+  useEffect(() => {
+    invoke<string>("device_fingerprint").then(setV, () => setV(""));
+  }, []);
+  return (
+    <Row title="Fingerprint of this device" desc="To make sure a session really reaches this device, compare it with the one the other person sees under Statistics in their session toolbar.">
+      <div className="text-footnote">{v ? <Fingerprint v={v} /> : v === "" && <span className="text-muted">Shown once this device has been Ready.</span>}</div>
+    </Row>
   );
 }
 

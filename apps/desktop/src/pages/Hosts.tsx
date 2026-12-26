@@ -26,9 +26,10 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { Button, IconButton, Logo, Modal, SELECTED, TitleBar, useToast } from "../components/ui";
+import { Button, copyText, IconButton, Logo, Modal, SELECTED, TitleBar, useToast } from "../components/ui";
 import { api, formatId, invoke, type Status } from "../lib/ipc";
 import { useMode } from "../lib/mode";
+import { InviteButton } from "../components/InviteDialog";
 import { Settings } from "./Settings";
 import { Recordings, recordingsHidden, useRecordings } from "./Recordings";
 import { RecordingSaved } from "../components/RecordingSaved";
@@ -211,11 +212,11 @@ export function Hosts() {
 
   const connect = useCallback(
     (id: string, kind: Kind) => {
-      if (id.startsWith("m:")) return toast.show("No remote access: Tether is not installed on this machine.", 3000);
-      if (!canConnect) return toast.show("Your organisation does not allow connecting to other devices.", 3000);
+      if (id.startsWith("m:")) return toast.show("No remote access: Tether is not installed on this machine.");
+      if (!canConnect) return toast.show("Your organisation does not allow connecting to other devices.");
       invoke<string>("open_session", { peer: id, conn: kind === "file-transfer" ? "file-transfer" : "default", viewOnly: kind === "view-only" }).then(
         () => actions.logSession(id, kind),
-        (e) => toast.show(errorText(e), 3000),
+        (e) => toast.show(errorText(e)),
       );
     },
     [canConnect, toast],
@@ -477,6 +478,7 @@ export function Hosts() {
           <Kbd>K</Kbd>
         </button>
         <div className="flex-1" data-tauri-drag-region />
+        <InviteButton />
         <IconButton label="Open sessions" className="no-drag" onClick={() => setDlg("sessions")}>
           <Monitor size={17} />
         </IconButton>
@@ -610,7 +612,7 @@ export function Hosts() {
               <Button size="sm" variant="ghost" onClick={() => setDlg("export")}>
                 <Download size={14} /> Export
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(sel.join("\n")).then(() => toast.show(`${sel.length} IDs copied`), () => {})}>
+              <Button size="sm" variant="ghost" onClick={() => copyText(sel.join("\n"), `${sel.length} IDs copied`, toast.show)}>
                 Copy IDs
               </Button>
               <Button size="sm" variant="ghost" className="!text-danger" onClick={() => setDlg("remove")}>
@@ -669,7 +671,7 @@ export function Hosts() {
             </span>
             {!canConnect && <span className="text-warn">Connecting is turned off by your organisation</span>}
             {status?.id && (
-              <button className="min-w-0 truncate font-mono tabular-nums text-muted hover:text-ink" title="This device's ID: click to copy" onClick={() => navigator.clipboard.writeText(status.id).then(() => toast.show("Your ID copied"), () => {})}>
+              <button className="min-w-0 truncate font-mono tabular-nums text-muted hover:text-ink" title="This device's ID: click to copy" onClick={() => copyText(status.id, "Your ID copied", toast.show)}>
                 This device {formatId(status.id)}
               </button>
             )}

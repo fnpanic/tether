@@ -284,7 +284,11 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
     features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
     policy_draft: () => draft,
-    policy_save_draft: () => (draft = a.bundle),
+    // `?nosave`: the draft cannot be saved.
+    policy_save_draft: () => {
+      if (new URLSearchParams(location.search).has("nosave")) throw new Error("The disk is full");
+      return (draft = a.bundle);
+    },
     policy_check: () => null,
     policy_minimum_check: () => [],
     grant_create: () => `mockgrant${Date.now()}`,

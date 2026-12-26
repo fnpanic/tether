@@ -111,7 +111,7 @@ Answered to loopback peers only; Caddy forwards only `/api/*` and `/q/*`, so it 
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `tether_api_requests_total` | counter | `endpoint`, `code` | requests; `endpoint` = `policy`, `server_keys`, `heartbeat`, `audit_conn`, `audit_file`, `audit_alarm`, `diag_upload`, `custom_download`, `admin`, `metrics`, `other`, `release_index`, `status` (`/api/status`, `/api/status/*`), `team` (`/api/team/*`) |
+| `tether_api_requests_total` | counter | `endpoint`, `code` | requests; `endpoint` = `policy`, `server_keys`, `heartbeat`, `audit_conn`, `audit_file`, `audit_alarm`, `diag_upload`, `custom_download`, `admin`, `metrics`, `other`, `release_index`, `status` (`/api/status`, `/api/status/*`), `team` (`/api/team/*`), `invite` (`/q/i`, `/api/invite/*`) |
 | `tether_api_request_duration_seconds` | histogram | `endpoint` | time from request to response written (5 ms … 120 s) |
 | `tether_api_workers_active`, `tether_api_workers_max` | gauge | | requests being served, and the cap (32) |
 | `tether_api_busy_rejected_total` | counter | | 503 busy at the cap |

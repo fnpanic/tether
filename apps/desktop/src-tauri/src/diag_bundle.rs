@@ -1,6 +1,6 @@
 //! The diagnostics zip and its upload, shared by the technician app and TetherQS (TetherQS
 //! includes this file with `#[path]`): log collection, config redaction, the zip, the ticket code
-//! and the upload to every relay. Only `hbb_common`, `serde_json` and `zip`.
+//! and the upload to every relay. Only `hbb_common`, `serde_json`, `tether_trust` and `zip`.
 
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -101,9 +101,11 @@ pub fn build_zip(info: &Value, logs: &[(String, Vec<u8>)], configs: &[(String, S
         z.start_file(name, opt).map_err(|e| e.to_string())?;
         z.write_all(data).map_err(|e| e.to_string())
     };
-    add("diagnostics.json", serde_json::to_string_pretty(info).unwrap_or_default().as_bytes())?;
+    // The name of a TetherQS downloaded from an invitation page is in program paths.
+    let mask = tether_trust::invite::mask;
+    add("diagnostics.json", mask(&serde_json::to_string_pretty(info).unwrap_or_default()).as_bytes())?;
     for (name, data) in logs {
-        add(&format!("logs/{name}"), data)?;
+        add(&format!("logs/{name}"), mask(&String::from_utf8_lossy(data)).as_bytes())?;
     }
     for (name, text) in configs {
         add(&format!("config/{name}"), redact_config(text).as_bytes())?;
@@ -265,7 +267,7 @@ password = "proxy-pass-77"
         let d = std::env::temp_dir().join(format!("diag-bundle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("log/server")).unwrap();
-        std::fs::write(d.join("log/server/a.log"), "[x] ERROR boom\n").unwrap();
+        std::fs::write(d.join("log/server/a.log"), "[x] ERROR boom\n[x] INFO starting C:\\D\\TetherQS-K7Q2-M9XD-4HPB.exe\n").unwrap();
         std::fs::write(d.join("log/b.log"), "plain\n").unwrap();
         std::fs::write(d.join("App.toml"), SAMPLE).unwrap();
         std::fs::write(d.join("handoff.json"), r#"{"password":"hand-off-secret"}"#).unwrap();
@@ -279,6 +281,7 @@ password = "proxy-pass-77"
             a.by_index(i).unwrap().read_to_string(&mut all).unwrap();
         }
         assert!(!all.contains("hunter2-Secret") && !all.contains("hand-off-secret"));
+        assert!(all.contains(r"C:\D\TetherQS-<code>.exe") && !all.contains("K7Q2"));
         assert_eq!(last_errors(&d.join("log"), 5), ["[x] ERROR boom"]);
         let _ = std::fs::remove_dir_all(&d);
     }

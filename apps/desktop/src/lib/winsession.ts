@@ -1,3 +1,5 @@
+import { t } from "./lang";
+
 /** A Windows session of the host, e.g. "Console: anna", "RDP: ben (running)". */
 export interface WinSession {
   sid: number;
@@ -27,7 +29,7 @@ export const SWITCH_LIMIT_MIN = 2;
 
 const plain = (name: string) => name.replace(/ \(running\)$/, "");
 
-const TYPES: Record<string, string> = { Console: "Console", RDP: "Remote Desktop", ICA: "Citrix", Session: "Windows session" };
+const TYPES: Record<string, string> = { Console: t("ws.console"), RDP: t("ws.rdp"), ICA: "Citrix", Session: t("ws.session") };
 
 export function describe(s: WinSession): { type: string; user: string } {
   const m = /^(Console|RDP|ICA|Session)\b:?\s*(.*)$/.exec(plain(s.name));
@@ -69,14 +71,14 @@ export class WinGate {
       // Same user too: Windows reuses session ids. The rest of the name changes (console or RDP, "(sid = 3)").
       const s = c && sessions.find((s) => s.sid === c.sid && sameUser(c, userOf(describe(s).user)));
       if (s && (s.sid === current || now < c.until)) return this.answer(s, { sessions, current }, Math.min(c.until, now + SWITCH_MS));
-      return this.ask({ sessions, current }, c && (s ? `The remote computer did not switch to ${label(c)}.` : `${label(c)} is no longer available there.`));
+      return this.ask({ sessions, current }, c && (s ? t("ws.noswitch", { session: label(c) }) : t("ws.gone", { session: label(c) })));
     }
     const user = userOf(p.username ?? "");
     if (!c || ((!current || !c.sid || current === c.sid) && sameUser(c, user))) {
       this.held = null;
       return {};
     }
-    return this.ask({ sessions: [{ sid: current, name: `Session: ${user}` }], current, shown: true }, `The remote computer now shows this Windows session, not ${label(c)}.`);
+    return this.ask({ sessions: [{ sid: current, name: `Session: ${user}` }], current, shown: true }, t("ws.other", { session: label(c) }));
   }
 
   /** The technician chose. */
@@ -86,7 +88,7 @@ export class WinGate {
 
   /** A picture or a listing arrived. A host up to 0.6.3 shows its current session when it cannot switch: ask again. */
   data(): WinQuestion | undefined {
-    if (this.held === "switching") return this.ask(this.q, `The remote computer did not switch to ${label(this.choice!)}.`).ask;
+    if (this.held === "switching") return this.ask(this.q, t("ws.noswitch", { session: label(this.choice!) })).ask;
     if (!this.held && this.choice && this.choice.until !== Infinity) this.choose({ ...this.choice, until: Infinity });
   }
 

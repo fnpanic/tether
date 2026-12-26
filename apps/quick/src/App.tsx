@@ -3,7 +3,7 @@ import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState 
 import { ArrowLeft, Check, Copy, Eye, EyeOff, FolderSync, HelpCircle, Keyboard, Minus, RefreshCw, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { onAccent } from "./color";
 import { setLang, t } from "./lang";
-import { consentsAfter, filesOffCloses } from "./perms";
+import { agentLine, consentsAfter, filesOffCloses } from "./perms";
 import { type AgentConsent, api, type Client, type Diagnostics, formatId, type Probe, inTauri, onAgentConsent, onCm, type RecordConsent, type State } from "./ipc";
 
 type Msg = { me: boolean; text: string };
@@ -19,6 +19,8 @@ export function App() {
   const [consents, setConsents] = useState<RecordConsent[]>([]);
   const consent = consents[0];
   const [agentAsk, setAgentAsk] = useState<AgentConsent | null>(null);
+  // Per connection: what became of the technician's health agent request.
+  const [agentLines, setAgentLines] = useState<Record<number, ReturnType<typeof agentLine>>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [chat, setChat] = useState<Record<number, Msg[]>>({});
   const addMsg = (id: number, m: Msg) => setChat((c) => ({ ...c, [id]: [...(c[id] ?? []), m] }));
@@ -31,7 +33,8 @@ export function App() {
     setToast(m);
     // An earlier message's timer must not hide this one.
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+    // Long messages stay long enough to read: about 90 ms per character, at least 3 s (as in Tether).
+    toastTimer.current = window.setTimeout(() => setToast(null), Math.max(3000, m.length * 90));
   };
 
   useEffect(() => {
@@ -40,6 +43,7 @@ export function App() {
     const poll = setInterval(refresh, 1000);
     const un = onCm((name, p) => {
       setConsents((cs) => consentsAfter(cs, name, p));
+      if (name === "health_agent" && agentLine(p)) setAgentLines((x) => ({ ...x, [p.id]: agentLine(p) }));
       if (name === "chat") {
         addMsg(p.id, { me: false, text: p.text });
         say(t("chat.new"));
@@ -103,6 +107,11 @@ export function App() {
           <Help customApp={s.branding.custom_app} upload={s.branding.diagnostics_upload} status={s.status} lastCheck={s.update.last_check} checkFailed={s.update.check_failed} stale={s.update.stale} onBack={() => setHelp(false)} />
         ) : (
           <>
+            {s.incoming_off && (
+              <div data-testid="qs-incoming-off" className="mb-2 flex items-center gap-3 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
+                <Dot tone="warn" /> {t("refused.off")}
+              </div>
+            )}
             <UpdateBanner s={s} onError={say} />
             <MacBanner s={s} onError={say} />
             {/* Above the sessions, never instead of them: their Disconnect stays reachable. */}
@@ -118,6 +127,7 @@ export function App() {
                   stacked={active.length > 1 || !!pending}
                   c={c}
                   files={companions(c)}
+                  agent={[c, ...companions(c)].map((x) => agentLines[x.id]).find(Boolean)}
                   s={s}
                   since={since.current.get(c.id)!}
                   onError={say}
@@ -132,7 +142,7 @@ export function App() {
               ))}
               </div>
             )}
-            {!pending && !active.length && <Idle s={s} onCopied={say} />}
+            {!pending && !active.length && <Idle s={s} onCopied={say} onHelp={s.branding.diagnostics ? () => setHelp(true) : undefined} />}
             <Footer s={s} onError={say} />
           </>
         )}
@@ -242,7 +252,11 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
       title={t("copy", { what: label })}
       className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink"
       onClick={async () => {
-        await navigator.clipboard.writeText(text).catch(() => {});
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          return onCopied(t("copy.failed"));
+        }
         setDone(true);
         onCopied(t("copied", { what: label }));
         setTimeout(() => setDone(false), 1500);
@@ -253,14 +267,33 @@ function CopyButton({ text, label, onCopied }: { text: string; label: string; on
   );
 }
 
-function Idle({ s, onCopied }: { s: State; onCopied: (m: string) => void }) {
+function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void; onHelp?: () => void }) {
   const clickOnly = s.branding.approve_mode === "click";
+  // Not for a relay restart, which is over in a second or two.
+  const [offline, setOffline] = useState(false);
+  const ready = s.status === 1;
+  useEffect(() => {
+    if (ready) return setOffline(false);
+    const timer = setTimeout(() => setOffline(true), 5000);
+    return () => clearTimeout(timer);
+  }, [ready]);
   // Hidden by default like the technician app (shoulder-surfing, screen sharing).
   const [reveal, setReveal] = useState(false);
   const icon = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink";
   return (
     <>
-      <p className="mb-5 mt-2 text-callout text-muted">{s.branding.welcome}</p>
+      {offline ? (
+        <p role="alert" data-testid="qs-offline" className="mb-5 mt-2 text-callout text-danger">
+          {t(s.status === -1 ? "offline.host" : "offline")}{" "}
+          {onHelp && (
+            <button className="text-accent underline underline-offset-2" onClick={onHelp}>
+              {t("help")}
+            </button>
+          )}
+        </p>
+      ) : (
+        <p className="mb-5 mt-2 text-callout text-muted">{s.branding.welcome}</p>
+      )}
       <Card>
         <div className="text-footnote text-muted">{t("id.yours")}</div>
         <div className="mt-1 flex items-center gap-2">
@@ -294,7 +327,61 @@ function Idle({ s, onCopied }: { s: State; onCopied: (m: string) => void }) {
         )}
       </Card>
       {clickOnly && <p className="mt-4 text-caption text-muted">{t("click.only")}</p>}
+      <Invitation s={s} />
     </>
+  );
+}
+
+/** Below the ID and password, which stay as they are: what became of an invitation link, and a small
+ *  link to type its code. */
+function Invitation({ s }: { s: State }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  return (
+    <div className="mt-3 text-caption">
+      <p role="status" data-testid="qs-invite" className={s.invite?.tone === "error" ? "text-danger" : "text-ink-80"}>
+        {s.invite?.text}
+      </p>
+      {s.invite_code && !open && s.invite?.tone !== "ok" && (
+        <button data-testid="qs-invite-link" className="mt-1 text-footnote text-muted underline underline-offset-2 hover:text-ink" onClick={() => setOpen(true)}>
+          {t("invite.link")}
+        </button>
+      )}
+      {s.invite_code && open && (
+        <form
+          className="mt-1 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            api.inviteCode(code).then(
+              () => (setOpen(false), setCode(""), setErr("")),
+              (e) => setErr(String(e)),
+            );
+          }}
+        >
+          <input
+            autoFocus
+            data-testid="qs-invite-code"
+            aria-label={t("invite.code")}
+            placeholder="XXXX-XXXX-XXXX"
+            value={code}
+            maxLength={100}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            className="h-9 min-w-0 flex-1 rounded-xl border border-hairline bg-parchment px-3.5 font-mono text-caption tracking-wider focus-visible:border-focus focus-visible:outline-offset-0"
+          />
+          <Button className="!h-9" type="submit" disabled={!code.trim()}>
+            {t("invite.use")}
+          </Button>
+        </form>
+      )}
+      {err && open && (
+        <p role="alert" className="mt-1 text-footnote text-danger">
+          {err}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -412,7 +499,7 @@ function Indicator({ on, icon, label, tone = "accent" }: { on: boolean; icon?: R
   );
 }
 
-function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; s: State; since: number; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => Promise<boolean>; stacked: boolean }) {
+function InSession({ c, files, agent, s, since, onError, msgs, onSend, stacked }: { c: Client; files: Client[]; agent?: ReturnType<typeof agentLine>; s: State; since: number; onError: (m: string) => void; msgs: Msg[]; onSend: (t: string) => Promise<boolean>; stacked: boolean }) {
   const elapsed = useElapsed(since);
   const [view, setView] = useState<"perm" | "chat">("perm");
   const [seen, setSeen] = useState(0);
@@ -445,6 +532,11 @@ function InSession({ c, files, s, since, onError, msgs, onSend, stacked }: { c: 
         {/* Set once the user allowed it; the technician may record from then on. */}
         <Indicator on={!!c.recording} label={t("session.recording")} tone="danger" />
       </div>
+      {agent && (
+        <p data-testid="qs-agent-line" role="status" className="mt-2 text-footnote text-ink-80">
+          {t(agent)}
+        </p>
+      )}
       {chat && <div className="mt-3 flex gap-1 rounded-full bg-parchment p-1">
         {(["perm", "chat"] as const).map((v) => (
           <button
@@ -585,6 +677,11 @@ function UpdateBanner({ s, onError }: { s: State; onError: (m: string) => void }
 function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
   const pill =
     s.clients.some((c) => c.authorized) ? (["ok", t("status.active")] as const) : s.status === 1 ? (["ok", t("status.ready")] as const) : s.status === 0 ? (["warn", t("status.connecting")] as const) : (["danger", t("status.offline")] as const);
+  const [elevating, setElevating] = useState(false);
+  const elevate = () => {
+    setElevating(true);
+    api.elevate().catch((e) => onError(String(e))).finally(() => setElevating(false));
+  };
   return (
     <div className="mt-auto flex items-center gap-3 pt-4">
       <div data-testid="qs-status" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-parchment px-3 py-1.5 text-footnote">
@@ -599,7 +696,7 @@ function Footer({ s, onError }: { s: State; onError: (m: string) => void }) {
           </span>
         ) : (
           <div className="flex min-w-0 flex-col items-end gap-0.5 text-right">
-            <button className="inline-flex items-center gap-1.5 text-caption text-accent" onClick={() => api.elevate().catch((e) => onError(String(e)))}>
+            <button className="inline-flex items-center gap-1.5 text-caption text-accent disabled:opacity-40" disabled={elevating} onClick={elevate}>
               <ShieldCheck size={14} /> {t("admin.allow")}
             </button>
             <span className="text-footnote text-muted">{t("admin.hint")}</span>
@@ -634,6 +731,17 @@ function Help({ customApp, upload, status, lastCheck, checkFailed, stale, onBack
         [t("diag.version"), d.version],
         [t("diag.updates"), <UpdateCheck last={lastCheck} failed={checkFailed} stale={stale} />],
         [t("id"), formatId(d.id)],
+        ...(d.fingerprint
+          ? ([[
+              t("diag.fingerprint"),
+              <>
+                <span data-testid="fingerprint" className="block w-[19ch] font-mono text-footnote">
+                  {d.fingerprint}
+                </span>
+                <span className="text-footnote text-muted">{t("diag.fingerprint.how")}</span>
+              </>,
+            ]] as [string, ReactNode][])
+          : []),
         [t("diag.connection"), status === 1 ? t("status.ready") : status === 0 ? t("diag.connecting") : t("status.offline")],
         ...(d.servers.length ? d.servers : [""]).map((sv, i): [string, ReactNode] => [
           d.servers.length > 1 ? t("diag.server.n", { n: i + 1 }) : t("diag.server"),

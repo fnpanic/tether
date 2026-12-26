@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const TECH = process.env.TECH_EXE || "C:\\cargo-target\\tether-rel\\release\\tether.exe";

@@ -391,7 +391,7 @@ pub struct Conf {
 static CONF: OnceLock<Conf> = OnceLock::new();
 
 /// hbbs's ID rule for `/peer-pk/<id>`: 6 to 16 of `A-Z a-z 0-9 _ -`.
-fn peer_id_ok(id: &str) -> bool {
+pub(crate) fn peer_id_ok(id: &str) -> bool {
     (6..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 

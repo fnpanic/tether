@@ -94,7 +94,7 @@ Security**. macOS asks for Screen Recording the first time the screen is shared;
 | **Screen Recording** (Screen & System Audio Recording) | Sharing the screen | The technician waits for the first image forever (no picture is sent) |
 | **Accessibility** | Remote mouse and keyboard | View only; input is ignored |
 | Input Monitoring (only if listed) | Keyboard in some apps | Some keys do not arrive |
-| Microphone (optional) | Sending audio | No audio |
+| Microphone (optional) | Sending the sound of the microphone, following the default input device. The sound the Mac plays is not sent, so both apps call the switch **Microphone** there | No sound |
 
 After enabling Screen Recording macOS asks to quit and reopen the app; do that, then reconnect.
 

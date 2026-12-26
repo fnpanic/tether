@@ -1,5 +1,6 @@
 // What the file transfer window knows about its jobs, its overwrite answers and its deletes
 // (pages/FileTransfer.tsx). The core reports nothing for jobs that a lost connection cut off.
+import { t } from "./lang";
 import { join } from "./paths";
 
 export interface Job {
@@ -20,6 +21,10 @@ export interface Job {
   resume?: boolean;
 }
 
+/** Ends that are no failure: shown as this one word. */
+export const SKIPPED = t("ft.skipped");
+export const CANCELLED = t("ft.cancelled");
+
 export const ended = (j: Job) => j.state === "done" || j.state === "error";
 
 /** Only a running job can end: a late report must not turn an error into "done", or the reverse. */
@@ -29,16 +34,16 @@ export const finish = (js: Job[], id: number, skipped: string[]) => end(js, id, 
 
 export const fail = (js: Job[], id: number, err: string, skipped: string[] = []) =>
   // The core's word for a single file that was not sent: kept by the user, or there since before the connection was lost.
-  err === "skipped" && !skipped.length ? finish(js, id, []) : end(js, id, () => ({ state: "error", err: err === "skipped" ? "Skipped" : err }));
+  err === "skipped" && !skipped.length ? finish(js, id, []) : end(js, id, () => ({ state: "error", err: err === "skipped" ? SKIPPED : err }));
 
 export const lose = (js: Job[]) => js.map((j): Job => (j.state === "running" ? { ...j, state: "lost", speed: 0 } : j));
 
 export const requeue = (js: Job[]) => js.map((j): Job => (j.state === "lost" ? { ...j, state: "queued", resume: true } : j));
 
-export const CANCELLED_PART = "Part of a file may be left in the destination folder (names ending in .download and .digest).";
+export const CANCELLED_PART = t("ft.part");
 
 /** Only a transfer that never lost its connection has its partial file removed by the core. */
-export const cancelled = (j: Job): Job => ({ ...j, state: "error", err: j.state === "lost" || j.resume ? CANCELLED_PART : "Cancelled" });
+export const cancelled = (j: Job): Job => ({ ...j, state: "error", err: j.state === "lost" || j.resume ? CANCELLED_PART : CANCELLED });
 
 /** The core's question before it writes over a file that exists (`override_file`). */
 export interface Existing {
@@ -84,7 +89,10 @@ export class Overwrites {
 
 const SHOWN = 5;
 /** "a, b and 3 more" */
-export const some = (list: string[], sep = ", ") => list.slice(0, SHOWN).join(sep) + (list.length > SHOWN ? ` and ${list.length - SHOWN} more` : "");
+export const some = (all: string[], sep = ", ") => {
+  const list = all.slice(0, SHOWN).join(sep);
+  return all.length > SHOWN ? t("ft.more", { list, n: all.length - SHOWN }) : list;
+};
 
 /** Remote deletes under way. A folder is one entry: its files, then the emptied folders. */
 export class Deletes {
@@ -121,7 +129,7 @@ export class Deletes {
     if (this.all.size) return null;
     const e = this.errors;
     this.errors = [];
-    return e.length ? `Not deleted: ${some(e, "; ")}` : "";
+    return e.length ? t("ft.notdeleted", { list: some(e, "; ") }) : "";
   }
 
   /** The connection is gone, and the answers with it. True if a delete was under way. */

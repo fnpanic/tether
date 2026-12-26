@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const { values: opt } = parseArgs({ options: { exe: { type: "string" }, port: { type: "string", default: "22216" }, rounds: { type: "string", default: "3" } } });
 if (!opt.exe) throw new Error("--exe is required");

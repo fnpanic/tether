@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer, request } from "node:http";
 import { chromium } from "playwright-core";
+process.env.TETHER_LANG ??= "en"; // the texts looked for here (debug builds)
 
 const T = "C:\\cargo-target\\keyrot";
 const TECH = process.env.TECH_EXE || `${T}\\debug\\tether.exe`;

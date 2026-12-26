@@ -37,9 +37,9 @@ run() { local name=$1; shift; "$@" >"$W/logs/$name.log" 2>&1 & pids+=($!); }
 # ---- the relay ----
 # Relay ports still in TIME_WAIT from an earlier run (sessions closed by a kill) cannot be bound.
 busy() { ss -tan | awk '{print $4}' | grep -qE ":($1)\$"; }
-for _ in $(seq 90); do busy "2111[5-9]|2112[0-4]|4731[79]|47321" || break; sleep 1; done
+for _ in $(seq 90); do busy "2111[5-9]|2112[0-4]|2831[79]|28321" || break; sleep 1; done
 (cd hbbs && RELAY_HOST=localhost TURN_PUBLIC_IP=127.0.0.1 TURN_ALLOW_PRIVATE_PEERS=1 HEALTH_PORT=21122 \
-  exec "$BIN/hbbs" -k _ -r "ws://127.0.0.1:21119|http://127.0.0.1:21121/readyz,ws://127.0.0.1:47319|http://127.0.0.1:47321/readyz|backup") >logs/hbbs.log 2>&1 &
+  exec "$BIN/hbbs" -k _ -r "ws://127.0.0.1:21119|http://127.0.0.1:21121/readyz,ws://127.0.0.1:28319|http://127.0.0.1:28321/readyz|backup") >logs/hbbs.log 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do [ -s hbbs/id_ed25519.pub ] && break; sleep 0.1; done
 KEY="$(cat hbbs/id_ed25519.pub)"
@@ -54,7 +54,7 @@ start_primary() {
   pids+=($primary)
 }
 start_primary
-(cd hbbs && HEALTH_PORT=47321 METRICS_PORT=0 exec "$BIN/hbbr" -p 47317 -k _) >logs/hbbr-backup.log 2>&1 &
+(cd hbbs && HEALTH_PORT=28321 METRICS_PORT=0 exec "$BIN/hbbr" -p 28317 -k _) >logs/hbbr-backup.log 2>&1 &
 pids+=($!)
 [ -f "$HOME/e2e-api/d1/policy.json" ] && cp "$HOME/e2e-api/d1/policy.json" api/  # a signed test policy, if one is around
 run api "$BIN/tether-api" --data "$W/api" --listen 127.0.0.1:21120

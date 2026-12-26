@@ -57,7 +57,7 @@ fn conn_type(conn: Option<&str>) -> R<&'static str> {
 pub struct Status {
     id: String,
     password: String,
-    /// -1 not ready, 0 connecting, 1 ready
+    /// 1 registered at a relay, 0 connecting, -1 the hosting process does not answer, -2 offline
     status: i32,
     key_confirmed: bool,
     /// Unattended access is on (Windows: the service runs; macOS: the launchd jobs are installed).
@@ -79,6 +79,13 @@ fn status() -> Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         source: env!("TETHER_SOURCE_LINK"),
     }
+}
+
+/// This device's key fingerprint, as a technician's session window shows it for this host
+/// ("" until the first registration).
+#[tauri::command]
+async fn device_fingerprint() -> R<String> {
+    blocking(api::get_fingerprint).await
 }
 
 #[tauri::command]
@@ -151,8 +158,8 @@ fn tfa_disable(window: tauri::WebviewWindow) -> R<()> {
 }
 
 #[tauri::command]
-fn recent_peers() -> Vec<Value> {
-    api::recent_peers(24)
+async fn recent_peers() -> R<Vec<Value>> {
+    blocking(|| api::recent_peers(24)).await
 }
 
 #[tauri::command]
@@ -438,6 +445,12 @@ fn session_refresh(key: String, display: i32) -> R<()> {
     with_session(&key, |s| s.refresh_video(display))
 }
 
+/// The quality this session uses: the one saved for the computer.
+#[tauri::command]
+fn session_quality_get(key: String) -> R<String> {
+    with_session(&key, |s| s.get_image_quality())
+}
+
 /// `best` | `balanced` | `low` (speed)
 #[tauri::command]
 fn session_quality(key: String, quality: String) -> R<()> {
@@ -454,9 +467,10 @@ fn session_apply_fluxrt(key: String) -> R<()> {
     with_session(&key, |s| s.set_custom_fps(fluxrt::session_fps()))
 }
 
+/// The frame rate a slow viewer keeps up with (lib/video.ts `Pace`), for this session only.
 #[tauri::command]
 fn session_fps(key: String, fps: i32) -> R<()> {
-    with_session(&key, |s| s.set_custom_fps(fps))
+    with_session(&key, |s| s.limit_fps(fps.min(fluxrt::session_fps())))
 }
 
 #[tauri::command]
@@ -636,13 +650,11 @@ fn session_webcodecs_failed(key: String, codec: u8, display: i32) -> R<()> {
     Ok(())
 }
 
+/// Another codec for the rest of this session (the watchdog of lib/video.ts); nothing is saved.
 #[tauri::command]
 fn session_codec(key: String, codec: String) -> R<()> {
     hbb_common::log::info!("codec preference {codec} requested by the viewer");
-    with_session(&key, |s| {
-        s.set_option("codec-preference".to_owned(), codec);
-        s.update_supported_decodings();
-    })
+    with_session(&key, |s| s.prefer_codec(&codec))
 }
 
 /// A message the main window shows once as a toast (app::notify), e.g. a refused `--connect` to the own ID.
@@ -664,9 +676,11 @@ fn dev_video_stall() -> String {
 
 // ----------------------------------------------------------------------------- files
 
+/// Off the main thread, like everything that reads a folder: a share that is gone takes many
+/// seconds to fail, and all windows would stand still.
 #[tauri::command]
-fn fs_local_dir(path: String, hidden: bool) -> R<Value> {
-    core::files::read_local_dir(&path, hidden)
+async fn fs_local_dir(path: String, hidden: bool) -> R<Value> {
+    blocking(move || core::files::read_local_dir(&path, hidden)).await?
 }
 
 #[tauri::command]
@@ -871,6 +885,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mac_permissions,
         mac_fix,
         status,
+        device_fingerprint,
         refresh_password,
         set_permanent_password,
         get_option,
@@ -904,6 +919,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_windows_held,
         session_refresh,
         session_quality,
+        session_quality_get,
         session_fps,
         session_apply_fluxrt,
         session_toggle,
@@ -991,16 +1007,22 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         team_sign_in,
         team_sign_out,
         team_signin_cancel,
+        invites_enabled,
+        invites_switch,
+        invites_create,
+        invites_list,
+        invites_withdraw,
+        invites_connect,
         health_notify,
     ]
 }
 
 // --- advanced mode (docs/advanced.md) ---
-use crate::{hosts, team};
+use crate::{hosts, invites, team};
 
 #[tauri::command]
-fn hosts_peers() -> Vec<Value> {
-    hosts::peers()
+async fn hosts_peers() -> R<Vec<Value>> {
+    blocking(hosts::peers).await
 }
 
 #[tauri::command]
@@ -1036,13 +1058,15 @@ fn session_focus_window(app: AppHandle, key: String) -> bool {
 
 /// Save an export where the user picks (native dialog); false when cancelled.
 #[tauri::command]
-async fn hosts_export(app: AppHandle, name: String, content: String) -> R<bool> {
+async fn hosts_export(app: AppHandle, window: tauri::WebviewWindow, name: String, content: String) -> R<bool> {
     use tauri_plugin_dialog::DialogExt;
     let ext = hosts::export_ext(&name)?;
     if content.len() > hosts::STORE_MAX * 2 {
         return Err("The export is too large.".into());
     }
-    let picked = blocking(move || app.dialog().file().set_title("Export hosts").set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file()).await?;
+    // A session window (its health panel) exports a software list, in its own language.
+    let title = if window.label() != "main" && crate::lang::german() { "Softwareliste exportieren" } else { "Export hosts" };
+    let picked = blocking(move || app.dialog().file().set_title(title).set_file_name(&name).add_filter(ext.to_uppercase(), &[ext]).blocking_save_file()).await?;
     let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(false) };
     blocking(move || std::fs::write(p, content).map(|_| true).map_err(|e| format!("The file could not be written: {e}"))).await?
 }
@@ -1180,6 +1204,54 @@ fn team_status_find(id: String) -> Vec<Value> {
     team::status_find(&id)
 }
 
+// Invitation links (invites.rs): only the main window asks, and only while they are switched on.
+#[tauri::command]
+fn invites_enabled() -> bool {
+    invites::enabled()
+}
+
+/// The switch in Settings; answers what could not be withdrawn.
+#[tauri::command]
+async fn invites_switch(window: tauri::WebviewWindow, on: bool) -> R<invites::Left> {
+    main_only(&window)?;
+    blocking(move || invites::switch(on)).await?
+}
+
+#[tauri::command]
+async fn invites_create(window: tauri::WebviewWindow, minutes: u64) -> R<invites::Row> {
+    main_only(&window)?;
+    blocking(move || invites::create(minutes)).await?
+}
+
+/// `all`: ask every relay, not only those that have some or may answer soon.
+#[tauri::command]
+async fn invites_list(window: tauri::WebviewWindow, all: bool) -> R<invites::List> {
+    main_only(&window)?;
+    blocking(move || invites::list(all)).await?
+}
+
+#[tauri::command]
+async fn invites_withdraw(window: tauri::WebviewWindow, relay: String, id: String) -> R<()> {
+    main_only(&window)?;
+    blocking(move || invites::withdraw(&relay, &id)).await?
+}
+
+/// As `open_session` with the ID that used the invitation, without a password; the session is
+/// closed when that computer's key is not the one that used it (sink.rs).
+#[tauri::command]
+async fn invites_connect(app: AppHandle, window: tauri::WebviewWindow, relay: String, id: String) -> R<String> {
+    main_only(&window)?;
+    let (peer, fingerprint) = invites::claimed_by(&relay, &id)?;
+    security::check_peer_id(&peer)?;
+    security::check_not_self(&peer)?;
+    crate::policy::check_outgoing()?;
+    if app::open_sessions().iter().any(|(key, p, conn)| *p == peer && conn == "default" && invites::expected(key).as_ref() != Some(&fingerprint)) {
+        return Err("A window to this ID is open already. Close it, then connect from here again.".to_owned());
+    }
+    let c = crate::cli::Connect { peer, conn: "default".to_owned(), fingerprint: Some(fingerprint), ..Default::default() };
+    app::open_session_with(&app, &c).map_err(|e| e.to_string())
+}
+
 /// A health notification (host list, spec 10.5): a Windows toast. Other systems: nothing yet
 /// (no notification facility in this app; see the health docs).
 #[tauri::command]
@@ -1281,8 +1353,8 @@ async fn recordings_list() -> R<RecordingsState> {
 
 /// `name` None opens the folder; else plays the recording, or selects it (`reveal`) in the file manager.
 #[tauri::command]
-fn recordings_open(name: Option<String>, reveal: Option<bool>) -> R<()> {
-    recording::open(name.as_deref(), reveal.unwrap_or(false))
+async fn recordings_open(name: Option<String>, reveal: Option<bool>) -> R<()> {
+    blocking(move || recording::open(name.as_deref(), reveal.unwrap_or(false))).await?
 }
 
 #[tauri::command]

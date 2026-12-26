@@ -39,11 +39,11 @@ machine() { # name: an empty machine
   chmod +x /usr/local/bin/caddy
 }
 relay_up() { # hbbs and tether-api of this machine, with its own settings
-  (cd /var/lib/tether && HEALTH_PORT=41422 exec /usr/local/bin/hbbs -p 41416 -k _ -r "ws://127.0.0.1:41419") >>"$W/hbbs.log" 2>&1 &
+  (cd /var/lib/tether && HEALTH_PORT=28422 exec /usr/local/bin/hbbs -p 28416 -k _ -r "ws://127.0.0.1:28419") >>"$W/hbbs.log" 2>&1 &
   pids+=($!)
-  (set -a; . /etc/tether/api.env; RELAY_HOST=relay.test exec /usr/local/bin/tether-api --data /var/lib/tether-api --listen 127.0.0.1:41420) >>"$W/api.log" 2>&1 &
+  (set -a; . /etc/tether/api.env; RELAY_HOST=relay.test exec /usr/local/bin/tether-api --data /var/lib/tether-api --listen 127.0.0.1:28420) >>"$W/api.log" 2>&1 &
   pids+=($!)
-  for _ in $(seq 50); do curl -fs 127.0.0.1:41422/readyz >/dev/null && curl -s 127.0.0.1:41420/api/policy >/dev/null && return; sleep 0.1; done
+  for _ in $(seq 50); do curl -fs 127.0.0.1:28422/readyz >/dev/null && curl -s 127.0.0.1:28420/api/policy >/dev/null && return; sleep 0.1; done
   tail "$W/hbbs.log" "$W/api.log"; fail "the relay does not start"
 }
 relay_down() { kill "${pids[@]}" 2>/dev/null || true; wait "${pids[@]}" 2>/dev/null || true; pids=(); }
@@ -55,7 +55,7 @@ field = lambda n, b: bytes([n << 3 | 2, len(b)]) + b
 ident, uuid, pk = sys.argv[1].encode(), sys.argv[2].encode(), sys.argv[3].encode().ljust(32, b"k")
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.settimeout(5)
-s.sendto(field(15, field(1, ident) + field(2, uuid) + field(3, pk)), ("127.0.0.1", 41416))
+s.sendto(field(15, field(1, ident) + field(2, uuid) + field(3, pk)), ("127.0.0.1", 28416))
 b = s.recv(200)  # RendezvousMessage, field 16 (two tag bytes), RegisterPkResponse { result = 1 }
 assert b[:2] == b"\x82\x01", b
 print(b[4] if len(b) > 4 and b[3] == 8 else 0)
@@ -67,7 +67,7 @@ backup() { bash "$W/bundle/backup.sh" "$@" 2>&1; }
 machine one
 out=$(backup backup) && fail "made a backup of a machine without a relay"
 mkdir -p /var/lib/tether
-(cd "$W/out" && timeout 3 "$1/bin/hbbs" -p 41416 -k _ >/dev/null 2>&1 || true)   # makes a key pair
+(cd "$W/out" && timeout 3 "$1/bin/hbbs" -p 28416 -k _ >/dev/null 2>&1 || true)   # makes a key pair
 cp "$W"/out/id_ed25519* /var/lib/tether/
 install_sh
 echo TURN=0 >> /etc/tether/server.env
@@ -79,6 +79,7 @@ mkdir -p -m 0750 /var/lib/tether-api/download/stable/technician
 echo '{}' | tee /var/lib/tether-api/download/{stable/releases.json,stable/technician/latest.json,index.html} >/dev/null
 echo program > /var/lib/tether-api/download/stable/Tether.exe
 echo '{"policy":1}' > /var/lib/tether-api/kept.json
+echo '[]' > /var/lib/tether-api/invites.json
 sleep 1   # hbbs writes the peer after its answer
 key=$(cat /var/lib/tether/id_ed25519.pub)
 # Written to all the time while it is copied, 500 rows at once: the copy may not hold half of them.
@@ -96,6 +97,7 @@ kill $writer
 [ "$(stat -c %a "$archive")" = 600 ] && [ "$(stat -c %a "$(dirname "$archive")")" = 700 ] || fail "others can read the backup"
 [ -z "$(ls -d /var/tmp/tether-backup.* 2>/dev/null)" ] || fail "a copy of the database was left behind"
 ! tar -tzf "$archive" | grep -q 'Tether.exe' || fail "release files in the backup"
+! tar -tzf "$archive" | grep -q 'invites.json' || fail "invitation links in the backup"
 cp "$archive" "$W/offsite.tar.gz"
 out=$(backup restore "$W/offsite.tar.gz") && fail "replaced a relay without --replace-live"
 grep -q "Nothing was changed" <<<"$out" || fail "no explanation: $out"
@@ -124,7 +126,7 @@ grep -qx TURN=0 /etc/tether/server.env && grep -qx TETHER_SIG_V1=off /etc/tether
 grep -qx -- "-R tether:tether /var/lib/tether" /var/lib/calls && grep -qx -- "-R tether-api:tether-api /var/lib/tether-api" /var/lib/calls || fail "files stay with root"
 grep -q policy /var/lib/tether-api/kept.json || fail "data of tether-api lost"
 relay_up
-[ "$(curl -s 127.0.0.1:41422/peer-pk/123456789 | base64 -d | cut -c 1-5)" = key-a ] || fail "the relay does not know the host"
+[ "$(curl -s 127.0.0.1:28422/peer-pk/123456789 | base64 -d | cut -c 1-5)" = key-a ] || fail "the relay does not know the host"
 [ "$(register 123456789 machine-b key-b)" = 2 ] || fail "another computer got the ID of the host"
 [ "$(register 123456789 machine-a key-a)" = 0 ] || fail "the existing host is refused"
 echo "ok: the restored relay accepts the existing host and nobody else under its ID"

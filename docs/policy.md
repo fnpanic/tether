@@ -20,6 +20,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `security.unattended` | security | Allow unattended access (background service) | `Y` | technician | – |
 | `connect.outgoing` | connections | Allow connecting to other devices | `Y` | technician | – |
 | `connect.incoming` | connections | Allow incoming sessions | `Y` | technician, customer | – |
+| `connect.invitations` | connections | Invitation links (optional extra beside ID and password) | `N` | technician, customer | – |
 | `connect.chat` | connections | Chat in sessions | `Y` | technician, customer | – |
 | `connect.reconnect-minutes` | connections | Keep reconnecting after a connection loss (minutes) | `10` | technician, customer | – |
 | `settings.server` | connections | Allow changing the relay server | `N` | technician | – |
@@ -68,6 +69,23 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 - **`recording.mode` = `always` always asks**: the person at the computer allows each recording, so unattended sessions are not recorded ([recording.md](recording.md#consent)).
 - **`recording.upload-token` is not a secret**: it is part of the policy bundle, and `GET /api/policy` needs no authentication, so anyone who can reach the relay can read it. Give it write-only rights ([recording.md](recording.md#storage-upload-and-retention)).
 - TetherQS keeps the highest policy serial it accepted in `policy-serial` beside its cache, like the technician app: an older signed policy is refused also when `policy.json` is missing or was replaced.
+
+## Invitation links (`connect.invitations`)
+
+**Optional, off by default.** ID and one-time password work as before in every state ([invitations.md](invitations.md)).
+
+| State in the technician profile (or a group) | Effect |
+| --- | --- |
+| Default (not set) | Each technician decides in *Settings › Security › Invitation links*; off until they switch it on |
+| **Locked** | On for everybody; the switch in Settings is locked |
+| **Off** or **Hidden** | Not available, the switch is locked (Hidden: not shown). Tether shows nothing of it and asks nothing, the relay refuses new invitations and ends the open ones |
+| On | As for every feature: on by default, the technician may switch it off |
+
+In the **customer** profile only Off and Hidden matter: TetherQS then takes no code and does not show
+**I have an invitation code**. The relay goes by the technician profile and the group of the device
+the technician's Tether names. A machine policy or a custom app's settings are not known to the relay; the app applies them itself.
+Relays before 0.7.1 refuse to store a policy with this feature (`400 unknown feature`): update the
+relays first. Older apps skip the rule.
 
 ## Direct connections (`network.direct`)
 

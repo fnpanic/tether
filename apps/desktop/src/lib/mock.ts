@@ -1,8 +1,12 @@
 // In-browser stand-in for the Rust backend, used by `npm run dev` outside Tauri and UI screenshots.
 import type { Evt } from "./ipc";
+import { lang } from "./lang";
 
 type Cb = (e: Evt) => void;
 const listeners: Record<string, Cb[]> = { session: [], cm: [] };
+
+/** A device key's fingerprint as the core formats it (pk_to_fingerprint). */
+const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0";
 
 const state = {
   password: "k7x9q2",
@@ -23,7 +27,7 @@ const team = { rev: 0, doc: null as unknown, by: "", at: 0 };
 // Staff sign-in (`?signin=offered|alarm|noroles`; none: no relay offers it). `?perm=sbom,agent,write,audit`:
 // what the signed-in person (or, without sign-in, the roster key) may do; default: everything.
 const signin = { signed: false, note: null as string | null };
-const q = (k: string) => new URLSearchParams(location.search).get(k);
+const q = (k: string) => new URLSearchParams(globalThis.location?.search).get(k);
 function perms() {
   const p = q("perm");
   const has = (x: string) => p === null || p.split(",").includes(x);
@@ -70,6 +74,12 @@ function wtsShow() {
 /** What `session_parent` says about the session a file transfer was opened from. */
 export const ft = { parent: "none" };
 
+/** Invitation links; the UI test fills in `claim` to play the customer. */
+export const invites = {
+  rows: [] as import("./invite").Invite[],
+  on: () => (q("invites") ? q("invites") === "locked" : state.options.invitations === "Y"),
+};
+
 let removed: [number, (typeof state.peers)[number]?] = [-1];
 
 export const mock = {
@@ -79,7 +89,15 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: 1, key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+      case "device_fingerprint":
+        return FINGERPRINT as T;
+      // Kept over a reload, as the core keeps it per computer.
+      case "session_quality":
+        sessionStorage.setItem("tether.mock.quality", String(a.quality));
+        return undefined as T;
+      case "session_quality_get":
+        return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
       case "refresh_password":
         state.password = Math.random().toString(36).slice(2, 8);
         return undefined as T;
@@ -114,7 +132,7 @@ export const mock = {
         if (String(a.password).length < 12) throw "Use at least 12 characters.";
         return undefined as T;
       case "open_session":
-        window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}`, "_blank");
+        window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}${lang === "de" ? "&lang=de" : ""}`, "_blank");
         return "mock" as T;
       case "session_policy_get":
         // `?rec=always`: policy recording.mode.
@@ -133,6 +151,8 @@ export const mock = {
         }
         return undefined as T;
       case "session_start":
+        // `?nohost=1`: nothing comes by itself; the test sends the failure.
+        if (q("nohost")) return undefined as T;
         if (new URLSearchParams(globalThis.location?.search).has("wts")) {
           wts.args = { ...a };
           setTimeout(wtsLogin, 100);
@@ -142,6 +162,7 @@ export const mock = {
         // `?main=1`: the host's main monitor is its second one.
         setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
+        setTimeout(() => emit("session", "fingerprint", { fingerprint: FINGERPRINT }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.
         setTimeout(() => (a.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180)), 700);
         setTimeout(() => emit("session", "quality", { fps: { 0: 60 }, delay: 14, target_bitrate: 3800, codec: "H264", speed: "4.2MB/s" }), 900);
@@ -163,8 +184,32 @@ export const mock = {
       case "policy_state": {
         // `?ui=forced|off` in the page URL: policy ui.advanced for the mode tests.
         const ui = new URLSearchParams(location.search).get("ui");
+        // `?invites=locked|off`: policy connect.invitations.
+        if (q("invites")) return { profile: "technician", serial: 1, group: null, values: { "connect.invitations": invites.on() ? "Y" : "N" }, locked: ["connect.invitations"], hidden: [], sources: ["profile"] } as T;
         return (ui ? { profile: "technician", serial: 1, group: null, values: { "ui.advanced": ui }, locked: ["ui.advanced"], hidden: [], sources: ["profile"] } : undefined) as T;
       }
+      case "invites_enabled":
+        return invites.on() as T;
+      case "invites_switch":
+        state.options.invitations = a.on ? "Y" : "N";
+        if (!a.on) invites.rows = [];
+        return { open: 0, relays: [] } as T;
+      case "invites_create": {
+        if (q("invite") === "old") throw "This server is too old for invitations. Ask your administrator to update it.";
+        const t = Math.floor(Date.now() / 1000), id = String(invites.rows.length + 1), code = "K7Q2-M9XD-4HPB";
+        const row = { relay: "relay.example.com", id, created: t, expires: t + Number(a.minutes) * 60, claim: null, opened_again: 0, refused: 0, link: `https://relay.example.com/q/i#${code}`, code, error: null };
+        invites.rows.push(row);
+        return { ...row } as T;
+      }
+      case "invites_list":
+        // `?invite=silent`: a server that does not answer.
+        return { rows: invites.rows.map((r) => ({ ...r })), missing: q("invite") === "silent" ? [{ relay: "relay2.example.com", error: "offline: no route", again: true }] : [] } as T;
+      case "invites_withdraw":
+        if (q("invite") === "down") throw "Not withdrawn yet: the server cannot be reached.";
+        invites.rows = invites.rows.filter((r) => r.id !== a.id);
+        return undefined as T;
+      case "invites_connect":
+        return "k9" as T;
       case "main_window_fit":
         return undefined as T;
       case "hosts_peers":
@@ -279,14 +324,14 @@ export const mock = {
         if (cmd === "health_agent_status" && !want) throw "unknown command";
         const t = Math.floor(Date.now() / 1000);
         await new Promise((r) => setTimeout(r, a.action === "status" || !a.action ? 300 : 1200));
-        if (a.action === "install") return { state: "installed", version: "0.2.0", installed_by: "session", detail: "installed 0.2.0, service running, linked to Tether ID 731204986 by proof", at: t } as T;
-        if (a.action === "remove") return { state: "removed-by-tether", version: "", installed_by: "session", detail: "removed", at: t } as T;
+        if (a.action === "install") return { state: "installed", version: "0.2.0", installed_by: "session", detail: "Installed 0.2.0, linked to 731204986; first report within five minutes.", at: t } as T;
+        if (a.action === "remove") return { state: "removed-by-tether", version: "", installed_by: "session", detail: "Removed: the agent's service, folders and enrolment are gone.", at: t } as T;
         const st = want ?? "not-installed";
-        // The host's own reasons (agent_elevated.rs) for the states whose detail the dialog shows as its added line.
+        // The host's own reasons (agent_elevated.rs, agent.rs) for the states whose detail the dialog shows as its added line.
         const detail: Record<string, string> = {
-          failed: "download refused: the file does not match the signed index",
+          failed: "no relay answered with the agent's index",
           "not-allowed": "Windows would not ask for confirmation on this computer; the person at the computer can install it there.",
-          busy: "The person at the computer said no a moment ago; ask again in 7 minutes.",
+          busy: "Tether is installing the agent; ask for the status later",
         };
         return { state: st, version: st.startsWith("installed") ? "0.2.0" : "", installed_by: st === "installed" ? "policy" : "", detail: Object.hasOwn(detail, st) ? detail[st] : "", at: st === "not-installed" ? 0 : t - 3 * 86400 } as T;
       }

@@ -7,6 +7,75 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 0.7.1 (2026-12-25)
+
+Update the relays first, then the apps. Publish a policy with `connect.invitations` only after that: an older
+relay does not accept it.
+
+#### Invitation links (optional, off by default)
+- ID and one-time password stay the way to connect and work as before. A technician who switches on
+  Settings > Security > **Invitation links** also gets **Invite customer**: a link that works for one computer and
+  a limited time (1, 4 or 24 hours). The customer opens it, starts TetherQS and reads out no numbers; Tether shows
+  when that computer is ready. The customer still accepts every connection. See
+  [docs/invitations.md](docs/invitations.md).
+- Policy "Invitation links" (`connect.invitations`): not set, each technician decides; Locked, on for everybody;
+  Off, not available, and the relay refuses new invitations and ends open ones.
+- A session opened from an invitation is held to the computer that used it. If another computer answers, Tether
+  ends the session and says so.
+- TetherQS takes the code from the name of the downloaded file (Windows) or typed under **I have an invitation
+  code**, in German and English.
+- Relay: the invitation page `/q/i`, its API, audit events and metrics. Only a hash of a code is stored.
+
+#### Connection and messages
+- Tether and TetherQS show Ready only while the computer is registered at a relay. Without a connection they
+  say Offline within seconds and come back by themselves; when the app's own background process does not
+  answer, they say that instead of blaming the network.
+- Connection errors say whose side they are on and what to do. Try again is offered where it can help, also
+  in the file window.
+- A copy that failed is reported. Messages stay long enough to be read in Tether, TetherQS and Manage.
+- Windows: a `tether://` link or shortcut that is refused says why in the main window.
+- Tether (Settings > Security) and TetherQS (Help) show this device's own fingerprint in the same form as the
+  technician's session window, so two people can compare them, for example on the phone.
+- Manage: a lasting notice when the policy draft could not be saved.
+
+#### German
+- The session window, the file transfer window and the connection window on the computer being helped are in
+  German on a German system. The host list and Settings stay in English.
+
+#### Session window
+- **Type clipboard text** also works in console windows (Command Prompt, PowerShell, Windows Terminal) when the
+  remote computer has 0.7.1. It uses the keyboard layout of that window; the limits are in
+  [docs/keyboard.md](docs/keyboard.md).
+- The shared clipboard works in all open sessions at the same time and keeps working when one of them closes.
+- A copy of more than 4 MB no longer holds up the session: it is not sent, and a notice says to send it as a
+  file. If only the picture or the formatting is too large, the text still arrives.
+- Windows: copies made by programs such as PowerShell `Set-Clipboard` are sent once and no longer disturb the
+  program that copies.
+- When a computer cannot decode the picture as fast as it arrives, Tether asks the other side for fewer
+  frames and goes back to the full rate when it can. Switching the monitor asks for a new picture only once,
+  and a codec change made because the picture stopped lasts for that session only.
+- The sound follows when the remote computer switches to another output device. On a Mac the sound permission
+  is called "Microphone", because that is what is sent.
+- Opening the chat puts the cursor in its field. Keys typed while a question is open, in the chat or in the
+  Health filter no longer reach the remote computer.
+- A touch or pen drag no longer leaves a mouse button pressed. With "Original size", a finger now drags on the
+  remote computer instead of scrolling the picture.
+- The quality menu shows the image quality saved for that computer.
+- In small windows the password, error and Mac help pages scroll, and the keyboard note no longer covers
+  toolbar buttons.
+- A slow or unreachable folder no longer freezes the windows of the app.
+
+#### TetherQS
+- Several Windows users signed in to one PC can run TetherQS at the same time, each with their own ID and
+  password. If two users had the same ID, the one who starts second gets a new one and a message says so.
+- If an updated version does not start, the previous version comes back and says so, also when the window is
+  closed or Windows signs out meanwhile. That version is not installed again by itself until TetherQS is
+  restarted. This applies to updates from 0.7.1 on.
+- When an update is required or incoming sessions are turned off, TetherQS refuses before the login and tells
+  the technician and the customer why. A required update counts from the start, also offline.
+- Policy, update and custom app requests use the same network fallbacks as Tether.
+- "Allow admin access" can no longer start two restarts at once.
+
 ### 0.7.0 (2026-12-25)
 
 #### File transfer

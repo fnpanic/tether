@@ -5,7 +5,7 @@
 
 use tauri::{
     menu::{Menu, PredefinedMenuItem as Item, Submenu, WINDOW_SUBMENU_ID},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
 
 use crate::{commands, policy, sink, update};
@@ -16,7 +16,11 @@ pub fn run(args: Vec<String>) {
     // Started again while running: show the first window (one ID, one password). A `--cm`
     // process must keep running, the server talks to it.
     if !cm_process {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // A newly downloaded file can bring an invitation in its name.
+            if let Some(exe) = argv.first() {
+                crate::invite::from_file(exe);
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -42,6 +46,7 @@ pub fn run(args: Vec<String>) {
                     update::wake();
                 });
                 update::spawn();
+                crate::invite::spawn();
             }
             librustdesk::ui::cm::start();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -57,9 +62,14 @@ pub fn run(args: Vec<String>) {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
+        .expect("failed to start TetherQS")
         // Closing the window ends support: the in-process server stops with the process.
-        .expect("failed to start TetherQS");
+        .run(|_, e| {
+            if let RunEvent::Exit = e {
+                crate::leave();
+            }
+        });
 }
 
 /// Tauri's default menu in German (the Edit items also carry the copy and paste shortcuts).

@@ -24,19 +24,19 @@ import {
   X,
 } from "lucide-react";
 import { api, closeWindow, formatId, inTauri, invoke, subscribe, videoChannel } from "../lib/ipc";
-import { CODEC, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
+import { decimal, fromCore, lang, t, TEXTS } from "../lib/lang";
+import { CODEC, FPS_MAX, Pace, probeCodecs, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
 import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
-import { Button, IconButton, Logo, TitleBar, useToast } from "../components/ui";
+import { Button, Fingerprint, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
-import { classify, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
+import { canRetry, classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { buildHosts, emptyStore, label, type Host, type StatusSummary } from "../lib/hosts/model";
-import { uiLang } from "../lib/hosts/health";
 import { HealthDot, HEALTH_LABEL } from "../components/hosts/bits";
 import { HealthSection, useStatusHost } from "../components/hosts/Health";
 import { AgentDialog } from "../components/AgentDialog";
@@ -83,15 +83,15 @@ type Rec = { state: "idle" | "pending" | "on"; since: number };
 type Fit = "fit" | "original";
 
 const QUALITY = [
-  { value: "best", label: "Sharp text", hint: "Best image quality" },
-  { value: "balanced", label: "Balanced", hint: "Quality and speed" },
-  { value: "low", label: "Speed", hint: "Lowest latency and bandwidth" },
+  { value: "best", label: t("quality.best"), hint: t("quality.best.hint") },
+  { value: "balanced", label: t("quality.balanced"), hint: t("quality.balanced.hint") },
+  { value: "low", label: t("quality.low"), hint: t("quality.low.hint") },
 ];
 
 const SHARPEN: Record<SharpenMode, { label: string; hint: string }> = {
-  off: { label: "Off", hint: "Picture as received" },
-  auto: { label: "Auto", hint: "Crisper text when scaled or compressed" },
-  strong: { label: "Strong", hint: "Maximum crispness" },
+  off: { label: t("sharpen.off"), hint: t("sharpen.off.hint") },
+  auto: { label: t("sharpen.auto"), hint: t("sharpen.auto.hint") },
+  strong: { label: t("sharpen.strong"), hint: t("sharpen.strong.hint") },
 };
 
 const stored = (k: string) => {
@@ -108,18 +108,7 @@ const store = (k: string) => {
 };
 
 /** Text fields (chat) get the keys: the system-key hook pauses and held keys are released. */
-const isText = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
-
-/** Human wording for the core's msgbox texts. */
-function friendly(text: string): string {
-  const t = text.toLowerCase();
-  if (t.includes("offline")) return "The remote device is offline. Make sure Tether is running on it.";
-  if (t.includes("not exist") || t.includes("id does not exist")) return "No device with this ID. Check the number and try again.";
-  if (t.includes("timeout") || t.includes("timed out")) return "The connection timed out. Check both devices' internet connection.";
-  if (t.includes("reset by the peer") || t.includes("closed")) return "The remote side ended the session.";
-  if (t.includes("rejected") || t.includes("denied")) return "The remote user declined the request.";
-  return text;
-}
+const isText = (e: EventTarget | null) => e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement;
 
 export function Session({ sessionKey, peer, conn, viewOnly = false }: { sessionKey: string; peer: string; conn: string; viewOnly?: boolean }) {
   if (conn === "file-transfer") return <FileTransfer sessionKey={sessionKey} peer={peer} />;
@@ -133,7 +122,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pipeRef = useRef<VideoPipeline | null>(null);
-  const [phase, setPhase] = useState<Phase>({ kind: "connecting", text: "Connecting…" });
+  const pace = useRef(new Pace());
+  /** The frame rate this viewer keeps up with; `reset`: the host was just told the full one again. */
+  const askFps = (fps: number | null, reset = false) => {
+    if (fps !== null && !(reset && fps === FPS_MAX)) invoke("session_fps", { key, fps }).catch(() => {});
+  };
+  const [phase, setPhase] = useState<Phase>({ kind: "connecting", text: t("connecting") });
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const [info, setInfo] = useState<PeerInfo | null>(null);
@@ -218,7 +212,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     act(invoke("session_windows_held", { key, held: !!gate.held }));
     if (select !== undefined) act(invoke("session_select_windows_session", { key, sid: select }));
     if (ask) return setPhase({ kind: "windows-sessions", q: ask });
-    if (gate.held) return setPhase({ kind: "connecting", text: "Switching to the chosen Windows session…" });
+    if (gate.held) return setPhase({ kind: "connecting", text: t("windows.switching") });
     setPhase({ kind: "connected" });
     if (monitor.current !== null) act(invoke("session_switch_display", { key, display: monitor.current }));
     monitor.current = null;
@@ -267,7 +261,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const enterLocal = () => {
     setLocal(true);
     invoke("session_keyboard", { key, pause: true }).catch(() => {});
-    toast.show("The keyboard now works this toolbar. Esc gives it back to the remote computer.", 4000);
+    toast.show(t("bar.local.toast"));
   };
   /** `by`: the key that ended it and is still down (its release is not the remote's). */
   const leaveLocal = (by?: string) => {
@@ -280,9 +274,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   useEffect(() => {
     if (local && toolbar && !ask && !agentOpen && !barRef.current?.contains(document.activeElement)) barRef.current?.querySelector("button")?.focus();
   }, [local, toolbar, ask, agentOpen]);
-  // A reconnect must not bring the dialog back: it asked about the connection that ended.
+  // A reconnect must not bring a dialog back: it asked about the connection that ended.
   useEffect(() => {
-    if (phase.kind !== "connected") setAgentOpen(false);
+    if (phase.kind !== "connected") (setAgentOpen(false), setAsk(null));
   }, [phase.kind]);
   /** What the host said is missing (a Mac without Screen Recording / Accessibility). */
   const [hostMissing, setHostMissing] = useState<string[]>([]);
@@ -301,6 +295,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       onSize: (w, h) => setFrameSize({ w, h }),
       onRgbaDrawn: () => invoke("session_frame_drawn", { key }).catch(() => {}),
       onGlLost: () => setGlFailed(true),
+      onBehind: (drawn) => askFps(pace.current.behind(drawn, performance.now())),
+      onDecoder: () => {
+        if (pace.current.fps !== FPS_MAX) askFps(FPS_MAX);
+        pace.current = new Pace();
+      },
     }, glRef.current.sharpen, glRef.current.useGl);
     if (glRef.current.useGl && !pipe.webgl) setGlFailed(true);
     pipeRef.current = pipe;
@@ -334,7 +333,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         case "peer_info":
           setInfo(p);
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
-          invoke("session_apply_fluxrt", { key });
+          invoke("session_apply_fluxrt", { key }).then(() => askFps(pace.current.fps, true), () => {});
           if (p.displays?.length) {
             const current = Math.min(p.current_display ?? 0, p.displays.length - 1);
             // Reconnected: the host starts with its main monitor again; back to the one watched before.
@@ -365,7 +364,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           } else recordingStopped();
           break;
         case "record_error": // record_status (stopped) follows
-          toast.show(`Recording stopped: ${p.text}.`, 8000);
+          toast.show(t("rec.stopped", { why: fromCore(p.text) }), 8000);
           break;
         case "permission":
           if (p.name === "keyboard") setControlOff(!p.value);
@@ -374,7 +373,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           if (p.value) startRecording();
           else {
             setRec({ state: "idle", since: 0 });
-            toast.show("Recording declined by the other party");
+            toast.show(t("rec.declined"));
           }
           break;
         case "displays":
@@ -442,28 +441,30 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         await invoke("session_toggle", { key, name: "view-only" });
         restoreView.current = viewOnly;
       }
-      setImageQuality((await invoke<string>("get_option", { key: "image-quality" }).catch(() => "")) || "balanced");
-    })().catch((e) => alive && setPhase({ kind: "error", title: "Could not start the session", text: errorText(e), retry: false }));
-    const t = setInterval(() => {
-      setVstats({ ...pipe.sample() });
+      setImageQuality((await invoke<string>("session_quality_get", { key }).catch(() => "")) || "balanced");
+    })().catch((e) => alive && setPhase({ kind: "error", title: t("start.failed"), text: errorText(e), retry: false }));
+    const timer = setInterval(() => {
+      const stats = pipe.sample();
+      setVstats({ ...stats });
+      askFps(pace.current.second(stats.fps, performance.now()));
       // Frames arrive but no picture is drawn (a silently failing decoder): heal (lib/video watchdog).
       const [w, act] = watchdog(watch, pipe.fed, pipe.drawn, performance.now(), phaseRef.current.kind === "connected" && !viewOnly);
       watch = w;
       if (act === "native") {
         console.warn(`[video] watchdog: ${pipe.fed} frames decoded, none drawn: native decoding`);
-        toast.show("The picture stopped updating: switched to software decoding.");
+        toast.show(t("video.software"));
         invoke("session_webcodecs_failed", { key, codec: pipe.lastCodec, display: pipe.display }).catch(() => {});
       } else if (act === "codec") {
         const codec = pipe.lastCodec === CODEC.vp9 ? "vp8" : "vp9";
         console.warn(`[video] watchdog: still no picture: asking the host for ${codec}`);
-        toast.show(`Still no picture: asked the remote computer for ${codec.toUpperCase()} video.`);
+        toast.show(t("video.codec", { codec: codec.toUpperCase() }));
         invoke("session_codec", { key, codec }).catch(() => {});
       }
     }, 1000);
     return () => {
       alive = false;
       sub.off();
-      clearInterval(t);
+      clearInterval(timer);
       clearTimeout(retryTimer.current);
       clearTimeout(pwTimer.current);
       clearTimeout(uacTimer.current);
@@ -490,7 +491,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     if (type === "tether-mac-permission") {
       const missing = title.split(",");
       setHostMissing(missing);
-      if (!missing.includes("screen-recording")) toast.show("The Mac ignores mouse and keyboard: Accessibility is not allowed for Tether there (see the help in the window).");
+      if (!missing.includes("screen-recording")) toast.show(t("mac.input"));
       return;
     }
     if (type === "connecting" && series.current) return; // keep the reconnect overlay
@@ -502,7 +503,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     // Answers to "Request admin access" (the "Elevate successfully" box duplicates portable_service).
     if (type === "wait-uac") {
       elevRequested.current = true;
-      return toast.show("Admin access requested: the person at the remote computer has to confirm the Windows prompt (UAC).");
+      return toast.show(t("uac.requested"));
     }
     if (type === "elevation-error") return toast.show(elevationError(text));
     if (type === "custom-nocancel-success") return;
@@ -518,13 +519,15 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       else show();
       return;
     }
+    // A copy here or there was too large to be sent.
+    if (type === "info" && title === "tether-clipboard-large") return toast.show(fromCore(text), 8000);
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
-    if (type === "info" && title === "tether-own-window") return toast.show(text, 4000);
+    if (type === "info" && title === "tether-own-window") return toast.show(fromCore(text));
     // Files copied here or there did not all arrive on the Mac they were pasted on.
-    if (type === "info" && title === "tether-paste-failed") return toast.show(text, 8000);
-    if (type === "connecting") return setPhase({ kind: "connecting", text: friendly(text) || "Connecting…" });
+    if (type === "info" && title === "tether-paste-failed") return toast.show(fromCore(text), 8000);
+    if (type === "connecting") return setPhase({ kind: "connecting", text: failureText(text) || t("connecting") });
     if (type === "success" || type === "info" || type === "nocancel-info") return;
-    if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: "Waiting for the person at the remote computer to click Accept…" });
+    if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: t("waiting") });
     // Only a session that was working reconnects on its own; a first connect shows the error.
     if (everConnected.current) {
       const step = onFailure(series.current, classify({ type, title, text, retry }), Date.now(), limitMin.current || (gate.held === "switching" ? SWITCH_LIMIT_MIN : 0));
@@ -537,12 +540,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         series.current = step.series;
         clearTimeout(retryTimer.current);
         retryTimer.current = window.setTimeout(() => invoke("session_reconnect", { key, forceRelay: step.forceRelay }), step.delayMs);
-        return setPhase({ kind: "reconnecting", attempt: step.series.attempt, text: friendly(text) });
+        return setPhase({ kind: "reconnecting", attempt: step.series.attempt, text: failureText(text) });
       }
     }
     const gaveUp = series.current != null;
     series.current = null;
-    setPhase({ kind: "error", title: title || "Connection failed", text: friendly(text), retry: retry || gaveUp });
+    setPhase({ kind: "error", title: fromCore(title) || t("failed"), text: failureText(text), retry: retry || gaveUp || canRetry({ type, title, text }) });
   };
 
   const startRecording = () => {
@@ -575,9 +578,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     return { x: Math.round(x), y: Math.round(y) };
   }, []);
 
+  /** A question of this window is open: the keys answer it and none goes to the remote computer. */
+  const dialog = !!ask || agentOpen;
+  /** Buttons held on the remote computer, by pointer, and where that pointer was last. */
+  const pressed = useRef(new Map<number, { button: number; clientX: number; clientY: number }>());
   useEffect(() => {
     const c = canvasRef.current;
     if (!c || phase.kind !== "connected") return;
+    const here = local || dialog;
     let pending: PointerEvent | null = null;
     let raf = 0;
     let wheelAcc = { x: 0, y: 0 };
@@ -591,6 +599,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       pending = null;
     };
     const move = (e: PointerEvent) => {
+      const held = pressed.current.get(e.pointerId);
+      if (held) Object.assign(held, { clientX: e.clientX, clientY: e.clientY });
       pending = e;
       if (!raf) raf = requestAnimationFrame(flush);
     };
@@ -606,12 +616,22 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       // A click into the picture always gives the session the keyboard (ends a local escape).
       localKeys.current.clear();
       setLocal(false);
-      invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (!dialog) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      pressed.current.set(e.pointerId, { button: e.button, clientX: e.clientX, clientY: e.clientY });
       send(mouseMask(MOUSE.DOWN, e.button), e);
     };
     const up = (e: PointerEvent) => {
       flushNow();
+      pressed.current.delete(e.pointerId);
       send(mouseMask(MOUSE.UP, e.button), e);
+    };
+    // The system took a touch or pen over: no pointerup follows, and the event names neither the
+    // button nor a position.
+    const cancel = (e: PointerEvent) => {
+      flushNow();
+      const held = pressed.current.get(e.pointerId);
+      pressed.current.delete(e.pointerId);
+      if (held) send(mouseMask(MOUSE.UP, held.button), e, toRemote(held));
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -621,9 +641,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     };
     const ctx = (e: MouseEvent) => e.preventDefault();
     const key_ = (down: boolean) => (e: KeyboardEvent) => {
-      const chord = !local && down && e.code === "Home" && e.ctrlKey && e.altKey;
-      const remote = remoteKey(localKeys.current, local || chord, e.code, down);
-      if (local && down && e.key === "Escape") {
+      const chord = !here && down && e.code === "Home" && e.ctrlKey && e.altKey;
+      const remote = remoteKey(localKeys.current, here || chord, e.code, down);
+      if (here && down && e.key === "Escape") {
         // Escape closes what is open (confirmation, menu) first, then returns the keyboard.
         e.preventDefault();
         const menu = barRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
@@ -634,8 +654,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         return;
       }
       // Local: the browser handles the key; only the release of a key held from before goes out.
-      if (local && !remote) return;
-      if (!local && chat.open && (e.target as HTMLElement)?.tagName === "INPUT") return;
+      if (here && !remote) return;
+      if (!here && isText(e.target)) return;
       e.preventDefault();
       if (chord) return enterLocal();
       if (remote && !viewOnly) invoke("session_key", { key, code: e.code, down, lockModes: lockModes(e), character: e.key.length === 1 ? e.key : "" });
@@ -646,13 +666,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       if (isText(e.target)) invoke("session_keyboard", { key, pause: true }).catch(() => {});
     };
     const fout = (e: FocusEvent) => {
-      if (!local && isText(e.target) && !isText(e.relatedTarget)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (!here && isText(e.target) && !isText(e.relatedTarget)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
     };
     document.addEventListener("focusin", fin);
     document.addEventListener("focusout", fout);
     c.addEventListener("pointermove", move);
     c.addEventListener("pointerdown", down);
     c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", cancel);
     c.addEventListener("wheel", wheel, { passive: false });
     c.addEventListener("contextmenu", ctx);
     window.addEventListener("keydown", kd);
@@ -662,6 +683,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       c.removeEventListener("pointermove", move);
       c.removeEventListener("pointerdown", down);
       c.removeEventListener("pointerup", up);
+      c.removeEventListener("pointercancel", cancel);
       c.removeEventListener("wheel", wheel);
       c.removeEventListener("contextmenu", ctx);
       window.removeEventListener("keydown", kd);
@@ -671,16 +693,19 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     };
   }, [phase.kind, key, toRemote, chat.open, useGl, viewOnly, local, ask, agentOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Without a picture to work on (reconnecting, the Windows session dialog) the system-key hook
-  // leaves the keys alone. It resumes with the picture, unless something in this window has them.
-  const live = phase.kind === "connected";
+  // Without a picture to work on (reconnecting, the Windows session dialog) or with a question open
+  // the system-key hook leaves the keys alone. It resumes with the picture, which gets the focus
+  // back, unless something in this window has them.
+  const live = phase.kind === "connected" && !dialog;
   const localRef = useRef(local);
   localRef.current = local;
   useEffect(() => {
     if (live) return;
     invoke("session_keyboard", { key, pause: true }).catch(() => {});
     return () => {
-      if (!localRef.current && !isText(document.activeElement)) invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      if (localRef.current || isText(document.activeElement)) return;
+      canvasRef.current?.focus();
+      invoke("session_keyboard", { key, pause: false }).catch(() => {});
     };
   }, [live, key]);
 
@@ -698,26 +723,26 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   useEffect(() => {
     if (pinned || local || phase.kind !== "connected") return setToolbar(true);
     const hide = () => {
-      t = 0;
+      timer = 0;
       setToolbar(false);
     };
-    let t = window.setTimeout(hide, 2200);
+    let timer = window.setTimeout(hide, 2200);
     reveal.current = () => {
       setToolbar(true);
-      clearTimeout(t);
-      t = window.setTimeout(hide, 2200); // time to reach the bar
+      clearTimeout(timer);
+      timer = window.setTimeout(hide, 2200); // time to reach the bar
     };
     const m = (e: MouseEvent) => {
       // Over the bar or one of its open menus it stays up (a menu must not vanish under the
       // pointer); once the pointer has left it, it hides shortly after.
       if (barRef.current?.contains(e.target as Node)) {
-        clearTimeout(t);
-        t = -1;
-      } else if (t === -1) t = window.setTimeout(hide, 800);
+        clearTimeout(timer);
+        timer = -1;
+      } else if (timer === -1) timer = window.setTimeout(hide, 800);
     };
     window.addEventListener("mousemove", m);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       reveal.current = () => {};
       window.removeEventListener("mousemove", m);
     };
@@ -788,7 +813,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
   const setQ = (v: string) => {
     setImageQuality(v);
-    act(invoke("session_quality", { key, quality: v }));
+    act(invoke("session_quality", { key, quality: v }).then(() => askFps(pace.current.fps, true)));
   };
 
   const name = info?.hostname || formatId(peer);
@@ -812,6 +837,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           tabIndex={0}
           style={{
             cursor,
+            touchAction: "none", // a finger or pen drags on the remote computer; the browser would pan and cancel it
             ...(fit === "fit"
               ? fitSize(frameSize, stage)
               : { width: frameSize.w / devicePixelRatio, height: frameSize.h / devicePixelRatio }),
@@ -827,14 +853,15 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         {rec.state === "on" && connected && <RecPill since={rec.since} />}
         {rec.state !== "on" && connected && recMode === "always" && (
           <div role="status" data-testid="not-recorded" className="pointer-events-none absolute left-3 top-3 z-10 glass rounded-full border border-white/10 px-3 py-1 text-footnote text-white/80">
-            Not recorded
+            {t("rec.not")}
           </div>
         )}
         {connected && (controlOff || notes.length > 0) && (
-          <div className="pointer-events-none absolute top-16 left-1/2 z-10 flex w-max max-w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col items-center gap-2">
-            {[...(controlOff ? ["View only: the person at the remote computer has turned off control of mouse and keyboard."] : []), ...notes.map((n) => NOTE_TEXT[n])].map((t) => (
-              <div key={t} role="status" data-testid="host-note" className="rounded-2xl border border-white/10 bg-black/75 px-4 py-2 text-center text-footnote text-white/85 backdrop-blur">
-                {t}
+          // Narrow window: lower while the "Keyboard: this window" note hangs below the toolbar.
+          <div className={`pointer-events-none absolute top-16 left-1/2 z-10 flex w-max max-w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col items-center gap-2 ${local ? "max-[1100px]:top-[84px]" : ""}`}>
+            {[...(controlOff ? [t("control.off")] : []), ...notes.map((n) => NOTE_TEXT[n])].map((text) => (
+              <div key={text} role="status" data-testid="host-note" className="rounded-2xl border border-white/10 bg-black/75 px-4 py-2 text-center text-footnote text-white/85 backdrop-blur">
+                {text}
               </div>
             ))}
           </div>
@@ -846,8 +873,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       {/* toolbar handle: the only place that reveals a hidden toolbar */}
       {connected && !!frameSize.w && !(toolbar || chat.unread > 0) && (
         <button
-          aria-label="Show toolbar"
-          title="Show toolbar"
+          aria-label={t("bar.show")}
+          title={t("bar.show")}
           // A held button is a drag on the remote picture, not a request for the toolbar.
           onPointerMove={(e) => {
             if (!e.buttons && !hoverTimer.current) hoverTimer.current = window.setTimeout(() => {
@@ -876,9 +903,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         <div
           ref={barRef}
           role="toolbar"
-          aria-label="Session (Ctrl+Alt+Home to use it with the keyboard)"
+          aria-label={t("bar")}
           data-testid="toolbar"
-          className="drag pointer-events-auto mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float"
+          className="drag pointer-events-auto relative mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float max-[800px]:gap-0"
           data-tauri-drag-region
           // Local keyboard: arrows move along the toolbar and through an open menu.
           onKeyDown={(e) => {
@@ -896,15 +923,16 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
               {name}
             </span>
             {secured && (
-              <span title={fingerprint ? `End-to-end encrypted\nPeer fingerprint: ${fingerprint}` : "End-to-end encrypted"} className="text-white/70">
+              <span title={fingerprint ? t("encrypted.fingerprint", { v: fingerprint }) : t("encrypted")} className="text-white/70">
                 <ShieldCheck size={14} />
               </span>
             )}
             {route && <span className="rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">{route}</span>}
-            {viewOnly && <span className="rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">View only</span>}
+            {viewOnly && <span className="rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">{t("viewonly")}</span>}
             {local && (
-              <span role="status" data-testid="kbd-local" className="whitespace-nowrap rounded-sm bg-accent px-1.5 py-0.5 text-footnote text-on-accent">
-                Keyboard: this window, Esc to return
+              // Below the toolbar where it does not fit in it.
+              <span role="status" data-testid="kbd-local" className="whitespace-nowrap rounded-sm max-[1100px]:absolute max-[1100px]:left-1/2 max-[1100px]:top-full max-[1100px]:mt-1 max-[1100px]:-translate-x-1/2 bg-accent px-1.5 py-0.5 text-footnote text-on-accent">
+                {t("bar.local")}
               </span>
             )}
           </div>
@@ -912,14 +940,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           {info && info.displays.length > 1 && (
             <>
               {info.displays.map((_, i) => (
-                <TB key={i} label={`Display ${i + 1}`} active={i === displayIdx} onClick={() => switchDisplay(i)}>
+                <TB key={i} label={t("display", { n: i + 1 })} active={i === displayIdx} onClick={() => switchDisplay(i)}>
                   <span className="text-caption font-semibold">{i + 1}</span>
                 </TB>
               ))}
               <Sep />
             </>
           )}
-          <TB label={fit === "fit" ? "Original size" : "Fit to window"} onClick={() => setFit(fit === "fit" ? "original" : "fit")}>
+          <TB label={fit === "fit" ? t("fit.original") : t("fit.window")} onClick={() => setFit(fit === "fit" ? "original" : "fit")}>
             {fit === "fit" ? <Scan size={17} /> : <Expand size={17} />}
           </TB>
           <QualityMenu
@@ -931,17 +959,17 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
               saveSharpen(m);
             }}
           />
-          <TB label="Statistics" active={showStats} onClick={() => setShowStats(!showStats)}>
+          <TB label={t("statistics")} active={showStats} onClick={() => setShowStats(!showStats)}>
             <Activity size={17} />
           </TB>
           {health && (
-            <TB label={`Health: ${HEALTH_LABEL[health.h.health]}`} active={health.open} onClick={() => setHealth({ ...health, open: !health.open })}>
+            <TB label={t("health.is", { state: HEALTH_LABEL[health.h.health] })} active={health.open} onClick={() => setHealth({ ...health, open: !health.open })}>
               <HealthDot s={health.h.health} size={17} label="" />
             </TB>
           )}
           <Sep />
           {(chatOn || chat.msgs.length > 0) && (
-            <TB label={chat.unread ? `Chat (${chat.unread} unread)` : "Chat"} active={chat.open} onClick={() => setChat((c) => ({ ...c, open: !c.open, unread: 0 }))}>
+            <TB label={chat.unread ? t("chat.unread", { n: chat.unread }) : t("chat")} active={chat.open} onClick={() => setChat((c) => ({ ...c, open: !c.open, unread: 0 }))}>
               <MessageSquare size={17} />
               {chat.unread > 0 && (
                 <span data-testid="chat-unread" className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-footnote font-semibold leading-none text-on-accent">
@@ -950,12 +978,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
               )}
             </TB>
           )}
-          <TB label="Transfer files" onClick={() => act(api.openSession(peer, "file-transfer", key))}>
+          <TB label={t("files")} onClick={() => act(api.openSession(peer, "file-transfer", key))}>
             <FolderSync size={17} />
           </TB>
           {recMode !== "off" && (
             <TB
-              label={rec.state === "on" ? "Stop recording" : rec.state === "pending" ? "Waiting for the remote user to allow recording" : "Record session"}
+              label={rec.state === "on" ? t("rec.stop") : rec.state === "pending" ? t("rec.wait") : t("rec.start")}
               active={rec.state !== "idle"}
               onClick={toggleRecording}
             >
@@ -974,18 +1002,18 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             onAgent={() => (setAsk(null), setAgentOpen(true))}
           />
           <Sep />
-          <TB label={fullscreen ? "Exit full screen" : "Full screen"} onClick={toggleFullscreen}>
+          <TB label={fullscreen ? t("full.exit") : t("full")} onClick={toggleFullscreen}>
             {fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
           </TB>
-          <TB label="Minimize" onClick={minimize}>
+          <TB label={t("minimize")} onClick={minimize}>
             <Minus size={17} />
           </TB>
-          <TB label={pinned ? "Unpin toolbar" : "Pin toolbar"} onClick={() => setPinned(!pinned)}>
+          <TB label={pinned ? t("bar.unpin") : t("bar.pin")} onClick={() => setPinned(!pinned)}>
             {pinned ? <PinOff size={17} /> : <Pin size={17} />}
           </TB>
           <button
-            aria-label="Disconnect"
-            title="Disconnect"
+            aria-label={t("disconnect")}
+            title={t("disconnect")}
             onClick={() => act(closeWindow())}
             className="no-drag ml-1 grid h-9 w-9 place-items-center rounded-full bg-danger text-white transition hover:brightness-110"
           >
@@ -1013,18 +1041,18 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
       {showStats && connected && (
         <div className="animate-fade pointer-events-none absolute bottom-3 left-3 z-10 rounded-xl border border-white/10 bg-black/70 px-3.5 py-2.5 font-mono text-footnote leading-[1.7] text-white/85 backdrop-blur">
-          <Stat k="fps" v={vstats ? `${vstats.fps} shown / ${vstats.inFps} recv` : "–"} />
-          <Stat k="latency" v={delay != null ? `${delay} ms` : "–"} />
-          <Stat k="decode" v={vstats ? `${vstats.decodeMs} ms` : "–"} />
-          <Stat k="render" v={vstats ? `${vstats.renderMs} ms · sharpen ${vstats.sharpen}` : "–"} />
-          <Stat k="stall" v={vstats ? `${vstats.maxGapMs} ms max gap · ${vstats.keyRequests} key req · ${vstats.dropped} dropped` : "–"} />
-          <Stat k="codec" v={vstats?.codec || quality.codec || "–"} />
-          <Stat k="bitrate" v={quality.target_bitrate ? `${(quality.target_bitrate / 1000).toFixed(1)} Mbps` : "–"} />
-          <Stat k="speed" v={quality.speed ?? "–"} />
-          <Stat k="frame" v={vstats?.width ? `${vstats.width}×${vstats.height} (coded ${vstats.coded})` : "–"} />
-          <Stat k="route" v={route ?? "–"} />
-          <Stat k="encryption" v={secured == null ? "–" : secured ? "end-to-end" : "NONE"} />
-          {fingerprint && <Stat k="fingerprint" v={fingerprint.slice(0, 23)} />}
+          <Stat k={t("stat.fps")} v={vstats ? t("stat.fps.v", { shown: vstats.fps, recv: vstats.inFps }) : "–"} />
+          <Stat k={t("stat.latency")} v={delay != null ? `${delay} ms` : "–"} />
+          <Stat k={t("stat.decode")} v={vstats ? `${decimal(String(vstats.decodeMs))} ms` : "–"} />
+          <Stat k={t("stat.render")} v={vstats ? t("stat.render.v", { ms: decimal(String(vstats.renderMs)), mode: sharpenStat(vstats.sharpen) }) : "–"} />
+          <Stat k={t("stat.stall")} v={vstats ? t("stat.stall.v", { gap: vstats.maxGapMs, keys: vstats.keyRequests, dropped: vstats.dropped }) : "–"} />
+          <Stat k={t("stat.codec")} v={vstats?.codec || quality.codec || "–"} />
+          <Stat k={t("stat.bitrate")} v={quality.target_bitrate ? `${decimal((quality.target_bitrate / 1000).toFixed(1))} Mbps` : "–"} />
+          <Stat k={t("stat.speed")} v={quality.speed ? decimal(quality.speed) : "–"} />
+          <Stat k={t("stat.frame")} v={vstats?.width ? t("stat.frame.v", { w: vstats.width, h: vstats.height, coded: vstats.coded }) : "–"} />
+          <Stat k={t("stat.route")} v={route ?? "–"} />
+          <Stat k={t("stat.encryption")} v={secured == null ? "–" : secured ? t("stat.e2e") : t("stat.none")} />
+          {fingerprint && <Stat k={t("stat.fingerprint")} v={<Fingerprint v={fingerprint} />} />}
         </div>
       )}
 
@@ -1033,7 +1061,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       {chat.open && (
         <ChatPanel
           msgs={chat.msgs}
-          onClose={() => setChat((c) => ({ ...c, open: false }))}
+          onClose={() => {
+            // Before its field is gone: leaving the field gives the system keys back to the session.
+            if (!local) canvasRef.current?.focus();
+            setChat((c) => ({ ...c, open: false }));
+          }}
           onSend={(text) =>
             // Listed only once it was sent (too long, or chat turned off by the organisation).
             invoke("session_chat", { key, text }).then(
@@ -1047,10 +1079,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   );
 }
 
-async function setWindowTitle(t: string) {
+/** The sharpening the pipeline reports (`auto 0.35`, `unavailable (2D canvas)`): its first word is the mode. */
+const sharpenStat = (s: string) => decimal(s.replace(/^\w+/, (m) => (`stat.sharpen.${m}` in TEXTS ? t(`stat.sharpen.${m}` as "stat.sharpen.off") : m)));
+
+async function setWindowTitle(title: string) {
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().setTitle(t);
+    await getCurrentWindow().setTitle(title);
   } catch {
     /* not in tauri */
   }
@@ -1119,17 +1154,17 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSet
   );
   return (
     <div className="no-drag relative">
-      <TB label="Keyboard" active={open} expanded={open} onClick={() => setOpen(!open)}>
+      <TB label={t("kbd")} active={open} expanded={open} onClick={() => setOpen(!open)}>
         <Keyboard size={17} />
       </TB>
       {open && (
         <div role="menu" className="animate-fade absolute right-0 top-11 z-30 max-h-[calc(100vh-7rem)] w-80 overflow-y-auto rounded-xl border border-white/10 bg-tile p-1 shadow-float" onMouseLeave={() => setOpen(false)}>
-          {onType && item("Type clipboard text", "Types this computer's clipboard, for example a password at the sign-in screen or in an admin prompt. Does not work in console windows (Command Prompt, PowerShell) yet.", null, onType)}
-          {kbd.dir === "pc-mac" && item("Windows shortcuts on the Mac", "Ctrl works as ⌘ (Ctrl+C, Ctrl+V…), the Win key as Control, Home/End, Ctrl+arrows like on Windows. Off: keys as on a Mac keyboard (e.g. for a terminal).", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
-          {kbd.dir === "mac-pc" && item("Mac shortcuts on the PC", "⌘ works as Ctrl (⌘C, ⌘V…), Control as the Windows key, ⌘/⌥+arrows like on a Mac.", kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
-          {kbd.hook && item("Send system keys", "Win, Win+R, Alt+Space, Alt+Esc, Ctrl+Esc, Print go to the remote computer while this window is active. Ctrl+Alt+Home gives them back to this PC until you click into the picture.", kbd.system_keys, () => onChange({ systemKeys: !kbd.system_keys }))}
-          {kbd.hook && kbd.system_keys && item("Send Alt+Tab", "Off: Alt+Tab switches windows on this PC.", kbd.alt_tab_remote, () => onChange({ altTabRemote: !kbd.alt_tab_remote }))}
-          {mac && item("Send ⌘⌥Esc", "Force Quit Applications on the Mac (instead of Ctrl+Alt+Del)", null, onForceQuit)}
+          {onType && item(t("kbd.type"), t("kbd.type.hint"), null, onType)}
+          {kbd.dir === "pc-mac" && item(t("kbd.pcmac"), t("kbd.pcmac.hint"), kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
+          {kbd.dir === "mac-pc" && item(t("kbd.macpc"), t("kbd.macpc.hint"), kbd.shortcuts, () => onChange({ shortcuts: !kbd.shortcuts }))}
+          {kbd.hook && item(t("kbd.system"), t("kbd.system.hint"), kbd.system_keys, () => onChange({ systemKeys: !kbd.system_keys }))}
+          {kbd.hook && kbd.system_keys && item(t("kbd.alttab"), t("kbd.alttab.hint"), kbd.alt_tab_remote, () => onChange({ altTabRemote: !kbd.alt_tab_remote }))}
+          {mac && item(t("kbd.quit"), t("kbd.quit.hint"), null, onForceQuit)}
         </div>
       )}
     </div>
@@ -1155,15 +1190,15 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
   );
   return (
     <div className="no-drag relative">
-      <TB label="Remote actions" active={open} expanded={open} onClick={() => setOpen(!open)}>
+      <TB label={t("actions")} active={open} expanded={open} onClick={() => setOpen(!open)}>
         <MonitorCog size={17} />
       </TB>
       {open && (
         <div role="menu" className="animate-fade absolute right-0 top-11 z-30 w-72 overflow-hidden rounded-xl border border-white/10 bg-tile p-1 shadow-float" onMouseLeave={() => setOpen(false)}>
           {windows &&
             item(
-              "Send Ctrl+Alt+Del",
-              service ? "Opens the Windows security screen" : "Needs Tether installed on the remote PC. TetherQS cannot send it.",
+              t("actions.cad"),
+              service ? t("actions.cad.hint") : t("actions.cad.no"),
               onCad,
               !service,
             )}
@@ -1172,13 +1207,13 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
             !service &&
             adminOn !== null &&
             item(
-              "Request admin access",
-              adminOn ? "Admin access is on" : "The person at the remote computer confirms one Windows prompt (UAC). Then admin windows work.",
+              t("actions.admin"),
+              adminOn ? t("actions.admin.on") : t("actions.admin.hint"),
               onElevate,
               adminOn,
             )}
-          {item("Lock screen…", service ? "Locks the remote computer" : "You will not be able to sign back in", () => onAsk("lock"))}
-          {item("Restart…", "Ends the session", () => onAsk("restart"))}
+          {item(t("actions.lock"), service ? t("actions.lock.hint") : t("actions.lock.no"), () => onAsk("lock"))}
+          {item(t("actions.restart"), t("actions.restart.hint"), () => onAsk("restart"))}
           {agent && item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
         </div>
       )}
@@ -1188,26 +1223,26 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
 
 function ConfirmAction({ what, windows, service, onCancel, onConfirm }: { what: "lock" | "restart"; windows: boolean; service: boolean; onCancel: () => void; onConfirm: () => void }) {
   const lock = what === "lock";
-  const title = lock ? "Lock the remote screen?" : "Restart the remote device?";
+  const title = lock ? t("lock.title") : t("restart.title");
   const text = lock
     ? service
-      ? "The remote computer locks. Its user signs back in; you see the lock screen and can type the password if you know it."
+      ? t("lock.service")
       : windows
-        ? "Tether is not installed as a service on the remote PC (TetherQS): you will not see the lock screen and cannot sign back in. Only the person at the computer can unlock it."
-        : "You may not be able to see the lock screen or sign back in remotely. The person at the computer may have to unlock it."
+        ? t("lock.qs")
+        : t("lock.other")
     : service
-      ? "The session ends. Tether starts again with the computer; reconnect once it is back."
-      : "The session ends. TetherQS does not start again by itself: the person at the computer has to start it and tell you the new password.";
+      ? t("restart.service")
+      : t("restart.qs");
   return (
     <div role="dialog" aria-label={title} className="animate-rise absolute left-1/2 top-16 z-30 w-[360px] -translate-x-1/2 rounded-2xl border border-white/10 glass p-4 text-center shadow-float">
       <div className="text-callout font-semibold">{title}</div>
       <div className={`mt-1 text-caption ${service ? "text-white/60" : "text-warn"}`}>{text}</div>
       <div className="mt-4 flex justify-center gap-2">
         <Button variant="ghost" size="sm" className="!text-white/70 hover:!bg-white/10" autoFocus onClick={onCancel}>
-          Cancel
+          {t("cancel")}
         </Button>
         <Button variant="primary" size="sm" onClick={onConfirm}>
-          {lock ? (service ? "Lock" : "Lock anyway") : service ? "Restart" : "Restart anyway"}
+          {lock ? (service ? t("lock.do") : t("lock.anyway")) : service ? t("restart.do") : t("restart.anyway")}
         </Button>
       </div>
     </div>
@@ -1220,7 +1255,7 @@ function QualityMenu({ value, onChange, sharpen, onSharpen }: { value: string; o
   return (
     <div className="no-drag relative">
       <button
-        title="Image quality"
+        title={t("quality")}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex h-9 items-center gap-1.5 rounded-full px-3 text-caption text-white/75 transition hover:bg-white/10 hover:text-white"
@@ -1244,8 +1279,8 @@ function QualityMenu({ value, onChange, sharpen, onSharpen }: { value: string; o
               <span className="text-footnote text-white/50">{q.hint}</span>
             </button>
           ))}
-          <div className="mx-3 mb-1 mt-2 border-t border-white/10 pt-2 text-footnote text-white/50">Sharpening</div>
-          <div className="flex gap-1 px-2 pb-1" role="radiogroup" aria-label="Sharpening">
+          <div className="mx-3 mb-1 mt-2 border-t border-white/10 pt-2 text-footnote text-white/50">{t("sharpen")}</div>
+          <div className="flex gap-1 px-2 pb-1" role="radiogroup" aria-label={t("sharpen")}>
             {SHARPEN_MODES.map((m) => (
               <button
                 key={m}
@@ -1275,8 +1310,8 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
         <Logo size={20} />
         <span className="text-caption font-normal text-white/80">{name}</span>
       </TitleBar>
-      <div className="grid flex-1 place-items-center p-6">
-        <div className="animate-rise w-[380px] max-w-full text-center">
+      <div className="flex min-h-0 flex-1 overflow-y-auto p-6">
+        <div className="animate-rise m-auto w-[380px] max-w-full text-center">
           <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-white/5">
             <MonitorSmartphone size={28} className="text-white/80" />
           </div>
@@ -1290,7 +1325,7 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
                 {phase.text}
               </div>
               <Button variant="ghost" size="sm" className="!text-white/60 hover:!bg-white/10" onClick={close}>
-                Cancel
+                {t("cancel")}
               </Button>
             </div>
           )}
@@ -1309,10 +1344,10 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
               }}
             >
               <label className="text-caption text-white/60" htmlFor="pw">
-                {phase.wrong ? <span className="text-danger">Wrong password, try again</span> : "Enter the one-time password shown on the remote device"}
+                {phase.wrong ? <span className="text-danger">{t("login.wrong")}</span> : t("login.enter")}
               </label>
               {phase.why && <p className="mt-1 text-footnote text-white/70">{phase.why}</p>}
-              <p className="mt-1 text-footnote text-white/45">Or ask the person there to click Accept: that lets you in without a password, and this window continues by itself.</p>
+              <p className="mt-1 text-footnote text-white/45">{t("login.click")}</p>
               <input
                 id="pw"
                 type="password"
@@ -1323,14 +1358,14 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
               />
               <label className="mt-3 flex items-center gap-2 text-caption text-white/60">
                 <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-[var(--accent)]" />
-                Remember password for this device
+                {t("login.remember")}
               </label>
               <div className="mt-5 flex gap-2">
                 <Button type="button" variant="ghost" className="flex-1 !text-white/70 hover:!bg-white/10" onClick={close}>
-                  Cancel
+                  {t("cancel")}
                 </Button>
                 <Button type="submit" variant="primary" className="flex-1" disabled={!pw}>
-                  Connect
+                  {t("login.connect")}
                 </Button>
               </div>
             </form>
@@ -1342,11 +1377,11 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
               <div className="mt-1.5 text-caption leading-relaxed text-white/65">{phase.text}</div>
               <div className="mt-6 flex justify-center gap-2">
                 <Button variant="ghost" className="!text-white/70 hover:!bg-white/10" onClick={close}>
-                  Close
+                  {t("close")}
                 </Button>
                 {phase.retry !== false && (
                   <Button variant="primary" onClick={() => invoke("session_reconnect", { key, forceRelay: false })}>
-                    Try again
+                    {t("again")}
                   </Button>
                 )}
               </div>
@@ -1362,19 +1397,22 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin }: {
 function FirstImage({ hostMissing }: { hostMissing: string[] }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setLate(true), 8000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setLate(true), 8000);
+    return () => clearTimeout(timer);
   }, []);
   const screen = hostMissing.includes("screen-recording");
   return (
     <div className="mt-8 flex flex-col items-center gap-4">
       <Spinner />
-      <div className="text-caption text-white/70">{screen ? "The Mac does not share its screen yet" : "Waiting for the first image…"}</div>
+      <div className="text-caption text-white/70">{screen ? t("first.mac") : t("first.wait")}</div>
       {(screen || late) && (
         <div role="status" className="max-w-[420px] rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-left text-footnote leading-relaxed text-white/70">
-          {screen ? "The Mac has not allowed Tether to record its screen. " : "Still no picture. If the remote computer is a Mac, it probably has not allowed Tether to record its screen. "}
-          Ask the person there to open <b className="font-semibold text-white/85">System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording</b> and switch Tether on
-          {hostMissing.includes("accessibility") ? <> (and Tether under <b className="font-semibold text-white/85">Accessibility</b>, for mouse and keyboard)</> : null}. If it is already on, it belongs to an older version: the warning in the Mac app has a Fix button that clears it. Then quit and reopen the app there and connect again.
+          {screen ? t("mac.screen") : t("mac.late")}
+          {t("mac.ask.1")}
+          <b className="font-semibold text-white/85">{t("mac.ask.path")}</b>
+          {t("mac.ask.2")}
+          {hostMissing.includes("accessibility") ? <>{t("mac.ask.3")}<b className="font-semibold text-white/85">{t("mac.ask.accessibility")}</b>{t("mac.ask.4")}</> : null}
+          {t("mac.ask.5")}
         </div>
       )}
     </div>
@@ -1392,10 +1430,10 @@ function ReconnectOverlay({ attempt, text }: { attempt: number; text: string }) 
     <div className="absolute inset-0 grid place-items-center p-6">
       <div role="status" className="animate-rise flex w-[320px] max-w-full flex-col items-center gap-3 rounded-2xl border border-white/10 glass p-6 text-center shadow-float">
         <Spinner />
-        <div className="text-callout font-semibold">Reconnecting… (attempt {attempt})</div>
+        <div className="text-callout font-semibold">{t("reconnecting", { n: attempt })}</div>
         {text && <div className="text-caption text-white/60">{text}</div>}
         <Button variant="ghost" size="sm" className="!text-white/60 hover:!bg-white/10" onClick={close}>
-          Disconnect
+          {t("disconnect")}
         </Button>
       </div>
     </div>
@@ -1405,8 +1443,8 @@ function ReconnectOverlay({ attempt, text }: { attempt: number; text: string }) 
 function RecPill({ since }: { since: number }) {
   const [, tick] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(timer);
   }, []);
   const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
   const mmss = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -1419,23 +1457,24 @@ function RecPill({ since }: { since: number }) {
   );
 }
 
-/** The host list's Health section in a floating panel (same frame as the chat; left of it when both are open). */
+/** The host list's Health section in a floating panel (same frame as the chat; left of it when both are open).
+ *  It only shows: link, unlink and remove (and their questions) need the team membership, which only the host list loads. */
 function HealthPanel({ h, shifted, onClose }: { h: Host; shifted: boolean; onClose: () => void }) {
   const reply = useStatusHost(h);
   return (
-    <div role="dialog" aria-label="Health" className={`animate-rise absolute bottom-3 z-20 flex h-[min(560px,calc(100%-72px))] w-[340px] flex-col overflow-hidden rounded-2xl border border-white/10 glass shadow-float ${shifted ? "right-[344px]" : "right-3"}`}>
+    <div role="dialog" aria-label={t("health")} className={`animate-rise absolute bottom-3 z-20 flex h-[min(560px,calc(100%-72px))] w-[340px] flex-col overflow-hidden rounded-2xl border border-white/10 glass shadow-float ${shifted ? "right-[344px]" : "right-3"}`}>
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
-        <span className="min-w-0 truncate text-caption font-normal">Health · {label(h)}</span>
-        <IconButton label="Close health" onClick={onClose} className="!text-white/60 hover:!bg-white/10">
+        <span className="min-w-0 truncate text-caption font-normal">{t("health.of", { name: label(h) })}</span>
+        <IconButton label={t("health.close")} onClick={onClose} className="!text-white/60 hover:!bg-white/10">
           <X size={16} />
         </IconButton>
       </div>
       <div className="flex-1 overflow-y-auto px-4 pb-4 [&>section]:mt-2">
         {h.status ? (
-          <HealthSection h={h} reply={reply} lang={uiLang()} />
+          <HealthSection h={h} reply={reply} lang={lang} />
         ) : (
           <p data-testid="session-health-conflict" role="alert" className="mt-3 text-caption text-white/80">
-            Health link conflict: two devices are linked to this host on different relays, so no health is shown. Resolve it in the host list (unlink or remove the one that is not this computer).
+            {t("health.conflict.text")}
           </p>
         )}
       </div>
@@ -1446,6 +1485,7 @@ function HealthPanel({ h, shifted, onClose }: { h: Host; shifted: boolean; onClo
 /** `onSend` resolves to whether the message went out (a refused one stays in the field). */
 function ChatPanel({ msgs, onSend, onClose }: { msgs: { me: boolean; text: string }[]; onSend: (t: string) => Promise<boolean>; onClose: () => void }) {
   const [v, setV] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   // Braces: scrollIntoView returns a Promise in current WebView2, which React would call as cleanup.
   useEffect(() => {
@@ -1454,13 +1494,13 @@ function ChatPanel({ msgs, onSend, onClose }: { msgs: { me: boolean; text: strin
   return (
     <div className="animate-rise absolute bottom-3 right-3 z-20 flex h-[min(380px,calc(100%-72px))] w-[320px] flex-col overflow-hidden rounded-2xl border border-white/10 glass shadow-float">
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
-        <span className="text-caption font-normal">Chat</span>
-        <IconButton label="Close chat" onClick={onClose} className="!text-white/60 hover:!bg-white/10">
+        <span className="text-caption font-normal">{t("chat")}</span>
+        <IconButton label={t("chat.close")} onClick={onClose} className="!text-white/60 hover:!bg-white/10">
           <X size={16} />
         </IconButton>
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto p-3">
-        {msgs.length === 0 && <div className="pt-10 text-center text-caption text-white/40">Messages appear on the remote screen.</div>}
+        {msgs.length === 0 && <div className="pt-10 text-center text-caption text-white/40">{t("chat.empty")}</div>}
         {msgs.map((m, i) => (
           <div key={i} className={`flex ${m.me ? "justify-end" : ""}`}>
             <div className={`max-w-[80%] rounded-2xl px-3 py-1.5 text-caption ${m.me ? "bg-accent text-on-accent" : "bg-white/10"}`}>{m.text}</div>
@@ -1472,12 +1512,14 @@ function ChatPanel({ msgs, onSend, onClose }: { msgs: { me: boolean; text: strin
         className="flex gap-2 border-t border-white/10 p-2"
         onSubmit={(e) => {
           e.preventDefault();
-          const t = v.trim();
-          if (t) void onSend(t).then((ok) => ok && setV(""));
+          const msg = v.trim();
+          if (msg) void onSend(msg).then((ok) => ok && setV(""));
+          field.current?.focus();
         }}
       >
-        <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Message" aria-label="Message" className="h-9 flex-1 rounded-xl bg-white/5 px-3 text-caption text-white outline-none placeholder:text-white/35" />
-        <button aria-label="Send" className="grid h-9 w-9 place-items-center rounded-full bg-accent text-on-accent">
+        {/* Only the technician opens this panel: what they type next belongs here, not to the remote computer. */}
+        <input ref={field} autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder={t("message")} aria-label={t("message")} className="h-9 flex-1 rounded-xl bg-white/5 px-3 text-caption text-white outline-none placeholder:text-white/35" />
+        <button aria-label={t("send")} className="grid h-9 w-9 place-items-center rounded-full bg-accent text-on-accent">
           <Send size={15} />
         </button>
       </form>

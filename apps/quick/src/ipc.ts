@@ -30,10 +30,13 @@ export interface State {
   lang: Lang;
   id: string;
   password: string;
+  /** 1 registered at a relay, 0 connecting, below 0 offline. */
   status: number;
   version: string;
   elevated: boolean;
   blocked: boolean;
+  /** Policy connect.incoming is off: every connection is refused. */
+  incoming_off: boolean;
   /** macOS only. */
   mac: { screen: boolean; accessibility: boolean } | null;
   branding: {
@@ -56,6 +59,10 @@ export interface State {
   };
   update: { available: string | null; notes: string; required: boolean; forced_at: number | null; installing: boolean; error: string | null; last_check: string | null; check_failed: boolean; progress: [number, number] | null; serial: number; stale: boolean; phase: string; waiting_idle: boolean };
   clients: Client[];
+  /** What to say about an invitation link, null: none was used. */
+  invite: { tone: "ok" | "wait" | "error"; text: string } | null;
+  /** An invitation code can be typed (policy connect.invitations is not switched off). */
+  invite_code: boolean;
 }
 
 export interface Diagnostics {
@@ -63,6 +70,8 @@ export interface Diagnostics {
   /** Where the source code of this build is. */
   source: string;
   id: string;
+  /** This device's key fingerprint as the technician's session window shows it; "" until the first registration. */
+  fingerprint: string;
   servers: string[];
   proxy: string;
   elevated: boolean;
@@ -79,6 +88,8 @@ export interface Probe {
 export const api = {
   state: () => invoke<State>("state"),
   refreshPassword: () => invoke("refresh_password"),
+  /** Rejects when it cannot be a code; the rest is told in `State.invite`. */
+  inviteCode: (code: string) => invoke("invite_code", { code }),
   authorize: (id: number) => invoke("cm_authorize", { id }),
   close: (id: number) => invoke("cm_close", { id }),
   chat: (id: number, text: string) => invoke("cm_chat", { id, text }),
@@ -122,7 +133,7 @@ export function onAgentConsent(cb: () => void) {
   return listen("health_agent_consent", () => cb());
 }
 
-/** Connection-manager events: add_connection, remove_connection, refused, policy, record_consent_request. */
+/** Connection-manager events: add_connection, remove_connection, refused, policy, record_consent_request, health_agent. */
 export function onCm(cb: (name: string, payload: any) => void) {
   return listen<{ name: string; payload: any }>("cm", (e) => cb(e.payload.name, e.payload.payload));
 }

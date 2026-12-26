@@ -1,4 +1,5 @@
 import { closeWindow } from "../lib/ipc";
+import { t } from "../lib/lang";
 import { describe, type WinQuestion, type WinSession } from "../lib/winsession";
 import { Button, Modal } from "./ui";
 
@@ -6,13 +7,13 @@ import { Button, Modal } from "./ui";
 export function WindowsSessions({ q, onChoose }: { q: WinQuestion; onChoose: (s: WinSession) => void }) {
   return (
     <Modal width={400} onClose={closeWindow} outside={false}>
-      <h2 className="text-headline font-semibold">Choose a Windows session</h2>
+      <h2 className="text-headline font-semibold">{t("ws.title")}</h2>
       {q.note && (
         <p role="alert" className="mt-2 text-callout">
           {q.note}
         </p>
       )}
-      {!q.shown && <p className="mt-2 text-callout text-muted">The remote computer has more than one. Switching to another one takes a few seconds.</p>}
+      {!q.shown && <p className="mt-2 text-callout text-muted">{t("ws.text")}</p>}
       <div className="mt-4 flex flex-col gap-2">
         {q.sessions.map((s) => {
           const { type, user } = describe(s);
@@ -20,14 +21,14 @@ export function WindowsSessions({ q, onChoose }: { q: WinQuestion; onChoose: (s:
           return (
             <Button key={s.sid} data-autofocus={current || undefined} aria-current={current || undefined} className="w-full !justify-start" onClick={() => onChoose(s)}>
               <span>{type}</span>
-              <span className="min-w-0 truncate text-muted">{user || "Nobody signed in"}</span>
-              {current && <span className="ml-auto text-footnote text-muted">Current</span>}
+              <span className="min-w-0 truncate text-muted">{user || t("ws.nobody")}</span>
+              {current && <span className="ml-auto text-footnote text-muted">{t("ws.current")}</span>}
             </Button>
           );
         })}
       </div>
       <Button variant="ghost" className="mt-6 w-full" onClick={closeWindow}>
-        Cancel
+        {t("cancel")}
       </Button>
     </Modal>
   );

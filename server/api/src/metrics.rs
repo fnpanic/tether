@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const ENDPOINTS: [&str; 14] = [
+pub const ENDPOINTS: [&str; 15] = [
     "policy", "server_keys", "heartbeat", "audit_conn", "audit_file", "audit_alarm", "diag_upload", "custom_download", "admin",
-    "metrics", "other", "release_index", "status", "team",
+    "metrics", "other", "release_index", "status", "team", "invite",
 ];
 /// The build shown in Manage and `tether_build_info`: `git describe` of the checkout, set by
 /// scripts/build-relay.sh.
@@ -61,6 +61,8 @@ pub fn endpoint(method: &str, url: &str) -> usize {
         ("POST", "/api/audit/file") => 4,
         ("POST", "/api/audit/alarm") => 5,
         ("POST", p) if p.starts_with("/api/diag/") => 6,
+        ("GET", "/q/i") => 14,
+        (_, p) if p.starts_with("/api/invite/") => 14,
         ("GET", p) if p.starts_with("/q/") => 7,
         (_, p) if p.starts_with("/api/admin/") => 8,
         ("GET", "/metrics") => METRICS,

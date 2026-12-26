@@ -4,8 +4,9 @@
 #   backup.sh restore <archive | -> [--replace-live]  puts the files back (-: archive on stdin);
 #                                                     then run install.sh, which starts the relay
 # An archive holds /etc/tether, /var/lib/tether and /var/lib/tether-api, of the releases only the
-# indexes, which restore leaves in the archive. It contains the relay's private key and tokens: 0600 in a folder only root can open, and
-# to be encrypted before it leaves the server.
+# indexes, which restore leaves in the archive, and no invitation
+# links (withdrawn ones must not come back). It contains the relay's private key and tokens: 0600 in
+# a folder only root can open, and to be encrypted before it leaves the server.
 set -euo pipefail
 umask 077
 OUT=/var/backups/tether-relay
@@ -74,6 +75,7 @@ backup() { # sets ARCHIVE
   # as a whole.
   tar -czf "$part" --anchored --exclude='var/lib/tether/*.sqlite3' --exclude='var/lib/tether/*.sqlite3-*' \
     --exclude='var/lib/tether-api/download' --exclude='var/lib/tether-api/tmp/*' --exclude='var/lib/tether-api/qcache/*' \
+    --exclude='var/lib/tether-api/invites.json' \
     --transform='flags=r;s,^copies/,,' --warning=no-file-changed --warning=no-file-removed \
     -C / "${DIRS[@]}" -C "$W" copies/var/lib/tether-api/download \
     $(cd "$W" && find copies/var/lib/tether -type f) || rc=$?

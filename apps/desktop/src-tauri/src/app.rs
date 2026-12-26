@@ -104,14 +104,16 @@ pub fn run(args: Vec<String>) {
             return;
         }
     }
-    // Started by a `--connect` to this device's own ID (cli.rs): the running Tether says why, else this one.
-    if matches!(mode, Mode::Main) && std::env::var_os(cli::OWN_ID_ENV).is_some() {
-        std::env::remove_var(cli::OWN_ID_ENV);
-        #[cfg(any(windows, target_os = "macos"))]
-        if send_to_running(&ctx.config().identifier, OWN_ID_ARG) {
-            return;
+    // Started for a refused link or shortcut (cli.rs): the running Tether says why, else this one.
+    if let (Mode::Main, Ok(code)) = (&mode, std::env::var(cli::REFUSED_ENV)) {
+        std::env::remove_var(cli::REFUSED_ENV);
+        if let Some(text) = cli::refusal_text(&code) {
+            #[cfg(any(windows, target_os = "macos"))]
+            if send_to_running(&ctx.config().identifier, &format!("{REFUSED_ARG}|{code}")) {
+                return;
+            }
+            set_notice(&text);
         }
-        set_notice(security::SELF_REFUSED);
     }
     // Started by the main window's process: the connection window gets no Dock icon of its own,
     // only while the main Dock icon can bring it back (docs/macos.md).
@@ -164,7 +166,9 @@ pub fn run(args: Vec<String>) {
                                 .and_then(|c| security::check_not_self(&c.peer).and_then(|_| policy::check_outgoing()).map(|_| c));
                             match checked {
                                 Ok(c) => {
-                                    let _ = open_session(&handle, &c.peer, &c.conn);
+                                    if let Err(e) = open_session(&handle, &c.peer, &c.conn) {
+                                        notify(&handle, &format!("The session window could not be opened: {e}"));
+                                    }
                                 }
                                 Err(e) => {
                                     hbb_common::log::warn!("link refused: {e}");
@@ -269,7 +273,12 @@ fn second_instance(app: &AppHandle, argv: &[String]) {
     match argv.get(1).map(String::as_str) {
         Some(MINIMIZE_MAIN_ARG) => return host_session_started(app, argv.get(2)),
         Some(SESSION_ENDED_ARG) => return host_session_ended(app),
-        Some(OWN_ID_ARG) => return notify(app, security::SELF_REFUSED),
+        Some(REFUSED_ARG) => {
+            if let Some(text) = argv.get(2).and_then(|c| cli::refusal_text(c)) {
+                notify(app, &text);
+            }
+            return;
+        }
         Some(cli::FORWARD_ARG) => {}
         _ => {
             #[cfg(windows)]
@@ -280,18 +289,21 @@ fn second_instance(app: &AppHandle, argv: &[String]) {
             return;
         }
     }
-    let req = argv.get(2).ok_or_else(|| "empty request".to_owned()).and_then(|h| cli::decode_forward(h));
-    let (c, pw) = match req.and_then(|r| policy::check_outgoing().map(|_| r)) {
+    let (c, pw) = match argv.get(2).ok_or_else(|| "empty request".to_owned()).and_then(|h| cli::decode_forward(h)) {
         Ok(r) => r,
+        // Not in the window: the text can quote what another local process sent.
         Err(e) => return hbb_common::log::warn!("forwarded session refused: {e}"),
     };
+    if let Err(e) = policy::check_outgoing() {
+        return notify(app, &e);
+    }
     match open_session_with(app, &c) {
         Ok(key) => {
             if let (Some(pw), Some(s)) = (pw, sink::get()) {
                 s.set_pending_password(&key, pw);
             }
         }
-        Err(e) => hbb_common::log::warn!("forwarded session: {e}"),
+        Err(e) => notify(app, &format!("The session window could not be opened: {e}")),
     }
 }
 
@@ -307,8 +319,8 @@ fn forward_to_running(identifier: &str, payload: &str) -> bool {
 /// (argv[2]: the connection window's HWND on Windows) and when the last one has ended.
 const MINIMIZE_MAIN_ARG: &str = "--minimize-main";
 const SESSION_ENDED_ARG: &str = "--host-session-ended";
-/// argv[1] a Tether started for a refused `--connect` to the own ID sends to the running one.
-const OWN_ID_ARG: &str = "--own-id-refused";
+/// argv[1] a Tether started for a refused link or shortcut sends to the running one (argv[2]: the code).
+const REFUSED_ARG: &str = "--start-refused";
 
 /// A host session started (`sink.rs`): the main window's process, if running, minimizes it.
 pub fn minimize_main(app: &AppHandle) {
@@ -525,7 +537,7 @@ fn main_fit(cur: (f64, f64), area: Option<(f64, f64)>, advanced: bool) -> ((f64,
 }
 
 fn cm_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let w = base(app, "cm", "/cm")?
+    let w = base(app, "cm", if crate::lang::german() { "/cm?lang=de" } else { "/cm" })?
         .inner_size(380.0, 560.0)
         .resizable(false)
         .always_on_top(true)
@@ -711,9 +723,15 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
         // Listed before the window exists, so two requests at once cannot both miss it. Not held
         // while building: that waits for the main thread, whose Destroyed handler takes this lock.
         open.push((key.clone(), peer.clone(), conn.clone()));
+        if let Some(f) = &c.fingerprint {
+            crate::invites::expect(&key, f);
+        }
         key
     };
-    let forget = |k: &str| WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(x, _, _)| x != k);
+    let forget = |k: &str| {
+        WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(x, _, _)| x != k);
+        crate::invites::forget(k);
+    };
     let label = sink::session_label(&key);
     let mut route = format!("/session/{key}?peer={peer}&conn={conn}");
     if c.view_only {
@@ -721,6 +739,9 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
     }
     if c.relay {
         route.push_str("&relay=1");
+    }
+    if crate::lang::german() {
+        route.push_str("&lang=de");
     }
     let w = match base(app, &label, &route).and_then(|b| {
         b.fullscreen(c.fullscreen)

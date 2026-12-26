@@ -8,11 +8,11 @@ Run it again: `node tools/ui-audit.mjs <desktop|quick|manage> <label> [scenario-
 stand-in for the Tauri IPC), takes a screenshot of each state and checks each one in the page:
 elements clipped by a container that does not scroll, elements outside the window, text cut off
 without an ellipsis, interactive elements covered by another element of the same layer, and a
-page that scrolls sideways. Since round 2 also: a table or control that only fits by scrolling
+page that scrolls sideways; in a German window also any English text of the app. Since round 2 also: a table or control that only fits by scrolling
 sideways inside its box (`hscroll`), a scroll area squeezed below 60 px (`scroll-tiny`), text cut
 with "…" and no tooltip (`ellipsis-notitle`) and a placeholder wider than its empty field
 (`placeholder-cut`); since round 3 a control whose label wraps taller than the control itself
-(`label-spill`: the extra line spills out of the button); since round 4 content wholly past the edge of a box that does not scroll (`cut-off`). Results: `findings.json` next to the screenshots. The run ends
+(`label-spill`: the extra line spills out of the button); since round 4 content wholly past the edge of a box that does not scroll (`cut-off`); since round 5 two notes on top of each other (`notes-overlap`). Results: `findings.json` next to the screenshots. The run ends
 with the count and exits 1 when there are issues; a state it could not reach and a script error in
 the page count as issues. Findings that wait for a fix in the app are in `KNOWN` in the tool: shown,
 not counted; remove the line with the fix. GitHub runs all three apps ([ci.md](ci.md)). `UIAUDIT_OUT` sets the
@@ -26,8 +26,8 @@ Each state in light and dark, at every size of its window:
 | --- | --- | --- |
 | Tether main, Simple | 1000×660 (default), 820×560 (min), 1280×672, 1093×566 (1366×768 at 125 %), 911×464 (at 150 %): work areas, taskbar off | Home, no recent devices, many recent devices, More menu, long ID input, Settings (all 7 sections), Recordings |
 | Tether main, Advanced | 1280×800 (default), 1000×600 (min), 1280×672, 1093×566, 911×464 | 5,000 hosts, no hosts, no match, detail panel, selection bar, palette, tag rules, tag colours, Team, open sessions, keyboard help, Settings |
-| Tether connection window | 380×560 (fixed), 380×464 | two clients, second tab |
-| Tether session | 1280×800 (default), 640×400 (min), 1280×672, 1093×566, 911×464 | toolbar, remote actions menu, lock confirmation, quality menu, statistics, chat; file transfer |
+| Tether connection window, each state in English and German (`…-de`) | 380×560 (fixed), 380×464 | two clients, second tab, chat, new message, recording consent, request for screen, files, camera, command line and network, health agent line, no connection |
+| Tether session, each state in English and German | 1280×800 (default), 640×400 (min), 1280×672, 1093×566, 911×464 | toolbar, every menu, lock and restart confirmation, statistics, chat, notes over the picture, password, waiting, errors, reconnecting, remote restart, Mac permissions, Windows sessions, health agent dialogs, health panel; file transfer: jobs, overwrite, delete, new folder, password, connection lost |
 | TetherQS, each state in English and German (`…-de`) | 420×560 (fixed), 420×464 | idle, password shown, admin access on, click-only, long branding and logo, update and macOS banners, update required, request (long name; screen, files, camera, command line, network), request with banners, refused connection, session, chat with long messages, two sessions, two sessions with chat, recording allowed, Help/Diagnostics, Send to support with an error, recording consent, the health agent's question |
 | Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, signed in with a work account, all 11 pages, a rewritten team activity list, 10,000 devices, 4,500 session events, new group, add technician, new custom app, diagnostics ticket, policy publish sheet |
 
@@ -50,6 +50,9 @@ native decorations; Tether and TetherQS draw their own title bar (decorations of
 | Advanced keyboard help | 911×512, 1093×614 | Done below the window edge | lists scroll; key caps no longer wrap |
 | Session toolbar | 640×400 | toolbar wider than the window, both ends cut off | name and quality label give way under 800 px |
 | Session chat | 640×400 | chat panel covered the toolbar | panel stays below the toolbar |
+| Session password, error and Mac help | 911×464 and smaller | end of the text and the buttons below the window edge | page scrolls |
+| Session toolbar, "Keyboard: this window" | under 1100 px | the note covered toolbar buttons | below the toolbar; the notes over the picture move down while it shows |
+| File transfer, Upload/Download | 640×400 | label wrapped out of the button | one line; the count only from 800 px |
 | File transfer | 640×400 | long host name wrapped in the pane header | truncates (full name in the tooltip) |
 | Manage Devices, Sessions | 911×512 | IDs wrapped mid-number, group picker squeezed to its arrow | IDs on one line, picker keeps its width; the table scrolls sideways inside its card |
 

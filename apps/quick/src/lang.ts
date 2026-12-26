@@ -13,6 +13,13 @@ export const TEXTS = {
   "chat.new": { en: "New message from your technician", de: "Neue Nachricht von Ihrem Techniker" },
   "refused.update": { en: "A connection was refused: update TetherQS first.", de: "Eine Verbindung wurde abgelehnt: Bitte aktualisieren Sie zuerst TetherQS." },
   "refused.off": { en: "Incoming sessions are turned off by your administrator.", de: "Ihr Administrator hat eingehende Verbindungen ausgeschaltet." },
+  // How a technician's install or removal of the health monitoring agent ended.
+  "agent.installed": { en: "The technician installed the health monitoring program on this computer.", de: "Der Techniker hat das Programm zur Überwachung dieses Computers installiert." },
+  "agent.install.failed": { en: "The health monitoring program could not be installed.", de: "Das Programm zur Überwachung dieses Computers konnte nicht installiert werden." },
+  "agent.install.asked": { en: "The technician asked to install the health monitoring program.", de: "Der Techniker wollte das Programm zur Überwachung dieses Computers installieren." },
+  "agent.removed": { en: "The technician removed the health monitoring program from this computer.", de: "Der Techniker hat das Programm zur Überwachung dieses Computers entfernt." },
+  "agent.remove.failed": { en: "The health monitoring program could not be removed.", de: "Das Programm zur Überwachung dieses Computers konnte nicht entfernt werden." },
+  "agent.remove.asked": { en: "The technician asked to remove the health monitoring program.", de: "Der Techniker wollte das Programm zur Überwachung dieses Computers entfernen." },
   "question.closed": { en: "That question is no longer open.", de: "Diese Frage ist nicht mehr offen." },
 
   "id": { en: "ID", de: "ID" },
@@ -23,14 +30,29 @@ export const TEXTS = {
   "password.hide": { en: "Hide password", de: "Passwort verbergen" },
   "password.new": { en: "New password", de: "Neues Passwort" },
   "copy": { en: "Copy {what}", de: "{what} kopieren" },
+  "copy.failed": { en: "Could not copy. Please try again.", de: "Kopieren hat nicht geklappt. Bitte versuchen Sie es noch einmal." },
   "copied": { en: "{what} copied", de: "{what} kopiert" },
+  "offline": {
+    en: "No connection to the support server, so your technician cannot connect yet. Please check your internet connection.",
+    de: "Keine Verbindung zum Support-Server. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte prüfen Sie Ihre Internetverbindung.",
+  },
+  "offline.host": {
+    en: "TetherQS is not working properly, so your technician cannot connect yet. Please close TetherQS and open it again.",
+    de: "TetherQS arbeitet gerade nicht richtig. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte schließen Sie TetherQS und öffnen Sie es noch einmal.",
+  },
   "click.only": { en: "When your technician connects, you will be asked to accept here.", de: "Wenn Ihr Techniker sich verbindet, werden Sie hier um Erlaubnis gefragt." },
+
+  // The invitation page (server/api/src/invite.html) names this link.
+  "invite.link": { en: "I have an invitation code", de: "Ich habe einen Einladungscode" },
+  "invite.code": { en: "Invitation code", de: "Einladungscode" },
+  "invite.use": { en: "OK", de: "OK" },
 
   // One per permission of commands.rs PERMS (its test checks that).
   "perm.keyboard": { en: "Control mouse and keyboard", de: "Maus und Tastatur steuern" },
   "perm.clipboard": { en: "Use the clipboard", de: "Zwischenablage benutzen" },
   "perm.file": { en: "Transfer files", de: "Dateien übertragen" },
-  "perm.audio": { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
+  // A Mac sends its microphone, not what its speakers play.
+  "perm.audio": navigator.userAgent.includes("Mac") ? { en: "Microphone", de: "Mikrofon" } : { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
   "perm.restart": { en: "Restart this computer", de: "Diesen Computer neu starten" },
   "perm.block_input": { en: "Block my mouse and keyboard", de: "Meine Maus und Tastatur sperren" },
   "perm.recording": { en: "Record the session", de: "Sitzung aufzeichnen" },
@@ -115,6 +137,8 @@ export const TEXTS = {
   "diag.app": { en: "Custom app", de: "Angepasste App" },
   "diag.version": { en: "Version", de: "Version" },
   "diag.updates": { en: "Updates", de: "Updates" },
+  "diag.fingerprint": { en: "Fingerprint", de: "Fingerabdruck" },
+  "diag.fingerprint.how": { en: "Your technician sees the same characters during a session.", de: "Ihr Techniker sieht während einer Sitzung dieselben Zeichen." },
   "diag.connection": { en: "Connection", de: "Verbindung" },
   "diag.connecting": { en: "Connecting to the server…", de: "Verbindung zum Server wird aufgebaut …" },
   "diag.server": { en: "Server", de: "Server" },

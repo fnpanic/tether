@@ -27,6 +27,8 @@ try {
       netsh interface portproxy add v4tov4 listenport=9235 listenaddress=0.0.0.0 connectport=9232 connectaddress=127.0.0.1 | Out-Null
       Get-NetFirewallRule -DisplayName 'Test CDP tech' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
       New-NetFirewallRule -DisplayName 'Test CDP tech' -Direction Inbound -Protocol TCP -LocalPort 9235 -RemoteAddress LocalSubnet -Action Allow | Out-Null
+      # The PC's address changes when it restarts: the rule for TetherQS must not name the old one.
+      Set-NetFirewallRule -DisplayName 'Test CDP' -RemoteAddress LocalSubnet -ErrorAction SilentlyContinue
       "installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
     }
   }

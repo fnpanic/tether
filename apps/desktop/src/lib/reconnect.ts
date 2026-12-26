@@ -1,3 +1,5 @@
+import { fromCore, t } from "./lang";
+
 /**
  * Viewer reconnect policy. Pure: Session.tsx feeds it failures and runs the timers.
  *
@@ -26,7 +28,7 @@ export type FailureKind = "retryable" | "transient" | "fatal";
 /** Transport failures the core does not flag as retryable ("Failed to connect via relay…"). */
 const TRANSPORT = /failed|timeout|timed out|reset|refused|handshake|connect|relay|network|unreachable|closed|io error|os error/i;
 
-const FATAL = /password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa/i;
+const FATAL = /password|reject|denied|declin|manually|not allowed|restricted|policy|locked|update|upgrade|version|incoming only|mismatch|2fa|used the invitation/i;
 
 export function classify(m: { type: string; title: string; text: string; retry?: boolean }): FailureKind {
   const t = m.text.toLowerCase();
@@ -40,6 +42,24 @@ export function classify(m: { type: string; title: string; text: string; retry?:
   // Such a failure while reconnecting (the relay is still restarting) must not end the series.
   if (m.type === "error" && TRANSPORT.test(m.text)) return "transient";
   return "fatal";
+}
+
+/** Whether "Try again" makes sense: always, except after a decision by the other side or by policy. */
+export const canRetry = (m: { type: string; title: string; text: string }) => classify({ ...m, retry: true }) !== "fatal";
+
+/** The core's failure texts in words that say whose side it is on and what to do. */
+export function failureText(text: string): string {
+  const s = text.toLowerCase();
+  if (s.includes("offline")) return t("fail.offline");
+  if (s.includes("not exist")) return t("fail.noid");
+  if (s.includes("manually")) return t("fail.ended");
+  if (s.includes("rejected") || s.includes("denied")) return t("fail.declined");
+  if (s.includes("via rendezvous server") || s.includes("direct connection to remote") || s.endsWith("via relay server: timeout"))
+    return t("fail.noanswer");
+  if (/websocket|deadline|os error|resolve|via relay|http error|dns/.test(s)) return t("fail.server");
+  if (s.includes("timeout") || s.includes("timed out")) return t("fail.timeout");
+  if (s.includes("reset by the peer") || s.includes("closed")) return t("fail.interrupted");
+  return fromCore(text);
 }
 
 export interface Series {

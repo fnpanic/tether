@@ -6,10 +6,13 @@ import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
 import { ConnectionManager } from "./pages/ConnectionManager";
 import { inTauri, invoke } from "./lib/ipc";
+import { lang, t } from "./lib/lang";
 import { useMode } from "./lib/mode";
 import { useToast } from "./components/ui";
 import { errorText } from "./lib/policy";
 import { AgentConsentDialog } from "./components/AgentHere";
+import { InviteDialog } from "./components/InviteDialog";
+import { useInviteWatch } from "./lib/invite";
 
 // Advanced mode is its own chunk: the simple home view never downloads or parses it.
 const Hosts = React.lazy(() => import("./pages/Hosts").then((m) => ({ default: m.Hosts })));
@@ -25,8 +28,9 @@ function Main() {
   useEffect(() => {
     invoke("main_window_fit", { advanced: mode === "advanced" }).catch(() => {});
   }, [mode]);
-  // Messages from outside the page (a refused `--connect` to this device's own ID): app.rs notify.
+  // Messages from outside the page (a refused link or shortcut): app.rs notify.
   const toast = useToast();
+  useInviteWatch(toast.show);
   useEffect(() => {
     const take = () => invoke<string | null>("take_notice").then((m) => m && toast.show(errorText(m)), () => {});
     if (!inTauri) return;
@@ -46,12 +50,14 @@ function Main() {
       {mode === "advanced" ? lazyHosts : <Home />}
       {/* The health agent's pre-dialog, in either view (agent_elevated.rs). */}
       <AgentConsentDialog onNotice={toast.show} />
+      <InviteDialog />
       {toast.node}
     </>
   );
 }
 
 applyTheme();
+document.documentElement.lang = lang;
 
 function route() {
   const hash = window.location.hash.replace(/^#/, "") || "/";
@@ -75,10 +81,10 @@ class Crash extends React.Component<{ children: React.ReactNode }, { error: stri
     if (!this.state.error) return this.props.children;
     return (
       <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-ink">
-        <div className="text-callout font-semibold">Something went wrong in this window</div>
+        <div className="text-callout font-semibold">{t("crash")}</div>
         <pre className="max-h-48 max-w-full overflow-auto whitespace-pre-wrap text-left font-mono text-footnote text-muted">{this.state.error}</pre>
         <button className="rounded-full bg-accent px-4 py-1.5 text-caption text-on-accent" onClick={() => location.reload()}>
-          Reload
+          {t("crash.reload")}
         </button>
       </div>
     );

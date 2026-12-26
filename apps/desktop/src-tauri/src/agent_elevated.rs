@@ -1197,7 +1197,7 @@ pub mod win {
     }
 
     /// This process's user as a SID string.
-    fn user_sid() -> Result<String, String> {
+    pub(crate) fn user_sid() -> Result<String, String> {
         unsafe {
             let mut tok: HANDLE = null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {

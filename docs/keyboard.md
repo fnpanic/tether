@@ -56,8 +56,8 @@ is active: Win, Win+R / E / D / …, Alt+Space, Alt+Esc, Ctrl+Esc, Print, Ctrl+S
 the context-menu key, and Alt+Tab if **Send Alt+Tab** is on.
 
 - The hook is installed when the session window gets the focus and removed when it loses it
-  (another window, minimized, closed), when a text field in the window (chat) gets the focus, and
-  when the setting is turned off.
+  (another window, minimized, closed), when a text field in the window (chat) gets the focus, while
+  a question of the window is open, and when the setting is turned off.
 - **Local escape: Ctrl+Alt+Home** gives the keys back to this PC (the hook is removed) until you
   click into the remote picture again or the window gets the focus again. It also moves the
   keyboard to the session toolbar, see [Local keyboard](#local-keyboard-ctrlalthome).
@@ -75,11 +75,31 @@ places that refuse a paste: the sign-in screen, an administrator prompt, some pa
 - At most 4,096 characters; a longer text is refused with a message and nothing is typed.
 - Between two lines the Enter key is pressed. One line break at the very end is left out, so a copied password
   is not sent off by itself.
-- It does not work in console windows (Command Prompt, PowerShell) yet
-  ([unattended.md](unattended.md#open)).
+- **Console windows** (Command Prompt, PowerShell, Windows Terminal) take real key presses instead of
+  characters. A host from 0.7.1 on sees that such a window is in the foreground and types with the keyboard
+  layout of that window, whatever layout the technician has: Shift, AltGr (`@ \ { } [ ] | ~ €` on a German
+  keyboard) and dead keys (`^`, `` ` ``, `´`, `é`) included. A character the layout does not have is typed as an
+  Alt code (Alt+0228 for ä on a US keyboard) in a classic console and sent as a character in Windows
+  Terminal. To hosts before 0.7.1, paste through the shared clipboard instead.
+- Not covered in console windows: characters a classic console's code page lacks (emoji, for example);
+  Chinese, Japanese, Korean and Vietnamese input, where characters are sent as in other windows; the window of
+  a virtual machine, other terminal programs and a console inside another program; a console started as
+  administrator while Tether on the host is not (no key reaches it at all: use admin access). A tab in
+  the text is the Tab key, which completes a name at a prompt.
 - The entry is missing in a View only session and while the other person has turned control off.
 - The app reads the clipboard itself (`session_type_clipboard`); the text goes neither to the page
   nor into a log.
+
+## Shared clipboard
+
+What is copied on one side can be pasted on the other while **Use clipboard** is on.
+
+- With several sessions open, a copy on this computer goes to every session that allows the clipboard,
+  and a copy on any of those computers comes here. Closing one session changes nothing for the others.
+- One copy may have 4 MB (compressed). A larger one is not sent, because it would hold up picture and
+  input; if only a picture or the formatting is too much, the text still arrives. The technician gets a
+  notice, at most every 30 seconds: "What was copied is too large for the shared clipboard (over 4 MB).
+  Send it as a file instead." A side before 0.7.1 still sends copies of any size.
 
 ## Local keyboard (Ctrl+Alt+Home)
 
@@ -94,6 +114,9 @@ or without the hook):
   toolbar shows "Keyboard: this window, Esc to return".
 - **Tab** and the **arrow keys** move along the toolbar and through an open menu, **Enter** /
   **Space** press the focused button.
+- An open question (lock, restart, health monitoring agent) has the keys too, without the chord:
+  **Tab** and **Enter** work its buttons, **Escape** cancels it, and nothing goes to the remote
+  computer until it is answered. Opening the chat puts the keys into its field.
 - **Escape** closes an open confirmation (lock, restart) first, then an open menu, then gives the
   keyboard back to the remote computer. A click into the picture gives it back too.
 - With **Send system keys** on (Windows) the hook swallows the chord, so the page never sees it:

@@ -203,6 +203,10 @@ async function recordingAndTyping(browser, name) {
   await emit("record_status", { start: false });
   check(tag("a recording that cannot be written ends and says why"), await until(async () => (await p.getByText(/^Recording stopped: the file could not be written/).isVisible()) && (await not.isVisible()) && !(await rec.isVisible()), 2000));
 
+  const large = { type: "info", title: "tether-clipboard-large", text: "What was copied is too large.", retry: false };
+  await emit("msgbox", large);
+  check(tag("a copy too large to send is reported, the session goes on"), await until(async () => (await p.getByText(large.text).isVisible()) && (await p.locator("canvas").isVisible()), 2000));
+
   const menu = p.getByRole("button", { name: "Keyboard", exact: true });
   const open = async () => {
     if (!(await menu.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click();
@@ -211,13 +215,172 @@ async function recordingAndTyping(browser, name) {
   const type = p.getByRole("menuitem", { name: /^Type clipboard text/ });
   await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"), 5000);
   await open();
-  check(tag("Type clipboard text names its limit"), /Does not work in console windows/.test(await type.innerText()));
+  check(tag("Type clipboard text names its limit"), /For console windows .* needs version 0\.7\.1/.test(await type.innerText()));
   await type.click();
   check(tag("Type clipboard text asks the backend for it"), await until(async () => (await calls("session_type_clipboard")).length === 1, 2000));
   await emit("permission", { name: "keyboard", value: false });
   await sleep(200);
   await open();
   check(tag("not offered while the host takes no input"), (await p.getByRole("menuitemcheckbox").first().isVisible()) && !(await type.isVisible()));
+  await p.close();
+}
+
+/** Who gets the keys (chat, a question, the remote computer), touch drags, the saved quality, failures. */
+async function inputAndErrors(browser, name) {
+  const tag = (s) => `[${name}] ${s}`;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, hasTouch: true });
+  const p = await ctx.newPage();
+  await p.addInitScript(() => (window.__mockCalls = []));
+  await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571`, { timeout: 120000 });
+  const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  const clear = () => p.evaluate(() => (window.__mockCalls.length = 0));
+  const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+  const shown = () => until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"));
+  const tool = async (label) => {
+    const b = p.getByRole("button", { name: label });
+    // The toolbar may open by itself between the look and the click; its handle is gone then.
+    if (!(await b.isVisible())) await p.getByRole("button", { name: "Show toolbar" }).click({ timeout: 2000 }).catch(() => {});
+    await b.click();
+  };
+  const paused = async () => (await calls("session_keyboard")).map((c) => c.pause).filter((v) => v !== undefined).at(-1);
+  const focused = () => p.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.tagName);
+  await shown();
+
+  await p.mouse.click(640, 400);
+  await tool("Pin toolbar");
+  await tool(/^Chat/);
+  await clear();
+  await p.keyboard.type("my pw");
+  const field = p.getByRole("textbox", { name: "Message" });
+  check(tag("chat: opening it takes the keys, none goes to the host"), (await field.inputValue()) === "my pw" && (await calls("session_key")).length === 0, JSON.stringify(await calls("session_key")));
+  await p.getByRole("button", { name: "Send", exact: true }).click();
+  check(tag("chat: Send clears the field and the focus is back in it"), await until(async () => (await field.inputValue()) === "" && (await focused()) === "Message", 1000), await focused());
+  await p.getByRole("button", { name: "Close chat" }).click();
+  await p.keyboard.press("a");
+  check(tag("chat closed: the keys are the host's again"), (await calls("session_key")).filter((c) => c.code === "KeyA").length === 2 && (await paused()) === false);
+
+  const dialog = p.getByRole("dialog", { name: "Restart the remote device?" });
+  const restart = async () => {
+    await tool("Remote actions");
+    await p.getByRole("button", { name: /^Restart…/ }).click();
+    await dialog.waitFor();
+    await clear();
+  };
+  await restart();
+  await p.keyboard.type("x");
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Escape");
+  check(tag("question open: no key goes to the host, Escape cancels"), (await calls("session_key")).length === 0 && !(await dialog.isVisible()), JSON.stringify(await calls("session_key")));
+  await p.keyboard.press("b");
+  check(tag("question answered: the picture has the keys again"), (await focused()) === "CANVAS" && (await paused()) === false && (await calls("session_key")).length === 2, await focused());
+  await restart();
+  await p.mouse.click(300, 600);
+  check(tag("question open: a click into the picture does not resume the system keys"), !(await calls("session_keyboard")).some((c) => c.pause === false), JSON.stringify(await calls("session_keyboard")));
+  await p.keyboard.type("y");
+  check(tag("and no key goes to the host after it"), (await calls("session_key")).length === 0 && (await dialog.isVisible()));
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await p.keyboard.press("Enter");
+  check(tag("Enter on Cancel answers it, nothing is restarted"), !(await dialog.isVisible()) && (await calls("session_key")).length === 0 && (await calls("session_restart_remote")).length === 0);
+
+  if (name === "chromium") {
+    // Playwright has no touch drags: the browser's own input protocol, as a finger on the glass.
+    const cdp = await ctx.newCDPSession(p);
+    const touch = (type, at) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+    for (const end of ["touchEnd", "touchCancel"]) {
+      await clear();
+      await touch("touchStart", [400, 300]);
+      for (let i = 1; i <= 10; i++) await touch("touchMove", [400 + i * 10, 300 + i * 5]), await sleep(20);
+      await touch(end);
+      await sleep(200);
+      const m = (await calls("session_mouse")).map((c) => c.mask);
+      const got = await calls("session_mouse");
+      check(tag(`touch drag (${end}): one press, moves, one release at the last place`), m.filter((x) => x === 9).length === 1 && m.filter((x) => x === 10).length === 1 && m.lastIndexOf(10) > m.lastIndexOf(9) && m.filter((x) => x === 0).length >= 3 && got.find((c) => c.mask === 10).x === got.filter((c) => c.mask === 0).at(-1).x, JSON.stringify(m));
+    }
+  }
+
+  // The app's own long notice: 82 characters are 7.4 s.
+  const notice = "The Tether window on the remote computer can only be used by the person at that computer.";
+  await emit("msgbox", { type: "info", title: "tether-own-window", text: notice, retry: false });
+  await sleep(5000);
+  check(tag("a long notice is still there after 5 s"), await p.getByText(notice).isVisible());
+
+  await tool("Statistics");
+  const theirs = await p.getByTestId("fingerprint").textContent();
+  /** In the page: on how many lines the text of `el` stands. */
+  const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
+  const theirLines = await p.getByTestId("fingerprint").evaluate(lines);
+  await p.locator('button[title="Image quality"]').click();
+  await p.getByRole("button", { name: /^Speed/ }).click();
+  await p.reload();
+  await shown();
+  check(tag("the quality saved for the computer is shown in the next session"), await until(async () => /Speed/.test(await p.locator('button[title="Image quality"]').innerText()), 3000), await p.locator('button[title="Image quality"]').innerText());
+
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true });
+  check(tag("reconnecting: says interrupted, not that the other side left"), await until(() => p.getByText("The connection was interrupted.").isVisible(), 1000));
+  // ---- The Health panel and its text field.
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/#/session/mock4?peer=327660915`);
+  await shown();
+  await p.mouse.click(300, 600);
+  await tool(/^Health: /);
+  await p.getByText("Loading report…").waitFor({ state: "hidden" });
+  check(tag("health panel: only shows, no action that would ask a question over the picture"), (await p.getByRole("dialog", { name: "Health" }).getByRole("button", { name: /^(Link to this host|Unlink|Remove)/ }).count()) === 0);
+  await p.getByRole("button", { name: "History (90 days)" }).click();
+  await p.getByRole("textbox", { name: "Filter history by check" }).click();
+  await clear();
+  await p.keyboard.type("disk");
+  check(tag("health filter: the field gets the text, the host nothing"), (await p.getByRole("textbox", { name: "Filter history by check" }).inputValue()) === "disk" && (await calls("session_key")).length === 0, JSON.stringify(await calls("session_key")));
+
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?nohost=1#/session/mock2?peer=902114538`);
+  await until(async () => (await calls("session_start")).length > 0);
+  for (const [text, retry] of [["Remote desktop is offline", true], ["Failed to connect via rendezvous server", true], ["Connection not allowed", false]]) {
+    await emit("msgbox", { type: "error", title: "Connection Error", text, retry: false });
+    const again = p.getByRole("button", { name: "Try again" });
+    check(tag(`first connect, "${text}": Try again ${retry ? "offered" : "not offered"}`), (await until(() => p.getByRole("alert").isVisible(), 1000)) && (await sleep(100), await again.isVisible()) === retry);
+  }
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?nohost=1#/session/mock3?peer=902114538&conn=file-transfer`);
+  await until(async () => (await calls("session_start")).length > 0);
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Failed to connect via rendezvous server", retry: false });
+  check(tag("file window, first connect: says what to do, Try again"), await until(async () => (await p.getByText(/The remote device did not answer/).isVisible()) && (await p.getByRole("button", { name: "Try again" }).isVisible()), 1000));
+
+  // ---- The main window: own fingerprint, a clipboard that refuses, offline.
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?status=-2#/`);
+  await p.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("refused")) } }));
+  check(tag("offline: said, with what to do"), await until(async () => (await p.getByTestId("status").innerText()) === "Offline" && (await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  await p.getByRole("button", { name: "Copy ID" }).click();
+  check(tag("a failed copy is not called copied"), (await until(() => p.getByText(/^Could not copy/).isVisible(), 1000)) && !(await p.getByText("ID copied").isVisible()));
+  await sleep(2400);
+  check(tag("its message is still there after 2.5 s"), await p.getByText(/^Could not copy/).isVisible());
+  await p.getByRole("button", { name: "Settings" }).click();
+  const own = p.getByTestId("fingerprint");
+  check(tag("own fingerprint: the characters a technician's window shows for this host, complete"), (await until(() => own.isVisible(), 2000)) && (await own.textContent()) === theirs && /^([0-9a-f]{4} ){15}[0-9a-f]{4}$/.test(theirs), theirs);
+  check(tag("on the same four lines in both windows (and in TetherQS, tools/ui-audit.mjs)"), theirLines === 4 && (await own.evaluate(lines)) === 4, `${theirLines}`);
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?status=-1#/`);
+  check(tag("hosting process gone: said, the network is not blamed"), await until(async () => (await p.getByText(/^Tether's background process does not answer/).isVisible()) && !(await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  await ctx.close();
+}
+
+/** On a German system: the smallest window, the shortcut to the toolbar, a refusal in the core's words. */
+async function german(browser, name) {
+  const tag = (s) => `[${name}] German window: ${s}`;
+  const p = await browser.newPage({ viewport: { width: 640, height: 400 } });
+  await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&lang=de`, { timeout: 120000 });
+  await until(() => p.evaluate(() => getComputedStyle(document.querySelector("canvas")).opacity === "1"));
+  await p.mouse.click(320, 300);
+  await p.keyboard.press("Control+Alt+Home");
+  check(tag("Ctrl+Alt+Home gives the keyboard to the toolbar"), await until(() => p.getByText("Tastatur: dieses Fenster").isVisible(), 2000));
+  const out = await p.evaluate(() => [...document.querySelectorAll("button")].map((b) => [b.getAttribute("aria-label") ?? b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.width && (r.left < 0 || r.right > innerWidth)).map(([n]) => n));
+  check(tag("every button of the toolbar is inside"), out.length === 0 && (await p.evaluate(() => document.documentElement.lang)) === "de", out.join(", "));
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/?nohost=1#/session/mock2?peer=902114538&lang=de`);
+  for (const [text, shown] of [["Connection not allowed", "Verbindung nicht erlaubt"], ["Maintenance until noon", "Maintenance until noon"]]) {
+    await until(() => p.evaluate(async (text) => ((await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", title: "Connection Error", text, retry: false }), !!document.querySelector("[role=alert]")), text));
+    check(tag(`"${text}" is shown as "${shown}"`), await until(async () => (await p.getByRole("alert").innerText()).includes(shown), 2000), await p.getByRole("alert").innerText());
+  }
   await p.close();
 }
 
@@ -410,6 +573,8 @@ async function run(name) {
   await monitors(browser, name);
   await windowsSessions(browser, name);
   await recordingAndTyping(browser, name);
+  await inputAndErrors(browser, name);
+  await german(browser, name);
   await fileTransfers(browser, name);
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await p.addInitScript(() => (window.__mockCalls = []));
