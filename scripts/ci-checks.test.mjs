@@ -18,6 +18,7 @@ test("only the jobs that read a changed file run", () => {
   assert.equal(on("apps/desktop/src-tauri/src/oidc.rs"), "desktop manage");
   assert.equal(on("apps/desktop/src-tauri/src/proxy.rs"), "desktop manage");
   assert.equal(on("crates/tether-trust/src/lib.rs"), "desktop manage server");
+  assert.equal(on("server/api/src/teamaudit.rs"), "manage server");
 });
 
 test("a file no rule knows runs everything", () => {

@@ -40,6 +40,13 @@ xz2 = { version = "0.1", features = ["static"] }
 url = "2"
 getrandom = "0.2"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
+# The service only. The relay's web server (its patches: server/api/Cargo.toml).
+tiny_http = { version = "0.12", optional = true }
+# Shuts a worker into its person's folder; nothing in the tree does it.
+landlock = { version = "0.4", optional = true }
+# Both already in the tree: process limits, signals; HMAC-SHA1 of authenticator codes (via rustls).
+libc = { version = "0.2", optional = true }
+ring = { version = "0.17", optional = true }
 
 # Already in the tree (0.61 via tauri); the private server key file gets a user-only DACL.
 [target.'cfg(windows)'.dependencies]
@@ -56,7 +63,7 @@ lzma-rs = "0.3"
 [features]
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:keyring"]
-service = ["tokio/rt-multi-thread"]
+service = ["tokio/rt-multi-thread", "dep:tiny_http", "dep:landlock", "dep:libc", "dep:ring"]
 custom-protocol = ["desktop", "tauri?/custom-protocol"]
 
 # Key unlock runs argon2id with 64 MiB; unoptimised it takes many seconds.
@@ -69,5 +76,8 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+tiny_http = { path = "../../../server/api/patched/tiny_http" }
 
 [workspace]

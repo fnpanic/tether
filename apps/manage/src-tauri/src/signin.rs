@@ -19,8 +19,17 @@ pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// The admin public key of this PC's vault, remembered at unlock (`admin-key.pub`): the relays'
 /// sign-in settings are verified with it and the compiled-in keys.
 pub static VAULT_PUB: Mutex<Option<VerifyingKey>> = Mutex::new(None);
-/// The key this run's sign-in session is bound to.
+/// The key this run's sign-in session is bound to; a worker of the service for a local account was
+/// given that account's ([`GIVEN`]).
+#[cfg(feature = "desktop")]
 pub static SESSION_KEY: LazyLock<SigningKey> = LazyLock::new(tether_trust::generate_key);
+#[cfg(feature = "service")]
+pub static SESSION_KEY: LazyLock<SigningKey> = LazyLock::new(|| GIVEN.get().cloned().unwrap_or_else(tether_trust::generate_key));
+#[cfg(feature = "service")]
+pub static GIVEN: std::sync::OnceLock<SigningKey> = std::sync::OnceLock::new();
+/// Who the relays say that key is (worker.rs), for a local account of the service.
+#[cfg(feature = "service")]
+pub static PERSON: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 
 const ADMIN_PUB_FILE: &str = "admin-key.pub";
 
@@ -36,6 +45,10 @@ fn dir() -> PathBuf {
 /// Who is signed in: the relays' answer to the sign-in (`name`, `manage`, …). Every "is somebody
 /// signed in" of Manage asks this.
 pub fn person() -> Option<serde_json::Value> {
+    #[cfg(feature = "service")]
+    if let Some(p) = PERSON.lock().unwrap().clone() {
+        return Some(p);
+    }
     crate::oidc::me()
 }
 
@@ -85,13 +98,17 @@ pub fn signing_roles() -> Option<Vec<String>> {
 /// session; none when no relay confirms the session (signing is then refused).
 fn roles_at(relays: &[String]) -> Vec<String> {
     for relay in relays {
-        if let Ok((200, b)) = signed(relay, "GET", "/api/team/me", b"") {
+        if let Ok((200, b)) = me_at(relay) {
             return serde_json::from_slice::<serde_json::Value>(&b).ok().and_then(|v| serde_json::from_value(v["manage"].clone()).ok()).unwrap_or_default();
         }
     }
     Vec::new()
 }
 
+/// What `relay` answers this run's key to `GET /api/team/me`.
+pub fn me_at(relay: &str) -> R<(u16, Vec<u8>)> {
+    signed(relay, "GET", "/api/team/me", b"")
+}
 
 fn client(relay: &str) -> R<reqwest::blocking::Client> {
     let mut b = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent(concat!("tether-manage/", env!("CARGO_PKG_VERSION")));

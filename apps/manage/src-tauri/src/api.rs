@@ -319,6 +319,10 @@ async fn finish(res: reqwest::Result<reqwest::Response>) -> Result<Vec<u8>, Stri
 
 async fn read_body(res: reqwest::Response) -> Result<Vec<u8>, String> {
     let (status, bytes) = read_all(res).await?;
+    #[cfg(feature = "service")]
+    if status == 401 {
+        crate::worker::REFUSED.store(true, Ordering::SeqCst);
+    }
     if (200..300).contains(&status) {
         Ok(bytes)
     } else {

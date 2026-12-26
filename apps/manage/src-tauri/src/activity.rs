@@ -14,6 +14,7 @@
 //! record (each one's hash is the `prev` of the next, so a record changed before the stored head
 //! breaks the chain there) and on from it. Records that do not are left out and counted in a
 //! warning. With no stored head yet (the first read), the chain back from the newest record read.
+//! The service's own log (teamaudit.rs, the same format) is one more source there, checked the same.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -218,7 +219,19 @@ struct Raw {
     records: Vec<Box<RawValue>>,
 }
 
+/// The logs shown: every relay's, and in the service build the service's own.
+fn sources(app: &App) -> Vec<String> {
+    #[cfg(feature = "service")]
+    return [app.servers(), vec![crate::service::SOURCE.to_owned()]].concat();
+    #[cfg(not(feature = "service"))]
+    app.servers()
+}
+
 async fn page_bytes(app: &App, relay: &str, q: &str) -> R<Vec<u8>> {
+    #[cfg(feature = "service")]
+    if relay == crate::service::SOURCE {
+        return crate::service::own_log(q);
+    }
     app.call_on(relay, "GET", &format!("/api/admin/team-audit?{q}"), Vec::new(), "application/json").await
 }
 
@@ -306,7 +319,8 @@ pub async fn team_activity(app: State<'_, App>, filter: Option<Filter>, deep: Op
 
 async fn activity(app: &App, filter: Filter, deep: bool) -> R<Value> {
     let pages = if deep { DEEP_PAGES } else { VERIFY_PAGES };
-    let servers = app.relays()?;
+    app.relays()?;
+    let servers = sources(app);
     let heads = load(app);
     let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &filter, pages))).await;
     let (mut all, mut relays, mut heads_new) = (Vec::new(), Vec::new(), heads.clone());
@@ -337,7 +351,7 @@ pub async fn team_activity_accept(app: State<'_, App>, server: String) -> R<()> 
 }
 
 async fn accept(app: &App, server: &str) -> R<()> {
-    if !app.servers().iter().any(|s| s == server) {
+    if !sources(app).iter().any(|s| s == server) {
         return Err("This relay is not in the relay list.".into());
     }
     let mut heads = load(app);

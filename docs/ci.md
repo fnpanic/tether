@@ -54,7 +54,7 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | User interfaces | `npx tsc --noEmit && npm test` in `apps/desktop`, `apps/quick`, `apps/manage` |
 | Browser tests | `npx playwright-core install chromium-headless-shell webkit && npm run test:ui` in `apps/desktop` (needs `npm ci` in `apps/quick` too) |
 | Layout | `node tools/ui-audit.mjs <desktop\|quick\|manage> <label>` ([ui-audit.md](ui-audit.md)) |
-| Tether Manage | `cargo test --locked` in `apps/manage/src-tauri` (Windows); its service build (Linux): `cargo test --locked --no-default-features --features service` |
+| Tether Manage | `cargo test --locked` in `apps/manage/src-tauri` (Windows); its service build (Linux): `cargo test --locked --no-default-features --features service`, with `TETHER_API` naming a `tether-api` built in `server/api` (without it the tests against real relays are left out) |
 | SCTP and TURN | `cargo test --locked --lib` in `crates/webrtc-sctp` and `server/patched/turn` |
 | Chart and alert rules | `scripts/fetch-monitoring-tools.sh <tools> files`, then `scripts/test-deploy-files.sh <tools>` (needs `helm` too) |
 | Monitoring installer | `scripts/test-monitoring-install.sh <tools>` (Linux, no root; installs nothing) |

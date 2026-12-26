@@ -87,11 +87,11 @@ impl Connection {
         }
     }
 
-    pub(crate) fn set_read_timeout(&self, t: Option<std::time::Duration>) -> std::io::Result<()> {
+    pub(crate) fn set_timeouts(&self, t: Option<std::time::Duration>) -> std::io::Result<()> {
         match self {
-            Self::Tcp(s) => s.set_read_timeout(t),
+            Self::Tcp(s) => s.set_read_timeout(t).and_then(|_| s.set_write_timeout(t)),
             #[cfg(unix)]
-            Self::Unix(s) => s.set_read_timeout(t),
+            Self::Unix(s) => s.set_read_timeout(t).and_then(|_| s.set_write_timeout(t)),
         }
     }
 

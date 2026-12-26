@@ -284,6 +284,46 @@ every key entry outside the state lock, at most two at a time (`429 busy` beyond
 entries and 256 KiB per document (a plain roster 500 and 64 KiB), 5 000 sessions; body limit 512 KiB
 (tags); `team/team.json`, `team/sessions.json` and `team/tags.json` are `0600`.
 
+### Tether Manage as a service (0.8.0)
+
+`tether-manage-server` offers part of Tether Manage in the browser, to several people, from an own
+small Linux server. It signs and publishes nothing and has no vault: a policy, team document or
+release from it is a proposal that a key holder signs on a PC. Its command list is in
+`apps/manage/src-tauri/src/service.rs`; anything else is `404`.
+
+- **People.** An administrator of the server makes an account and hands over a link (one use, 24
+  hours). The person sets a password (14 characters or more) and an authenticator. The account's
+  Ed25519 key is made then and sealed together with the authenticator's secret (argon2id, 64 MiB;
+  XChaCha20-Poly1305) under that password: the server's disk alone gives no key, but lets somebody
+  try passwords. The key can do nothing until a key holder has compared its fingerprint and put it
+  into the signed team document with Tether Manage roles. Every relay asked must name the same person
+  and roles. Each code works once; five tries a minute per account, twenty per address; every
+  refusal of a name, password or code reads the same.
+- **One process per person.** Only it holds the opened key. It gets the password over a pipe, may
+  allocate 256 MiB, and shuts itself in with Landlock: it can open that person's folder, read the
+  service's log and the system's files, and start no program. It asks the relays again every 50
+  seconds and after each refused request, and ends when the entry is gone, or after ten minutes
+  without any relay's answer. That needs Linux 6.2: before it Landlock does not cover emptying
+  a file, so a worker taken over could empty the log or somebody else's files, though not read or
+  write them; every page then says so, as it does without any Landlock. Before Linux 6.12 such a
+  worker can also end the service's other processes.
+- **Browser.** The session is a random token in a `__Host-` cookie (`Secure`, `HttpOnly`,
+  `SameSite=Strict`), kept only as its hash: 15 minutes without use, 10 hours at most. Requests need
+  the service's own `Host` and `Origin` and JSON. The service speaks plain HTTP on `127.0.0.1`
+  behind a web server with TLS, and refuses requests from anywhere but there and `TRUSTED_PROXY`.
+- **Its log** (`audit/<day>.jsonl`) has the form of the team audit log, but the service *fails
+  closed*: a change is on the disk before it is sent, and is refused, like a sign-in, when it cannot
+  be written; reading goes on with a warning. Notes, documents, passwords, codes and names of
+  unknown accounts are not in it. At each sign-in, each sign-out and every hour somebody is signed in,
+  the log's head goes to the relays, signed with the log's own key. `audit-check` compares a copy of the log with these
+  heads: a line before a kept head cannot be changed unnoticed, lines after the newest one can. Days that
+  are missing though the service would still keep them are a fault too. The result of a change
+  is what the relays said: `207` with the relays in `failed` when only some took it.
+
+Whoever has root on that server, or runs code as the service's user, acts as the people signed in
+at that time, within their roles, and can record passwords as they are typed. They get no signing key, and what they propose still
+needs a key holder's signature. Keep the service on the office network or a VPN.
+
 ### Device status (health reports)
 
 A monitoring agent on a machine can report its health to the relay ([docs/health.md](docs/health.md),
@@ -851,8 +891,8 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   the connection closed with `Connection: close` (tiny_http, patched in
   `server/api/patched/tiny_http`, used to read the
   rest, and allocated the whole declared `Content-Length` to do so, so one request with a huge one
-  ended the process). The patch also gives each accepted connection a 30 s read timeout (stalled
-  request heads, small bodies and idle keep-alive connections are dropped), serves a burst of
+  ended the process). The patch also gives each accepted connection a 30 s read and write timeout (stalled
+  request heads, small bodies, idle keep-alive connections and clients that do not read their answer are dropped), serves a burst of
   connections at once and bounds the request head (a line over 8 KiB, more than 100 headers or
   over 64 KiB in all: `431`, closed; unbounded, a few dozen 1 MB headers had the process
   killed at MemoryMax). Caddy refuses heads over 32 KB (`max_header_size`), nginx lines over

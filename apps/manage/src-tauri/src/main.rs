@@ -1,5 +1,5 @@
 #![cfg_attr(all(not(debug_assertions), feature = "desktop"), windows_subsystem = "windows")]
-// shortcut: nothing calls the commands in the service build yet; narrow this to what the service never offers once it does.
+// The service build never calls what signs, publishes or saves to a path (service::COMMANDS): dead there.
 #![cfg_attr(feature = "service", allow(dead_code))]
 
 mod activity;
@@ -25,6 +25,19 @@ mod signin;
 #[path = "../../../desktop/src-tauri/src/oidc.rs"]
 #[allow(dead_code)]
 mod oidc;
+#[cfg(feature = "service")]
+mod accounts;
+#[cfg(feature = "service")]
+mod front;
+#[cfg(feature = "service")]
+mod worker;
+// The relay's team audit log, shared: the service keeps its own in the same format. It calls
+// `crate::now`, `crate::mkdirs`, `crate::audit` and `crate::status`.
+#[cfg(feature = "service")]
+#[path = "../../../../server/api/src/teamaudit.rs"]
+mod teamaudit;
+#[cfg(feature = "service")]
+use {api::now, shell::relay::{audit, mkdirs, status}};
 
 use keys::Keys;
 use serde::{Deserialize, Serialize};
@@ -395,7 +408,8 @@ fn none_ok(results: &[RelayResult]) -> Option<String> {
 fn state(app: State<App>) -> Value {
     let k = app.keys.lock().unwrap();
     json!({
-        "exists": app.path("keys.json").exists(),
+        // The service has no vault and names no folder, whatever lies there.
+        "exists": cfg!(feature = "desktop") && app.path("keys.json").exists(),
         "unlocked": k.is_some(),
         "admin_pub": k.as_ref().map(|k| k.admin_pub()),
         "updater_pub": k.as_ref().map(|k| k.updater_pub()),
@@ -403,7 +417,7 @@ fn state(app: State<App>) -> Value {
         "settings": app.settings(),
         "settings_error": read_settings(&app.dir).err(),
         "servers": app.servers(),
-        "data_dir": app.dir,
+        "data_dir": if cfg!(feature = "desktop") { json!(app.dir) } else { Value::Null },
         "signin": signin_json(),
         "source": release::SOURCE,
     })
@@ -3833,10 +3847,9 @@ fn system_dlls_only() {
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
-/// The service itself (sign-in, workers, pages) follows; until then the program only names itself.
 #[cfg(feature = "service")]
 fn main() {
-    println!("tether-manage-server {}: the service is not part of this build yet.", env!("CARGO_PKG_VERSION"));
+    std::process::exit(service::main());
 }
 
 #[cfg(feature = "desktop")]

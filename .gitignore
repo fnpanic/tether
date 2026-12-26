@@ -3,6 +3,7 @@ vendor/
 node_modules/
 target/
 dist/
+dist-service/
 server/data/
 *.log
 .DS_Store

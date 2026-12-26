@@ -272,7 +272,7 @@ leaves its nonce only when it succeeds.
 | `PUT /api/admin/proposals/<kind>` | `{"base":"<sha256 hex or empty>","note":"…","doc":<payload>}` (≤ 400 KiB) | A proposal ([below](#tether-manage-sessions-on-admin-routes)): `200 {"id":"<16 hex>"}`. `<kind>` `policy`, `team` or `release` (else `404`). `400` for a bad body, a `base` that is not 64 lower-case hex digits or empty, a `note` over 500 characters or with control characters other than line breaks, or a `doc` that would not pass a publish (`not a valid <kind>: …`; a release `doc` over 64 KiB as stored, or without a `files` list of names and SHA-256); `409 10 <kind> proposals are waiting: delete one first`, `409 3 <kind> proposals of yours are waiting: delete one first` (from 0.8.0: at most 3 per author and kind). |
 | `GET /api/admin/proposals/<kind>` | – | `{"live":"<sha256 hex of what the relay serves now>" \| null,"proposals":[…oldest first]}`; each `{"id","kind","author":{"key_fingerprint","name","oid"?,"upn"?},"created","base","note","serial"?,"doc"}` (`doc` as stored, not parsed again), a file that cannot be read `{"id","unreadable":true}` (first). One list read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 1`. |
 | `DELETE /api/admin/proposals/<kind>/<id>` | – | `204`; `404` unknown; `403 only its author or a key holder may delete a proposal` (an unreadable one: a key holder or the admin signature) |
-| `POST /api/admin/audit-event` | `{"event":"export","what":"team-activity"\|"sessions"\|"devices","rows":<≤ 10 000 000>}`; from 0.8.0 also `{"event":"service-log","key":"<16 hex>","head":"<64 hex>","sig":"<std base64 of 64 bytes>"}` | `204`: Tether Manage's own export, or the head of the log a Tether Manage service keeps itself (`key`: the id of its log key as in `kid`, `head`: the hash of its newest line, `sig`: the signature over it; the relay checks only the form); written to the team audit log marked `self_reported`; `400` for anything else |
+| `POST /api/admin/audit-event` | `{"event":"export","what":"team-activity"\|"sessions"\|"devices","rows":<≤ 10 000 000>}`; from 0.8.0 also `{"event":"service-log","key":"<16 hex>","head":"<64 hex>","sig":"<std base64 of 64 bytes>"}` | `204`: Tether Manage's own export, or the head of the log a Tether Manage service keeps itself (`key`: the id of its log key as in `kid`, `head`: the hash of its newest line, `sig`: that key's signature over `tether-manage-log-v1\n<head>`; the relay checks only the form); written to the team audit log marked `self_reported`; `400` for anything else |
 
 The server refuses uploads that would leave less than 2 GiB free on the disk (`507`).
 
@@ -1424,7 +1424,7 @@ the body is not read. `/metrics` reads no body.
 The patched `tiny_http` keeps accepting connections after an error, such as running out of file
 descriptors (upstream stopped for good); should its accept thread end all the same, `tether-api` exits
 and systemd starts it again. It (`server/api/patched/tiny_http`) gives every accepted connection a 30 s
-read timeout: a client that stalls in the request head or in a small body, and an idle kept-alive
+read and write timeout: a client that does not read its answer, stalls in the request head or in a small body, and an idle kept-alive
 connection, are dropped after 30 s (the proxy reconnects). It also starts a thread for every
 connection of a burst at once and really sends `Connection: close` (upstream dropped that header).
 It bounds the request head, which upstream let grow without end before any worker limit applied:

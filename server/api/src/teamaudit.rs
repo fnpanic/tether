@@ -267,6 +267,22 @@ impl Log {
         self.tx.try_send(Msg::Flush(t)).is_ok() && r.recv_timeout(wait).is_ok()
     }
 
+    /// Queues `r` and waits until it is written and synced; false when that failed, for this record
+    /// or for another one meanwhile (a Tether Manage service refuses the change then).
+    #[cfg(any(test, tether_service))]
+    pub fn record(&self, r: Rec) -> bool {
+        let before = self.failures();
+        self.submit(r);
+        self.flush(Duration::from_secs(10)) && self.failures() == before
+    }
+
+    /// Everything counted since start that is not in the log as it should be.
+    #[cfg(any(test, tether_service))]
+    pub fn failures(&self) -> u64 {
+        let c = &self.counters;
+        [&c.queue_full, &c.log_full, &c.write_failed, &c.write_errors].iter().map(|n| n.load(Relaxed)).sum()
+    }
+
     /// Hash of the last line written (64 zeros: none yet).
     pub fn head(&self) -> String {
         self.head.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -862,10 +878,10 @@ pub fn manage_posted(body: &[u8]) -> Result<(&'static str, Value), String> {
 }
 
 /// Tests that measure the process's RSS hold this, and so do tests that allocate many MB.
-#[cfg(test)]
+#[cfg(all(test, not(tether_service)))]
 pub(crate) static RSS_TEST: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
+#[cfg(all(test, not(tether_service)))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
@@ -1058,6 +1074,24 @@ mod tests {
         assert!(w.write(rec(T - 10, "d"), T - 10, false));
         assert!(problems(&answer(&dir, "/x", &w.prev)).is_empty());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `record` says whether the line is on the disk: not when today's file alone is at the size cap,
+    /// nor when it cannot be written.
+    #[test]
+    fn record_tells_a_written_line_from_a_lost_one() {
+        let dir = tmp();
+        let log = Log::start(dir.clone(), 90, 1 << 20, false).unwrap();
+        assert!(log.record(rec(crate::now(), "a")));
+        assert!(fs::read_to_string(day_file(&dir, crate::now())).unwrap().contains("\"a\""));
+        drop(log);
+        let log = Log::start(dir.clone(), 90, 10, false).unwrap();
+        assert!(!log.record(rec(crate::now(), "b")), "the size cap");
+        assert_eq!(log.failures(), 1);
+        drop(log);
+        let log = Log::start(dir.clone(), 90, 1 << 20, false).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!log.record(rec(crate::now(), "c")), "no folder to write to");
     }
 
     #[test]

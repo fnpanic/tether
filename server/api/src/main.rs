@@ -88,7 +88,7 @@ const QCACHE_FRESH: Duration = Duration::from_secs(3600);
 /// Requests served at once; more get 503. Each holds at most one in-memory body (LIMIT_PAGE).
 const MAX_WORKERS: usize = 32;
 /// Longest wait for one read or write on a client connection, the next request on a kept-alive
-/// one included (the patched tiny_http starts every connection with the same read timeout).
+/// one included (the patched tiny_http starts every connection with the same timeouts).
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Large uploads read at once, per kind (release, diagnostics); more get 503 with Retry-After, so
 /// slow uploads never hold more than 2 * MAX_UPLOADS + 1 of the MAX_WORKERS (heartbeats keep the

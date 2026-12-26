@@ -81,12 +81,19 @@ jobs:
       - run: rustup update stable --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/manage/src-tauri
+          workspaces: |
+            apps/manage/src-tauri
+            server/api
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build
         run: cargo build --locked --no-default-features --features service
+      # The service's own test runs it against real relays.
+      - name: Relay
+        run: cargo build --locked
+        working-directory: server/api
       - name: Rust tests
         run: cargo test --locked --no-default-features --features service
+        env: { TETHER_API: "${{ github.workspace }}/server/api/target/debug/tether-api" }
 
   # The three user interfaces in a browser with stand-ins for the apps' Rust side.
   # Windows: its Edge and fonts are what the layout audit is about.
