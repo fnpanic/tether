@@ -145,12 +145,14 @@ policy the relay servers (`servers.list`), `settings.server`, `security.*`, `hea
 `update.channel`, `update.enabled`, `update.minimum-version`, `permission.tunnel`, `customer.elevate`, `connect.incoming` and
 the recording upload target and token; for a team document the sign-in settings, `oidc_only`, the
 deny list, every role and key entry with a Tether Manage role, any role or entry that gains `write`, `sbom`,
-`agent`, `*` or a customer, and service switches. Publishing then needs a tick: for a policy that
+`agent`, `*` or a customer, service switches, and a key replaced under the same name. Publishing then needs a tick: for a policy that
 changes `servers.list`, `settings.server` or `update.minimum-version` "I checked the relay servers
 and the minimum version above: devices connect through these servers, and versions below the
 minimum cannot start or accept sessions."; for a team document that changes the sign-in settings or a
 KeyHolder mapping "I checked the sign-in settings and the KeyHolder mapping above: they decide who
-can sign in and who signs for the organisation." After the publish, Tether Manage removes the
+can sign in and who signs for the organisation."; for a team document with a new key "I compared the fingerprint
+with the person, for every added or replaced key above: by phone or in person, not through the way the key
+came." After the publish, Tether Manage removes the
 proposal from the relays. **Remove** deletes one (its author, a key holder, or the admin key).
 
 **Stale drafts and proposals.** A policy or team draft remembers which live document it was started
@@ -950,7 +952,11 @@ document it refuses plain rosters (`409`), also after a restart. A relay without
 (`GET /api/team/config` answers `404 not found`) refuses the signed document: update the relays first ([sign-in.md](sign-in.md#release-order)).
 
 The review before publishing lists the changes in words, security-relevant ones first, and needs a
-tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals](#proposals)). The
+tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals](#proposals)). It shows every added,
+replaced or removed key with its fingerprint, in the same form as the table. A name that gets another
+key, a new one or one of another entry, reads "<name>: key replaced, <old fingerprint> → <new fingerprint>" and is
+security-relevant. A document with an added or replaced key needs a second tick: that you compared the fingerprint with
+the person. A change of roles or permissions alone does not need it. The
 review, and the policy review, shows values without format characters (direction marks and
 overrides, zero-width) and line separators; names, the sign-in settings and policy text values
 that contain them are refused anyway (by Tether Manage and the relays), so a value cannot read as

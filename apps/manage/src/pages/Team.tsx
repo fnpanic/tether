@@ -216,7 +216,8 @@ export function Team() {
   const [sheet, setSheet] = useState<"publish" | "propose" | null>(null);
   const [reviewing, setReviewing] = useState<Proposal | null>(null);
   const proposals = useProposals("team", can("read-proposals-policy"));
-  const fps = useFingerprints(draft?.members.map((m) => m.key) ?? []);
+  const fps = useFingerprints([loaded?.doc, ...(loaded?.split.map((s) => s.doc) ?? []), draft].flatMap((d) => d?.members.map((m) => m.key) ?? []));
+  const fp = (key: string) => fps[key] ?? "…";
 
   const load = (discard = false) => {
     setError(null);
@@ -254,13 +255,16 @@ export function Team() {
   const edit = (f: (d: TeamDoc) => TeamDoc) => setTeamDraft((t) => t && { ...t, doc: f(t.doc) });
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
-  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft)] : [];
-  const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft) })) : [];
+  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft, fp)] : [];
+  const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft, fp) })) : [];
   const older = loaded?.differ.filter((s) => !split.some((x) => x.server === s)) ?? [];
-  const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
+  const all = [...changes, ...split.flatMap((s) => s.changes)];
+  const mustTick = all.some((c) => c.confirm);
+  const mustCompare = all.some((c) => c.newKey);
   const reviewed = loaded ? [loaded.doc, ...loaded.split.map((s) => s.doc)] : [];
   const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
+  const [compared, setCompared] = useState(false);
   // Publishing it can undo a newer change.
   const stale = !!(loaded && teamDraft && changes.length && loaded.base !== teamDraft.base);
   const [staleOk, setStaleOk] = useState(false);
@@ -268,7 +272,7 @@ export function Team() {
   const needs080 = !!(loaded && draft && hasManageEntries(draft) && !hasManageEntries(loaded.doc));
   const [ok080, setOk080] = useState(false);
   // A tick covers only the changes it was set for.
-  useEffect(() => (setTicked(false), setStaleOk(false), setOk080(false)), [loaded]);
+  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false)), [loaded]);
   const out = draft ? lockedOut(draft) : [];
   const editable = can("sign") || can("propose-team");
 
@@ -498,7 +502,7 @@ export function Team() {
         <PublishSheet
           title="Sign and publish the team document"
           action="Sign and publish"
-          blocked={(mustTick && !ticked) || (stale && !staleOk) || (needs080 && !ok080) || !!notice}
+          blocked={(mustTick && !ticked) || (mustCompare && !compared) || (stale && !staleOk) || (needs080 && !ok080) || !!notice}
           relayWarning={(r) => (hasManageEntries(draft) && !r.detail?.manage_entries ? "This relay is older than 0.8.0 and refuses this document: update it first." : null)}
           run={async (skip) => {
             const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip, reviewed }).catch(async (e) => {
@@ -515,6 +519,7 @@ export function Team() {
           onClose={() => {
             setSheet(null);
             setTicked(false);
+            setCompared(false);
             setStaleOk(false);
             setOk080(false);
           }}
@@ -542,6 +547,12 @@ export function Team() {
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ok080} onChange={(e) => setOk080(e.target.checked)} />
               This is the first document with Tether Manage roles for a key entry. Every relay and every copy of Tether Manage runs 0.8.0 or newer: older ones refuse the document.
+            </label>
+          )}
+          {mustCompare && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={compared} onChange={(e) => setCompared(e.target.checked)} />
+              I compared the fingerprint with the person, for every added or replaced key above: by phone or in person, not through the way the key came.
             </label>
           )}
           {mustTick && (

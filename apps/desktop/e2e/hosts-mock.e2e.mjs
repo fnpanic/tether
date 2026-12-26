@@ -83,6 +83,19 @@ async function run(name) {
   await idField.press("ArrowDown");
   await idField.press("Enter");
   check(tag("Enter connects to it, once"), (await calls("open_session")).map((c) => c.peer).join() === "184392571", JSON.stringify(await calls("open_session")));
+  // The host has a new one-time password: Home shows it at once (its regular poll is off here).
+  const home = await ctx.newPage();
+  await home.addInitScript(() => {
+    const every = window.setInterval;
+    window.setInterval = (f, ms, ...a) => (ms === 1500 ? 0 : every(f, ms, ...a));
+  });
+  await home.goto(`${base}?ui=off#/`);
+  await home.getByRole("button", { name: "Show password" }).click();
+  const password = home.getByRole("group", { name: "One-time password" });
+  const oldPassword = await until(async () => /\w/.test(await password.innerText()), 5000) && (await password.innerText());
+  await home.evaluate(() => import("/src/lib/mock.ts").then((m) => m.mock.invoke("refresh_password").then(() => m.emit("password", "changed", null))));
+  check(tag("Home shows a new one-time password at once"), await until(async () => (await password.innerText()) !== oldPassword, 2000), String(oldPassword));
+  await home.close();
   await p.goto(`${base}?hosts=50&ui=off#/`);
   await p.evaluate(() => localStorage.setItem("tether.mode", "advanced"));
   await p.reload();

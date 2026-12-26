@@ -64,8 +64,9 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    **Chat** (tab next to Permissions on the card): each message from the technician restores the
    window if it is minimized, switches to the Chat tab, shows a short notice and flashes the
    taskbar button (TetherQS does not take the focus). The customer can reply there.
-   The one-time password changes as soon as it has let someone in, so within one session nothing
-   asks again: the host lets the same technician window back in with the same session key and
+   The one-time password changes as soon as it has let someone in, and again when the last screen
+   session ends or drops, so a password read on the screen during a session does not work afterwards.
+   Within one session nothing asks again: the host lets the same technician window back in with the same session key and
    companion secret after a dropped connection or a reloaded window (whether the session was
    accepted by click or by password), while the session runs and for up to 2 minutes after its
    connection ended. The returning connection keeps the permissions the customer last set, and

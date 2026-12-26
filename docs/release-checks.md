@@ -15,7 +15,7 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | Script | What it proves |
 | --- | --- |
 | (first lines of the list) | Both programs load the libraries they link from System32 only |
-| `vm-pw-e2e` | Connect with the one-time password; it changes afterwards |
+| `vm-pw-e2e` | Connect with the one-time password; it changes with the login and again after the session |
 | `vm-ft-e2e` | Connect by Accept, chat, remote actions, files both ways, **Transfer files** off, Disconnect |
 | `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
 | `vm-noremote-e2e` | The technician cannot operate Tether's own windows |

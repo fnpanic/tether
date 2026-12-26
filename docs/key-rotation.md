@@ -22,7 +22,7 @@ server key meant rebuilding and reinstalling every client.
 | Type | `tether_trust::serverkeys::KeyList` inside the usual `envelope::Signed` |
 | Payload | `{"serial": 3, "issued_at": 1794000000, "keys": [{"key": "<b64 pubkey>", "not_before": 0, "expires": 0}, …]}` |
 | Published | `PUT /api/admin/server-keys` (signed admin request) on every relay, by Tether Manage |
-| Fetched | `GET /api/server-keys` (public, `ETag: "<serial>"`), on every policy check (both apps, every process role that checks the policy) |
+| Fetched | `GET /api/server-keys` (public, `ETag: "<serial>"`), from every relay on every policy check (both apps, every process role that checks the policy); the highest serial wins |
 | Cached | `server-keys.json` in the config folder (the signed document, re-verified on every start) |
 
 Why a separate document and not a field of the policy: `policy::Bundle` rejects unknown fields,
@@ -94,6 +94,7 @@ devices present B to relays that do not accept it yet.
 | Threat | Result |
 | --- | --- |
 | Compromised or malicious relay / API serves a forged list | Rejected: not signed by the admin key. |
+| A relay keeps an old list, answers nothing or an error | The newest list of all relays counts (from 0.8.0). |
 | Relay serves an older list (rollback to a retired key) | Rejected: serial lower than the cached one, or than the floor in `server-keys.serial` when the cache is gone. |
 | Relay reports or serves a huge serial (to exhaust the serial space) | Manage takes the next serial (key list and policy) only from documents that verify with its admin key and from its own published ones, with an overflow check. |
 | Relay sends an endless or huge answer | Clients read at most 16 KiB (key list) / 512 KiB, in TetherQS 256 KiB (policy) plus one byte, then fail. |

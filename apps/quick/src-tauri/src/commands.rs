@@ -159,7 +159,8 @@ fn state() -> State {
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         moved: api::id_notice() == "moved",
         proxy: hbb_common::config::Config::get_option(crate::netpolicy::PROXY_NOTICE),
-        password: api::temporary_password(),
+        // This process hosts: without the second the core's status poll is behind.
+        password: hbb_common::password_security::temporary_password(),
         // Not ready while the relay has not confirmed this device's key.
         status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },
         version: update::VERSION,

@@ -611,6 +611,27 @@ index 5039545..d1a797f 100644
      #[test]
      fn test_ipv4() {
          assert!(is_ipv4_str("1.2.3.4"));
+diff --git a/src/password_security.rs b/src/password_security.rs
+index 3f5f324..3112882 100644
+--- a/src/password_security.rs
++++ b/src/password_security.rs
+@@ -4,6 +4,8 @@ use std::sync::{Arc, RwLock};
+ 
+ lazy_static::lazy_static! {
+     pub static ref TEMPORARY_PASSWORD:Arc<RwLock<String>> = Arc::new(RwLock::new(get_auto_password()));
++    /// Tether: tells the open windows of this device about a new one-time password.
++    pub static ref TEMPORARY_PASSWORD_CHANGED: tokio::sync::watch::Sender<()> = tokio::sync::watch::channel(()).0;
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -32,6 +34,7 @@ fn get_auto_password() -> String {
+ // Should only be called in server
+ pub fn update_temporary_password() {
+     *TEMPORARY_PASSWORD.write().unwrap() = get_auto_password();
++    TEMPORARY_PASSWORD_CHANGED.send_replace(());
+ }
+ 
+ // Should only be called in server
 diff --git a/src/proxy.rs b/src/proxy.rs
 index a31ea6f..e182ba2 100644
 --- a/src/proxy.rs

@@ -20,6 +20,7 @@ pub mod hostkey;
 pub mod invite;
 pub mod policy;
 pub mod release;
+pub mod relays;
 pub mod reqauth;
 pub mod serverkeys;
 pub mod status;

@@ -11,6 +11,14 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 Update the relays first, then Tether Manage, then the apps.
 
+#### Policy and passwords
+- Tether and TetherQS ask every relay for the policy and the server key list; the newest signed one counts. A relay that
+  is down or has an older version no longer holds back a change.
+- When no relay answers, the check is repeated after a few seconds and then at growing intervals, so a computer that
+  starts before its network has its policy soon after the network is up.
+- The one-time password also changes when the last remote session ends. A password read on the screen during a session
+  does not work afterwards; a dropped session still comes back by itself.
+
 #### German and accessibility
 - The whole technician app is in German and English: home, host list, Settings, updates, health, recordings, tray
   menu, file dialogs, notifications, the administrator prompt and the Mac menu bar. It follows the system;
@@ -52,6 +60,9 @@ Update the relays first, then Tether Manage, then the apps.
 - A key entry on the Team page can have Tether Manage roles instead of team permissions, for people without an
   organisation sign-in. No role signs or publishes. Update every relay and every copy of Tether Manage to 0.8.0
   before you publish the first such entry, and publish until every relay has it.
+- The review of a team document shows the fingerprint of every added, replaced or removed key. A name that gets another
+  key is marked as security-relevant with both fingerprints. Publishing a new or replaced key needs the confirmation that
+  you compared the fingerprint with the person.
 - Team activity shows "admin (signer not named)" for changes signed with the admin key alone.
 - One author can have at most 3 open proposals of each kind. The record of a removed proposal names its author.
 
