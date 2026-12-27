@@ -115,6 +115,43 @@ async function twoFactor(browser, name) {
   }
 }
 
+/** Another key answered under the ID of a known computer: only the line it shows itself goes on. */
+async function changedKey(browser, name) {
+  for (const conn of ["default", "file-transfer"]) {
+    const tag = (s) => `[${name}] changed key, ${conn}: ${s}`;
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const box = (o) => p.evaluate(async (o) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", retry: false, ...o }), o);
+    const stop = () => p.evaluate(async () => {
+      const { TEXTS } = await import("/src/lib/lang.ts");
+      (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", title: TEXTS["core.title.key"].en, text: TEXTS["core.key.changed"].en, retry: false });
+    });
+    await until(async () => (await calls("session_start")).length > 0);
+    await sleep(1000); // the mock's own login
+    // The connection drops, the next attempt meets the other key: the series ends.
+    for (let i = 0; i < 3; i++) await box({ title: "Connection Error", text: "Timeout", retry: true });
+    await stop();
+    const field = p.getByLabel("First line of the fingerprint (16 characters)");
+    const go = p.getByRole("button", { name: "Check and connect" });
+    const before = (await calls("session_reconnect")).length;
+    check(tag("the window asks for the fingerprint"), await until(() => field.isVisible(), 3000));
+    await sleep(1200);
+    check(tag("a running reconnect series ends"), (await calls("session_reconnect")).length === before && (await field.isVisible()));
+    check(tag('no "Try again", no received fingerprint'), !(await p.getByRole("button", { name: /Try again|Reconnect/ }).count()) && !/([0-9a-f]{4} ){3}/.test(await p.evaluate(() => document.body.innerText)));
+    await field.fill("0f1e 2d3c 4b5a");
+    check(tag("less than a line cannot be sent"), await go.isDisabled());
+    await field.fill("0000 0000 0000 0000");
+    await field.press("Enter");
+    check(tag("a wrong line is refused"), (await until(() => p.getByText("This does not match the computer that answered.").isVisible(), 2000)) && (await calls("session_reconnect")).length === before);
+    await field.fill("0f1e 2d3c 4b5a 6978");
+    await field.press("Enter");
+    check(tag("the right line connects again"), (await until(async () => (await calls("session_reconnect")).length === before + 1, 2000)) && !(await field.isVisible()));
+    await p.close();
+  }
+}
+
 /** A host with two Windows sessions (mock `?wts=1`): the viewer asks, for a session and for a file transfer. */
 async function windowsSessions(browser, name) {
   for (const conn of ["default", "file-transfer"]) {
@@ -727,6 +764,7 @@ async function run(name) {
   await monitors(browser, name);
   await windowsSessions(browser, name);
   await twoFactor(browser, name);
+  await changedKey(browser, name);
   await recordingAndTyping(browser, name);
   await sessionOptions(browser, name);
   await inputAndErrors(browser, name);

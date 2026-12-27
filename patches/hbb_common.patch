@@ -73,7 +73,7 @@ index 54ec24b..74e3997 100644
    }
  }
 diff --git a/src/config.rs b/src/config.rs
-index 9ee5cac..bebeeed 100644
+index 9ee5cac..c91d62b 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -60,6 +60,24 @@ lazy_static::lazy_static! {
@@ -159,7 +159,25 @@ index 9ee5cac..bebeeed 100644
  
  pub const RENDEZVOUS_PORT: i32 = 21116;
  pub const RELAY_PORT: i32 = 21117;
-@@ -642,6 +707,56 @@ impl Config2 {
+@@ -275,6 +340,9 @@ pub struct PeerConfig {
+     pub password: Vec<u8>,
+     #[serde(default, skip_serializing_if = "String::is_empty")]
+     pub trusted_device_v2: String,
++    /// Tether: the key this computer had at the first login, as hex. Only `set_host_key` writes it.
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub host_key: String,
+     #[serde(default, deserialize_with = "deserialize_size")]
+     pub size: Size,
+     #[serde(default, deserialize_with = "deserialize_size")]
+@@ -403,6 +471,7 @@ impl Default for PeerConfig {
+         Self {
+             password: Default::default(),
+             trusted_device_v2: Default::default(),
++            host_key: Default::default(),
+             size: Default::default(),
+             size_ft: Default::default(),
+             size_pf: Default::default(),
+@@ -642,6 +711,56 @@ impl Config2 {
      }
  }
  
@@ -216,7 +234,7 @@ index 9ee5cac..bebeeed 100644
  fn keep_encrypted_storage_if_plaintext_unchanged(plain: &str, stored: &str) -> String {
      let (stored_plain, encrypted, _) = decrypt_str_or_original(stored, PASSWORD_ENC_VERSION);
      if encrypted && stored_plain == plain {
-@@ -884,6 +999,12 @@ impl Config {
+@@ -884,6 +1003,12 @@ impl Config {
          (self.id.is_empty() && self.enc_id.is_empty()) || self.key_pair.0.is_empty()
      }
  
@@ -229,7 +247,7 @@ index 9ee5cac..bebeeed 100644
      /// Get the user's home directory for configuration purposes.
      ///
      /// # Security Note
-@@ -984,9 +1105,12 @@ impl Config {
+@@ -984,9 +1109,12 @@ impl Config {
              // \\ServerName\pipe\PipeName
              // where ServerName is either the name of a remote computer or a period, to specify the local computer.
              // https://docs.microsoft.com/en-us/windows/win32/ipc/pipe-names
@@ -243,7 +261,7 @@ index 9ee5cac..bebeeed 100644
                  postfix
              )
          }
-@@ -1093,7 +1217,7 @@ impl Config {
+@@ -1093,7 +1221,7 @@ impl Config {
                  return ss;
              }
          }
@@ -252,7 +270,7 @@ index 9ee5cac..bebeeed 100644
      }
  
      pub fn reset_online() {
-@@ -1194,12 +1318,8 @@ impl Config {
+@@ -1194,12 +1322,8 @@ impl Config {
  
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          {
@@ -266,7 +284,7 @@ index 9ee5cac..bebeeed 100644
                  log::info!("Generated id {}", id);
                  Some(id.to_string())
              } else {
-@@ -1208,6 +1328,90 @@ impl Config {
+@@ -1208,6 +1332,90 @@ impl Config {
          }
      }
  
@@ -357,7 +375,7 @@ index 9ee5cac..bebeeed 100644
      pub fn get_auto_password(length: usize) -> String {
          Self::get_auto_password_with_chars(length, CHARS)
      }
-@@ -1738,10 +1942,10 @@ impl Config {
+@@ -1738,10 +1946,10 @@ impl Config {
          *lock = cfg;
          lock.store();
          // Drop CONFIG lock before acquiring KEY_PAIR lock to avoid potential deadlock.
@@ -370,7 +388,7 @@ index 9ee5cac..bebeeed 100644
          Self::invalidate_key_pair_cache_if_changed(&new_key_pair);
          true
      }
-@@ -1751,7 +1955,7 @@ impl Config {
+@@ -1751,7 +1959,7 @@ impl Config {
      /// If we use Some with an empty key_pair, get_key_pair() would always return
      /// the empty key_pair from cache without regenerating.
      /// By clearing the cache, get_key_pair() will reload and regenerate if needed.
@@ -379,7 +397,7 @@ index 9ee5cac..bebeeed 100644
      fn invalidate_key_pair_cache_if_changed(new_key_pair: &KeyPair) {
          let mut key_pair_cache = KEY_PAIR.lock().unwrap();
          if let Some(cached) = key_pair_cache.as_ref() {
-@@ -1762,6 +1966,26 @@ impl Config {
+@@ -1762,6 +1970,26 @@ impl Config {
          }
      }
  
@@ -406,7 +424,33 @@ index 9ee5cac..bebeeed 100644
      fn with_extension(path: PathBuf) -> PathBuf {
          let ext = path.extension();
          if let Some(ext) = ext {
-@@ -3039,6 +3263,63 @@ impl Status {
+@@ -1830,8 +2058,8 @@ impl PeerConfig {
+         }
+         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+         // A stale settings snapshot must not overwrite a newly issued credential.
+-        config.trusted_device_v2 = match try_load_path_for_store::<Self>(Self::path(id)) {
+-            Ok(stored) => stored.trusted_device_v2,
++        (config.trusted_device_v2, config.host_key) = match try_load_path_for_store::<Self>(Self::path(id)) {
++            Ok(stored) => (stored.trusted_device_v2, stored.host_key),
+             Err(err) => {
+                 crate::throttled_log!(
+                     CONFIG_STORE_LOG_INTERVAL,
+@@ -1867,6 +2095,14 @@ impl PeerConfig {
+         store_path(Self::path(id), config)
+     }
+ 
++    /// Tether: see `host_key`.
++    pub fn set_host_key(id: &str, key: &str) -> crate::ResultType<()> {
++        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
++        let mut config: Self = try_load_path(Self::path(id))?;
++        config.host_key = key.to_owned();
++        store_path(Self::path(id), config)
++    }
++
+     pub fn remove(id: &str) {
+         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+         fs::remove_file(Self::path(id)).ok();
+@@ -3039,6 +3275,63 @@ impl Status {
  mod tests {
      use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
  
@@ -470,7 +514,7 @@ index 9ee5cac..bebeeed 100644
      static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
  
      struct ConfigStateTestGuard {
-@@ -3283,6 +3564,35 @@ mod tests {
+@@ -3283,6 +3576,35 @@ mod tests {
          });
      }
  
@@ -506,7 +550,7 @@ index 9ee5cac..bebeeed 100644
      #[test]
      fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
          let mut cfg = Config::default();
-@@ -3689,6 +3999,64 @@ mod tests {
+@@ -3689,6 +4011,64 @@ mod tests {
          );
      }
  

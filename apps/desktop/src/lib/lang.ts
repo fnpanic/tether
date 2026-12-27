@@ -93,6 +93,20 @@ export const TEXTS = {
   "login.password": { en: "Password", de: "Passwort" },
   "login.code": { en: "Enter the 6-digit code for this device from the authenticator app", de: "Geben Sie den 6-stelligen Code für dieses Gerät aus der Authenticator-App ein" },
   "login.code.wrong": { en: "Wrong 6-digit code, try again", de: "Falscher 6-stelliger Code, bitte noch einmal" },
+  "key.how": {
+    en: "Ask a person you know at that computer to read out the first line of its fingerprint. In Tether: Settings › Security. In TetherQS: Help.",
+    de: "Lassen Sie sich von einer Person, die Sie kennen, an diesem Computer die erste Zeile seines Fingerabdrucks vorlesen. In Tether: Einstellungen › Sicherheit. In TetherQS: Hilfe.",
+  },
+  "key.nobody": {
+    en: "Nobody there? Do not connect, and ask your administrator whether the computer was reinstalled.",
+    de: "Niemand erreichbar? Verbinden Sie sich nicht, und fragen Sie Ihren Administrator, ob der Computer neu installiert wurde.",
+  },
+  "key.label": { en: "First line of the fingerprint (16 characters)", de: "Erste Zeile des Fingerabdrucks (16 Zeichen)" },
+  "key.wrong": {
+    en: "This does not match the computer that answered. Check for a typing error. If the line is right, do not connect, and tell your administrator.",
+    de: "Das passt nicht zu dem Computer, der geantwortet hat. Prüfen Sie, ob Sie sich vertippt haben. Stimmt die Zeile, verbinden Sie sich nicht und informieren Sie Ihren Administrator.",
+  },
+  "key.trust": { en: "Check and connect", de: "Prüfen und verbinden" },
   "login.why.interrupted": {
     en: "The connection was interrupted for too long to continue by itself, or the person there ended the session. A one-time password changes after each login: enter the one shown there now.",
     de: "Die Verbindung war zu lange unterbrochen, oder die Person dort hat die Sitzung beendet. Ein Einmalpasswort ändert sich nach jeder Anmeldung: Geben Sie das ein, das dort jetzt angezeigt wird.",
@@ -902,8 +916,8 @@ export const TEXTS = {
   },
   "set.fingerprint": { en: "Fingerprint of this device", de: "Fingerabdruck dieses Geräts" },
   "set.fingerprint.hint": {
-    en: "To make sure a session really reaches this device, compare it with the one the other person sees under Statistics in their session toolbar.",
-    de: "Um sicherzugehen, dass eine Sitzung wirklich dieses Gerät erreicht, vergleichen Sie ihn mit dem, den die andere Person in der Symbolleiste ihrer Sitzung unter „Statistik“ sieht.",
+    en: "To make sure a session really reaches this device, compare it with the one the other person sees under Statistics in their session toolbar, or read out the first line when a technician asks for it.",
+    de: "Um sicherzugehen, dass eine Sitzung wirklich dieses Gerät erreicht, vergleichen Sie ihn mit dem, den die andere Person in der Symbolleiste ihrer Sitzung unter „Statistik“ sieht, oder lesen Sie die erste Zeile vor, wenn ein Techniker danach fragt.",
   },
   "set.area": { en: "You may connect to", de: "Sie dürfen sich verbinden mit" },
   "set.area.hint": { en: "From the access list of {org}. The other computer checks it.", de: "Aus der Zugangsliste von {org}. Der andere Computer prüft sie." },
@@ -1524,6 +1538,7 @@ export const TEXTS = {
   "core.title.connection": { en: "Connection Error", de: "Verbindungsfehler" },
   "core.title.login": { en: "Login Error", de: "Anmeldung fehlgeschlagen" },
   "core.title.blocked": { en: "Connection blocked", de: "Verbindung verweigert" },
+  "core.title.key": { en: "The key of this computer has changed", de: "Der Schlüssel dieses Computers hat sich geändert" },
   "core.title.connecting": { en: "Connecting...", de: "Verbindung wird aufgebaut …" },
   "core.title.restarting": { en: "Restarting remote device", de: "Der entfernte Computer startet neu" },
   "core.restarting": { en: "Connection in progress. Please wait.", de: "Die Verbindung wird aufgebaut. Bitte warten Sie." },
@@ -1533,6 +1548,7 @@ export const TEXTS = {
   "core.key.untrusted": { en: "Server key mismatch: the server's key is not trusted by this Tether (the server key was changed and this device has not received the new key list yet). Tether fetches it automatically with the policy; try again in a few minutes, or update Tether from your download page.", de: "Serverschlüssel passt nicht: Dieses Tether vertraut dem Schlüssel des Servers nicht (er wurde geändert, und dieses Gerät hat die neue Schlüsselliste noch nicht). Tether holt sie automatisch mit der Richtlinie; versuchen Sie es in einigen Minuten noch einmal, oder aktualisieren Sie Tether von Ihrer Download-Seite." },
   "core.key.rejected": { en: "Server key mismatch: the server did not accept this Tether's server key (the server key was changed and this device has not received the new key list yet). Tether fetches it automatically with the policy; try again in a few minutes, or update Tether from your download page.", de: "Serverschlüssel passt nicht: Der Server hat den Serverschlüssel dieses Tether nicht angenommen (er wurde geändert, und dieses Gerät hat die neue Schlüsselliste noch nicht). Tether holt sie automatisch mit der Richtlinie; versuchen Sie es in einigen Minuten noch einmal, oder aktualisieren Sie Tether von Ihrer Download-Seite." },
   "core.key.peer": { en: "This device uses an outdated, insecure encryption; update it. Tether refused the connection.", de: "Dieses Gerät verwendet eine veraltete, unsichere Verschlüsselung; aktualisieren Sie es. Tether hat die Verbindung abgelehnt." },
+  "core.key.changed": { en: "Tether stopped before it sent a password. This happens after Tether or the system was reinstalled there. It also happens when somebody pretends to be this computer.", de: "Tether hat angehalten, bevor ein Passwort gesendet wurde. Das kommt vor, wenn Tether oder das System dort neu installiert wurde. Es kommt auch vor, wenn sich jemand als dieser Computer ausgibt." },
   "core.address": { en: "Tether connects only by device ID through your organisation's servers; an address or id@server is not accepted.", de: "Tether verbindet nur über die Geräte-ID und die Server Ihrer Organisation; eine Adresse oder ID@Server geht nicht." },
   "core.refused": { en: "Connection not allowed", de: "Verbindung nicht erlaubt" },
   "core.access.refused": { en: "This computer accepts only listed staff of its organisation. Ask your administrator and give them the fingerprint that Tether shows under Team.", de: "Dieser Computer lässt nur eingetragene Mitarbeiter seiner Organisation zu. Fragen Sie Ihren Administrator und nennen Sie ihm den Fingerabdruck, den Tether unter Team anzeigt." },

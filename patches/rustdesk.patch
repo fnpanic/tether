@@ -3383,7 +3383,7 @@ index cc1d96d..0a7936d 100644
  
  pub fn get_2fa(raw: Option<String>) -> Option<TOTP> {
 diff --git a/src/client.rs b/src/client.rs
-index ea71ca4..12275cd 100644
+index ea71ca4..068ff46 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -28,7 +28,7 @@ use uuid::Uuid;
@@ -3395,7 +3395,17 @@ index ea71ca4..12275cd 100644
      is_keyboard_mode_supported,
      kcp_stream::KcpStream,
      secure_tcp, secure_tcp_required,
-@@ -116,6 +116,8 @@ const MAX_DECODE_FAIL_COUNTER: usize = 3;
+@@ -102,6 +102,9 @@ mod audio_playback_recovery;
+ #[cfg(all(test, not(target_os = "linux")))]
+ #[path = "client/tests/audio_state_tests.rs"]
+ mod audio_state_tests;
++/// Tether: stops when another key answers under a known ID.
++#[cfg(feature = "tauri")]
++pub mod host_key;
+ pub mod file_trait;
+ pub mod helper;
+ pub mod io_loop;
+@@ -116,6 +119,8 @@ const MAX_DECODE_FAIL_COUNTER: usize = 3;
  
  pub const LOGIN_MSG_PASSWORD_EMPTY: &str = "Empty Password";
  pub const LOGIN_MSG_PASSWORD_WRONG: &str = "Wrong Password";
@@ -3404,7 +3414,7 @@ index ea71ca4..12275cd 100644
  pub const LOGIN_MSG_2FA_WRONG: &str = "Wrong 2FA Code";
  pub const REQUIRE_2FA: &'static str = "2FA Required";
  pub const LOGIN_MSG_NO_PASSWORD_ACCESS: &str = "No Password Access";
-@@ -141,6 +143,7 @@ pub(crate) struct ClientClipboardContext;
+@@ -141,6 +146,7 @@ pub(crate) struct ClientClipboardContext;
  
  #[cfg(not(feature = "flutter"))]
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3412,7 +3422,7 @@ index ea71ca4..12275cd 100644
  pub(crate) struct ClientClipboardContext {
      pub cfg: SessionPermissionConfig,
      pub tx: UnboundedSender<Data>,
-@@ -157,7 +160,12 @@ struct ClipboardState {
+@@ -157,7 +163,12 @@ struct ClipboardState {
      is_text_required: bool,
      #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
      is_file_required: bool,
@@ -3425,7 +3435,7 @@ index ea71ca4..12275cd 100644
  }
  
  #[cfg(not(target_os = "linux"))]
-@@ -177,6 +185,14 @@ lazy_static::lazy_static! {
+@@ -177,6 +188,14 @@ lazy_static::lazy_static! {
  
  const PUBLIC_SERVER: &str = "public";
  
@@ -3440,7 +3450,7 @@ index ea71ca4..12275cd 100644
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
  pub fn get_key_state(key: enigo::Key) -> bool {
      use enigo::KeyboardControllable;
-@@ -214,17 +230,179 @@ impl Drop for OffererGuard {
+@@ -214,17 +233,179 @@ impl Drop for OffererGuard {
      }
  }
  
@@ -3620,7 +3630,7 @@ index ea71ca4..12275cd 100644
  ) -> ResultType<T> {
      let mut webrtc_fut = Some(webrtc_fut);
      let mut others_fut = Some(select_ok(others));
-@@ -234,6 +412,7 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
+@@ -234,6 +415,7 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
      let window = tokio::time::sleep(Duration::from_millis(window_ms));
      tokio::pin!(window);
      let mut window_started = false;
@@ -3628,7 +3638,7 @@ index ea71ca4..12275cd 100644
      loop {
          tokio::select! {
              res = async {
-@@ -330,6 +509,13 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
+@@ -330,6 +512,13 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
                  }
              }
              _ = &mut window, if window_started => {
@@ -3642,7 +3652,7 @@ index ea71ca4..12275cd 100644
                  if let Some(conn) = held.take() {
                      return Ok(conn);
                  }
-@@ -367,6 +553,21 @@ fn tcp_punch_allowed() -> bool {
+@@ -367,6 +556,21 @@ fn tcp_punch_allowed() -> bool {
              || crate::get_webrtc_enabled())
  }
  
@@ -3664,7 +3674,7 @@ index ea71ca4..12275cd 100644
  impl Client {
      const CLIENT_CLIPBOARD_NAME: &'static str = "client-clipboard";
  
-@@ -381,7 +582,7 @@ impl Client {
+@@ -381,7 +585,7 @@ impl Client {
          (
              Stream,
              bool,
@@ -3673,7 +3683,7 @@ index ea71ca4..12275cd 100644
              Option<KcpStream>,
              &'static str,
          ),
-@@ -426,7 +627,7 @@ impl Client {
+@@ -426,7 +630,7 @@ impl Client {
          (
              Stream,
              bool,
@@ -3682,7 +3692,7 @@ index ea71ca4..12275cd 100644
              Option<KcpStream>,
              &'static str,
          ),
-@@ -436,6 +637,10 @@ impl Client {
+@@ -436,6 +640,10 @@ impl Client {
          if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
              bail!("Incoming only mode");
          }
@@ -3693,7 +3703,7 @@ index ea71ca4..12275cd 100644
          // to-do: remember the port for each peer, so that we can retry easier
          if hbb_common::is_ip_str(peer) {
              return Ok((
-@@ -489,6 +694,67 @@ impl Client {
+@@ -489,6 +697,67 @@ impl Client {
              }
          };
  
@@ -3761,7 +3771,7 @@ index ea71ca4..12275cd 100644
          // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
          // be used, so probing v6 reachability is wasted work on every such connection.
          if crate::get_ipv6_punch_enabled() && !interface.is_force_relay() {
-@@ -540,6 +806,7 @@ impl Client {
+@@ -540,6 +809,7 @@ impl Client {
              None
          };
          let has_webrtc_offerer = webrtc_offerer.is_some();
@@ -3769,7 +3779,7 @@ index ea71ca4..12275cd 100644
          let fut = Self::_start_inner(
              peer.to_owned(),
              key.to_owned(),
-@@ -589,6 +856,7 @@ impl Client {
+@@ -589,6 +859,7 @@ impl Client {
                  vec![fallback_fut],
                  Self::relay_fallback_delay_ms(),
                  |result| result.0 .1,
@@ -3777,7 +3787,7 @@ index ea71ca4..12275cd 100644
              )
              .await;
          }
-@@ -605,17 +873,15 @@ impl Client {
+@@ -605,17 +876,15 @@ impl Client {
  
      /// Whether to build a WebRTC offerer for this connection.
      ///
@@ -3800,7 +3810,7 @@ index ea71ca4..12275cd 100644
          if interface.is_policy_relay() && !WebRTCStream::has_turn_server() {
              return false;
          }
-@@ -811,7 +1077,7 @@ impl Client {
+@@ -811,7 +1080,7 @@ impl Client {
          (
              Stream,
              bool,
@@ -3809,7 +3819,7 @@ index ea71ca4..12275cd 100644
              Option<KcpStream>,
              &'static str,
          ),
-@@ -1014,6 +1280,9 @@ impl Client {
+@@ -1014,6 +1283,9 @@ impl Client {
                                      bail!("Remote desktop is offline");
                                  }
                                  Ok(punch_hole_response::Failure::LICENSE_MISMATCH) => {
@@ -3819,7 +3829,7 @@ index ea71ca4..12275cd 100644
                                      bail!("Key mismatch");
                                  }
                                  Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => {
-@@ -1074,6 +1343,7 @@ impl Client {
+@@ -1074,6 +1346,7 @@ impl Client {
                              }
                          }
                          signed_id_pk = rr.pk().into();
@@ -3827,7 +3837,7 @@ index ea71ca4..12275cd 100644
                          let mut webrtc_bridge_stop = None;
                          let mut webrtc_for_connect = None;
                          if !rr.webrtc_sdp_answer.is_empty() {
-@@ -1153,6 +1423,7 @@ impl Client {
+@@ -1153,6 +1426,7 @@ impl Client {
                          let mut webrtc_guard = None;
                          let race_result = if let Some(webrtc) = webrtc_for_connect {
                              webrtc_guard = Some(OffererGuard::new(webrtc.clone()));
@@ -3835,7 +3845,7 @@ index ea71ca4..12275cd 100644
                              let mut raced = webrtc;
                              let webrtc_fut = async move {
                                  raced.wait_connected(CONNECT_TIMEOUT).await?;
-@@ -1174,20 +1445,71 @@ impl Client {
+@@ -1174,20 +1448,71 @@ impl Client {
                                  connect_futures.push(webrtc_fut);
                                  select_ok(connect_futures).await.map(|r| r.0)
                              } else {
@@ -3910,7 +3920,7 @@ index ea71ca4..12275cd 100644
                          };
                          if let Some(stop) = webrtc_bridge_stop {
                              let _ = stop.send(());
-@@ -1197,7 +1519,12 @@ impl Client {
+@@ -1197,7 +1522,12 @@ impl Client {
                          let (mut conn, kcp, mut typ, mut direct) = race_result?;
                          feedback = rr.feedback;
                          log::info!("{:?} used to establish {typ} connection", start.elapsed());
@@ -3924,7 +3934,7 @@ index ea71ca4..12275cd 100644
                              &peer,
                              signed_id_pk.clone(),
                              &key,
-@@ -1251,6 +1578,7 @@ impl Client {
+@@ -1251,6 +1581,7 @@ impl Client {
                                  pk
                              }
                              Err(e) => return Err(e),
@@ -3932,7 +3942,7 @@ index ea71ca4..12275cd 100644
                          };
                          // `direct` came from the winning future, which resolved it while the pc was
                          // definitely alive — the race needed it to pick a winner at all.
-@@ -1420,7 +1748,7 @@ impl Client {
+@@ -1420,7 +1751,7 @@ impl Client {
      ) -> ResultType<(
          Stream,
          bool,
@@ -3941,7 +3951,7 @@ index ea71ca4..12275cd 100644
          Option<KcpStream>,
          &'static str,
      )> {
-@@ -1528,6 +1856,12 @@ impl Client {
+@@ -1528,6 +1859,12 @@ impl Client {
                      direct_futures,
                      Self::relay_fallback_delay_ms(),
                      |r| r.3,
@@ -3954,7 +3964,7 @@ index ea71ca4..12275cd 100644
                  )
                  .await
              }
-@@ -1581,7 +1915,7 @@ impl Client {
+@@ -1581,7 +1918,7 @@ impl Client {
              punch_type
          );
          let res = Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await;
@@ -3963,7 +3973,7 @@ index ea71ca4..12275cd 100644
              Ok(pk) => pk,
              Err(e) if typ == "WebRTC" && !relay_server.is_empty() => {
                  // WebRTC won the race but identity/DTLS binding failed; fall back to a freshly
-@@ -1652,17 +1986,14 @@ impl Client {
+@@ -1652,17 +1989,14 @@ impl Client {
      }
  
      /// Establish secure connection with the server.
@@ -3985,7 +3995,7 @@ index ea71ca4..12275cd 100644
          // A WebRTC channel is peer-authenticated only once its DTLS fingerprint is bound to the
          // verified peer identity below. Once a trusted identity IS established, every binding
          // failure fails closed: any peer able to answer WebRTC also signs its fingerprint, so a
-@@ -1675,17 +2006,23 @@ impl Client {
+@@ -1675,17 +2009,23 @@ impl Client {
          let mut sign_pk = None;
          let mut option_pk = None;
          if !signed_id_pk.is_empty() {
@@ -4015,7 +4025,7 @@ index ea71ca4..12275cd 100644
          }
          let sign_pk = match sign_pk {
              Some(v) => v,
-@@ -1699,7 +2036,14 @@ impl Client {
+@@ -1699,7 +2039,14 @@ impl Client {
                  return Ok(option_pk);
              }
          };
@@ -4031,7 +4041,7 @@ index ea71ca4..12275cd 100644
              Some(res) => {
                  let bytes = res?;
                  if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
-@@ -1729,13 +2073,19 @@ impl Client {
+@@ -1729,13 +2076,19 @@ impl Client {
                                  } else {
                                      hbb_common::tcp::kx_version_for(kx_version)
                                  };
@@ -4053,7 +4063,7 @@ index ea71ca4..12275cd 100644
                                  timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
                                  conn.set_negotiated_key(
                                      key,
-@@ -1747,6 +2097,9 @@ impl Client {
+@@ -1747,6 +2100,9 @@ impl Client {
                                          picked,
                                      },
                                  )?;
@@ -4063,7 +4073,7 @@ index ea71ca4..12275cd 100644
                              } else {
                                  if is_webrtc {
                                      bail!("WebRTC handshake id mismatch (possible MITM)");
-@@ -1895,17 +2248,25 @@ impl Client {
+@@ -1895,17 +2251,25 @@ impl Client {
          CLIPBOARD_STATE.lock().unwrap().is_file_required = b;
      }
  
@@ -4091,7 +4101,7 @@ index ea71ca4..12275cd 100644
          #[cfg(all(feature = "unix-file-copy-paste", target_os = "linux"))]
          if let Err(e) = crate::clipboard::try_empty_clipboard_files_sync(
              crate::clipboard::ClipboardSide::Client,
-@@ -1927,6 +2288,10 @@ impl Client {
+@@ -1927,6 +2291,10 @@ impl Client {
          _client_clip_ctx: Option<ClientClipboardContext>,
      ) -> Option<UnboundedReceiver<()>> {
          let mut clipboard_lock = CLIPBOARD_STATE.lock().unwrap();
@@ -4102,7 +4112,7 @@ index ea71ca4..12275cd 100644
          if clipboard_lock.running {
              return None;
          }
-@@ -1940,23 +2305,31 @@ impl Client {
+@@ -1940,23 +2308,31 @@ impl Client {
          }
  
          clipboard_lock.running = true;
@@ -4140,7 +4150,7 @@ index ea71ca4..12275cd 100644
                          handler.check_clipboard(true);
                      }
                      #[cfg(all(target_os = "linux", feature = "unix-file-copy-paste"))]
-@@ -1980,7 +2353,10 @@ impl Client {
+@@ -1980,7 +2356,10 @@ impl Client {
                  }
              }
              log::info!("Stop client clipboard loop");
@@ -4152,7 +4162,7 @@ index ea71ca4..12275cd 100644
          });
  
          Some(rx_started)
-@@ -2027,16 +2403,65 @@ impl ClipboardState {
+@@ -2027,16 +2406,65 @@ impl ClipboardState {
              is_text_required: true,
              #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
              is_file_required: true,
@@ -4220,7 +4230,7 @@ index ea71ca4..12275cd 100644
  }
  
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -2048,10 +2473,8 @@ impl ClientClipboardHandler {
+@@ -2048,10 +2476,8 @@ impl ClientClipboardHandler {
          }
          #[cfg(not(feature = "flutter"))]
          {
@@ -4233,7 +4243,7 @@ index ea71ca4..12275cd 100644
          }
      }
  
-@@ -2063,10 +2486,8 @@ impl ClientClipboardHandler {
+@@ -2063,10 +2489,8 @@ impl ClientClipboardHandler {
          }
          #[cfg(not(feature = "flutter"))]
          {
@@ -4246,7 +4256,7 @@ index ea71ca4..12275cd 100644
          }
      }
  
-@@ -2111,32 +2532,80 @@ impl ClientClipboardHandler {
+@@ -2111,32 +2535,80 @@ impl ClientClipboardHandler {
      }
  
      #[cfg(not(feature = "flutter"))]
@@ -4349,7 +4359,7 @@ index ea71ca4..12275cd 100644
  }
  
  /// Audio handler for the [`Client`].
-@@ -2646,6 +3115,8 @@ pub struct VideoHandler {
+@@ -2646,6 +3118,8 @@ pub struct VideoHandler {
      pub texture: ImageTexture,
      recorder: Arc<Mutex<Option<Recorder>>>,
      record: bool,
@@ -4358,7 +4368,7 @@ index ea71ca4..12275cd 100644
      _display: usize, // useful for debug
      fail_counter: usize,
      first_frame: bool,
-@@ -2678,6 +3149,7 @@ impl VideoHandler {
+@@ -2678,6 +3152,7 @@ impl VideoHandler {
              texture: Default::default(),
              recorder: Default::default(),
              record: false,
@@ -4366,7 +4376,7 @@ index ea71ca4..12275cd 100644
              _display,
              fail_counter: 0,
              first_frame: true,
-@@ -2729,7 +3201,9 @@ impl VideoHandler {
+@@ -2729,7 +3204,9 @@ impl VideoHandler {
                          } else {
                              (self.texture.w, self.texture.h)
                          };
@@ -4377,7 +4387,7 @@ index ea71ca4..12275cd 100644
                      });
                  }
                  res
-@@ -2855,6 +3329,8 @@ pub struct LoginConfigHandler {
+@@ -2855,6 +3332,8 @@ pub struct LoginConfigHandler {
      pub version: i64,
      features: Option<Features>,
      pub session_id: u64, // used for local <-> server communication
@@ -4386,16 +4396,19 @@ index ea71ca4..12275cd 100644
      pub supported_encoding: SupportedEncoding,
      restarting_remote_device: bool,
      // Start time of the restart grace window. On Windows the peer may briefly
-@@ -2885,6 +3361,8 @@ pub struct LoginConfigHandler {
+@@ -2885,6 +3364,11 @@ pub struct LoginConfigHandler {
      pub enable_trusted_devices: bool,
      pub record_state: bool,
      pub record_permission: bool,
 +    /// The codec asked for in this session (`prefer_codec`); reconnects keep it, no file does.
 +    session_codec: Option<supported_decoding::PreferCodec>,
++    /// Tether: the key that answered in the last connection, as hex (`host_key.rs`).
++    #[cfg(feature = "tauri")]
++    host_key: String,
  }
  
  impl Deref for LoginConfigHandler {
-@@ -2925,7 +3403,7 @@ impl LoginConfigHandler {
+@@ -2925,7 +3409,7 @@ impl LoginConfigHandler {
              let server = server_key.next().unwrap_or_default();
              let args = server_key.next().unwrap_or_default();
              let key = if server == PUBLIC_SERVER {
@@ -4404,7 +4417,7 @@ index ea71ca4..12275cd 100644
              } else {
                  let mut args_map: HashMap<String, &str> = HashMap::new();
                  for arg in args.split('&') {
-@@ -2981,6 +3459,7 @@ impl LoginConfigHandler {
+@@ -2981,6 +3465,7 @@ impl LoginConfigHandler {
              }
          }
          self.session_id = sid;
@@ -4412,7 +4425,7 @@ index ea71ca4..12275cd 100644
          self.supported_encoding = Default::default();
          self.clear_restarting_remote_device();
          // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
-@@ -2989,8 +3468,10 @@ impl LoginConfigHandler {
+@@ -2989,8 +3474,10 @@ impl LoginConfigHandler {
          self.peer_relay =
              config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
                  || force_relay;
@@ -4425,7 +4438,7 @@ index ea71ca4..12275cd 100644
          if let Some((real_id, server, key)) = &self.other_server {
              let other_server_key = self.get_option("other-server-key");
              if !other_server_key.is_empty() && key.is_empty() {
-@@ -3011,6 +3492,12 @@ impl LoginConfigHandler {
+@@ -3011,6 +3498,12 @@ impl LoginConfigHandler {
          self.shared_password = shared_password;
          self.record_state = false;
          self.record_permission = true;
@@ -4438,7 +4451,7 @@ index ea71ca4..12275cd 100644
  
          // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
          let is_terminal_admin = conn_type == ConnType::TERMINAL
-@@ -3438,12 +3925,34 @@ impl LoginConfigHandler {
+@@ -3438,12 +3931,34 @@ impl LoginConfigHandler {
      }
  
      pub fn get_supported_decoding(&self) -> SupportedDecoding {
@@ -4475,7 +4488,16 @@ index ea71ca4..12275cd 100644
      }
  
      /// Parse the image quality option.
-@@ -3864,6 +4373,7 @@ impl LoginConfigHandler {
+@@ -3752,6 +4267,8 @@ impl LoginConfigHandler {
+         }
+         // no matter if change, for update file time
+         self.save_config(config);
++        #[cfg(feature = "tauri")]
++        self.remember_host_key();
+         self.supported_encoding = pi.encoding.clone().unwrap_or_default();
+         log::info!("peer info supported_encoding:{:?}", self.supported_encoding);
+     }
+@@ -3864,6 +4381,7 @@ impl LoginConfigHandler {
              my_platform,
              option: self.get_option_message(true).into(),
              session_id: self.session_id,
@@ -4483,7 +4505,7 @@ index ea71ca4..12275cd 100644
              version: crate::VERSION.to_string(),
              os_login,
              hwid,
-@@ -3900,12 +4410,7 @@ impl LoginConfigHandler {
+@@ -3900,12 +4418,7 @@ impl LoginConfigHandler {
      }
  
      pub fn update_supported_decodings(&self) -> Message {
@@ -4497,7 +4519,7 @@ index ea71ca4..12275cd 100644
          let mut misc = Misc::new();
          misc.set_option(OptionMessage {
              supported_decoding: hbb_common::protobuf::MessageField::some(decoding),
-@@ -3964,6 +4469,17 @@ impl LoginConfigHandler {
+@@ -3964,6 +4477,17 @@ impl LoginConfigHandler {
          &self.id
      }
  
@@ -4515,7 +4537,7 @@ index ea71ca4..12275cd 100644
      pub fn get_key_terminal_service_id(&self) -> &'static str {
          if self.is_terminal_admin {
              "terminal-admin-service-id"
-@@ -4103,6 +4619,9 @@ pub fn start_video_thread<F, T>(
+@@ -4103,6 +4627,9 @@ pub fn start_video_thread<F, T>(
                          // check invalid decoders
                          let mut should_update_supported = false;
                          if let Some(handler) = video_handler.as_mut() {
@@ -4525,7 +4547,7 @@ index ea71ca4..12275cd 100644
                              if !handler.decoder.valid()
                                  || handler.fail_counter >= MAX_DECODE_FAIL_COUNTER
                              {
-@@ -4523,8 +5042,22 @@ pub fn handle_login_error(
+@@ -4523,8 +5050,22 @@ pub fn handle_login_error(
          interface.msgbox("input-password", "Password Required", "", "");
          true
      } else if err == LOGIN_MSG_PASSWORD_WRONG {
@@ -4550,7 +4572,7 @@ index ea71ca4..12275cd 100644
          true
      } else if err == LOGIN_MSG_2FA_WRONG || err == REQUIRE_2FA {
          let enabled = lc.read().unwrap().get_option("trust-this-device") == "Y";
-@@ -4654,6 +5187,7 @@ pub async fn handle_hash(
+@@ -4654,6 +5195,7 @@ pub async fn handle_hash(
      peer: &mut Stream,
  ) -> bool {
      lc.write().unwrap().hash = hash.clone();
@@ -4558,7 +4580,7 @@ index ea71ca4..12275cd 100644
      // Take care of password application order
  
      // switch_uuid
-@@ -5035,6 +5569,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
+@@ -5035,6 +5577,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
  #[derive(Clone)]
  pub enum Data {
      Close,
@@ -4573,7 +4595,7 @@ index ea71ca4..12275cd 100644
      RejectInsecureConnection,
      Login((String, String, String, bool)),
      Message(Message),
-@@ -5071,6 +5613,19 @@ pub async fn confirm_insecure_connection(
+@@ -5071,6 +5621,19 @@ pub async fn confirm_insecure_connection(
      interface: &impl Interface,
      receiver: &mut UnboundedReceiver<Data>,
  ) -> bool {
@@ -4593,7 +4615,7 @@ index ea71ca4..12275cd 100644
      interface.msgbox(
          "insecure-connection-nocancel-hasclose",
          "Insecure Connection",
-@@ -5082,6 +5637,8 @@ pub async fn confirm_insecure_connection(
+@@ -5082,6 +5645,8 @@ pub async fn confirm_insecure_connection(
              Data::ContinueInsecureConnection => return true,
              Data::RejectInsecureConnection => return false,
              Data::Close => return false,
@@ -4602,7 +4624,7 @@ index ea71ca4..12275cd 100644
              _ => {}
          }
      }
-@@ -5590,6 +6147,69 @@ async fn udp_nat_connect(
+@@ -5590,6 +6155,69 @@ async fn udp_nat_connect(
      Ok((res.1, Some(res.0), typ))
  }
  
@@ -4672,7 +4694,7 @@ index ea71ca4..12275cd 100644
  #[cfg(test)]
  mod webrtc_race_tests {
      use super::race_transports_prefer_webrtc;
-@@ -5628,6 +6248,7 @@ mod webrtc_race_tests {
+@@ -5628,6 +6256,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "relay")],
              60_000,
              |result| *result == "direct",
@@ -4680,7 +4702,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5641,6 +6262,7 @@ mod webrtc_race_tests {
+@@ -5641,6 +6270,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4688,7 +4710,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5656,6 +6278,7 @@ mod webrtc_race_tests {
+@@ -5656,6 +6286,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "direct")],
              60_000,
              |tag| *tag == "direct",
@@ -4696,7 +4718,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5670,6 +6293,7 @@ mod webrtc_race_tests {
+@@ -5670,6 +6301,7 @@ mod webrtc_race_tests {
              vec![err_after(50, "punch failed")],
              60_000,
              NOT_P2P,
@@ -4704,7 +4726,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5684,6 +6308,7 @@ mod webrtc_race_tests {
+@@ -5684,6 +6316,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              1_000,
              |t| *t == "ipv6",
@@ -4712,7 +4734,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5700,6 +6325,7 @@ mod webrtc_race_tests {
+@@ -5700,6 +6333,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4720,7 +4742,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5714,6 +6340,7 @@ mod webrtc_race_tests {
+@@ -5714,6 +6348,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              150,
              NOT_P2P,
@@ -4728,7 +4750,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5729,6 +6356,7 @@ mod webrtc_race_tests {
+@@ -5729,6 +6364,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4736,7 +4758,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5743,6 +6371,7 @@ mod webrtc_race_tests {
+@@ -5743,6 +6379,7 @@ mod webrtc_race_tests {
              vec![ok_after(100, "relay")],
              60_000,
              NOT_P2P,
@@ -4744,7 +4766,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5756,12 +6385,31 @@ mod webrtc_race_tests {
+@@ -5756,12 +6393,31 @@ mod webrtc_race_tests {
              vec![err_after(10, "relay dead")],
              50,
              NOT_P2P,
@@ -4776,7 +4798,7 @@ index ea71ca4..12275cd 100644
      #[tokio::test]
      async fn p2p_transport_committed_immediately() {
          let start = Instant::now();
-@@ -5770,6 +6418,7 @@ mod webrtc_race_tests {
+@@ -5770,6 +6426,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4784,7 +4806,7 @@ index ea71ca4..12275cd 100644
          )
          .await
          .unwrap();
-@@ -5787,6 +6436,7 @@ mod webrtc_race_tests {
+@@ -5787,6 +6444,7 @@ mod webrtc_race_tests {
                  vec![err_after(fallback_ms, "Remote desktop is offline")],
                  60_000,
                  NOT_P2P,
@@ -4792,7 +4814,7 @@ index ea71ca4..12275cd 100644
              )
              .await
              .unwrap_err();
-@@ -5921,6 +6571,7 @@ mod kx_tests {
+@@ -5921,6 +6579,7 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4800,7 +4822,7 @@ index ea71ca4..12275cd 100644
      #[tokio::test]
      async fn test_a_peer_without_versions_gets_version_0() {
          let (seen, decrypted) = handshake(0, Some(0)).await;
-@@ -5928,6 +6579,23 @@ mod kx_tests {
+@@ -5928,6 +6587,23 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4824,7 +4846,7 @@ index ea71ca4..12275cd 100644
      #[tokio::test]
      async fn test_a_pick_lowered_in_transit_decrypts_nothing() {
          // The controlled side takes 0 from a controller without versions, so a lowered pick is
-@@ -5937,3 +6605,21 @@ mod kx_tests {
+@@ -5937,3 +6613,21 @@ mod kx_tests {
          assert!(!seen.decrypted && !decrypted);
      }
  }
@@ -4847,7 +4869,7 @@ index ea71ca4..12275cd 100644
 +    }
 +}
 diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
-index 1b197a8..beb8b88 100644
+index 1b197a8..cea55c8 100644
 --- a/src/client/io_loop.rs
 +++ b/src/client/io_loop.rs
 @@ -14,6 +14,9 @@ use crate::{
@@ -4919,7 +4941,20 @@ index 1b197a8..beb8b88 100644
                      "WebRTC/IPv6"
                  } else {
                      stream_type
-@@ -251,7 +271,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -248,10 +268,20 @@ impl<T: InvokeUiSession> Remote<T> {
+                     self.handle_disconnected(round);
+                     return;
+                 }
++                // Tether: nothing secret was sent yet.
++                #[cfg(feature = "tauri")]
++                if client::host_key::changed(&self.handler, pk.as_deref()) {
++                    self.send_close_reason(&mut peer, "").await;
++                    if kcp.is_some() {
++                        tokio::time::sleep(KCP_CLOSE_REASON_FLUSH_DELAY).await;
++                    }
++                    self.handle_disconnected(round);
++                    return;
++                }
                  self.handler.update_direct(Some(direct));
                  if conn_type == ConnType::DEFAULT_CONN || conn_type == ConnType::VIEW_CAMERA {
                      self.handler
@@ -4928,7 +4963,7 @@ index 1b197a8..beb8b88 100644
                  }
  
                  // just build for now
-@@ -288,10 +308,19 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -288,10 +318,19 @@ impl<T: InvokeUiSession> Remote<T> {
                  let mut last_recv_time = Instant::now();
                  let mut webrtc_suspect_since: Option<Instant> = None;
                  let mut last_rx_progress = peer.rx_progress();
@@ -4948,7 +4983,7 @@ index 1b197a8..beb8b88 100644
                          res = peer.next() => {
                              if let Some(res) = res {
                                  match res {
-@@ -324,21 +353,30 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -324,21 +363,30 @@ impl<T: InvokeUiSession> Remote<T> {
                          }
                          d = self.receiver.recv() => {
                              if let Some(d) = d {
@@ -4980,7 +5015,7 @@ index 1b197a8..beb8b88 100644
                                  if let Err(err) = fs::handle_read_jobs(&mut self.read_jobs, &mut peer).await {
                                      self.handler.msgbox("error", "Connection Error", &err.to_string(), "");
                                      break;
-@@ -360,6 +398,28 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -360,6 +408,28 @@ impl<T: InvokeUiSession> Remote<T> {
                              // given one, so they are inert here.
                              let progressed = rx_progress != last_rx_progress;
                              last_rx_progress = rx_progress;
@@ -5009,7 +5044,7 @@ index 1b197a8..beb8b88 100644
                              if peer.webrtc_disconnected() && !progressed {
                                  webrtc_suspect_since.get_or_insert_with(Instant::now);
                              } else {
-@@ -463,6 +523,82 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -463,6 +533,82 @@ impl<T: InvokeUiSession> Remote<T> {
          }
      }
  
@@ -5092,7 +5127,7 @@ index 1b197a8..beb8b88 100644
      fn handle_disconnected(&self, round: u32) {
          // set_disconnected_ok is used to check if new connection round is started.
          let _set_disconnected_ok = self
-@@ -473,13 +609,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -473,13 +619,13 @@ impl<T: InvokeUiSession> Remote<T> {
              .set_disconnected(round);
  
          #[cfg(not(target_os = "ios"))]
@@ -5108,7 +5143,7 @@ index 1b197a8..beb8b88 100644
          }
  
          #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
-@@ -506,8 +642,8 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -506,8 +652,8 @@ impl<T: InvokeUiSession> Remote<T> {
                      self.handler.msgbox(&r#type, &title, &text, "");
                  }
                  // File-data responses bypass is_stopping_allowed, but still require login.
@@ -5119,7 +5154,7 @@ index 1b197a8..beb8b88 100644
                  }
                  _ => {
                      let is_stopping_allowed = clip.is_stopping_allowed();
-@@ -760,6 +896,17 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -760,6 +906,17 @@ impl<T: InvokeUiSession> Remote<T> {
                  self.send_close_reason(peer, "").await;
                  return false;
              }
@@ -5137,7 +5172,7 @@ index 1b197a8..beb8b88 100644
              Data::Login((os_username, os_password, password, remember)) => {
                  self.handler
                      .handle_login_from_ui(
-@@ -779,7 +926,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -779,7 +936,7 @@ impl<T: InvokeUiSession> Remote<T> {
              #[cfg(not(any(target_os = "android", target_os = "ios")))]
              Data::InitialClipboard(generation, msg) => {
                  // A live update supersedes any initial snapshot still being prepared.
@@ -5146,7 +5181,7 @@ index 1b197a8..beb8b88 100644
                      return true;
                  }
                  self.initial_clipboard_pending = false;
-@@ -797,8 +944,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -797,8 +954,16 @@ impl<T: InvokeUiSession> Remote<T> {
                      allow_err!(peer.send(&msg).await);
                  }
              }
@@ -5163,7 +5198,7 @@ index 1b197a8..beb8b88 100644
                  // The Flutter clipboard broadcast is process-wide, so a clipboard can reach this
                  // round's queue before the round has logged in; it is dropped here, on the round
                  // itself.
-@@ -854,6 +1009,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -854,6 +1019,7 @@ impl<T: InvokeUiSession> Remote<T> {
                  let od = can_enable_overwrite_detection(self.handler.lc.read().unwrap().version);
                  if is_remote {
                      log::debug!("New job {}, write to {} from remote {}", id, to, path);
@@ -5171,7 +5206,7 @@ index 1b197a8..beb8b88 100644
                      let to = match r#type {
                          fs::JobType::Generic => {
                              if let Err(err) = fs::download::validate_download_name(
-@@ -879,6 +1035,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -879,6 +1045,10 @@ impl<T: InvokeUiSession> Remote<T> {
                          is_remote,
                          od,
                      ));
@@ -5182,7 +5217,7 @@ index 1b197a8..beb8b88 100644
                      allow_err!(
                          peer.send(&fs::new_send(id, r#type, path, file_num, include_hidden))
                              .await
-@@ -924,7 +1084,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -924,7 +1094,7 @@ impl<T: InvokeUiSession> Remote<T> {
                          Err(err) => {
                              self.handle_job_status(id, -1, Some(err.to_string()));
                          }
@@ -5191,7 +5226,7 @@ index 1b197a8..beb8b88 100644
                              log::debug!(
                                  "New job {}, read {} to remote {}, {} files",
                                  id,
-@@ -932,6 +1092,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -932,6 +1102,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                  to,
                                  job.files().len()
                              );
@@ -5202,7 +5237,7 @@ index 1b197a8..beb8b88 100644
                              self.handler.update_folder_files(
                                  job.id(),
                                  job.files(),
-@@ -980,6 +1144,8 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -980,6 +1154,8 @@ impl<T: InvokeUiSession> Remote<T> {
                      );
                      job.is_last_job = true;
                      self.write_jobs.push(job);
@@ -5211,7 +5246,7 @@ index 1b197a8..beb8b88 100644
                  } else {
                      #[cfg(target_os = "android")]
                      let result = {
-@@ -1029,6 +1195,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1029,6 +1205,10 @@ impl<T: InvokeUiSession> Remote<T> {
                                  to,
                                  job.files().len()
                              );
@@ -5222,7 +5257,7 @@ index 1b197a8..beb8b88 100644
                              self.handler.update_folder_files(
                                  job.id(),
                                  job.files(),
-@@ -1128,6 +1298,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1128,6 +1308,9 @@ impl<T: InvokeUiSession> Remote<T> {
                              ..Default::default()
                          })
                          .await;
@@ -5232,7 +5267,7 @@ index 1b197a8..beb8b88 100644
                      }
                  } else {
                      if let Some(job) = fs::get_job(id, &mut self.write_jobs) {
-@@ -1315,6 +1488,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1315,6 +1498,20 @@ impl<T: InvokeUiSession> Remote<T> {
                  }
              }
              Data::RecordScreen(start) => {
@@ -5253,7 +5288,7 @@ index 1b197a8..beb8b88 100644
                  self.handler.lc.write().unwrap().record_state = start;
                  self.update_record_state();
              }
-@@ -1451,6 +1638,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1451,6 +1648,7 @@ impl<T: InvokeUiSession> Remote<T> {
              job.remove_download_file();
          }
          let _ = fs::remove_job(id, &mut self.read_jobs);
@@ -5261,7 +5296,7 @@ index 1b197a8..beb8b88 100644
          self.remove_jobs.remove(&id);
      }
  
-@@ -1695,6 +1883,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1695,6 +1893,13 @@ impl<T: InvokeUiSession> Remote<T> {
  
      async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
          if let Ok(msg_in) = Message::parse_from_bytes(&data) {
@@ -5275,7 +5310,7 @@ index 1b197a8..beb8b88 100644
              match msg_in.union {
                  Some(message::Union::VideoFrame(vf)) => {
                      if !self.first_frame {
-@@ -1704,8 +1899,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1704,8 +1909,16 @@ impl<T: InvokeUiSession> Remote<T> {
                          self.send_toggle_virtual_display_msg(peer).await;
                          self.send_toggle_privacy_mode_msg(peer).await;
                      }
@@ -5292,7 +5327,7 @@ index 1b197a8..beb8b88 100644
                      let display = vf.display as usize;
                      if !self.video_threads.contains_key(&display) {
                          self.new_video_thread(display);
-@@ -1858,7 +2061,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1858,7 +2071,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::Clipboard(cb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -5303,7 +5338,7 @@ index 1b197a8..beb8b88 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1896,7 +2101,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1896,7 +2111,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::MultiClipboards(_mcb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -5314,7 +5349,7 @@ index 1b197a8..beb8b88 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1944,7 +2151,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1944,7 +2161,7 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::FileResponse(fr)) => {
                      match fr.union {
                          Some(file_response::Union::EmptyDirs(res)) => {
@@ -5323,7 +5358,7 @@ index 1b197a8..beb8b88 100644
                          }
                          Some(file_response::Union::Dir(fd)) => {
                              #[cfg(windows)]
-@@ -2015,11 +2222,17 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2015,11 +2232,17 @@ impl<T: InvokeUiSession> Remote<T> {
                                              let mut overwrite_strategy =
                                                  job.default_overwrite_strategy();
                                              let mut offset = 0;
@@ -5346,7 +5381,7 @@ index 1b197a8..beb8b88 100644
                                              }
                                              if let Some(overwrite) = overwrite_strategy {
                                                  let req = FileTransferSendConfirmRequest {
-@@ -2043,7 +2256,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2043,7 +2266,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      digest.file_num,
                                                      read_path,
                                                      true,
@@ -5355,7 +5390,7 @@ index 1b197a8..beb8b88 100644
                                                  );
                                              }
                                          }
-@@ -2051,6 +2264,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2051,6 +2274,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              } else {
                                  if let Some(job) = fs::get_job(digest.id, &mut self.write_jobs) {
@@ -5363,7 +5398,7 @@ index 1b197a8..beb8b88 100644
                                      if let Some(file) = job.files().get(digest.file_num as usize) {
                                          if let fs::DataSource::FilePath(p) = &job.data_source {
                                              let write_path =
-@@ -2102,7 +2316,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2102,7 +2326,16 @@ impl<T: InvokeUiSession> Remote<T> {
                                                              && digest.transferred_size > 0
                                                          {
                                                              overwrite_strategy = Some(true);
@@ -5381,7 +5416,7 @@ index 1b197a8..beb8b88 100644
                                                          }
                                                          if let Some(overwrite) = overwrite_strategy
                                                          {
-@@ -2143,11 +2366,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2143,11 +2376,12 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      }
                                                  },
                                                  Err(err) => {
@@ -5395,7 +5430,7 @@ index 1b197a8..beb8b88 100644
                                                      );
                                                      return true;
                                                  }
-@@ -2158,12 +2382,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2158,12 +2392,13 @@ impl<T: InvokeUiSession> Remote<T> {
                              }
                          }
                          Some(file_response::Union::Block(block)) => {
@@ -5411,7 +5446,7 @@ index 1b197a8..beb8b88 100644
                                      self.update_jobs_status();
                                  }
                              }
-@@ -2176,14 +2401,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2176,14 +2411,12 @@ impl<T: InvokeUiSession> Remote<T> {
                              let mut err: Option<String> = None;
                              let mut job_type = fs::JobType::Generic;
                              let mut printer_data = None;
@@ -5432,7 +5467,7 @@ index 1b197a8..beb8b88 100644
                                  #[cfg(target_os = "android")]
                                  if let Err(error) = job.finish_document().await {
                                      err = Some(error.to_string());
-@@ -2234,7 +2457,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2234,7 +2467,20 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              }
                          }
@@ -5454,7 +5489,7 @@ index 1b197a8..beb8b88 100644
                              #[cfg(target_os = "android")]
                              if let Some(job) = fs::get_job(e.id, &mut self.write_jobs) {
                                  if let Err(error) = job.cancel_document().await {
-@@ -2474,6 +2710,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2474,6 +2720,10 @@ impl<T: InvokeUiSession> Remote<T> {
                      Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
                          self.handler.set_current_display(d_idx);
                      }
@@ -5465,7 +5500,7 @@ index 1b197a8..beb8b88 100644
                      _ => {}
                  },
                  Some(message::Union::TestDelay(t)) => {
-@@ -2805,6 +3045,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2805,6 +3055,20 @@ impl<T: InvokeUiSession> Remote<T> {
              log::debug!("Discarding incoming file clipboard message before login");
              return;
          }
@@ -5486,7 +5521,7 @@ index 1b197a8..beb8b88 100644
          log::debug!("handling cliprdr msg from server peer");
          #[cfg(feature = "flutter")]
          if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
-@@ -3104,6 +3358,30 @@ impl CursorDedupe {
+@@ -3104,6 +3368,30 @@ impl CursorDedupe {
      }
  }
  
@@ -5517,7 +5552,7 @@ index 1b197a8..beb8b88 100644
  struct RemoveJob {
      files: Vec<FileEntry>,
      path: String,
-@@ -3151,6 +3429,241 @@ struct VideoThread {
+@@ -3151,6 +3439,241 @@ struct VideoThread {
      fps_control: FpsControl,
  }
  
@@ -8874,7 +8909,7 @@ index 470c2fe..675a89f 100644
 -    }
  }
 diff --git a/src/port_forward.rs b/src/port_forward.rs
-index 356ea4a..c4f5847 100644
+index 356ea4a..c025d62 100644
 --- a/src/port_forward.rs
 +++ b/src/port_forward.rs
 @@ -69,6 +69,10 @@ fn rdp_display_name(lc: &Arc<RwLock<LoginConfigHandler>>, id: &str) -> String {
@@ -8908,15 +8943,16 @@ index 356ea4a..c4f5847 100644
      let conn_type = if is_rdp {
          ConnType::RDP
      } else {
-@@ -179,6 +187,7 @@ async fn connect_and_login(
+@@ -179,6 +187,8 @@ async fn connect_and_login(
          Client::start(id, key, token, conn_type, interface.clone()).await?;
      let mut trust = crate::trusted_devices::client::Session::new(
          &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
 +    trust.binding = pk.as_ref().and_then(|p| p.binding);
++    // Tether: no window can start a tunnel. One that does needs `client::host_key::changed` here.
      interface.update_direct(Some(direct));
      if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
          if !confirm_insecure_connection(&interface, ui_receiver).await {
-@@ -314,6 +323,7 @@ async fn hash_arrived(
+@@ -314,6 +324,7 @@ async fn hash_arrived(
      trust: &mut crate::trusted_devices::client::Session,
      stream: &mut Stream,
  ) -> bool {
@@ -8924,7 +8960,7 @@ index 356ea4a..c4f5847 100644
      match pending_login {
          Some(login) => {
              login_from_ui(interface, &hash, login, remote_host, remote_port, mux, trust, stream).await;
-@@ -383,6 +393,10 @@ async fn establish_tunnel(
+@@ -383,6 +394,10 @@ async fn establish_tunnel(
                  }
              }
          }
@@ -8935,15 +8971,16 @@ index 356ea4a..c4f5847 100644
          Ok(Some(outcome)) => {
              tunnel.set_legacy();
              if outcome.local_eof {
-@@ -432,6 +446,7 @@ async fn connect_and_login_mux(
+@@ -432,6 +447,8 @@ async fn connect_and_login_mux(
          Client::start(id, key, token, conn_type, interface.clone()).await?;
      let mut trust = crate::trusted_devices::client::Session::new(
          &interface.get_lch().read().unwrap(), stream.is_secured(), pk.as_deref())?;
 +    trust.binding = pk.as_ref().and_then(|p| p.binding);
++    // Tether: no window can start a tunnel. One that does needs `client::host_key::changed` here.
      interface.update_direct(Some(direct));
      if !stream.is_secured() && !crate::common::is_direct_ip_access(id) {
          if !confirm_insecure_connection(&interface, ui_receiver).await {
-@@ -782,6 +797,24 @@ mod login_tests {
+@@ -782,6 +799,24 @@ mod login_tests {
          });
      }
  

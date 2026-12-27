@@ -172,6 +172,9 @@ const APPS = {
         const agent = async (p) => { await pin(p); await actions(p); await btn(p, /^(Health monitoring agent|Überwachungsprogramm)/); await p.getByTestId("agent-dialog").getByRole("button").nth(1).waitFor(); };
         const select = (p, pane, ...names) => (async () => { for (const n of names) await p.getByRole("listbox").nth(pane).getByRole("option", { name: n }).click({ modifiers: ["Control"] }); })();
         const listing = emitMock("session", "folder_files", { id: 0, path: "C:\\Users\\maria", is_local: false, entries: [{ name: "Archive", type: 0, size: 0 }, { name: "Link", type: 2, size: 0 }, { name: "report-q3.pdf", type: 4, size: 2483021 }] });
+        const keyChanged = async (p) => { const { TEXTS } = await import(new URL("../apps/desktop/src/lib/lang.ts", import.meta.url)); await m({ type: "error", title: TEXTS["core.title.key"].en, text: TEXTS["core.key.changed"].en })(p); };
+        // With the keyboard alone: the field has the focus.
+        const keyWrong = async (p) => { await keyChanged(p); await p.locator("#key-line:focus").waitFor(); await p.keyboard.type("0000 0000 0000 0000"); await p.keyboard.press("Enter"); await p.getByText(tr("This does not match", "Das passt nicht")).waitFor({ timeout: CLICK }); if (!(await p.getByRole("alert").last().evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight + 1))) throw new Error("the refusal is outside the window"); };
         const upload = async (p) => { await select(p, 0, "Documents", "report-q3.pdf"); await btn(p, tr(/^Upload/, /^Hochladen/)); await sleep(200); };
         return [
           ["cm", "cm", cm()],
@@ -198,6 +201,8 @@ const APPS = {
           ["session-notes-local", "session", session(), { act: async (p) => { await m({ type: "custom-uac-nocancel" })(p); await m({ type: "custom-elevated-foreground-nocancel" })(p); await p.locator("canvas").focus(); await p.keyboard.press("Control+Alt+Home"); await p.getByTestId("kbd-local").waitFor(); } }],
           ["session-refused", "session", session("?rec=ask"), { act: async (p) => { await emitMock("session", "portable_service", { running: false })(p); await m({ type: "elevation-error", text: "it is turned off by policy on that computer." })(p); } }],
           ["session-password", "session", session("?nohost=1"), { act: m({ type: "input-password", text: "saved-password-outdated" }) }],
+          ["session-key", "session", session("?nohost=1"), { act: keyChanged }],
+          ["session-key-wrong", "session", session("?nohost=1"), { act: keyWrong }],
           ["session-waiting", "session", session("?nohost=1"), { act: m({ type: "wait-remote-accept-nook" }) }],
           ["session-error", "session", session("?nohost=1"), { act: m({ type: "error", title: "Connection blocked", text: "This connection could not be end-to-end encrypted, so it was refused. Check that both devices use the same server key." }) }],
           ["session-offline", "session", session("?nohost=1"), { act: m({ type: "error", text: "Remote desktop is offline" }) }],
@@ -224,6 +229,7 @@ const APPS = {
           ["filetransfer-delete", "session", files, { act: async (p) => { await listing(p); await select(p, 1, "Archive", "Link", "report-q3.pdf"); await btn(p, tr("Delete 3 items", "3 Elemente löschen")); } }],
           ["filetransfer-newfolder", "session", files, { act: (p) => btn(p, tr("New folder", "Neuer Ordner")) }],
           ["filetransfer-password", "session", files.replace("/#", "/?nohost=1#"), { act: m({ type: "re-input-password" }) }],
+          ["filetransfer-key", "session", files.replace("/#", "/?nohost=1#"), { act: keyWrong }],
           ["filetransfer-lost", "session", files, { act: async (p) => { await upload(p); await m({ type: "error", text: "Connection not allowed" })(p); } }],
         ].map(([name, set, path, o = {}]) => (lang === "de" ? [`${name}-de`, set, path, { ...o, expect: englishLeft }] : [name, set, path, o]));
       }),

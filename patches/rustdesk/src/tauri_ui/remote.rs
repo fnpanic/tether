@@ -87,7 +87,7 @@ impl TauriHandler {
 
 const CODEC: &str = "codec-preference";
 
-pub(super) fn new_session(
+pub(crate) fn new_session(
     key: &str,
     peer_id: &str,
     password: &str,

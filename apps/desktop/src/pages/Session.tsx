@@ -31,6 +31,7 @@ import { loadSharpen, saveSharpen, SHARPEN_MODES, type SharpenMode } from "../li
 import { Button, Fingerprint, IconButton, Logo, TitleBar, useToast } from "../components/ui";
 import { RecordingSaved } from "../components/RecordingSaved";
 import { CodeForm } from "../components/CodeForm";
+import { KeyForm } from "../components/KeyForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
@@ -80,6 +81,7 @@ type Phase =
   | { kind: "connecting"; text: string }
   | { kind: "password"; wrong: boolean; why: string | null }
   | { kind: "code"; wrong: boolean }
+  | { kind: "key" }
   | { kind: "connected" }
   | { kind: "windows-sessions"; q: WinQuestion }
   | { kind: "reconnecting"; attempt: number; text: string }
@@ -549,6 +551,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       clearTimeout(pwTimer.current);
       return setPhase({ kind: "code", wrong: title === "Wrong 2FA Code" });
     }
+    // Another key answered under this ID: nothing goes on before the technician has asked there.
+    if (text === TEXTS["core.key.changed"].en) {
+      series.current = null;
+      clearTimeout(retryTimer.current);
+      clearTimeout(pwTimer.current);
+      return setPhase({ kind: "key" });
+    }
     // A copy here or there was too large to be sent.
     if (type === "info" && title === "tether-clipboard-large") return toast.show(fromCore(text), 8000);
     // The host dropped a click or key aimed at its own Tether window (only its user may use it).
@@ -888,7 +897,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         {phase.kind === "reconnecting" ? (
           <ReconnectOverlay attempt={phase.attempt} text={phase.text} />
         ) : phase.kind !== "connected" || !frameSize.w ? (
-          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} onCode={() => setPhase((p) => (p === phase ? { kind: "connecting", text: t("connecting") } : p)) /* the answer may already be here */} />
+          <Overlay phase={phase} name={name} peer={peer} sessionKey={key} hostMissing={hostMissing} onLogin={() => (typed.current = true)} onCode={() => setPhase((p) => (p === phase ? { kind: "connecting", text: t("connecting") } : p)) /* the answer may already be here */} onTrusted={() => (setPhase({ kind: "connecting", text: t("connecting") }), invoke("session_reconnect", { key, forceRelay: false }))} />
         ) : null}
         {rec.state === "on" && connected && <RecPill since={rec.since} />}
         {rec.state !== "on" && connected && recMode === "always" && (
@@ -1400,7 +1409,7 @@ function QualityMenu({ value, onChange, sharpen, onSharpen }: { value: string; o
   );
 }
 
-function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin, onCode }: { phase: Phase; name: string; peer: string; sessionKey: string; hostMissing: string[]; onLogin: () => void; onCode: () => void }) {
+function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin, onCode, onTrusted }: { phase: Phase; name: string; peer: string; sessionKey: string; hostMissing: string[]; onLogin: () => void; onCode: () => void; onTrusted: () => void }) {
   const [pw, setPw] = useState("");
   const [remember, setRemember] = useState(false);
   const close = closeWindow;
@@ -1433,6 +1442,8 @@ function Overlay({ phase, name, peer, sessionKey: key, hostMissing, onLogin, onC
           {phase.kind === "connected" && <FirstImage hostMissing={hostMissing} />}
 
           {phase.kind === "code" && <CodeForm sessionKey={key} wrong={phase.wrong} onSent={onCode} className="mt-7 text-white" />}
+
+          {phase.kind === "key" && <KeyForm sessionKey={key} onTrusted={onTrusted} className="mt-7 text-white" />}
 
           {phase.kind === "password" && (
             <form

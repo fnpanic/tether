@@ -4,6 +4,7 @@ import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
 import { decimal, fromCore, t, TEXTS } from "../lib/lang";
 import { CodeForm } from "../components/CodeForm";
+import { KeyForm } from "../components/KeyForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
@@ -57,6 +58,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<null | { wrong: boolean; why: string | null }>(null);
   const [code, setCode] = useState<null | { wrong: boolean }>(null);
+  const [keyChanged, setKeyChanged] = useState(false);
   // A password typed in this window (only then is a rejection "wrong"), and the delayed screen.
   const typed = useRef(false);
   const pwTimer = useRef(0);
@@ -309,6 +311,12 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
             series.current = null;
             setCode((asking.current = { wrong: p.title === "Wrong 2FA Code" }));
           }
+          else if (p.text === TEXTS["core.key.changed"].en) {
+            series.current = null;
+            clearTimeout(retryTimer.current);
+            clearTimeout(pwTimer.current);
+            setKeyChanged(true);
+          }
           else if (p.type.startsWith("wait")) {
             clearTimeout(pwTimer.current);
             const show = () => {
@@ -407,6 +415,21 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     return (
       <Shell title={formatId(peer)}>
         <CodeForm sessionKey={key} wrong={code.wrong} onSent={() => asking.current === code /* else the answer is already here */ && ((asking.current = false), setCode(null))} className="m-auto w-[340px]" />
+      </Shell>
+    );
+  }
+
+  if (keyChanged) {
+    const again = () => {
+      setKeyChanged(false);
+      setLink(everConnected.current ? "lost" : "connecting");
+      invoke("session_reconnect", { key, forceRelay: false }).catch((e) => down(errorText(e)));
+    };
+    return (
+      <Shell title={formatId(peer)}>
+        <div className="flex min-h-0 flex-1 overflow-y-auto p-6">
+          <KeyForm sessionKey={key} onTrusted={again} className="m-auto w-[380px] max-w-full" />
+        </div>
       </Shell>
     );
   }
