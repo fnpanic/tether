@@ -365,7 +365,7 @@ a GUI start needs Open Anyway at the unlocked Mac.
 
 ## Publish with Tether Manage
 
-1. Copy `dist/macos/` to the PC with Tether Manage (keep the `.dmg` next to the `.app.tar.gz`).
+1. Copy `dist/macos/` to the PC with Tether Manage, into the folder for [`release.sh`](release-checks.md#malware-scanners) (keep the `.dmg` next to the `.app.tar.gz`).
 2. Tether Manage → unlock → **Releases**:
    - **Choose…** `Tether_<v>_universal.app.tar.gz`: App, Platform (macOS) and Version are filled in.
      Tether Manage signs it and uploads it, its `.sig`, the `.dmg` (+ `.sig`) and last

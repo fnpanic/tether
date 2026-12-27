@@ -74,7 +74,8 @@ pub fn doc() -> &'static [u8] {
     get().map_or(&[], |(_, t)| t.as_slice())
 }
 
-/// Name, accent and welcome of the custom app override `customer.*` (they are its branding).
+/// Name, accent and welcome of the custom app override `customer.*` (they are its branding). Its rules that this
+/// version cannot read are named with the others that were not applied, for the log.
 pub fn brand(eff: &mut Effective, p: &CustomProfile) {
     for (k, v) in [("customer.title", &p.name), ("customer.accent-color", &p.accent), ("customer.welcome", &p.welcome)] {
         if !v.is_empty() {
@@ -82,6 +83,7 @@ pub fn brand(eff: &mut Effective, p: &CustomProfile) {
             eff.given.insert(k.to_owned());
         }
     }
+    eff.rejected.extend(p.unread.iter().map(|e| format!("custom-app: {e}")));
 }
 
 /// `data:` URL of the custom logo (validated PNG), empty if none.
@@ -163,6 +165,16 @@ mod tests {
         std::fs::write(&exe, b"MZ plain").unwrap();
         assert_eq!(from_file(&exe, &[k.verifying_key()]).unwrap_err(), "");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_read_is_named_for_the_log() {
+        let k = tether_trust::generate_key();
+        let doc = envelope::sign(br#"{"id":"acme","name":"ACME","issued_at":1,"layer":{"permission.audio":{"state":"forced"}}}"#, &k);
+        let p = custom::open_app(&serde_json::to_vec(&doc).unwrap(), &[k.verifying_key()]).unwrap();
+        let mut eff = Effective::default();
+        brand(&mut eff, &p);
+        assert!(eff.rejected.len() == 1 && eff.rejected[0].starts_with("custom-app: rule \"permission.audio\" left out: "), "{:?}", eff.rejected);
     }
 
     #[test]

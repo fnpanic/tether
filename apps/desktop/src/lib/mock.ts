@@ -162,6 +162,8 @@ export const mock = {
         return (a.id === "recording.mode" ? (new URLSearchParams(location.search).get("rec") ?? "") : "") as T;
       case "session_parent":
         return ft.parent as T;
+      case "session_trust_key":
+        return (String(a.typed).length >= 16 && FINGERPRINT.startsWith(String(a.typed))) as T;
       case "session_reconnect":
         if (new URLSearchParams(location.search).has("wts")) setTimeout(wtsLogin, 50);
         return undefined as T;

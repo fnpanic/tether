@@ -329,6 +329,13 @@ fn session_2fa(key: String, code: String) -> R<()> {
     with_session(&key, |s| s.send2fa(code, false))
 }
 
+/// What the technician typed when the computer's key has changed: true if it fits the new key, which is
+/// then the known one (`client/host_key.rs` in the core).
+#[tauri::command]
+fn session_trust_key(key: String, typed: String) -> R<bool> {
+    with_session(&key, |s| s.lc.read().unwrap().trust_host_key(&typed))?.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn session_mouse(
@@ -928,6 +935,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_parent,
         session_login,
         session_2fa,
+        session_trust_key,
         session_mouse,
         session_key,
         session_keyboard,

@@ -128,7 +128,7 @@ pipe names carry the user's SID (`\\.\pipe\Tether-QS-<SID>\query…`; `IPC_SCOPE
 `apps/quick/src-tauri/src/instance.rs`); the elevated helper runs as SYSTEM and is told the SID with
 `--ipc-scope=`.
 
-Networking is the technician app's 443-only policy (copied `netpolicy.rs`): WebSocket/TLS to the
+Networking is the technician app's 443-only policy (the same file, `netpolicy.rs`): WebSocket/TLS to the
 relay, plus the direct paths beside it (LAN, WebRTC with STUN/TURN on UDP 21116) when no proxy is
 in use and policy `network.direct` allows them ([corporate-networks.md](corporate-networks.md)); system proxy (env, WinHTTP static/PAC/WPAD; Mac: static/PAC; [sign-in](corporate-networks.md#proxies-that-want-a-sign-in)) detected and refreshed every
 minute. Policy, heartbeat, update, custom app and diagnostics requests take the technician app's routes

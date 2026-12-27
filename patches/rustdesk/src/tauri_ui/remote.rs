@@ -87,7 +87,7 @@ impl TauriHandler {
 
 const CODEC: &str = "codec-preference";
 
-pub(super) fn new_session(
+pub(crate) fn new_session(
     key: &str,
     peer_id: &str,
     password: &str,
@@ -435,6 +435,10 @@ impl InvokeUiSession for TauriHandler {
     fn tether_agent_answer(&self, answer: TetherAgentAnswer) {
         // Only an asked question is answered, cleaned; an unasked answer is dropped.
         super::agent::deliver(&self.agent, answer);
+    }
+
+    fn tether_key_changed(&self) {
+        self.emit(super::KEY_CHANGED, Value::Null);
     }
 }
 

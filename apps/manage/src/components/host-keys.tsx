@@ -147,6 +147,7 @@ function AllowDevice({ row, noKey, onClose }: { row: KeyRow; noKey: string[]; on
         <div className="flex flex-col gap-3 text-caption">
           <p className="select-text font-mono text-headline">{shortCode(row.device)}</p>
           <p>Compare this code with the one shown on the device. After this, only that device can use the ID.</p>
+          <p>When the device is Ready again, ask for the first line of its fingerprint too (Settings › Security): technicians who know this computer need it once.</p>
           {row.online && <p className="text-warn">A device with this ID is online now. This is probably a different device: let it take a new ID instead.</p>}
           {row.result === "other_machine" && <p className="text-warn">This may be a copy of the device, or a stranger. Allow it only if the code matches the one on the right device.</p>}
           {tookNewId(row) &&

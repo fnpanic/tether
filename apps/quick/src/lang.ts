@@ -162,7 +162,7 @@ export const TEXTS = {
   "diag.version": { en: "Version", de: "Version" },
   "diag.updates": { en: "Updates", de: "Updates" },
   "diag.fingerprint": { en: "Fingerprint", de: "Fingerabdruck" },
-  "diag.fingerprint.how": { en: "Your technician sees the same characters during a session.", de: "Ihr Techniker sieht während einer Sitzung dieselben Zeichen." },
+  "diag.fingerprint.how": { en: "Your technician sees the same characters during a session, or asks you for the first line.", de: "Ihr Techniker sieht während einer Sitzung dieselben Zeichen, oder fragt Sie nach der ersten Zeile." },
   "diag.connection": { en: "Connection", de: "Verbindung" },
   "diag.connecting": { en: "Connecting to the server…", de: "Verbindung zum Server wird aufgebaut …" },
   "diag.server": { en: "Server", de: "Server" },

@@ -359,7 +359,7 @@ fn a_custom_app_that_a_relay_missed_is_brought_up_to_date() {
     let ((r1, f1), (r2, f2)) = (relay(), relay());
     let a = app("custom-behind", &[&r1, &r2]);
     let (id, path) = ("acme", "/api/admin/custom/acme");
-    let profile = CustomProfile { id: id.into(), name: "ACME".into(), accent: "#112233".into(), welcome: String::new(), logo_png: String::new(), layer: Layer::new(), issued_at: api::now() };
+    let profile = CustomProfile { id: id.into(), name: "ACME".into(), accent: "#112233".into(), welcome: String::new(), logo_png: String::new(), layer: Layer::new(), issued_at: api::now(), ..Default::default() };
     let local = CustomLocal { profile, token: custom::new_token(), expires: api::now() + 86_400, channel: "stable".into(), revoked: false };
     a.write("custom/acme.json", &serde_json::to_vec(&local).unwrap()).unwrap();
     let row = |token: &str, created: u64| json!({"id": id, "name": "ACME", "token": token, "expires": local.expires, "channel": "stable", "created": created, "downloads": 2, "last_download": 5}).to_string();

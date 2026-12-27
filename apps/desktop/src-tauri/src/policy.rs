@@ -6,14 +6,10 @@
 //! Every process role loads the cached bundle at startup without network (`init`); the main UI and
 //! the `--server` role keep it fresh (`start`), only the main UI sends heartbeats.
 //! The signed server key list (docs/key-rotation.md) and the access list (`access.rs`) travel the
-//! same way: `server-keys.json`, `access.json`. The process that hosts reports the latter.
+//! same way (`documents.rs`, shared with TetherQS). The process that hosts reports the latter.
 
 use std::{
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        LazyLock, RwLock,
-    },
+    sync::{atomic::Ordering, LazyLock, RwLock},
     time::{Duration, Instant},
 };
 
@@ -23,14 +19,13 @@ use hbb_common::{
 };
 use serde_json::{json, Value};
 use tether_trust::{
-    envelope,
     policy::{layer_from_json, parse_servers, resolve, server_host, Bundle, Effective, Layer, FEATURES, FLOOR, PROFILE_TECHNICIAN, SERVERS_LIST, DIRECT},
-    relays, serverkeys, VerifyingKey,
+    relays,
 };
 
+use crate::documents::{self, apply_server_keys, New, SERVER_KEYS_SERIAL};
+
 pub const PROFILE: &str = PROFILE_TECHNICIAN;
-/// Comma-separated base64 Ed25519 keys; release builds refuse to compile without (build.rs).
-const ADMIN_KEYS: Option<&str> = option_env!("TETHER_ADMIN_PUB_KEY");
 pub const SERVER: Option<&str> = option_env!("TETHER_SERVER");
 /// Options that change which server this app talks to (`settings.server`).
 const SERVER_OPTIONS: &[&str] = &["custom-rendezvous-server", "relay-server", "key"];
@@ -238,48 +233,8 @@ fn own_uuid() -> String {
 
 // ----------------------------------------------------------------------------- load / apply
 
-/// The compiled-in admin keys (policy, server key list, release index).
-pub(crate) fn admin_keys() -> Vec<VerifyingKey> {
-    trusted_keys()
-}
-
-fn trusted_keys() -> Vec<VerifyingKey> {
-    ADMIN_KEYS
-        .unwrap_or("")
-        .split(',')
-        .filter(|k| !k.trim().is_empty())
-        .filter_map(|k| tether_trust::key_from_b64(k).map_err(|e| log::error!("admin key: {e}")).ok())
-        .collect()
-}
-
-fn open(raw: &[u8], keys: &[VerifyingKey]) -> Result<Bundle, String> {
-    Bundle::from_json(&envelope::open_json(raw, keys)?)
-}
-
-fn last_serial(dir: &Path) -> u64 {
-    std::fs::read_to_string(dir.join("policy-serial"))
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0)
-}
-
+pub(crate) use crate::documents::trusted_keys as admin_keys;
 pub(crate) use tether_trust::write_atomic;
-
-/// Serial of the applied server key list (heartbeat `server_keys_serial`; 0 = none).
-static SERVER_KEYS_SERIAL: AtomicU64 = AtomicU64::new(0);
-
-/// The cached server key list → the core's presented and trusted server keys. Without a list the
-/// core uses the compiled-in key only. Re-run on every check so expiries take effect.
-fn apply_server_keys(keys: &[VerifyingKey]) {
-    let list = serverkeys::load(&Config::path("server-keys.json"), keys);
-    let active = list.as_ref().map(|l| l.active(api_now())).unwrap_or_default();
-    SERVER_KEYS_SERIAL.store(list.map_or(0, |l| l.serial), Ordering::Relaxed);
-    let mut cur = hbb_common::config::POLICY_SERVER_KEYS.write().unwrap();
-    if *cur != active {
-        log::info!("server keys: {active:?}");
-        *cur = active;
-    }
-}
 
 fn api_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -302,90 +257,11 @@ fn signed_doc(relay: &str, path: &str, serial: Option<u64>, limit: usize) -> Res
     }
 }
 
-/// A fetched policy: stored in `dir` when it is newer than the `applied` one. `Ok(None)`: the same.
-fn accept(dir: &Path, raw: &[u8], keys: &[VerifyingKey], applied: Option<u64>) -> Result<Option<Bundle>, String> {
-    let bundle = open(raw, keys)?;
-    let last = last_serial(dir).max(applied.unwrap_or(0));
-    if bundle.serial < last {
-        return Err(format!("policy serial {} is older than the last accepted {last}", bundle.serial));
-    }
-    if applied == Some(bundle.serial) {
-        return Ok(None);
-    }
-    write_atomic(&dir.join("policy.json"), raw).map_err(|e| e.to_string())?;
-    write_atomic(&dir.join("policy-serial"), bundle.serial.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    Ok(Some(bundle))
-}
-
-/// What a check found: a newer policy or server key list, already stored, or a relay's access list,
-/// which `access::offer` still has to judge.
-enum New {
-    Policy(Bundle),
-    ServerKeys,
-    Access(Vec<u8>),
-}
-
-/// Asks every relay for the server key list, the policy and the access list: the highest serial
-/// wins, whichever relay has it. Each document is handed to `new` at once. An error only when no
-/// relay had a usable answer about the policy.
-fn check(dir: &Path, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial, access_serial): (Option<u64>, Option<u64>, Option<u64>), mut new: impl FnMut(&str, New)) -> Result<(), String> {
-    let (asked, mut answered, mut errors) = (serial, false, Vec::new());
-    relays::ask_all(
-        relays,
-        |relay| match signed_doc(relay, "/api/server-keys", list_serial, 16 * 1024) {
-            // Not twice through every route to a relay that is gone.
-            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e), Ok(None)),
-            list => (list, signed_doc(relay, "/api/policy", asked, 512 * 1024), signed_doc(relay, "/api/access", access_serial, tether_trust::access::MAX_DOC)),
-        },
-        |relay, (list, policy, access)| {
-            match list.and_then(|raw| raw.map_or(Ok(None), |raw| serverkeys::accept(&dir.join("server-keys.json"), &raw, keys))) {
-                Ok(Some(l)) => {
-                    log::info!("server key list {} of {relay} applied", l.serial);
-                    new(relay, New::ServerKeys);
-                }
-                Ok(None) => {}
-                Err(e) => log::info!("server key list of {relay}: {e}"),
-            }
-            match policy.and_then(|raw| raw.map_or(Ok(None), |raw| accept(dir, &raw, keys, serial))) {
-                Ok(bundle) => {
-                    answered = true;
-                    if let Some(b) = bundle {
-                        log::info!("policy {} of {relay} applied", b.serial);
-                        serial = Some(b.serial);
-                        new(relay, New::Policy(b));
-                    }
-                }
-                Err(e) => {
-                    log::info!("policy of {relay}: {e}");
-                    errors.push(e);
-                }
-            }
-            // After the policy: the group in it decides how strict this computer is.
-            match access {
-                Ok(raw) => raw.into_iter().for_each(|raw| new(relay, New::Access(raw))),
-                Err(e) => log::info!("access list of {relay}: {e}"),
-            }
-        },
-    );
-    if answered {
-        return Ok(());
-    }
-    // What a relay said tells more than that another one was not reached.
-    let i = errors.iter().position(|e| !e.starts_with("offline:")).unwrap_or(0);
-    Err(errors.into_iter().nth(i).unwrap_or_else(|| "offline: no server compiled into this build".into()))
-}
-
 /// Startup, every role, no network: cached bundle (if still valid) + machine layer.
 pub fn init() {
-    let keys = trusted_keys();
+    let keys = admin_keys();
     apply_server_keys(&keys);
-    let bundle = std::fs::read(Config::path("policy.json")).ok().and_then(|raw| {
-        open(&raw, &keys)
-            .map_err(|e| log::warn!("cached policy ignored: {e}"))
-            .ok()
-            .filter(|b| b.serial >= last_serial(&Config::path("")))
-    });
-    apply(bundle);
+    apply(documents::cached(&Config::path(""), &keys));
 }
 
 fn apply(bundle: Option<Bundle>) -> bool {
@@ -409,7 +285,7 @@ fn apply(bundle: Option<Bundle>) -> bool {
     st.eff = eff;
     st.bundle = bundle;
     drop(st);
-    crate::access::load(Config::path("access.json"), trusted_keys(), PROFILE, group);
+    crate::access::load(Config::path("access.json"), admin_keys(), PROFILE, group);
     apply_incoming();
     if changed {
         crate::sink::enforce_permission_locks();
@@ -692,7 +568,7 @@ pub(crate) fn fetch(url: &str, timeout: Duration) -> Result<reqwest::blocking::R
 
 /// One check of the policy and the server key list. `Ok(true)` when a newer policy was applied.
 pub fn refresh() -> Result<bool, String> {
-    let keys = trusted_keys();
+    let keys = admin_keys();
     if keys.is_empty() {
         // Debug builds without TETHER_ADMIN_PUB_KEY run with defaults (+ machine layer) only.
         return Ok(apply(None));
@@ -701,12 +577,13 @@ pub fn refresh() -> Result<bool, String> {
     let list = Some(SERVER_KEYS_SERIAL.load(Ordering::Relaxed)).filter(|s| *s > 0);
     let policy = STATE.read().unwrap().bundle.as_ref().map(|b| b.serial);
     let mut new = false;
-    let checked = check(&Config::path(""), &relays, &keys, (list, policy, crate::access::serial()), |relay, doc| match doc {
+    let checked = documents::check(&Config::path(""), &relays, &keys, (list, policy, crate::access::serial()), signed_doc, |relay, doc| match doc {
         New::ServerKeys => apply_server_keys(&keys),
         New::Policy(b) => {
             apply(Some(b));
             new = true;
         }
+        New::Answered => {}
         New::Access(raw) => crate::access::offer(relay, &raw),
     });
     apply_server_keys(&keys);
@@ -848,7 +725,7 @@ pub fn start(ui: bool) {
             std::thread::spawn(move || crate::agent::tick(&eff, api_now()));
         }
         // Dev builds without admin keys stay out of the production device list.
-        if ui && ADMIN_KEYS.is_some_and(|k| !k.trim().is_empty()) {
+        if ui && !admin_keys().is_empty() {
             // The service may still be starting with the PC.
             let known = (0..20).any(|_| uuid_known(&mut uuid_asked) || {
                 std::thread::sleep(Duration::from_secs(3));
@@ -862,7 +739,7 @@ pub fn start(ui: bool) {
             publish_uuid();
         }
         // The server role hosts in a moment, whether or not it does yet at the first check.
-        if hosts() && ADMIN_KEYS.is_some_and(|k| !k.trim().is_empty()) {
+        if hosts() && !admin_keys().is_empty() {
             report_access();
         }
         std::thread::sleep(relays::pause(failed, interval()));
@@ -870,9 +747,13 @@ pub fn start(ui: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use tether_trust::policy::{Group, Rule, State as S};
+    use std::path::PathBuf;
+    use tether_trust::{
+        envelope,
+        policy::{Group, Rule, State as S},
+    };
 
     #[test]
     fn machine_policy_names_follow_the_app_name() {
@@ -986,84 +867,21 @@ mod tests {
         assert!(!may(Some(true), Some(false), None), "a group turns it off");
     }
 
-    /// A stand-in relay: `[policy, server key list, access list]`, each with its serial, or a status
-    /// for all. It answers 304 to its own serial, and keeps the requests.
-    fn stand_in(answer: Result<[(u64, Vec<u8>); 3], u16>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use std::io::{Read as _, Write as _};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        let seen = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for s in l.incoming() {
-                let (mut s, mut head) = (s.unwrap(), Vec::new());
-                let mut b = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
-                    head.push(b[0]);
-                }
-                let head = String::from_utf8_lossy(&head).to_lowercase();
-                let (code, body) = match &answer {
-                    Err(code) => (*code, &[][..]),
-                    Ok(docs) => {
-                        let (serial, doc) = &docs[if head.contains("/api/server-keys") { 1 } else if head.contains("/api/access") { 2 } else { 0 }];
-                        if head.contains(&format!("if-none-match: \"{serial}\"")) { (304, &[][..]) } else { (200, &doc[..]) }
-                    }
-                };
-                log.lock().unwrap().push(head);
-                let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
-                let _ = s.write_all(body);
-            }
-        });
-        (url, seen)
+    /// Runs `check` with the request of this app against stand-ins (documents.rs).
+    pub(crate) fn with_relays<T>(relays: &[String], check: impl FnOnce(fn(&str, &str, Option<u64>, usize) -> Result<Option<Vec<u8>>, String>) -> T) -> T {
+        let _g = crate::oidc::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("TETHER_DEV_API", relays.join(","));
+        let r = check(signed_doc);
+        std::env::remove_var("TETHER_DEV_API");
+        r
     }
 
     #[test]
-    fn the_newest_document_of_all_relays_wins() {
-        let _g = crate::oidc::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("tether-policy-relays-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let admin = tether_trust::generate_key();
-        let keys = [admin.verifying_key()];
-        let sign = |json: String| serde_json::to_vec(&envelope::sign(json.as_bytes(), &admin)).unwrap();
-        let server_key = tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key());
-        let access = |serial: u64| tether_trust::access::Draft { serial, issued_at: 0, org: "Example IT".into(), staff: vec![], rules: vec![] }.sign(&admin).unwrap();
-        let docs = |policy: u64, list: u64| {
-            Ok([(policy, sign(json!({"serial": policy, "issued_at": 0}).to_string())), (list, sign(json!({"serial": list, "issued_at": 0, "keys": [{"key": server_key}]}).to_string())), (list + 1, access(list + 1))])
-        };
-        let (stuck, _) = stand_in(Err(304));
-        let (old, _) = stand_in(docs(3, 1));
-        let (new, seen) = stand_in(docs(7, 5));
-        let (broken, _) = stand_in(Err(500));
-        let gone = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
-        let relays = [stuck, old.clone(), broken, gone, new];
-        std::env::set_var("TETHER_DEV_API", relays.join(","));
-        let run = |relays: &[String], serials| {
-            let (mut got, mut lists) = (Vec::new(), Vec::new());
-            let r = check(&dir, relays, &keys, serials, |_, doc| match doc {
-                New::Policy(b) => got.push(b.serial),
-                New::ServerKeys => {}
-                New::Access(raw) => lists.push(tether_trust::access::accept(&dir.join("access.json"), &raw, &keys, PROFILE, None).map(|a| a.is_some())),
-            });
-            (r, got, lists)
-        };
-        let first = run(&relays, (None, Some(2), None));
-        let applied = tether_trust::access::load(&dir.join("access.json"), &keys, PROFILE, None).list.map(|l| l.serial);
-        let list = serverkeys::load(&dir.join("server-keys.json"), &keys).map(|l| l.serial);
-        seen.lock().unwrap().clear();
-        let again = run(&relays, (Some(5), Some(7), Some(6)));
-        let only_old = run(&[old], (Some(5), Some(7), Some(6)));
-        std::env::remove_var("TETHER_DEV_API");
-        let floor = last_serial(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(first.0, Ok(()));
-        assert_eq!(first.1.last(), Some(&7), "{:?}", first.1);
-        assert_eq!(applied, Some(6), "{:?}", first.2);
-        assert_eq!((list, floor), (Some(5), 7));
-        assert_eq!((again.0, again.1), (Ok(()), vec![]));
-        assert!(again.2.iter().chain(&only_old.2).all(Result::is_err), "an older access list does not come back");
-        let seen = seen.lock().unwrap();
-        assert!(seen.len() == 3 && seen.iter().all(|h| h.contains("if-none-match: ")), "{seen:?}");
-        assert!(only_old.0.unwrap_err().contains("older") && only_old.1.is_empty());
+    fn firewall_rule_is_the_app_name() {
+        assert_eq!(crate::FIREWALL_RULE, crate::APP_NAME);
+        if env!("TETHER_INSTANCE").is_empty() {
+            assert_eq!(crate::FIREWALL_RULE, "Tether");
+        }
     }
 
     #[test]
@@ -1104,8 +922,8 @@ mod tests {
         let k = tether_trust::generate_key();
         let payload = serde_json::to_vec(&bundle_locking_everything()).unwrap();
         let doc = serde_json::to_vec(&envelope::sign(&payload, &k)).unwrap();
-        assert_eq!(open(&doc, &[k.verifying_key()]).unwrap().serial, 3);
-        assert!(open(&doc, &[tether_trust::generate_key().verifying_key()]).is_err());
+        assert_eq!(documents::open(&doc, &[k.verifying_key()]).unwrap().serial, 3);
+        assert!(documents::open(&doc, &[tether_trust::generate_key().verifying_key()]).is_err());
     }
 
     /// An oversized answer is cut off after limit + 1 bytes and refused, whatever its length header says.

@@ -1,0 +1,2 @@
+# Every build of a release that scripts/release.sh was given: version, commit, SHA-256, file.
+# Written by the script. A second build of a version needs changed source (docs/release-checks.md).

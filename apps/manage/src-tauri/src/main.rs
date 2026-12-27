@@ -1128,7 +1128,12 @@ const NEWER_POLICY: &str = "This policy was written by a newer Tether Manage, or
 /// Exact, not `Bundle::from_json`: what that leaves out, the next publish would delete for everybody.
 /// Without `validate`: a policy with a bad value must open to be repaired.
 fn read_policy(payload: &[u8]) -> R<Bundle> {
-    serde_json::from_slice(payload).map_err(|e| format!("{NEWER_POLICY} ({e})"))
+    serde_json::from_slice(payload).map_err(|e| {
+        // Only a policy has `profiles` (as in `Bundle::from_json`). A relay can serve any document the admin key
+        // signed, such as the public server key list; that must not keep a policy from the other relays.
+        let policy = serde_json::from_slice::<Value>(payload).is_ok_and(|v| v.get("profiles").is_some());
+        if policy { format!("{NEWER_POLICY} ({e})") } else { format!("another kind of document ({e})") }
+    })
 }
 
 const NO_POLICY: &str = "No policy published";
@@ -3417,7 +3422,7 @@ async fn custom_save(app: State<'_, App>, args: CustomArgs, skip: Option<Vec<Str
         Some(e) if !a.new_link && !e.revoked => e.token,
         _ => custom::new_token(),
     };
-    let profile = CustomProfile { id: id.clone(), name: a.name.trim().to_owned(), accent: a.accent.trim().to_owned(), welcome: a.welcome.trim().to_owned(), logo_png: a.logo_png, layer: a.layer, issued_at: now };
+    let profile = CustomProfile { id: id.clone(), name: a.name.trim().to_owned(), accent: a.accent.trim().to_owned(), welcome: a.welcome.trim().to_owned(), logo_png: a.logo_png, layer: a.layer, issued_at: now, ..Default::default() };
     let body = custom_body(&profile, &app.admin_key()?, &token, expires, &a.channel)?;
     let (servers, left) = app.chosen(&skip)?;
     let mut results = app.fan_out_to(&servers, "PUT", &format!("/api/admin/custom/{id}"), serde_json::to_vec(&body).unwrap(), "application/json").await;
@@ -4719,9 +4724,24 @@ mod tests {
         assert!(e.starts_with("Not published. ") && e.contains(NEWER_POLICY) && e.contains("forced"), "{e}");
         assert_eq!((served(&r1).serial, served(&r2).serial), (Some(1), Some(2)), "nothing was published");
         // On every relay: no draft either.
-        put(&r1, r#"{"serial":2,"issued_at":0,"not_after":9}"#, 2);
+        put(&r1, r#"{"serial":2,"issued_at":0,"profiles":{},"not_after":9}"#, 2);
         let e = async_runtime::block_on(load_draft(&app, true)).unwrap_err();
         assert!(e.contains("could not be read") && e.contains(NEWER_POLICY) && e.contains("not_after"), "{e}");
+    }
+
+    /// A relay that was taken over has the server key list, which the admin key signed too.
+    #[test]
+    fn another_signed_document_served_as_the_policy_does_not_stop_a_publish() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let app = with_relays("policy-other-doc", &[&r1, &r2]);
+        let key = app.admin_key().unwrap();
+        let list = serde_json::to_vec(&envelope::sign(br#"{"serial":9,"issued_at":0,"keys":[]}"#, &key)).unwrap();
+        async_runtime::block_on(put_policy(&app, &[r2.clone()], &list, 9, &key.verifying_key()));
+        let live = async_runtime::block_on(live_doc(&r2, &[key.verifying_key()]));
+        assert!(live.bundle.is_none() && live.note.as_deref().unwrap().starts_with("Not a valid policy: another kind of document"), "{:?}", live.note);
+        let out = async_runtime::block_on(publish(&app, with_minimum("0.6.1"), Some(vec![r2.clone()]), vec![])).unwrap();
+        assert_eq!(out["serial"], 1);
+        assert!(async_runtime::block_on(live_doc(&r1, &[key.verifying_key()])).bundle.is_some());
     }
 
     #[test]
@@ -5097,7 +5117,7 @@ mod tests {
     fn a_custom_app_cannot_set_the_health_features() {
         let key = tether_trust::generate_key();
         for id in [grants::AGENT, grants::GRANT] {
-            let p = CustomProfile { id: "x".into(), name: "X".into(), accent: String::new(), welcome: String::new(), logo_png: String::new(), layer: Layer::from([(id.to_owned(), tether_trust::policy::Rule { state: tether_trust::policy::State::On, value: Some("install".into()) })]), issued_at: 0 };
+            let p = CustomProfile { id: "x".into(), name: "X".into(), accent: String::new(), welcome: String::new(), logo_png: String::new(), layer: Layer::from([(id.to_owned(), tether_trust::policy::Rule { state: tether_trust::policy::State::On, value: Some("install".into()) })]), issued_at: 0, ..Default::default() };
             let e = custom_body(&p, &key, "t", 1, "stable").unwrap_err();
             assert!(e.starts_with(&format!("A custom app cannot set {id}: its signed profile has no serial and cannot be revoked.")), "{e}");
         }
