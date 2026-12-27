@@ -3428,54 +3428,52 @@ fn prep_many(dir: &Path, n: usize, customers: usize) {
     std::fs::write(st.join("seen.json"), serde_json::to_vec(&seen).unwrap()).unwrap();
 }
 
-/// Scopes that evict each other (a byte bound of 1: only the newest file stays) and poll at once:
-/// one builds, at most 4 wait for it, the others get `503 status summary not ready` at once, and a
-/// heartbeat meanwhile is answered at once (before the waiters).
+/// Scopes that evict each other (a byte bound of 1: only the newest file stays) and poll at once,
+/// while the build is held: one builds, 4 wait for it, every other one gets `503 status summary not
+/// ready` at once, and so does a heartbeat its answer. No waiter comes later than the end of the
+/// first build here: each one that is done makes room for another, so without the hold a slow
+/// machine answers more than 5.
 #[test]
 fn at_most_four_requests_wait_for_a_summary_build() {
     let (admin, dir) = (generate_key(), new_dir());
-    prep_many(&dir, 6000, 16);
-    let s = spawn_env(dir, &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_SUMMARY_CACHE_BYTES", "1")]);
+    prep_many(&dir, 160, 16);
+    let hold = dir.with_extension("hold");
+    let s = spawn_env(dir, &key_to_b64(&admin.verifying_key()), &[("TETHER_TEST_SUMMARY_CACHE_BYTES", "1"), ("TETHER_TEST_SUMMARY_HOLD", hold.to_str().unwrap())]);
     let keys: Vec<SigningKey> = (0..16).map(|_| generate_key()).collect();
     let names: Vec<String> = (0..16).map(|i| format!("M{i}")).collect();
     let members: Vec<(&str, &SigningKey, Value)> = (0..16).map(|i| (names[i].as_str(), &keys[i], json!({"customers": [format!("c{i}")]}))).collect();
     publish_doc(&s, &admin, 1, &members);
+    // Less than a waiter's 5 s: whoever is answered within it did not wait for its turn in vain.
+    let at_once = Duration::from_secs(4);
     for round in 0..2 {
-        let go = std::sync::Barrier::new(17);
+        std::fs::write(&hold, b"").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::scope(|sc| {
-            let polls: Vec<_> = keys
-                .iter()
-                .enumerate()
-                .map(|(i, k)| {
-                    let go = &go;
-                    let s = &s;
-                    sc.spawn(move || {
-                        let sig = reqauth::sign_request_for_kid(k, RELAY, "GET", "/api/team/status", b"", now());
-                        let from = format!("198.51.100.{}", 10 + i);
-                        go.wait();
-                        let t = Instant::now();
-                        let r = s.req("GET", "/api/team/status", &[(reqauth::HEADER, &sig), ("X-Forwarded-For", &from)], b"");
-                        (r.status, r.text(), r.header("Retry-After"), t.elapsed(), Instant::now())
-                    })
-                })
-                .collect();
-            go.wait();
-            std::thread::sleep(Duration::from_millis(20));
+            for (i, k) in keys.iter().enumerate() {
+                let (s, tx) = (&s, tx.clone());
+                sc.spawn(move || {
+                    let sig = reqauth::sign_request_for_kid(k, RELAY, "GET", "/api/team/status", b"", now());
+                    let from = format!("198.51.100.{}", 10 + i);
+                    let t = Instant::now();
+                    let r = s.req("GET", "/api/team/status", &[(reqauth::HEADER, &sig), ("X-Forwarded-For", &from)], b"");
+                    tx.send((r.status, r.text(), r.header("Retry-After"), t.elapsed())).unwrap();
+                });
+            }
+            drop(tx);
+            // All but the builder and its 4 waiters.
+            let early: Vec<_> = rx.iter().take(11).collect();
             let t = Instant::now();
             let hb = format!(r#"{{"uuid":"hb-0000{round}","id":"11122233{round}","profile":"technician","version":"0.5.21","os":"windows 10.0.26300","serial":3}}"#);
             let hb_status = s.req("POST", "/api/heartbeat", &[], hb.as_bytes()).status;
-            let (hb_t, hb_done) = (t.elapsed(), Instant::now());
-            let got: Vec<_> = polls.into_iter().map(|p| p.join().unwrap()).collect();
-            let refused = got.iter().filter(|g| (g.0, g.1.as_str(), g.2.as_deref()) == (503, "status summary not ready", Some("5")) && g.3 < Duration::from_millis(500)).count();
-            let waited = got.iter().filter(|g| g.0 == 200).count();
-            eprintln!("round {round}: heartbeat {hb_status} after {hb_t:?}; {waited} answered 200, {refused} refused at once; {:?}", got.iter().map(|g| (g.0, g.3)).collect::<Vec<_>>());
-            assert_eq!(hb_status, 200);
-            assert!(hb_t < Duration::from_millis(200), "heartbeat {hb_t:?}");
-            assert!(got.iter().filter(|g| g.0 == 200 && g.3 > Duration::from_millis(100)).all(|g| hb_done < g.4), "the heartbeat waited for a summary");
-            // The builder, at most 4 waiters and (round 1) the one scope whose file the byte bound
-            // kept get a summary; every other one is refused at once.
-            assert!(waited <= 5 + round, "{waited} answered");
-            assert_eq!(waited + refused, 16, "{got:?}");
+            let hb_t = t.elapsed();
+            std::fs::remove_file(&hold).unwrap();
+            let late: Vec<_> = rx.iter().take(5).collect();
+            assert!(hb_status == 200 && hb_t < at_once, "heartbeat {hb_status} after {hb_t:?}");
+            // In round 1 the byte bound kept one scope's file: it is sent at once too.
+            let refused = early.iter().filter(|g| (g.0, g.1.as_str(), g.2.as_deref()) == (503, "status summary not ready", Some("5"))).count();
+            let sent = early.iter().filter(|g| g.0 == 200).count();
+            assert!((refused, sent) == (11 - round, round) && early.iter().all(|g| g.3 < at_once), "round {round}: {early:?}");
+            assert!(late.iter().all(|g| g.0 == 200), "round {round}: {late:?}");
         });
     }
 }
