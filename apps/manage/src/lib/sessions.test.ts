@@ -49,6 +49,11 @@ test("connections: technician on every row, duration on the disconnect, newest f
   assert.equal(duration(125), "2 min 5 s");
 });
 
+test("a terminal's account is in the CSV", () => {
+  const [head, line] = toCsv(sessions([ev(1, "login", { conn_type: "terminal", account: "system" })])).split("\r\n");
+  assert.ok(head.endsWith(",relay,account") && line.endsWith(',"system"'), line);
+});
+
 test("search ignores spaces in IDs", () => {
   const r = sessions([ev(1, "login", { peer_id: "987 654 321", peer_name: "Anna" })])[0];
   assert.ok(matches(r, "111222"));

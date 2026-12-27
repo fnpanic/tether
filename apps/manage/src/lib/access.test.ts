@@ -4,7 +4,8 @@ import { accessChanges, alike, alsoPublished, area, draftOf, keysForAll, matches
 import type { Device } from "./ipc";
 
 const members = [{ name: "Anna Berg", key: "a" }, { name: "Ben Kraus", key: "b" }];
-const list = (): AccessView => ({ serial: 3, issued_at: 1, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "ka", key: "a", name: "Anna Berg", scope: ["acme*"] }, { k: "kx", key: null, name: null, scope: ["*"] }] });
+const list = (): AccessView => ({ serial: 3, issued_at: 1, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "ka", key: "a", name: "Anna Berg", scope: ["acme*"], terminal: false }, { k: "kx", key: null, name: null, scope: ["*"], terminal: false }] });
+const right = (...scope: string[]) => ({ scope, terminal: false });
 const show = (from: AccessView | null, to = draftOf(from), who = members) => accessChanges(from, to, who, (k) => `FP-${k}`).map((c) => [c.text, c.risk, !!c.newKey]);
 
 test("groups are matched as the computers do it", () => {
@@ -23,22 +24,42 @@ test("the review names added and gained areas as security-relevant, with the fin
   const from = { ...list(), staff: [list().staff[0]] };
   assert.deepEqual(show(from), []);
   const to = draftOf(from);
-  to.staff = { a: ["acme*", "beta"], b: ["*"] };
+  to.staff = { a: right("acme*", "beta"), b: right("*") };
   assert.deepEqual(show(from, to), [
     ["Anna Berg may connect to: acme* → acme*, beta (gains beta)", true, false],
     ["Ben Kraus, key `FP-b`, may connect to: Everything", true, true],
   ]);
-  to.staff = { a: ["*"] };
+  to.staff = { a: right("*") };
   assert.match(String(show(from, to)[0][0]), /\(gains everything\)$/);
-  assert.deepEqual(show({ ...from, staff: [{ ...from.staff[0], scope: ["*"] }] }, { ...to, staff: { a: ["beta"] } }), [["Anna Berg may connect to: Everything → beta", false, false]], "less is no risk");
+  assert.deepEqual(show({ ...from, staff: [{ ...from.staff[0], scope: ["*"] }] }, { ...to, staff: { a: right("beta") } }), [["Anna Berg may connect to: Everything → beta", false, false]], "less is no risk");
   // Taken off the team: off the list too, whatever the draft still says.
   assert.deepEqual(show(from, draftOf(from), []), [["Anna Berg, key `FP-a`, may no longer connect with this key", false, false]]);
   assert.deepEqual(toPublish(draftOf(from), []).staff, []);
 });
 
+test("the terminal right: nobody has it unasked, given or widened it is security-relevant, taken it is not, and it leaves with the entry", () => {
+  const from = { ...list(), staff: [list().staff[0]] };
+  assert.deepEqual(toPublish(draftOf(from), members).staff, [{ key: "a", name: "Anna Berg", scope: ["acme*"], terminal: false }]);
+  const given = { ...draftOf(from), staff: { a: { scope: ["acme*"], terminal: true } } };
+  assert.deepEqual(show(from, given), [["Anna Berg may open a command line on acme*", true, false]]);
+  assert.equal(toPublish(given, members).staff[0].terminal, true);
+  const has = { ...from, staff: [{ ...from.staff[0], terminal: true }] };
+  assert.deepEqual(show(has), [], "read back as published: nothing left to publish");
+  assert.deepEqual(show(has, { ...given, staff: { a: { scope: ["*"], terminal: true } } }).map((c) => c.slice(0, 2)), [
+    ["Anna Berg may connect to: acme* → Everything (gains everything)", true],
+    ["Anna Berg may open a command line on every computer", true],
+  ]);
+  assert.deepEqual(show(has, draftOf(from)), [["Anna Berg may no longer open a command line", false, false]]);
+  assert.deepEqual(show(null, given).filter((c) => /command line/.test(String(c[0]))), [["Anna Berg may open a command line on acme*", true, false]], "a first list, or one signed with a previous key");
+  // Removed: only that the key no longer connects, and nothing about the right stays behind.
+  assert.deepEqual(show(has, draftOf(has), []), [["Anna Berg, key `FP-a`, may no longer connect with this key", false, false]]);
+  assert.deepEqual(alsoPublished(has, members, ["a"], String), []);
+  assert.deepEqual(toPublish(draftOf(has), []).staff, []);
+});
+
 test("another key under the same name, a new name for a key, the organisation and the rules are flagged", () => {
   const from = { ...list(), staff: [list().staff[0]] };
-  const swapped = show(from, { ...draftOf(from), staff: { c: ["acme*"] } }, [{ name: "Anna Berg", key: "c" }]);
+  const swapped = show(from, { ...draftOf(from), staff: { c: right("acme*") } }, [{ name: "Anna Berg", key: "c" }]);
   assert.deepEqual(swapped.map((c) => c[1]), [true, false]);
   assert.ok(String(swapped[0][0]).includes("FP-c") && swapped[0][2] && String(swapped[1][0]).includes("FP-a"));
   assert.deepEqual(show(from, draftOf(from), [{ name: "Anna B.", key: "a" }]), [["Anna Berg → Anna B.: the name on the Accept card, key `FP-a`", true, false]]);
@@ -72,7 +93,7 @@ test("the list of passwords to change says when a relay is missing", () => {
 test("a removal names what else goes out with it: entries without a team key, other names", () => {
   const fp = (k: string) => `FP-${k}`;
   const from = list();
-  from.staff.push({ k: "kb", key: "b", name: "Ben", scope: ["*"] });
+  from.staff.push({ k: "kb", key: "b", name: "Ben", scope: ["*"], terminal: false });
   assert.deepEqual(alsoPublished(from, members, ["b"], fp).map((c) => c.text), ["Unknown key `kx` (Everything) is dropped: no key entry of the team has it"]);
   assert.deepEqual(alsoPublished(from, members, ["a"], fp).map((c) => c.text), ["Ben → Ben Kraus: the name on the Accept card, key `FP-b`", "Unknown key `kx` (Everything) is dropped: no key entry of the team has it"]);
   assert.deepEqual(alsoPublished({ ...from, staff: [from.staff[0], from.staff[2]] }, members, ["b"], fp), []);

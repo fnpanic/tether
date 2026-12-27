@@ -819,7 +819,7 @@ shown (UTC times; cells a spreadsheet would run as a formula are prefixed with `
 | Host | Tether ID of the computer that was connected to, and its OS if it heartbeats |
 | Technician | Name and Tether ID the viewer presented (filled in on every row of the connection from its login record) |
 | IP | Technician address as the host saw it (through a relay: the relay's); hover: the address the host posted from |
-| Action | Connected (connection opened), Session started (logged in; a badge names the kind unless remote control), Files sent to / received from the technician with folder or file and count (hover: up to 10 names), Disconnected, Alarm (e.g. blocked by the IP whitelist) |
+| Action | Connected (connection opened), Session started (logged in; a badge names the kind unless remote control; **full rights**: a terminal with the rights of the system), Files sent to / received from the technician with folder or file and count (hover: up to 10 names), Disconnected, Alarm (e.g. blocked by the IP whitelist) |
 | Duration | On Disconnected: time since the connection opened |
 
 The records are posted without a device key: anyone who can reach a relay can add rows. Read
@@ -1071,6 +1071,9 @@ sign the list; the [service](manage-service.md) shows it.
   policy. `acme*` means every group whose name begins with "acme", so also "acmex"; the dialog shows what it covers now.
   A computer without a group belongs only to people with **Everything**, also a reinstalled one until you assign it.
   Someone who only signs in with the organisation's account needs a key entry too: add one with every right off.
+- **Terminal**, a tick in the same dialog, off for everybody: the person may open a command line on the computers of their
+  area where the policy allows it (`permission.terminal`, off). The review names it as security-relevant when you give it, and
+  when the area of somebody who has it grows.
 - **Who gets in**, for computers with Tether and with TetherQS, with an own line for groups. The first line that fits counts:
 
 | Setting | Listed, computer in their area | Everybody else |

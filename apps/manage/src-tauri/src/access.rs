@@ -34,8 +34,7 @@ struct Found {
 fn open(app: &App, raw: &[u8], keys: &[VerifyingKey]) -> R<Found> {
     let l = AccessList::open(raw, keys).map_err(|e| if e.contains("untrusted") { "The access list is signed by a different admin key".to_owned() } else { format!("Not a valid access list: {e}") })?;
     let payload: Value = serde_json::from_slice(&envelope::open_json(raw, keys)?).map_err(|e| e.to_string())?;
-    // The terminal right is not on the page yet: a publish from here would take it away.
-    let newer = l.staff.iter().any(|e| e.t) || serde_json::to_value(&l).map_err(|e| e.to_string())? != payload;
+    let newer = serde_json::to_value(&l).map_err(|e| e.to_string())? != payload;
     Ok(Found { newer, list: l, hash: proposals::sha256_hex(raw), previous_key: app.previous_key(raw) })
 }
 
@@ -66,7 +65,7 @@ fn view(l: &AccessList, known: &[VerifyingKey]) -> Value {
     let by: BTreeMap<String, &VerifyingKey> = known.iter().map(|k| (list::key_hash(k), k)).collect();
     let staff: Vec<Value> = l.staff.iter().map(|e| {
         let key = by.get(&e.k);
-        json!({ "k": e.k, "key": key.map(|k| tether_trust::key_to_b64(k)), "name": key.and_then(|k| l.name_of(k)), "scope": l.scopes[e.s] })
+        json!({ "k": e.k, "key": key.map(|k| tether_trust::key_to_b64(k)), "name": key.and_then(|k| l.name_of(k)), "scope": l.scopes[e.s], "terminal": e.t })
     }).collect();
     json!({ "serial": l.serial, "issued_at": l.issued_at, "org": l.org, "rules": l.rules, "staff": staff })
 }
@@ -114,10 +113,10 @@ fn raised(from: &[Rule], to: &[Rule]) -> Mode {
     ["technician", "customer"].iter().flat_map(|p| groups.iter().map(|g| (from.mode(p, g.as_deref()), to.mode(p, g.as_deref())))).filter(|(a, b)| b > a).map(|(_, b)| b).max().unwrap_or(Mode::Off)
 }
 
-/// `d` is `before` with entries left out, nothing else.
+/// `d` is `before` with entries or terminal rights left out, nothing else.
 fn only_removes(before: &AccessList, d: &Draft) -> bool {
-    let had: BTreeMap<&String, &Vec<String>> = before.staff.iter().map(|e| (&e.k, &before.scopes[e.s])).collect();
-    d.org == before.org && d.rules == before.rules && d.staff.iter().all(|p| tether_trust::key_from_b64(&p.key).is_ok_and(|k| had.get(&list::key_hash(&k)) == Some(&&p.scope)))
+    let had: BTreeMap<&String, (&Vec<String>, bool)> = before.staff.iter().map(|e| (&e.k, (&before.scopes[e.s], e.t))).collect();
+    d.org == before.org && d.rules == before.rules && d.staff.iter().all(|p| tether_trust::key_from_b64(&p.key).is_ok_and(|k| had.get(&list::key_hash(&k)).is_some_and(|(scope, t)| **scope == p.scope && *t >= p.terminal)))
 }
 
 /// What has to be true before computers refuse everybody who is not listed: otherwise the
@@ -355,15 +354,47 @@ mod tests {
         let l = run(load(&a, &[])).unwrap();
         assert!(l["list"]["serial"] == 5 && l["rolled_back"].as_str().unwrap().contains("serial 4 but this PC published access list serial 5"), "{l}");
         assert_eq!(go(&a, draft(&[], Mode::Off), None).unwrap()["serial"], 6);
-        // A list with the terminal right, and a later format, are shown, not changed.
-        put(&f1, "/api/access", Draft { serial: 7, ..draft(&[&DraftStaff { terminal: true, ..anna.clone() }], Mode::Off) }.sign(&key).unwrap());
-        assert_eq!(run(load(&a, &[])).unwrap()["newer"], NEWER);
-        assert_eq!(go(&a, draft(&[&anna], Mode::Off), None).unwrap_err(), NEWER);
-        let mut j: Value = serde_json::from_slice(&envelope::open_json(&signed(7, Mode::Off, &key), &[key.verifying_key()]).unwrap()).unwrap();
-        j["rules"][0]["mode"] = json!("later");
-        put(&f1, "/api/access", serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&j).unwrap(), &key)).unwrap());
-        assert_eq!(run(load(&a, &[])).unwrap()["newer"], NEWER);
-        assert_eq!(go(&a, draft(&[], Mode::Off), None).unwrap_err(), NEWER);
+        // A later format is shown, not changed: another mode, another field of an entry beside the terminal right.
+        let l: Value = serde_json::from_slice(&envelope::open_json(&signed(7, Mode::Off, &key), &[key.verifying_key()]).unwrap()).unwrap();
+        for (at, field, value) in [("/rules/0", "mode", json!("later")), ("/staff/0", "u", json!(true))] {
+            let mut j = l.clone();
+            j["staff"][0]["t"] = json!(true);
+            j.pointer_mut(at).unwrap()[field] = value;
+            put(&f1, "/api/access", serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&j).unwrap(), &key)).unwrap());
+            assert_eq!(run(load(&a, &[])).unwrap()["newer"], NEWER, "{field}");
+            assert_eq!(go(&a, draft(&[], Mode::Off), None).unwrap_err(), NEWER, "{field}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_right_is_published_read_back_and_leaves_with_the_entry() {
+        let (r, _) = relay();
+        let a = app("access-terminal", &[&r]);
+        let (anna, ben) = (person("Anna", &["*"]), person("Ben", &["*"]));
+        let keys = [anna.key.clone(), ben.key.clone()];
+        let rights = || {
+            let l = run(load(&a, &keys)).unwrap();
+            assert!(l["newer"].is_null(), "{l}");
+            l["list"]["staff"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap().to_owned(), s["terminal"].as_bool().unwrap())).collect::<Vec<_>>()
+        };
+        let with = |p: &DraftStaff| DraftStaff { terminal: true, ..p.clone() };
+        let list = |staff: &[&DraftStaff]| go(&a, draft(staff, Mode::Accept), None);
+        list(&[&anna, &ben]).unwrap();
+        assert_eq!(rights(), [("Anna".into(), false), ("Ben".into(), false)]);
+        list(&[&with(&anna), &ben]).unwrap();
+        assert_eq!(rights(), [("Anna".into(), true), ("Ben".into(), false)]);
+        // The next change of somebody else keeps it, taking the person off removes it.
+        list(&[&with(&anna)]).unwrap();
+        assert_eq!(rights(), [("Anna".into(), true)]);
+        list(&[&ben]).unwrap();
+        assert_eq!(rights(), [("Ben".into(), false)]);
+        // One key for everything left where only listed staff get in: the right can be taken, not given.
+        go(&a, draft(&[&with(&anna), &ben], Mode::Accept), None).unwrap();
+        go(&a, draft(&[&with(&anna), &ben], Mode::Required), None).unwrap();
+        go(&a, draft(&[&with(&anna)], Mode::Required), None).unwrap();
+        go(&a, draft(&[&anna], Mode::Required), None).unwrap();
+        assert!(go(&a, draft(&[&with(&anna)], Mode::Required), None).unwrap_err().contains("at least 2 keys"));
+        assert_eq!(rights(), [("Anna".into(), false)]);
     }
 
     /// Against the real tether-api, a stand-in can agree with a wrong idea of it. Only where
@@ -398,7 +429,7 @@ mod tests {
         let call = |method: &str, path: &str, body: &[u8]| run(a.call_on(&url, method, path, body.to_vec(), "application/json"));
 
         let member = tether_trust::generate_key();
-        let anna = DraftStaff { key: key_to_b64(&member.verifying_key()), ..person("Anna", &["*"]) };
+        let anna = DraftStaff { key: key_to_b64(&member.verifying_key()), terminal: true, ..person("Anna", &["*"]) };
         let spare = person("Spare PC", &["*"]);
         assert!(run(load(&a, &[])).unwrap()["list"].is_null());
         assert_eq!(go(&a, draft(&[&anna, &spare], Mode::Accept), None).unwrap()["relays"][0]["ok"], true);
@@ -406,6 +437,7 @@ mod tests {
         assert_eq!(go(&a, draft(&[&anna, &spare], Mode::Required), None).unwrap()["serial"], 2);
         let l = run(load(&a, &[anna.key.clone()])).unwrap();
         assert_eq!((&l["list"]["serial"], &l["list"]["staff"][0]["name"], &l["rolled_back"]), (&json!(2), &json!("Anna"), &Value::Null), "{l}");
+        assert_eq!((&l["list"]["staff"][0]["terminal"], &l["list"]["staff"][1]["terminal"], &l["newer"]), (&json!(true), &json!(false), &Value::Null), "{l}");
         assert!(call("PUT", "/api/admin/access", &first).unwrap_err().contains("409"), "an older list");
         let foreign = Draft { serial: 9, ..draft(&[], Mode::Off) }.sign(&tether_trust::generate_key()).unwrap();
         assert!(call("PUT", "/api/admin/access", &foreign).unwrap_err().contains("400"));

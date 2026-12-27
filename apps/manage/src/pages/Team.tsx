@@ -238,11 +238,12 @@ export function Team() {
         setLoaded(l);
         // A draft without changes follows the relays: another publish must not show as undone by it.
         setTeamDraft((d) => (discard || !d || (loaded && sameDoc(loaded.doc, d.doc)) || sameDoc(l.doc, d.doc) ? { doc: l.doc, base: l.base } : d));
-        if (discardAccess) setAccessDraft(null);
         // The list has only hashes of the keys: whose they are is found with the documents' keys.
         const keys = [l.doc, ...l.split.map((s) => s.doc), draft].flatMap((d) => d?.members.map((m) => m.key) ?? []);
         const a = await invoke<AccessLoaded>("access_load", { keys: [...new Set(keys)] }).catch((e) => void setAccessError(e.message));
         setAccess(a ?? null);
+        // Together with the new list, or the page would show the old one until then. What was changed meanwhile stays.
+        if (discardAccess) setAccessDraft((d) => (d === accessDraft ? null : d));
         if (a) setAccessError(null);
         return { l, a };
       },

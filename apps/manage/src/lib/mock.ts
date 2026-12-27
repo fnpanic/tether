@@ -101,6 +101,9 @@ const audit = [
   conn(now - 900, "connect", "611 093 448", 1, { ip: "84.12.9.40", src: "77.20.1.5" }),
   conn(now - 897, "login", "611 093 448", 1, { peer_id: "120 554 902", peer_name: "Ben Kraus", conn_type: "file_transfer", primary_auth: "permanent_password", src: "77.20.1.5" }),
   { ...conn(now - 600, "send", "611 093 448", 1, { src: "77.20.1.5" }), kind: "file", peer_id: "120 554 902", peer_name: "Ben Kraus", ip: "84.12.9.40", path: "/Users/empfang/Documents/Rechnung-2026-10.pdf", is_file: true, num: 1, files: [["", 182_000]] },
+  conn(now - 86400, "connect", "305 662 950", 5, { ip: "84.12.9.20" }),
+  conn(now - 86398, "login", "305 662 950", 5, { peer_id: "482 019 337", peer_name: "Anna Berger", conn_type: "terminal", account: "system", primary_auth: "permanent_password" }),
+  conn(now - 86100, "disconnect", "305 662 950", 5),
   { ts: now - 86400 * 2, kind: "alarm", action: "alarm", id: "305 662 950", uuid: "dXVpZC0zMDU2NjI5NTA=", conn_id: 0, typ: 0, info: '{"ip":"203.0.113.9"}', src: "91.4.77.9", relay: R1, nonce: "alarm-1" },
 ].sort((x, y) => y.ts - x.ts);
 
@@ -280,7 +283,7 @@ if (withAccess)
   accessList = {
     serial: 2, issued_at: now - 86400, org: "Example IT",
     rules: [{ profile: "technician", groups: ["front-desk"], mode: "accept" }, { profile: "technician", groups: ["*"], mode: "off" }, { profile: "customer", groups: ["*"], mode: "off" }],
-    staff: [{ k: "0a1b2c3d4e5f6071", key: TEAM_A.key, name: TEAM_A.name, scope: ["*"] }, { k: "1b2c3d4e5f607182", key: TEAM_B.key, name: TEAM_B.name, scope: ["front-desk", "acme*"] }, { k: "2c3d4e5f60718293", key: null, name: null, scope: ["*"] }],
+    staff: [{ k: "0a1b2c3d4e5f6071", key: TEAM_A.key, name: TEAM_A.name, scope: ["*"], terminal: false }, { k: "1b2c3d4e5f607182", key: TEAM_B.key, name: TEAM_B.name, scope: ["front-desk", "acme*"], terminal: false }, { k: "2c3d4e5f60718293", key: null, name: null, scope: ["*"], terminal: true }],
   };
 // Proposals per kind; one policy proposal by another editor.
 let proposals: Record<string, any[]> = {

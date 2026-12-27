@@ -164,6 +164,7 @@ function Log() {
                 <span className="flex items-center gap-1.5">
                   {actionLabel(r)}
                   {r.conn_type && r.conn_type !== "remote" && <Badge>{r.conn_type.replace("_", " ")}</Badge>}
+                  {r.account === "system" && <Badge tone="warn">full rights</Badge>}
                   {r.kind === "alarm" && <Badge tone="warn">{alarmLabel(r.typ)}</Badge>}
                 </span>
                 {r.path != null && (

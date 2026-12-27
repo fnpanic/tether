@@ -96,12 +96,13 @@ async function run(name) {
   }
 
   // ---- The access list is shown here and changed on the key holder's PC only.
-  svc.answer = async (cmd) => (cmd === "access_load" ? [200, { ...(await mockInvoke(cmd)), list: { serial: 7, issued_at: 0, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "0a1b2c3d4e5f6071", key: (await mockInvoke("team_load")).doc.members[0].key, name: "Anna Berger", scope: ["front-desk"] }] } }] : null);
+  svc.answer = async (cmd) => (cmd === "access_load" ? [200, { ...(await mockInvoke(cmd)), list: { serial: 7, issued_at: 0, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "0a1b2c3d4e5f6071", key: (await mockInvoke("team_load")).doc.members[0].key, name: "Anna Berger", scope: ["front-desk"], terminal: true }] } }] : null);
   ctx = await context();
   p = await enter(ctx, "karl");
   await go(p, "Team");
   const rights = p.getByRole("row").filter({ hasText: "Anna Berger" }).filter({ hasText: "front-desk" });
   check(tag("access rights are shown"), (await seen(rights)) && (await p.getByText(/^Access list serial 7,/).isVisible()));
+  check(tag("the terminal right too"), await rights.getByText("Terminal, where the policy allows it").isVisible());
   const who = p.getByRole("combobox", { name: /who gets in$/ });
   check(tag("and cannot be changed"), (await who.count()) === 2 && (await who.first().isDisabled()) && !(await p.getByRole("button", { name: /may connect to|Set up an access list/ }).count()));
   svc.answer = () => null;
@@ -344,6 +345,7 @@ async function run(name) {
   check(tag("Team activity as CSV"), file === "tether-team-activity.csv" && data.toString().includes("This service,Erika Editor"), file);
   await go(p, "Sessions");
   await until(() => button(p, "Export CSV").isEnabled());
+  check(tag("a terminal with full rights is named in Sessions"), (await p.getByText("full rights", { exact: true }).count()) === 1 && (await p.getByTestId("session-row").filter({ hasText: /Session started\s*terminal\s*full rights/ }).count()) === 1);
   [file, data] = await saveAs(button(p, "Export CSV"));
   check(tag("Sessions as CSV"), /^tether-sessions-.*\.csv$/.test(file) && data.length > 100, file);
   check(tag("exports are recorded"), await until(() => svc.log.filter((r) => r.path === "/api/cmd/audit_export" && r.status === 200).length === 2));

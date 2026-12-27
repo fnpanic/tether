@@ -20,12 +20,17 @@ export interface AccessRule {
   groups: string[];
   mode: Mode;
 }
+/** What an entry allows. */
+export interface AccessRight {
+  scope: string[];
+  /** May open a terminal on the computers of `scope`, where the policy allows it. */
+  terminal: boolean;
+}
 /** One entry as access_load answers it: `key` null when no member of the team document has it. */
-export interface AccessStaff {
+export interface AccessStaff extends AccessRight {
   k: string;
   key: string | null;
   name: string | null;
-  scope: string[];
 }
 export interface AccessView {
   serial: number;
@@ -50,11 +55,11 @@ export interface AccessLoaded {
   previous_key: boolean;
   newer: string | null;
 }
-/** What the page edits: areas by public key, so they follow the member. */
+/** What the page edits: rights by public key, so they follow the member. */
 export interface AccessDraft {
   org: string;
   rules: AccessRule[];
-  staff: Record<string, string[]>;
+  staff: Record<string, AccessRight>;
 }
 
 /** The first version whose computers check the list. */
@@ -66,7 +71,7 @@ export const matches = (pattern: string, group: string | null) => pattern === "*
 const covers = (scope: string[], group: string | null) => scope.some((p) => matches(p, group));
 
 export function draftOf(list: AccessView | null): AccessDraft {
-  return { org: list?.org ?? "", rules: list?.rules ?? [], staff: Object.fromEntries((list?.staff ?? []).flatMap((s) => (s.key ? [[s.key, s.scope]] : []))) };
+  return { org: list?.org ?? "", rules: list?.rules ?? [], staff: Object.fromEntries((list?.staff ?? []).flatMap((s) => (s.key ? [[s.key, { scope: s.scope, terminal: s.terminal }]] : []))) };
 }
 
 /** What is signed: the entries of the members there are, under the names of the team document. */
@@ -75,7 +80,7 @@ export const toPublish = (d: AccessDraft, members: Pick<DocMember, "key" | "name
   issued_at: 0,
   org: d.org.trim(),
   rules: d.rules,
-  staff: members.filter((m) => d.staff[m.key]).map((m) => ({ key: m.key, name: m.name, scope: d.staff[m.key] })),
+  staff: members.filter((m) => d.staff[m.key]).map((m) => ({ key: m.key, name: m.name, ...d.staff[m.key] })),
 });
 
 export const areaText = (scope?: string[]) => (!scope?.length ? "No computer" : scope.includes("*") ? "Everything" : scope.join(", "));
@@ -116,6 +121,9 @@ export function accessChanges(from: AccessView | null, to: AccessDraft, members:
     const more = s.scope.filter((p) => !was?.scope.includes(p) && !was?.scope.includes("*"));
     if (!was) add(`${s.name}, key ${v(fp(s.key))}, may connect to: ${areaText(s.scope)}`, true, true);
     else if (JSON.stringify(was.scope) !== JSON.stringify(s.scope)) add(`${s.name} may connect to: ${areaText(was.scope)} → ${areaText(s.scope)}${more.length ? ` (gains ${more.map((p) => (p === "*" ? "everything" : p)).join(", ")})` : ""}`, more.length > 0);
+    // More computers are more command lines too.
+    if (s.terminal && (!was?.terminal || more.length)) add(`${s.name} may open a command line on ${s.scope.includes("*") ? "every computer" : areaText(s.scope)}`, true);
+    else if (was?.terminal && !s.terminal) add(`${s.name} may no longer open a command line`);
     if (was && was.name !== s.name) add(`${was.name ?? "Unreadable name"} → ${s.name}: the name on the Accept card, key ${v(fp(s.key))}`, true);
   }
   for (const s of old.values()) add(`${s.name ?? "Unreadable name"}, key ${v(fp(s.key!))}, may no longer connect with this key`);

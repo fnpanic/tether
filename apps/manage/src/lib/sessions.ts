@@ -16,6 +16,8 @@ export interface AuditEvent {
   peer_id?: string;
   peer_name?: string;
   conn_type?: string;
+  /** A terminal's login: whose rights it has, `user` (the signed-in user) or `system`. */
+  account?: string;
   primary_auth?: string;
   path?: string;
   is_file?: boolean;
@@ -139,7 +141,7 @@ export const defuse = (s: string) => s.replace(/^(?=[\t\r]|[^\S\r\n]*[=+\-@])|[;
 export const cell = (v: unknown) => `"${defuse(v == null ? "" : String(v)).replace(/"/g, '""')}"`;
 
 export function toCsv(rows: Row[]): string {
-  const head = ["time_utc", "host_id", "host_uuid", "technician_id", "technician_name", "technician_ip", "host_ip", "action", "connection", "path", "files", "duration_s", "relay"];
+  const head = ["time_utc", "host_id", "host_uuid", "technician_id", "technician_name", "technician_ip", "host_ip", "action", "connection", "path", "files", "duration_s", "relay", "account"];
   const lines = rows.map((r) =>
     [
       new Date(r.ts * 1000).toISOString(),
@@ -155,6 +157,7 @@ export function toCsv(rows: Row[]): string {
       r.files ? `${r.num ?? r.files.length}: ${r.files.map((f) => f[0]).join(", ")}` : r.info,
       r.duration,
       r.relay,
+      r.account,
     ]
       .map(cell)
       .join(","),

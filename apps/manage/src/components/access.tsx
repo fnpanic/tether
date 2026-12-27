@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useApp } from "../App";
 import { ago, host, invoke, SERVICE, SIGN_ON_PC, visible, type Device, type RelayResult } from "../lib/ipc";
-import { alike, alsoPublished, area, areaText, draftOf, ENFORCES, enforces, KIND_TEXT, keysForAll, MODES, MODE_TEXT, passwordsLeft, patternProblem, reported, toPublish, type AccessDraft, type AccessLoaded, type AccessRule, type Mode } from "../lib/access";
+import { alike, alsoPublished, area, areaText, draftOf, ENFORCES, enforces, KIND_TEXT, keysForAll, MODES, MODE_TEXT, passwordsLeft, patternProblem, reported, toPublish, type AccessDraft, type AccessLoaded, type AccessRight, type AccessRule, type Mode } from "../lib/access";
 import type { DocMember } from "../lib/teamdoc";
 import { PublishSheet } from "./publish";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, Segmented, Select, Sub, Table, TextField } from "./ui";
@@ -35,12 +35,14 @@ function Missing({ failed }: { failed: string[] }) {
   return failed.map((f) => <ErrorText key={f} error={`Computers of one relay are missing here, and without it a made-up report may count: ${f}`} />);
 }
 
-/** Which computers one person may connect to. `scope` undefined: not listed. */
-function EditArea({ name, scope, onSave, onClose }: { name: string; scope?: string[]; onSave: (s?: string[]) => void; onClose: () => void }) {
+/** Which computers one person may connect to, and whether they may open a terminal there. `right` undefined: not listed. */
+function EditArea({ name, right, onSave, onClose }: { name: string; right?: AccessRight; onSave: (r?: AccessRight) => void; onClose: () => void }) {
+  const scope = right?.scope;
   const bundle = useApp().live?.bundle ?? null;
   const groups = Object.keys(bundle?.groups ?? {});
   const [kind, setKind] = useState<"none" | "all" | "some">(!scope ? "none" : scope.includes("*") ? "all" : "some");
   const [some, setSome] = useState((scope ?? []).filter((p) => p !== "*"));
+  const [terminal, setTerminal] = useState(!!right?.terminal);
   const [text, setText] = useState("");
   const pattern = text.trim();
   const now = area(some, bundle);
@@ -56,7 +58,7 @@ function EditArea({ name, scope, onSave, onClose }: { name: string; scope?: stri
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={kind === "some" && (!some.length || !!bad || !!pattern)} onClick={() => onSave(kind === "none" ? undefined : kind === "all" ? ["*"] : some)}>
+          <Button variant="primary" disabled={kind === "some" && (!some.length || !!bad || !!pattern)} onClick={() => onSave(kind === "none" ? undefined : { scope: kind === "all" ? ["*"] : some, terminal })}>
             Use this
           </Button>
         </div>
@@ -122,6 +124,12 @@ function EditArea({ name, scope, onSave, onClose }: { name: string; scope?: stri
               Covers now: {now.groups.length ? `${now.groups.map((g) => `${visible(g.name)} (${g.computers})`).join(", ")}; together ${computers(now.computers)}.` : "no group."} Computers without a group are not in it.
             </p>
           </>
+        )}
+        {kind !== "none" && (
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} />
+            Terminal: may open a command line on these computers, where the policy allows it
+          </label>
         )}
       </div>
     </Modal>
@@ -220,7 +228,7 @@ export function AccessCard({
   const [editing, setEditing] = useState<DocMember | null>(null);
   const [use, setUse] = useState<{ used: Record<string, number | null>; failed: string[] } | null>(null);
   const staff = draft?.staff ?? {};
-  const all = members.filter((m) => staff[m.key]?.includes("*"));
+  const all = members.filter((m) => staff[m.key]?.scope.includes("*"));
   const ask = sign && loaded?.list ? all.map((m) => m.key).join() : "";
   useEffect(() => {
     let current = true;
@@ -316,7 +324,7 @@ export function AccessCard({
           <h3 className="mb-2 text-callout font-semibold">Technicians</h3>
           <Table head={["Name", "May connect to", ...(sign ? ["Last used at a relay", ""] : [])]} empty={!rows.length && !unknown.length && "No key entries. Add technicians under Key entries."}>
             {rows.map((m) => {
-              const scope = staff[m.key];
+              const { scope, terminal } = staff[m.key] ?? {};
               const a = area(scope ?? [], live?.bundle ?? null);
               return (
                 <tr key={m.key}>
@@ -332,6 +340,7 @@ export function AccessCard({
                         {a.empty.length > 0 && <span className="text-warn"> · no computer in {visible(a.empty.join(", "))}</span>}
                       </Sub>
                     )}
+                    {terminal && <Sub>Terminal, where the policy allows it</Sub>}
                   </td>
                   {sign && (
                     <>
@@ -354,6 +363,7 @@ export function AccessCard({
                 </td>
                 <td colSpan={sign ? 3 : 1}>
                   {visible(areaText(s.scope))}
+                  {s.terminal && <Sub>Terminal, where the policy allows it</Sub>}
                   <Sub>No key entry of the team has it. It is dropped at the next publish.</Sub>
                 </td>
               </tr>
@@ -387,11 +397,11 @@ export function AccessCard({
       {editing && (
         <EditArea
           name={visible(editing.name)}
-          scope={staff[editing.key]}
+          right={staff[editing.key]}
           onClose={() => setEditing(null)}
-          onSave={(s) => {
+          onSave={(r) => {
             const { [editing.key]: _, ...others } = staff;
-            set({ staff: s ? { ...others, [editing.key]: s } : others });
+            set({ staff: r ? { ...others, [editing.key]: r } : others });
             setEditing(null);
           }}
         />
@@ -418,7 +428,7 @@ export function StricterReview({ raised, draft, members, devices, missing, check
   const bundle = useApp().live?.bundle ?? null;
   if (raised === "off") return null;
   const old = devices?.filter((d) => !enforces(d)) ?? [];
-  const empty = members.flatMap((m) => area(draft.staff[m.key] ?? [], bundle).empty.map((p) => `${visible(p)} (${visible(m.name)})`));
+  const empty = members.flatMap((m) => area(draft.staff[m.key]?.scope ?? [], bundle).empty.map((p) => `${visible(p)} (${visible(m.name)})`));
   return (
     <div className="mt-3 rounded-xl border border-warn/60 p-3 text-caption" data-testid="stricter">
       <p className="text-warn">Some computers get stricter. When this reaches them, running sessions that no longer meet it end.</p>
