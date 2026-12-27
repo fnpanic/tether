@@ -51,6 +51,7 @@ pub const COMMANDS: &[(&str, Logged, &str)] = &[
     ("releases_overview", No, ""),
     ("team_load", Folded, "team-read"),
     ("team_check", No, ""),
+    ("access_load", No, ""),
     ("proposal_put", Change, "proposal-put"),
     ("proposals_list", Folded, "proposal-list"),
     ("proposal_delete", Change, "proposal-delete"),
@@ -405,6 +406,9 @@ mod tests {
         "custom_sync",
         "custom_delete",
         "team_publish",
+        "access_check",
+        "access_publish",
+        "access_key_use",
         "diag_save",
     ];
 

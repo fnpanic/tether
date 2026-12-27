@@ -270,6 +270,7 @@ async fn command(app: &App, cmd: &str, args: &Value) -> R<Value> {
         "releases_overview" => run!(crate::releases_overview),
         "team_load" => run!(crate::team_load),
         "team_check" => j(crate::team_check(a(args, "doc")?)?),
+        "access_load" => run!(crate::access::access_load, "keys"),
         "proposal_put" => run!(crate::proposals::proposal_put, "kind", "doc", "note", "base"),
         "proposals_list" => run!(crate::proposals::proposals_list, "kind"),
         "proposal_delete" => run!(crate::proposals::proposal_delete, "kind", "ids"),

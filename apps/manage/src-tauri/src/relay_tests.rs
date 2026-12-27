@@ -3,22 +3,27 @@
 use super::*;
 use std::sync::Arc;
 
-type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+pub(crate) type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 /// A relay that keeps what is put on it: documents and release files under the path they are read
 /// from, custom apps as tether-api lists them. `GET`/`HEAD` of anything else: 404. `/no-listing`
 /// makes the file list fail, `/held` holds the paths it marks as held.
-fn relay() -> (String, Files) {
+pub(crate) fn relay() -> (String, Files) {
     let files = Files::default();
     let f = files.clone();
     let (server, _) = api::tests::fake_relay(move |method, path, body| {
         let mut f = f.lock().unwrap();
         let stored = match path {
             "/api/admin/policy" => "/api/policy".to_owned(),
+            "/api/admin/access" => "/api/access".into(),
             "/api/admin/download-page" => "/page".into(),
             p => p.replacen("/api/admin/release/", "/download/", 1),
         };
+        // `/down` and `/old` name a path whose writes fail, or that an older relay does not have.
+        let is = |mark: &str| f.get(mark).is_some_and(|p| p == path.as_bytes());
         match method {
+            "PUT" if is("/down") => (500, Vec::new()),
+            "PUT" if is("/old") => (404, Vec::new()),
             "PUT" => {
                 let mut b = body.to_vec();
                 if path.starts_with("/api/admin/custom/") {
@@ -56,7 +61,7 @@ fn relay() -> (String, Files) {
     (server, files)
 }
 
-fn app(name: &str, relays: &[&String]) -> App {
+pub(crate) fn app(name: &str, relays: &[&String]) -> App {
     let dir = std::env::temp_dir().join(format!("tether-manage-relays-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -65,11 +70,11 @@ fn app(name: &str, relays: &[&String]) -> App {
     app
 }
 
-fn put(files: &Files, path: &str, b: impl Into<Vec<u8>>) {
+pub(crate) fn put(files: &Files, path: &str, b: impl Into<Vec<u8>>) {
     files.lock().unwrap().insert(path.into(), b.into());
 }
 
-fn run<T>(f: impl std::future::Future<Output = T>) -> T {
+pub(crate) fn run<T>(f: impl std::future::Future<Output = T>) -> T {
     async_runtime::block_on(f)
 }
 

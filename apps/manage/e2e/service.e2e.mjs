@@ -95,6 +95,18 @@ async function run(name) {
     await ctx.close();
   }
 
+  // ---- The access list is shown here and changed on the key holder's PC only.
+  svc.answer = async (cmd) => (cmd === "access_load" ? [200, { ...(await mockInvoke(cmd)), list: { serial: 7, issued_at: 0, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "0a1b2c3d4e5f6071", key: (await mockInvoke("team_load")).doc.members[0].key, name: "Anna Berger", scope: ["front-desk"] }] } }] : null);
+  ctx = await context();
+  p = await enter(ctx, "karl");
+  await go(p, "Team");
+  const rights = p.getByRole("row").filter({ hasText: "Anna Berger" }).filter({ hasText: "front-desk" });
+  check(tag("access rights are shown"), (await seen(rights)) && (await p.getByText(/^Access list serial 7,/).isVisible()));
+  const who = p.getByRole("combobox", { name: /who gets in$/ });
+  check(tag("and cannot be changed"), (await who.count()) === 2 && (await who.first().isDisabled()) && !(await p.getByRole("button", { name: /may connect to|Set up an access list/ }).count()));
+  svc.answer = () => null;
+  await ctx.close();
+
   // ---- The session ends under an unsent draft.
   ctx = await context();
   p = await enter(ctx, "erika");

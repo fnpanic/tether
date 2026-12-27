@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { ago, api, midnight, SERVICE, type Device } from "../lib/ipc";
+import { ago, api, invoke, midnight, SERVICE, type Device } from "../lib/ipc";
+import { MODE_TEXT, reported, type AccessLoaded, type Mode } from "../lib/access";
 import { assignAll, family, gone } from "../lib/devices";
 import { paginate } from "../lib/paging";
 import { compareVersion } from "../lib/releases";
@@ -32,7 +33,11 @@ export function Devices() {
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
 
+  /** The serial of the live access list; null: none, or not known (its page is Team). */
+  const [accessSerial, setAccessSerial] = useState<number | null>(null);
+
   const load = () => {
+    invoke<AccessLoaded>("access_load", { keys: [] }).then((a) => setAccessSerial(a?.list?.serial ?? null), () => setAccessSerial(null));
     setError(null);
     setRefresh((n) => n + 1);
     api.devices().then(
@@ -153,6 +158,7 @@ export function Devices() {
           <>
             Showing <span className="font-semibold text-ink">{rows.length}</span> of {all.length} devices · {activeToday} active today (last seen since 00:00 local time)
             {liveSerial != null && ` · ${all.filter((d) => d.serial < liveSerial).length} not on the live policy (serial ${liveSerial}) yet`}
+            {accessSerial != null && ` · access list ${accessSerial} reported by ${reported(all, accessSerial).done} of ${all.length}, as the relays pass it on`}
             {filtered && (
               <button
                 className="ml-2 text-accent"
@@ -266,6 +272,11 @@ export function Devices() {
                       <Badge tone="ok">Current</Badge>
                     ))}
                 </span>
+                {!!d.access?.serial && (
+                  <Sub>
+                    Access list {d.access.serial}: {(MODE_TEXT[d.access.mode as Mode] ?? d.access.mode).toLowerCase()}
+                  </Sub>
+                )}
               </td>
               <td>
                 <p className="whitespace-nowrap" title={new Date(d.last_seen * 1000).toLocaleString()}>

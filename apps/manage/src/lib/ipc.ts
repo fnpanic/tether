@@ -71,6 +71,8 @@ export interface Device {
   update_state?: string;
   /** The version `update_state` is about. */
   update_version?: string;
+  /** From the process that lets sessions in: the access list it applies (0: no usable one) and how strict it is. */
+  access?: { serial: number; mode: string; last_seen: number } | null;
 }
 /** What one relay says about devices that ask for a known ID with another key (host_keys_all). */
 export interface HostKeyRelay {
