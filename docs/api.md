@@ -59,7 +59,7 @@ strict each kind of computer is (`404` if none was published; without one nothin
 Served and cached like the policy, `ETag: "<serial>"` and `If-None-Match` → `304`, with
 `Cache-Control: no-cache`, so that no proxy holds back a removal. At most 256 KiB as served
 (`access::MAX_DOC`), which is also where clients stop reading. They store it with `access::accept`
-(signature, highest serial). The relay takes no part in the decision: each computer judges by its own
+(signature, highest serial); a list that cannot be stored counts until the process ends. The relay takes no part in the decision: each computer judges by its own
 copy, so a relay can hold the list back but not change it. The list is public: it shows the
 organisation's name, the number of entries, group patterns and modes, and which groups each entry may
 reach; keys are hashed and names encrypted, so a name can be read only by somebody who has that

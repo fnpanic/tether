@@ -29,16 +29,21 @@ impl Held {
         Held { access, stored, path, keys, profile, group }
     }
 
-    /// A list somebody offers: stored and used when it is valid and newer. Whether it changed anything.
+    /// A list somebody offers: used, and stored if possible, when it is valid and newer. Whether it changed anything.
     fn offer(&mut self, raw: &[u8]) -> bool {
         let (new, stored) = match access::accept(&self.path, raw, &self.keys, self.profile, self.group.as_deref()) {
             // With both files unreadable `accept` knows no lowest serial; what is held here does.
-            Ok(Some(a)) if a.list.as_ref().map(|l| l.serial) >= self.access.list.as_ref().map(|l| l.serial) => (a, true),
+            Ok(Some((a, stored))) if a.list.as_ref().map(|l| l.serial) >= self.access.list.as_ref().map(|l| l.serial) => {
+                if let Err(e) = &stored {
+                    log::warn!("access list used, but only until this process ends: {e}");
+                }
+                (a, stored.is_ok())
+            }
             other => {
                 if let Err(e) = other {
                     log::info!("access list not taken: {e}");
                 }
-                // Another process of this app may have stored it, or only the floor could not be written.
+                // Another process of this app may have stored it.
                 self.access.reload(&self.path, &self.keys, self.profile, self.group.as_deref())
             }
         };
@@ -154,6 +159,37 @@ mod tests {
         for s in [librustdesk::ui::access::REFUSED, librustdesk::ui::access::ENDED] {
             assert!(texts.contains(&format!("en: \"{s}\"")), "{s}");
         }
+    }
+
+    /// The disk is full, or another program holds the file.
+    #[test]
+    fn a_newer_list_counts_although_it_cannot_be_stored() {
+        let dir = std::env::temp_dir().join(format!("tether-app-access-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("access.json");
+        let (admin, anna, ben) = (generate_key(), generate_key(), generate_key());
+        let load = |old| Held::load(old, path.clone(), vec![admin.verifying_key()], "technician", None);
+        let lets_in = |h: &Held, k: &SigningKey| h.judge(Some(&proof(k, [1; 32], [1; 32]))).lets_in(false);
+        let mut h = load(None);
+        assert!(h.offer(&list(4, &admin, &[(&anna, "*"), (&ben, "*")], access::Mode::Required)));
+
+        // A folder where the new file is written first.
+        let blocked = dir.join(format!("access.json.{}.tmp", std::process::id()));
+        std::fs::create_dir(&blocked).unwrap();
+        let newer = list(5, &admin, &[(&ben, "*")], access::Mode::Required);
+        assert!(h.offer(&newer), "open sessions are judged again");
+        assert!(!lets_in(&h, &anna) && lets_in(&h, &ben));
+        assert_eq!((h.applied(), h.serial()), (Some((5, "required")), None), "a relay's is wanted, to store it");
+        assert!(!h.offer(&newer));
+        assert!(!h.offer(&list(4, &admin, &[(&anna, "*")], access::Mode::Off)));
+        h = load(Some(h));
+        assert!(!lets_in(&h, &anna) && lets_in(&h, &ben), "the old file does not come back with a policy");
+
+        std::fs::remove_dir(&blocked).unwrap();
+        assert!(!h.offer(&newer), "nothing new, but stored now");
+        assert_eq!((h.serial(), load(None).applied()), (Some(5), Some((5, "required"))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -429,8 +429,9 @@ fn floor_text(a: &Access, signer: &str) -> String {
 
 /// A list from a relay or a caller: verified, validated and stored at `path` when its serial is
 /// higher than the cached one. `Ok(None)`: same serial as the cache, nothing changed. A serial
-/// below the cached one or the floor is an error.
-pub fn accept(path: &Path, raw: &[u8], admin: &[VerifyingKey], profile: &str, group: Option<&str>) -> Result<Option<Access>, String> {
+/// below the cached one or the floor is an error. The inner result: whether it could be stored. The
+/// list counts either way, or a full disk would keep somebody in whom it removes.
+pub fn accept(path: &Path, raw: &[u8], admin: &[VerifyingKey], profile: &str, group: Option<&str>) -> Result<Option<(Access, Result<(), String>)>, String> {
     let list = AccessList::open(raw, admin)?;
     let _lock = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     let floor = floor(path, admin);
@@ -444,9 +445,8 @@ pub fn accept(path: &Path, raw: &[u8], admin: &[VerifyingKey], profile: &str, gr
     }
     let signer = serde_json::from_slice::<envelope::Signed>(raw).map_err(|e| e.to_string())?.key;
     let a = Access::new(list, profile, group);
-    write(path, raw)?;
-    write(&floor_path(path), floor_text(&a, &signer).as_bytes())?;
-    Ok(Some(a))
+    let stored = write(path, raw).and_then(|()| write(&floor_path(path), floor_text(&a, &signer).as_bytes()));
+    Ok(Some((a, stored)))
 }
 
 #[cfg(test)]
@@ -657,7 +657,14 @@ mod tests {
         let (_dir, path) = Dir::new("cache");
         let doc = |serial, mode, by: &SigningKey| draft(serial, vec![person(&anna, "Anna", &["*"])], vec![rule(T, &["*"], mode)]).sign(by).unwrap();
         let load = || load(&path, &trusted, T, None);
-        let accept = |raw: &[u8]| accept(&path, raw, &trusted, T, None);
+        let accept = |raw: &[u8]| {
+            accept(&path, raw, &trusted, T, None).map(|a| {
+                a.map(|(a, stored)| {
+                    stored.unwrap();
+                    a
+                })
+            })
+        };
         let floor = || std::fs::read_to_string(path.with_extension("floor")).unwrap();
         assert_eq!(load(), Access { list: None, mode: Mode::Off, group: None }, "never had a list");
         let a = accept(&doc(4, Mode::Accept, &admin)).unwrap().unwrap();
@@ -695,14 +702,14 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(closed(&load(&path, &trusted, T, None), Mode::Required));
         // Healed by the same list.
-        assert!(accept(&path, &raw, &trusted, T, None).unwrap().unwrap().list.is_some());
+        assert!(accept(&path, &raw, &trusted, T, None).unwrap().unwrap().0.list.is_some());
         assert_eq!(load(&path, &trusted, T, None).mode, Mode::Accept);
         // A build that no longer trusts the signer: mode kept, a lower serial of its own key counts.
         let new = generate_key();
         let now = [new.verifying_key()];
         assert!(closed(&load(&path, &now, T, None), Mode::Accept));
         let first = draft(1, vec![person(&anna, "Anna", &["*"])], vec![]).sign(&new).unwrap();
-        assert_eq!(accept(&path, &first, &now, T, None).unwrap().unwrap().mode, Mode::Off);
+        assert_eq!(accept(&path, &first, &now, T, None).unwrap().unwrap().0.mode, Mode::Off);
         // An unreadable floor does not matter beside a good list, which writes it again.
         let floor = path.with_extension("floor");
         std::fs::write(&floor, b"\xff").unwrap();
@@ -726,7 +733,7 @@ mod tests {
         let (_dir, path) = Dir::new("reload");
         let floor = path.with_extension("floor");
         let doc = |serial, mode| draft(serial, vec![person(&anna, "Anna", &["*"])], vec![rule(T, &["servers"], Mode::Required), rule(T, &["*"], mode)]).sign(&admin).unwrap();
-        let held = accept(&path, &doc(4, Mode::Off), &trusted, T, None).unwrap().unwrap();
+        let held = accept(&path, &doc(4, Mode::Off), &trusted, T, None).unwrap().unwrap().0;
         assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), true));
         let kept = || {
             assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), false));
