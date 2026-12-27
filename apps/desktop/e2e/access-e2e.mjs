@@ -26,7 +26,8 @@ async function byPassword(host, what) {
   const s = await open(host);
   await typePassword(s, host);
   const pic = await until("the picture", () => picture(s), 60000).catch((e) => e.message);
-  const [c] = await host.clients();
+  // Tether starts its connection window for the first session; the picture can be here before it.
+  const c = await until("the computer's entry", async () => (await host.clients())[0], 15000).catch(() => undefined);
   check(`${host.kind}: ${what}`, /^\d+x\d+/.test(pic) && c?.authorized === true, pic);
   return c;
 }
