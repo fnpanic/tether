@@ -55,6 +55,8 @@ struct Conn {
     primary_auth: Option<u8>,
     two_factor: Option<u8>,
     conn_audit_ref: Option<String>,
+    /// Whose rights a terminal has.
+    account: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +171,12 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
             }
             if let Some(a) = c.conn_audit_ref {
                 r["ref"] = json!(plain(&a, 128));
+            }
+            if let Some(a) = c.account {
+                if r["conn_type"] != "terminal" || !["user", "system"].contains(&a.as_str()) {
+                    return Err("bad account".into());
+                }
+                r["account"] = json!(a);
             }
             (c.uuid, c.nonce, r)
         }
@@ -431,6 +439,27 @@ mod tests {
         let name = r["files"][1][0].as_str().unwrap();
         assert!(name.len() <= 1024 && name.len() > 1000 && name.ends_with("\u{e9}\u{2026}"), "{name}");
         assert!(parse("file", body.to_string().replace("dQ==", "a b").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_terminal_login_names_its_account() {
+        let login = |conn_type: u8, account: Value| {
+            let mut b = json!({"id": "1", "uuid": "dQ==", "conn_id": 3, "nonce": "n", "peer": ["2", "Anna"], "type": conn_type});
+            if !account.is_null() {
+                b["account"] = account;
+            }
+            parse("conn", b.to_string().as_bytes()).map(|r| r.2)
+        };
+        for a in ["user", "system"] {
+            assert_eq!(login(4, json!(a)).unwrap()["account"], a);
+        }
+        assert!(!login(4, Value::Null).unwrap().contains_key("account"), "a record without it is stored as before");
+        for bad in ["", "root", "SYSTEM"] {
+            assert!(login(4, json!(bad)).is_err(), "{bad:?}");
+        }
+        assert!(login(0, json!("user")).is_err(), "not a terminal");
+        let close = json!({"id": "1", "uuid": "dQ==", "conn_id": 3, "nonce": "n", "action": "close", "account": "user"});
+        assert!(parse("conn", close.to_string().as_bytes()).is_err(), "not a login");
     }
 
     /// Twenty addresses that post without end cost the day they do it on, not the days before, and

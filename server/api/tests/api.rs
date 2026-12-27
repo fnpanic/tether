@@ -1164,6 +1164,19 @@ fn audit_log() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").json()["devices"], 0);
 }
 
+/// A terminal's login says whose rights it has.
+#[test]
+fn a_terminal_login_is_stored_with_its_account() {
+    let (s, k) = admin_server();
+    let post = |body: &str| s.req("POST", "/api/audit/conn", &[], body.as_bytes()).status;
+    let shell = conn_login(8, "n-6").replace(r#""type":0"#, r#""type":4,"account":"system""#);
+    assert_eq!(post(&shell), 204);
+    assert_eq!(post(&shell.replace("n-6", "x-0").replace("system", "root")), 400);
+    let all = s.admin(&k, "GET", "/api/admin/audit", b"").json();
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!((all[0]["conn_type"].as_str(), all[0]["account"].as_str()), (Some("terminal"), Some("system")));
+}
+
 /// Upstream tiny_http ended its accept loop on the first error, for good.
 #[test]
 fn accepts_again_after_running_out_of_descriptors() {

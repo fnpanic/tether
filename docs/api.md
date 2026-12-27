@@ -167,6 +167,9 @@ alarm, health agent:          {"typ":30,"info":"{\"agent\":\"install\",\"result\
 `type` (conn): 0 remote, 1 file transfer, 2 port forward, 3 camera, 4 terminal. `type` (file):
 0 = the host sent files to the technician, 1 = the host received files. `primary_auth`: 1 click,
 2 one-time password, 3 permanent password, 4 switch sides. Optional `conn_audit_ref` (≤ 128).
+`account` (from 1.0, only with `type` 4 at login, optional): whose rights the terminal has, `user` (the
+signed-in user) or `system` (full rights); anything else `400`. A relay before 1.0 refuses the whole
+record.
 `typ` (alarm): 0-10 as upstream's `AlarmAuditType`; 30 = a technician installed or removed the
 health monitoring agent in a remote session (`TetherAgentRequest`, `src/tauri_ui/agent.rs`):
 `agent` is `install` or `remove`, `result` the host's answer state (`installed`, `removed-by-tether`,
@@ -208,7 +211,7 @@ Stored record (one JSON line in `audit/<YYYY-MM-DD>.jsonl`, UTC day; files `0600
 when present: `session_id` (string, u64), `ip` (technician address as the host saw it), `peer_id`,
 `peer_name`, `conn_type` (`remote`, `file_transfer`, `port_forward`, `view_camera`, `terminal`),
 `primary_auth` (`click`, `temporary_password`, `permanent_password`, `switch_sides`),
-`two_factor`, `ref`, `path`, `is_file`, `num`, `files`, `typ`, `info`.
+`two_factor`, `account`, `ref`, `path`, `is_file`, `num`, `files`, `typ`, `info`.
 
 Retention (`/etc/tether/api.env`, read at start): `AUDIT_RETENTION_DAYS` (default 90; whole UTC
 days; `0` = accept and store nothing), `AUDIT_MAX_MB` (default 1000). Days inside the
