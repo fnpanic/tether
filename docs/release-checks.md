@@ -1,7 +1,7 @@
 # Release checks
 
-Two manual steps before a release is published: real sessions with the built apps, then the malware
-scanners.
+Two steps before a release is published: real sessions with the built apps, and the malware
+scanners, without which no file gets into `dist/`.
 
 ## Real sessions
 
@@ -41,36 +41,68 @@ the rest of a Mac on either side (on the host also **Stop Sharing** in the menu 
 
 ## Malware scanners
 
-A manual step of every release: before publishing, the maintainer runs this on every release file
-(Windows setup and TetherQS exe, Tether Manage exe, Mac `.dmg`, `.app.tar.gz` and TetherQS zip).
-Nothing enforces it: neither Tether Manage nor CI looks at the result, and files have been published
-before the check finished (table below).
-
 ```sh
-bash scripts/release-checks.sh dist/windows/Tether_<v>_x64-setup.exe dist/quick/TetherQS-<v>.exe \
-  dist/macos/Tether_<v>_universal.dmg dist/macos/Tether_<v>_universal.app.tar.gz \
-  dist/macos/TetherQS-<v>-universal.zip "dist/manage/Tether Manage <v>.exe"
+bash scripts/release.sh <folder>        # Git Bash on Windows; the folder with the built and signed files
 ```
 
-1. **Microsoft Defender** (`MpCmdRun -Scan -ScanType 3`, Windows only; skipped elsewhere).
+The only way into `dist/`, so `dist/` means "passed", and Tether Manage publishes from there. Build into any other
+folder. The script
+
+1. finds the six files a person installs (Windows setup, TetherQS exe, Tether Manage exe, Mac `.dmg`, `.app.tar.gz`
+   and TetherQS zip), in any subfolder. It reads the source commit out of TetherQS and Tether Manage, checks the version
+   in that commit and writes version, commit, SHA-256 and name to `tools/release/builds.txt`. The commit of the setup and
+   of the Mac files is inside an archive and is not checked,
+2. scans all six (`scripts/release-checks.sh`, below),
+3. copies them to `dist/windows`, `quick`, `manage` and `macos` and updates `dist/SHA256SUMS`, when all six passed and
+   have not changed since step 1.
+
+It stops at the first error, and nothing is copied then. It does not build, sign or publish, and there is no switch that
+passes a flagged file. In an emergency a single file can still be published in Tether Manage from the build folder.
+
+`scripts/release-checks.sh FILE...` is the scan alone:
+
+1. **Microsoft Defender** (`MpCmdRun -Scan -ScanType 3 -DisableRemediation`, Windows only; skipped elsewhere). It only
+   reports: a detected file stays, and exclusions of the PC do not count.
 2. **VirusTotal** (`scripts/vtscan.py`): looks the SHA-256 up, uploads unknown files (over 32 MB
    through an upload URL) and waits for the analysis, about 70 engines. The full JSON report goes
-   to `tools/release/virustotal/<file>/<sha256 prefix>.json` and one line per check to
-   `tools/release/virustotal/summary.md`; commit both with the release.
+   to `tools/release/virustotal/<file>/<sha256 prefix>.json` and one line per scan to
+   `tools/release/virustotal/summary.md`; commit both and `builds.txt` with the release.
 
 Verdicts: CLEAN; WARN for a single detection by an engine other than Microsoft (printed and kept in
 the report, exit 0); FLAGGED for any Microsoft detection or two or more engines (exit 1); ERROR
-when there is no result: the file is unknown to VirusTotal, the analysis did not finish within the
-waiting time, or a request failed (exit 2). No result is never CLEAN: run the check again later.
+when there is no result: the analysis did not finish within the waiting time, the report is still the
+one from before the new scan, or a request failed (exit 2). No result is never CLEAN: run the check again later.
 `release-checks.sh` exits with the highest code of its checks: 0 all clean (or WARN only), 1 a
-detection by Defender or VirusTotal, 2 a missing file or a check without a result. Publish only
-after exit 0. A flagged file is not published until the detection is understood and, for a false positive,
-reported to the vendor (Microsoft: <https://www.microsoft.com/wdsi/filesubmission>, "Software
-developer", "Incorrectly detected as malware").
+detection by Defender or VirusTotal, 2 a missing file or a check without a result.
+
+### A flagged file: scan the same file again
+
+A verdict belongs to exact bytes, and it changes. So the bytes stay and the question is asked again.
+
+- **Never build for a verdict.** `release.sh` takes a second build of a version only when `apps/`, `crates/` or `patches/`
+  changed between the two commits. The flagged files stay in `builds.txt` and `summary.md`.
+- **Run `release.sh` again with the same files,** at the earliest 2 hours after the flagged scan; before that it names the
+  time and stops. It asks VirusTotal for a new scan of the file it has. A clean report counts for 24 hours, then the file
+  is scanned again.
+- One clean scan of the same bytes is enough, together with the clean Defender scan of the same run.
+- **Still flagged by Microsoft a day after the first scan:** the script prints name, SHA-256 and detection. Report the
+  file (below). From then on it is scanned again once a day.
+- **The day after publishing** run `bash scripts/release-checks.sh` on the six files in `dist/`. Flagged then: **Halt** in Tether Manage,
+  and the same rules again. No new build.
+
+**Report to Microsoft:** <https://www.microsoft.com/wdsi/filesubmission>, "Software developer", one submission for each
+file. Product "Microsoft Defender Antivirus", type "Incorrectly detected as malware/malicious", the detection name as
+printed, and as additional information:
+
+> Tether is an open-source remote support tool based on RustDesk (https://github.com/fnpanic/tether, AGPL).
+> `<file>` is `<its Windows installer, made with NSIS and Tauri | the program for the person who gets help | the
+> administrator's program | the Mac app>`. The files are not code-signed. The source of `<version>` is published there
+> together with the release. VirusTotal shows `<detection>` from Microsoft (`<date>`). Microsoft Defender on our build PC
+> reports no threat for the same file. SHA-256: `<sum>`. Please review the file and remove the detection.
 
 API key: env `VT_API_KEY` or `C:\vms\virustotal\api-key.txt`. Never commit it. The free plan allows
 4 requests a minute and 500 a day: the script keeps 15.5 s between requests and asks for an
-analysis' status once a minute, so a known file costs 1 request and a new one about 6-10; a full
+analysis' status once a minute, so a file with a report that still counts costs 1 request and a scan about 6-10; a full
 release (6 files) stays near 60. VirusTotal's free API terms exclude business and commercial use;
 a commercial release process needs a paid plan.
 

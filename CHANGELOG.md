@@ -45,8 +45,17 @@ Update the relays first, then Tether Manage, then the apps.
 - The relay refuses a policy or proposal with a rule or field it cannot read; it accepted such a rule without a word.
   Tether Manage does not open or replace a policy that a newer Tether Manage wrote with something it cannot read: publishing
   again would have deleted that rule for everybody.
+- Tether applies a newer policy also when it cannot store it, for example on a full disk, as TetherQS did already. Before,
+  it kept the old one. Both store it as soon as there is room again.
+
+#### Releases
+- `scripts/release.sh` is the way into `dist/`: it writes down version, source commit and SHA-256 of the six files, scans
+  them and copies them only when all passed. A flagged file is scanned again later, the same bytes; a second build of the
+  same source is refused ([docs/release-checks.md](docs/release-checks.md#malware-scanners)).
+- `node scripts/release-files.mjs version <x.y.z>` sets the version in all 14 places, and the check on GitHub compares all.
 
 #### Source code
+- The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
   `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
 

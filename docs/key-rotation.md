@@ -215,7 +215,7 @@ relays accept it, and picks up the list on its first policy check.
   `server/caddy/Caddyfile` and `deploy/helm/tether-relay/templates/_caddyfile.tpl` (`/rendezvous/pubkey`).
 - `server/api`: `GET /api/server-keys`, `PUT /api/admin/server-keys`, heartbeat
   `server_keys_serial` ([api.md](api.md)).
-- Apps: `apps/desktop/src-tauri/src/policy.rs`, `apps/quick/src-tauri/src/policy.rs`.
+- Apps: `apps/desktop/src-tauri/src/documents.rs` (both apps), `apps/desktop/src-tauri/src/policy.rs`, `apps/quick/src-tauri/src/policy.rs`.
 - Tether Manage: Keys › Server key ([management.md](management.md#server-key)).
 - `server/rotate-key.sh`, `server/systemd/tether-hbb{s,r}.service`, `deploy/helm/tether-relay`.
 - End-to-end: `apps/desktop/e2e/keyrot-e2e.mjs` (local hbbs/hbbr, two clients, three phases).

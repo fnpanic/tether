@@ -2,7 +2,7 @@
 # Signing" key (docs/code-signing.md), SHA-256 + timestamp. Sign before Tether Manage publishes:
 # Manage hashes and minisigns the file as it is. Custom TetherQS apps stay signed: the relay puts
 # their profile inside the signature's certificate table (tether_trust::custom::attach).
-#   powershell -File scripts/sign-windows.ps1 dist/quick/TetherQS-<v>.exe dist/windows/Tether_<v>_x64-setup.exe
+#   powershell -File scripts/sign-windows.ps1 <folder>/TetherQS-<v>.exe <folder>/Tether_<v>_x64-setup.exe
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Pfx,

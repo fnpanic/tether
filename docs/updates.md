@@ -290,26 +290,24 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
 
 1. **One version for everything** (from 0.6.0): Tether and TetherQS (Windows and macOS) and
    Tether Manage (Windows only) carry the same number, and every release bumps and builds all of
-   them, also when only one app or platform changed. Set it in `apps/{desktop,quick,manage}`:
-   `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the app's own entry in
-   `src-tauri/Cargo.lock`. Tether Manage is not in the release index (it is not published to
-   devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and keep
-   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. The desktop build on
-   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); local builds do not check.
-   Before publishing, check that `dist/` holds every file of the new version (Windows setup,
-   TetherQS exe, Mac dmg, `.app.tar.gz`, TetherQS zip); "Publish the latest builds" takes the
-   highest version per app and platform it finds.
+   them, also when only one app or platform changed. `node scripts/release-files.mjs version <version>`
+   sets it in all 14 places in `apps/`. Tether Manage is not in the release index (it is not published to
+   devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and name
+   `tether-manage.exe` `Tether Manage <version>.exe`. The desktop build on
+   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); so does `release.sh` (step 3).
 2. Commit and push first, and build from that clean commit (`git status --short` shows nothing):
    the source link in the apps names the commit. Build with the four release variables (`TETHER_SERVER`, `TETHER_PUB_KEY`,
    `TETHER_ADMIN_PUB_KEY`, `TETHER_UPDATER_PUB_KEY`), see [deployment.md](deployment.md):
    technician `npx tauri build --bundles nsis` → `Tether_<version>_x64-setup.exe`; TetherQS
-   `npx tauri build` → `TetherQS.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
-   `dist/macos/` ([macos.md](macos.md)). Or let GitHub build all of it from one commit
+   `npx tauri build` → `TetherQS.exe`, to be named `TetherQS-<version>.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
+   `dist/macos/` there ([macos.md](macos.md)). Or let GitHub build all of it from one commit
    ([below](#building-a-release-on-github)).
 3. Windows: sign both files with `scripts/sign-windows.ps1` ([code-signing.md](code-signing.md#signing-a-release-built-on-the-pc)),
-   then copy them to `dist/windows` and `dist/quick`. Custom TetherQS apps keep this signature.
-4. Test the build on one machine (install, connect, `tether --version`).
-5. Tether Manage → unlock → **Releases**. Quickest: **Publish the latest builds** (Standard
+   then put all six files into one folder outside `dist/` and run `bash scripts/release.sh <folder>`. It scans them and
+   copies them to `dist/` only when all passed. A file is flagged: do not build again, run it again later with the same files
+   ([release-checks.md](release-checks.md#malware-scanners)). Custom TetherQS apps keep the signature.
+4. Test the files from `dist/` on one machine (install, connect, `tether --version`).
+5. Tether Manage, pointed at `dist/` ("Publish the latest builds" takes the highest version per app and platform it finds) → unlock → **Releases**. Quickest: **Publish the latest builds** (Standard
    rollout). One file at a time, or with Mandatory / Minimum version / Forced / a rollout preset /
    Security release: **Sign and publish a new release**. Upload order: files to every relay (and
    the CDN), then the signed `releases.json` to every relay, then each relay's `latest.json` (for
@@ -318,7 +316,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    API dashboard's Releases row (generation, hints, index fetches, update states, downloads by
    version).
 7. Republish the **Download page** so its links point to the new files.
-8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and take the tests skipped
+8. The next day, scan the files in `dist/` once more ([release-checks.md](release-checks.md#a-flagged-file-scan-the-same-file-again)).
+9. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and take the tests skipped
    for the last release off its list (`admin_auth` stays): from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
@@ -350,9 +349,8 @@ as repository secrets. What it does and does not do: [ci.md](ci.md#a-release-bui
    build signed with a certificate, delete the downloaded folder `macos` and take the Mac files from the Mac
    that holds the certificate, built from the same commit. Otherwise those Macs lose their permissions. (The
    unattended update, not active on Macs yet, would refuse the file: [macos.md](macos.md#builds-from-github).)
-4. Copy the folders that are left (`windows`, `quick`, `manage`, `relay`, and `macos` if you kept it) into `dist/`, then
-   go on with step 3 of the list above (signing). Signing changes a Windows file, so its sum matches only
-   before that.
+4. Go on with step 3 of the list above: sign, then `release.sh <folder>` with this folder. Signing changes a Windows file, so
+   its sum matches only before that. The relay's and the service's download are not scanned: copy them to `dist/` by hand.
 
 Do not compare with a build made on a PC: two builds of the same commit are not the same byte for byte.
 
