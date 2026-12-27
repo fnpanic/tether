@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Download, X } from "lucide-react";
 import { inTauri, invoke } from "../lib/ipc";
+import { t } from "../lib/lang";
 import { errorText } from "../lib/policy";
 import { Button, IconButton, Modal } from "./ui";
 
@@ -93,14 +94,14 @@ export function UpdateCard() {
   if (!up || (!up.version && !up.blocked) || (!up.mandatory && dismissed)) return null;
 
   const pct = progress?.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
-  const title = up.forced ? "Tether will update" : up.mandatory ? "Update required" : "Update available";
+  const title = up.forced ? t("update.will") : up.mandatory ? t("update.required") : t("update.available");
   const lead = !up.version
-    ? `Your organisation requires a newer version than ${up.current}, but none is available yet. Contact your administrator.`
+    ? t("update.none", { v: up.current })
     : !up.enabled
-      ? `Version ${up.version} is required. Your organisation installs updates for you; contact your administrator.`
+      ? t("update.org", { v: up.version })
       : up.mandatory
-        ? `Install version ${up.version} to keep connecting. Sessions are paused until then.`
-        : `Version ${up.version} is ready to install. You have ${up.current}.`;
+        ? t("update.paused", { v: up.version })
+        : t("update.ready", { v: up.version, current: up.current });
 
   const body = (
     <>
@@ -111,13 +112,13 @@ export function UpdateCard() {
           <p className="mt-1 text-caption text-muted">{lead}</p>
           {forced && !installing && left !== null && left > 0 && (
             <p className="mt-2 text-callout font-semibold tabular-nums" role="timer">
-              Restarting in {clock(left)}
+              {t("update.restarting", { time: clock(left) })}
             </p>
           )}
-          {waiting && !installing && <p className="mt-2 text-callout font-semibold">Will update after this session.</p>}
+          {waiting && !installing && <p className="mt-2 text-callout font-semibold">{t("update.waiting")}</p>}
         </div>
         {!up.mandatory && (
-          <IconButton label="Later" onClick={() => setDismissed(true)}>
+          <IconButton label={t("later")} onClick={() => setDismissed(true)}>
             <X size={16} />
           </IconButton>
         )}
@@ -128,7 +129,7 @@ export function UpdateCard() {
           <div className="h-1.5 overflow-hidden rounded-full bg-parchment">
             <div className="h-full rounded-full bg-accent" style={{ width: pct === null ? "33%" : `${pct}%` }} />
           </div>
-          <p className="mt-1.5 text-footnote text-muted">{pct === null ? "Downloading…" : `Downloading… ${pct}%`}</p>
+          <p className="mt-1.5 text-footnote text-muted">{pct === null ? t("update.loading") : t("update.loading.n", { n: pct })}</p>
         </div>
       )}
       {error && (
@@ -139,16 +140,16 @@ export function UpdateCard() {
       <div className="mt-4 flex justify-end gap-2">
         {!up.mandatory && (
           <Button size="sm" variant="ghost" onClick={() => setDismissed(true)} disabled={installing}>
-            Later
+            {t("later")}
           </Button>
         )}
         {up.version && up.enabled ? (
           <Button size="sm" variant="primary" onClick={() => install()} disabled={installing}>
-            {error ? "Try again" : up.forced ? "Restart now" : "Install and restart"}
+            {error ? t("again") : up.forced ? t("update.restart") : t("update.install")}
           </Button>
         ) : (
           <Button size="sm" onClick={() => updateApi.check().then(setUp).catch((e) => setError(errorText(e)))}>
-            Check again
+            {t("update.check.again")}
           </Button>
         )}
       </div>

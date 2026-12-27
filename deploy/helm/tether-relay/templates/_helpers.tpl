@@ -45,6 +45,14 @@ securityContext:
   capabilities: { drop: [ALL], add: [NET_BIND_SERVICE] }
 {{- end -}}
 
+{{/* Where tether-api asks for the key of a Tether ID: the health port of every hbbs pod. */}}
+{{- define "tr.peerUrls" -}}
+{{- $fn := include "tr.fullname" . -}}
+{{- $out := list -}}
+{{- range $i := until (int .Values.hbbs.replicas) -}}{{- $out = append $out (printf "http://%s-hbbs-%d:21122" $fn $i) -}}{{- end -}}
+{{- join "," $out -}}
+{{- end -}}
+
 {{/* hbbs relay list: one entry per hbbr pod, `<public URL>|<in-cluster health URL>`, plus extras. */}}
 {{- define "tr.relayList" -}}
 {{- $fn := include "tr.fullname" . -}}

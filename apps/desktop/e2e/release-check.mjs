@@ -39,6 +39,7 @@ const SCRIPTS = [
   ["uac", "vm-uac-e2e.mjs"], // UAC prompts: no, unanswered, yes
   ["console", "vm-console-e2e.mjs"], // Type clipboard text: consoles, German and English keyboard
   ["secure", "vm-secure-e2e.mjs"], // the same and the mouse in a browser, a UAC prompt and the lock screen; restarts the VM
+  ["restart", "vm-restart-e2e.mjs"], // TetherQS back once after a restart; restarts the VM
   ...(flag("--windows") ? [["rec", "vm-e2e.mjs", "--skip-reconnect"], ["fileclip", "vm-fileclip-e2e.mjs"]] : []),
   ...(process.env.OLD_SETUP ? [["service", "vm-service-e2e.mjs", "--no-checkpoint"]] : []), // Windows service, real prompts; needs the env in its header, turns the VM off at the end
 ];

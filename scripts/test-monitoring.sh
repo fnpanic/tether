@@ -64,7 +64,7 @@ PASS=e2e-scrape-pass WEBPASS=e2e-web-pass
 HASH="$("$CADDY" hash-password --plaintext "$PASS")" WEBHASH="$("$CADDY" hash-password --plaintext "$WEBPASS")"
 sed -e "s|@SCRAPE_FROM@|127.0.0.1|; s|@SCRAPE_HASH@|$HASH|" "$M/caddy/metrics-remote.caddy" > caddy.d/metrics-remote.caddy
 sed -e "s|@GRAFANA_USER@|tether|; s|@GRAFANA_HASH@|$WEBHASH|" "$M/caddy/grafana.caddy" > caddy.d/grafana.caddy
-perl -0pe "s/\tadmin off\n/\tadmin off\n\thttps_port 18443\n\thttp_port 18080\n\tlocal_certs\n\tskip_install_trust\n/; s/\ttls \{.*?\n\t\}\n/\ttls internal\n/s; s|/etc/tether/caddy.d/|$W/caddy.d/|; s|/var/lib/tether-api|$W/api|g" \
+perl -0pe "s/\tadmin off\n/\tadmin off\n\thttps_port 18443\n\thttp_port 18080\n\tlocal_certs\n\tskip_install_trust\n/; s/\ttls \{.*?\n\t\}\n/\ttls internal\n/s; s|/etc/tether/caddy.d/|$W/caddy.d/|g; s|/var/lib/tether-api|$W/api|g" \
   "$SRC/server/caddy/Caddyfile" > Caddyfile
 RELAY_HOST=localhost XDG_DATA_HOME="$W/xdg" XDG_CONFIG_HOME="$W/xdg" "$CADDY" validate --config Caddyfile --adapter caddyfile >logs/caddy-validate.log 2>&1
 RELAY_HOST=localhost XDG_DATA_HOME="$W/xdg" XDG_CONFIG_HOME="$W/xdg" run caddy "$CADDY" run --config "$W/Caddyfile" --adapter caddyfile
@@ -87,7 +87,8 @@ sed -e "s|@ETC@|$W/etc|g; s|@LOCAL@|a|g; s|@REMOTE@|b|g; s|@LOCAL_HOST@|localhos
 cp "$M/prometheus/rules/tether.yml" etc/rules/
 "$PROMTOOL" check config etc/prometheus.yml
 "$PROMTOOL" test rules "$M/prometheus/rules/rules.test.yml"
-sed '/^  - name: telegram$/,$d' "$M/alertmanager/alertmanager.yml" > etc/alertmanager.yml
+# Without its channels: nothing here may send a message.
+sed '/# @telegram begin/,/# @telegram end/d; /# @webhook begin/,/# @webhook end/d; /# @watchdog begin/,/# @watchdog end/d' "$M/alertmanager/alertmanager.yml" > etc/alertmanager.yml
 "$(dirname "$AM")/amtool" check-config etc/alertmanager.yml >/dev/null
 run am "$AM" --config.file=etc/alertmanager.yml --storage.path=am --web.listen-address=127.0.0.1:9093 --cluster.listen-address=
 run prom "$PROM" --config.file=etc/prometheus.yml --storage.tsdb.path=prom --web.listen-address=127.0.0.1:9090
@@ -168,6 +169,9 @@ for f in sorted(os.listdir(sys.argv[1])):
                 res = r["result"]
             ok = bool(res)
             # systemd units of a relay node (tether-*, firewalld, ...) do not exist on the test machine
+            # no release is published here; metrics.rs tests the names of these values
+            if not ok and p["title"] in ("Index serial", "Index valid for", "Release index fetches / s", "Downloads by version / h"):
+                print(f"  skip  {d['uid']:<17} {p['title'][:42]} (no release on the test relay)"); continue
             # the test stack runs Caddy; the nginx panels fill on nodes installed with PROXY=nginx
             if not ok and p["title"].startswith("nginx "):
                 print(f"  skip  {d['uid']:<17} {p['title'][:42]} (front end here is Caddy)"); continue

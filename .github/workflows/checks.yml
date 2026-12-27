@@ -30,7 +30,7 @@ jobs:
       # A pull request is checked out as its merge commit: the first parent is the target branch.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 2 }
-      - run: node --test scripts/ci-checks.test.mjs scripts/release-files.test.mjs scripts/version-skew.test.mjs
+      - run: node --test scripts/ci-checks.test.mjs scripts/release-files.test.mjs scripts/version-skew.test.mjs scripts/third-party.test.mjs
       - name: Shell scripts parse
         run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
       - id: areas
@@ -66,6 +66,52 @@ jobs:
         working-directory: apps/manage/src-tauri
         run: cargo test --locked
 
+  # The same crate as a service for a Linux server: without Tauri, WebKit and the credential store.
+  manage-service:
+    needs: changes
+    if: needs.changes.outputs.manage == 'true'
+    runs-on: ubuntu-22.04
+    # What the desktop app may have built in; the tests check that the service ignores it.
+    env:
+      TETHER_SERVER: built-in.example.com
+      TETHER_ADMIN_PUB_KEY: PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=
+    defaults: { run: { working-directory: apps/manage/src-tauri } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            apps/manage/src-tauri
+            server/api
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Build
+        run: cargo build --locked --no-default-features --features service
+      # The service's own test runs it against real relays.
+      - name: Relay
+        run: cargo build --locked
+        working-directory: server/api
+      - name: Rust tests
+        run: cargo test --locked --no-default-features --features service
+        env: { TETHER_API: "${{ github.workspace }}/server/api/target/debug/tether-api" }
+      # What a server gets: the static binary with its page, put there by the installer.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: Static binary, download and installer
+        working-directory: .
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get install -y musl-tools
+          bash scripts/build-manage-service.sh "$RUNNER_TEMP/manage" "$RUNNER_TEMP/tether-manage-server.tar.gz"
+          bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" files
+          bash scripts/test-manage-service-install.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/manage/bin/tether-manage-server"
+      - name: The whole service, with relays and people in a browser
+        working-directory: .
+        run: |
+          (cd apps/desktop && npm ci && npx playwright-core install --with-deps chromium-headless-shell)
+          holder=$(cd apps/manage/src-tauri && cargo test --locked --no-run --bins --no-default-features --features service --message-format json | jq -r 'select(.executable and .profile.test) | .executable')
+          bash scripts/test-manage-service.sh "$RUNNER_TEMP/tools" "$RUNNER_TEMP/manage/bin/tether-manage-server" "$PWD/server/api/target/debug/tether-api" "$holder"
+
   # The three user interfaces in a browser with stand-ins for the apps' Rust side.
   # Windows: its Edge and fonts are what the layout audit is about.
   ui:
@@ -86,19 +132,22 @@ jobs:
         run: npm test
       - name: Browser tests (Chromium and WebKit)
         working-directory: apps/desktop
-        run: npx playwright-core install chromium-headless-shell webkit && npm run test:ui
+        run: npx playwright-core install chromium-headless-shell webkit firefox && npm run test:ui
+      - name: Tether Manage as a service (Chromium, Firefox and WebKit)
+        working-directory: apps/manage
+        run: npm run test:ui
       - name: Layout audit
         env: { UIAUDIT_OUT: "${{ runner.temp }}/uiaudit" }
         run: |
           rc=0
-          for app in desktop quick manage; do node tools/ui-audit.mjs "$app" ci || rc=1; done
+          for app in desktop quick manage service; do node tools/ui-audit.mjs "$app" ci || rc=1; done
           exit $rc
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: ui-audit, path: "${{ runner.temp }}/uiaudit", if-no-files-found: ignore }
 
   checks:
-    needs: [changes, desktop, server, manage, ui]
+    needs: [changes, desktop, server, manage, manage-service, ui]
     if: always()
     runs-on: ubuntu-24.04
     steps:

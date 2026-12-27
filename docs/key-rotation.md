@@ -22,7 +22,7 @@ server key meant rebuilding and reinstalling every client.
 | Type | `tether_trust::serverkeys::KeyList` inside the usual `envelope::Signed` |
 | Payload | `{"serial": 3, "issued_at": 1794000000, "keys": [{"key": "<b64 pubkey>", "not_before": 0, "expires": 0}, …]}` |
 | Published | `PUT /api/admin/server-keys` (signed admin request) on every relay, by Tether Manage |
-| Fetched | `GET /api/server-keys` (public, `ETag: "<serial>"`), on every policy check (both apps, every process role that checks the policy) |
+| Fetched | `GET /api/server-keys` (public, `ETag: "<serial>"`), from every relay on every policy check (both apps, every process role that checks the policy); the highest serial wins |
 | Cached | `server-keys.json` in the config folder (the signed document, re-verified on every start) |
 
 Why a separate document and not a field of the policy: `policy::Bundle` rejects unknown fields,
@@ -94,6 +94,7 @@ devices present B to relays that do not accept it yet.
 | Threat | Result |
 | --- | --- |
 | Compromised or malicious relay / API serves a forged list | Rejected: not signed by the admin key. |
+| A relay keeps an old list, answers nothing or an error | The newest list of all relays counts (from 0.8.0). |
 | Relay serves an older list (rollback to a retired key) | Rejected: serial lower than the cached one, or than the floor in `server-keys.serial` when the cache is gone. |
 | Relay reports or serves a huge serial (to exhaust the serial space) | Manage takes the next serial (key list and policy) only from documents that verify with its admin key and from its own published ones, with an overflow check. |
 | Relay sends an endless or huge answer | Clients read at most 16 KiB (key list) / 512 KiB, in TetherQS 256 KiB (policy) plus one byte, then fail. |
@@ -142,7 +143,7 @@ until it is updated. The check trusts the relay's answer: it guards against a fo
 against a malicious one.
 
 ```bash
-curl -s https://tether-desk.duckdns.org/rendezvous/pubkey   # -> the key in id_ed25519.pub
+curl -s https://relay.example.com/rendezvous/pubkey   # -> the key in id_ed25519.pub
 ```
 
 ## Operator steps
@@ -160,21 +161,21 @@ one relay at a time.
 # your user only; "Delete key files" in Manage removes both once every relay is switched)
 # A folder only the login user can enter (not /tmp: every local user can read and replace files
 # there, and the script is run as root again days later):
-ssh -i ~/.ssh/tether_oracle opc@<relay> 'install -d -m 0700 ~/tether-key'
-scp -i ~/.ssh/tether_oracle id_ed25519 id_ed25519.pub server/rotate-key.sh opc@<relay>:tether-key/
+ssh <user>@<relay> 'install -d -m 0700 ~/tether-key'
+scp id_ed25519 id_ed25519.pub server/rotate-key.sh <user>@<relay>:tether-key/
 # The private key is removed whether the switch worked or not; the exit code is the script's:
-ssh -i ~/.ssh/tether_oracle opc@<relay> 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'
+ssh <user>@<relay> 'sudo bash ~/tether-key/rotate-key.sh switch ~/tether-key/id_ed25519; rc=$?; rm -f ~/tether-key/id_ed25519 ~/tether-key/id_ed25519.pub; exit $rc'
 #   -> B signs, A is accepted (KEYS_ACCEPT in /etc/tether/keys.env), A kept as id_ed25519.old
 # phase 3b, per relay, after the retire list reached enough devices:
-ssh -i ~/.ssh/tether_oracle opc@<relay> 'sudo bash ~/tether-key/rotate-key.sh retire'
+ssh <user>@<relay> 'sudo bash ~/tether-key/rotate-key.sh retire'
 # undo phase 2 (A signs again; a second rollback is refused):
-ssh -i ~/.ssh/tether_oracle opc@<relay> 'sudo bash ~/tether-key/rotate-key.sh rollback'
+ssh <user>@<relay> 'sudo bash ~/tether-key/rotate-key.sh rollback'
 ```
 
 If the switch failed, copy the key files again before the next try. Tether Manage prints the same
 commands in its Switch and Retire steps (`switchCommands`, `retireCommands` in
 `apps/manage/src/lib/serverkeys.ts`): the same folder `~/tether-key`, the key removed also on
-failure. It prints them without the `-i` key option, and with `rotate-key.sh` taken from the
+failure. It prints them without the `-i` key option, with `USER` for your login name on the relays, and with `rotate-key.sh` taken from the
 folder that holds the key files: copy `server/rotate-key.sh` there first.
 
 hbbs and hbbr started with `-k _` exit when `id_ed25519` exists but cannot be read (for example a
@@ -198,8 +199,8 @@ The pods roll one at a time (hbbr drains), as for every chart change ([kubernete
 
 ### New builds
 
-Set `TETHER_PUB_KEY=<B>` for every build after phase 2 (GitHub secret `TETHER_PUB_KEY`,
-`scripts/build-macos.sh` default, [deployment.md](deployment.md)). A new install with B works with
+Set `TETHER_PUB_KEY=<B>` for every build after phase 2 (also the GitHub secret `TETHER_PUB_KEY`,
+[deployment.md](deployment.md#building-clients-for-this-relay)). A new install with B works with
 switched relays at once; a new install that still has A works as long as the live list names A or
 relays accept it, and picks up the list on its first policy check.
 

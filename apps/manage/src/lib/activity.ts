@@ -29,9 +29,14 @@ export interface RelayState {
   /** The chain check since this PC's stored head (activity.rs): first, ok, partly, undecided, broken. */
   chain?: string;
   warnings: string[];
+  /** Said without an alarm. */
+  note?: string | null;
 }
 
-export const who = (r: ActivityRecord) => visible(r.actor ? (r.actor.upn ? `${r.actor.name} (${r.actor.upn})` : r.actor.name) : "–");
+// Events of admin routes only (docs/api.md): a technician entry may be called "admin" too, so the name says nothing on the others.
+const ADMIN_EVENT = /-publish$|^(diag|release|custom-app|proposal)-|^(host-key-reset|revoke|team-audit-read|status-device-list|service-log)$/;
+/** `admin` on an admin route: signed with the admin key alone, which names no person. */
+export const who = (r: ActivityRecord) => visible(r.actor ? (r.actor.upn ? `${r.actor.name} (${r.actor.upn})` : r.actor.name === "admin" && !r.actor.oid && ADMIN_EVENT.test(r.event) ? "admin (signer not named)" : r.actor.name) : "–");
 export const targetText = (r: ActivityRecord) => visible([r.target?.tether_id, r.target?.uuid, r.target?.customer && `customer ${r.target.customer}`].filter(Boolean).join(" · "));
 export const detailText = (r: ActivityRecord) => visible(r.detail == null ? "" : typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail));
 
@@ -42,7 +47,7 @@ const cell = (s: string) => (/[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[
 
 /** CSV of the records (one line each, header first); cells that a spreadsheet would run are quoted. */
 export function activityCsv(rs: ActivityRecord[]): string {
-  const head = ["time (UTC)", "relay", "person", "oid", "event", "target", "detail", "result", "self-reported", "ip"];
-  const rows = rs.map((r) => [new Date(r.ts * 1000).toISOString(), r.relay, who(r), r.actor?.oid ?? "", r.event, targetText(r), detailText(r), r.result?.toString() ?? "", r.self_reported ? "yes" : "", r.ip ?? ""]);
+  const head = ["time (UTC)", "relay", "person", "oid", "event", "target", "detail", "result", "self-reported", "ip", "key id"];
+  const rows = rs.map((r) => [new Date(r.ts * 1000).toISOString(), r.relay, who(r), r.actor?.oid ?? "", r.event, targetText(r), detailText(r), r.result?.toString() ?? "", r.self_reported ? "yes" : "", r.ip ?? "", r.actor?.key_fingerprint ?? ""]);
   return [head, ...rows].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

@@ -6,7 +6,7 @@
 //! locked. A session never signs a document: that stays with the vault (`App::admin_key`).
 
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use tether_trust::{reqauth, SigningKey, VerifyingKey};
@@ -14,17 +14,42 @@ use tether_trust::{reqauth, SigningKey, VerifyingKey};
 type R<T> = Result<T, String>;
 
 /// Manage's data folder (set once at start).
-pub static DIR: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(feature = "desktop")]
+pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// The admin public key of this PC's vault, remembered at unlock (`admin-key.pub`): the relays'
 /// sign-in settings are verified with it and the compiled-in keys.
 pub static VAULT_PUB: Mutex<Option<VerifyingKey>> = Mutex::new(None);
-/// The key this run's sign-in session is bound to.
+/// The key this run's sign-in session is bound to; a worker of the service for a local account was
+/// given that account's ([`GIVEN`]).
+#[cfg(feature = "desktop")]
 pub static SESSION_KEY: LazyLock<SigningKey> = LazyLock::new(tether_trust::generate_key);
+#[cfg(feature = "service")]
+pub static SESSION_KEY: LazyLock<SigningKey> = LazyLock::new(|| GIVEN.get().cloned().unwrap_or_else(tether_trust::generate_key));
+#[cfg(feature = "service")]
+pub static GIVEN: std::sync::OnceLock<SigningKey> = std::sync::OnceLock::new();
+/// Who the relays say that key is (worker.rs), for a local account of the service.
+#[cfg(feature = "service")]
+pub static PERSON: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 
 const ADMIN_PUB_FILE: &str = "admin-key.pub";
 
+#[cfg(feature = "desktop")]
 fn dir() -> PathBuf {
     DIR.get().cloned().unwrap_or_default()
+}
+#[cfg(feature = "service")]
+fn dir() -> PathBuf {
+    crate::service::config().dir.clone()
+}
+
+/// Who is signed in: the relays' answer to the sign-in (`name`, `manage`, …). Every "is somebody
+/// signed in" of Manage asks this.
+pub fn person() -> Option<serde_json::Value> {
+    #[cfg(feature = "service")]
+    if let Some(p) = PERSON.lock().unwrap().clone() {
+        return Some(p);
+    }
+    crate::oidc::me()
 }
 
 /// Remembers the vault's admin public key (at create, unlock, import).
@@ -35,7 +60,7 @@ pub fn remember_admin(k: VerifyingKey) {
 
 /// The Tether Manage roles of the live sign-in (`manage` of the relay's session answer), kebab-case.
 pub fn roles() -> Vec<String> {
-    crate::oidc::me().and_then(|m| m.get("manage").cloned()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    person().and_then(|m| m.get("manage").cloned()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 /// Roles a relay stated for this session at most [`FRESH_FOR`] ago, with the person they were for.
@@ -58,10 +83,7 @@ pub fn signing_roles() -> Option<Vec<String>> {
     if let Some(r) = TEST_ROLES.with(|t| t.borrow().clone()) {
         return Some(r);
     }
-    if !crate::oidc::signed_in() {
-        return None;
-    }
-    let me = crate::oidc::me();
+    let me = Some(person()?);
     let mut f = FRESH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, r)) = f.as_ref().filter(|(t, who, _)| t.elapsed() < FRESH_FOR && *who == me) {
         return Some(r.clone());
@@ -76,13 +98,17 @@ pub fn signing_roles() -> Option<Vec<String>> {
 /// session; none when no relay confirms the session (signing is then refused).
 fn roles_at(relays: &[String]) -> Vec<String> {
     for relay in relays {
-        if let Ok((200, b)) = signed(relay, "GET", "/api/team/me", b"") {
+        if let Ok((200, b)) = me_at(relay) {
             return serde_json::from_slice::<serde_json::Value>(&b).ok().and_then(|v| serde_json::from_value(v["manage"].clone()).ok()).unwrap_or_default();
         }
     }
     Vec::new()
 }
 
+/// What `relay` answers this run's key to `GET /api/team/me`.
+pub fn me_at(relay: &str) -> R<(u16, Vec<u8>)> {
+    signed(relay, "GET", "/api/team/me", b"")
+}
 
 fn client(relay: &str) -> R<reqwest::blocking::Client> {
     let mut b = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent(concat!("tether-manage/", env!("CARGO_PKG_VERSION")));
@@ -103,6 +129,10 @@ fn signed(relay: &str, method: &str, path: &str, body: &[u8]) -> R<(u16, Vec<u8>
     let sig = reqauth::sign_request_for_kid(&SESSION_KEY, relay, method, path, body, crate::api::now());
     let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let mut rq = client(relay)?.request(m, format!("{}{path}", relay.trim_end_matches('/'))).header(reqauth::HEADER, sig);
+    if method == "GET" {
+        // Asked while somebody waits, and again and again.
+        rq = rq.timeout(crate::api::QUICK);
+    }
     if !body.is_empty() {
         rq = rq.header("Content-Type", "application/json").body(body.to_vec());
     }
@@ -112,7 +142,14 @@ fn signed(relay: &str, method: &str, path: &str, body: &[u8]) -> R<(u16, Vec<u8>
 pub mod policy {
     use super::*;
 
+    /// The service: only the key of its configuration, never one built in or found in the data folder.
+    #[cfg(feature = "service")]
+    pub fn admin_keys() -> Vec<VerifyingKey> {
+        crate::service::config().admin_keys.split(',').filter_map(|k| tether_trust::key_from_b64(k.trim()).ok()).collect()
+    }
+
     /// The compiled-in admin keys and this PC's vault key (remembered at unlock).
+    #[cfg(feature = "desktop")]
     pub fn admin_keys() -> Vec<VerifyingKey> {
         let mut v: Vec<VerifyingKey> = crate::TRUSTED_ADMIN_KEYS.unwrap_or("").split(',').filter_map(|k| tether_trust::key_from_b64(k.trim()).ok()).collect();
         let vault = *VAULT_PUB.lock().unwrap();
@@ -242,6 +279,7 @@ mod tests {
         assert!(roles_at(&[gone]).is_empty(), "no relay confirms the session: no role, nothing signed");
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn settings_are_verified_with_the_vault_key_too() {
         let d = std::env::temp_dir().join(format!("tm-signin-{}", std::process::id()));

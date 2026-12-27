@@ -23,12 +23,13 @@ test("this checkout has one version", () => {
   assert.deepEqual(problems(set, versions()), []);
 });
 
-test("collect takes the six files from the artifacts desktop.yml uploads, or fails", () => {
+test("collect takes the eight files from the artifacts desktop.yml uploads, or fails", () => {
   const yml = readFileSync(new URL("../.github/workflows/desktop.yml", import.meta.url), "utf8").replaceAll("${{ matrix.target }}", "x86_64-pc-windows-msvc");
   const dir = mkdtempSync(join(tmpdir(), "release-files-"));
   try {
     const src = ["tether-x86_64-pc-windows-msvc/Tether_1.2.3_x64-setup.exe", "tetherqs-x86_64-pc-windows-msvc/TetherQS.exe", "tether-manage/tether-manage.exe",
-      ...["Tether_1.2.3_universal.dmg", "Tether_1.2.3_universal.app.tar.gz", "TetherQS-1.2.3-universal.zip"].map((f) => `tether-macos-universal/${f}`)];
+      ...["Tether_1.2.3_universal.dmg", "Tether_1.2.3_universal.app.tar.gz", "TetherQS-1.2.3-universal.zip"].map((f) => `tether-macos-universal/${f}`), "tether-relay/tether-server.tar.gz",
+      "tether-manage-service/tether-manage-server.tar.gz"];
     for (const f of src) {
       assert.ok(yml.includes(`name: ${dirname(f)}`), `desktop.yml uploads ${dirname(f)}`);
       mkdirSync(join(dir, "in", dirname(f)), { recursive: true });
@@ -38,7 +39,8 @@ test("collect takes the six files from the artifacts desktop.yml uploads, or fai
     assert.equal(readFileSync(join(dir, "out", "SHA256SUMS"), "utf8"), sums);
     const lines = sums.trimEnd().split("\n").map((l) => l.split("  "));
     assert.deepEqual(lines.map(([, f]) => f), ["windows/Tether_1.2.3_x64-setup.exe", "quick/TetherQS-1.2.3.exe", "manage/Tether Manage 1.2.3.exe",
-      "macos/Tether_1.2.3_universal.dmg", "macos/Tether_1.2.3_universal.app.tar.gz", "macos/TetherQS-1.2.3-universal.zip"]);
+      "macos/Tether_1.2.3_universal.dmg", "macos/Tether_1.2.3_universal.app.tar.gz", "macos/TetherQS-1.2.3-universal.zip", "relay/tether-server-1.2.3-linux-x86_64.tar.gz",
+      "manage/tether-manage-server-1.2.3-linux-x86_64.tar.gz"]);
     lines.forEach(([sum, f], i) => {
       assert.equal(readFileSync(join(dir, "out", f), "utf8"), src[i]);
       assert.equal(sum, createHash("sha256").update(src[i]).digest("hex"));

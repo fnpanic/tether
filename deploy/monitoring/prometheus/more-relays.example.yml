@@ -1,0 +1,29 @@
+# A third (fourth, …) relay in the monitoring: copy to /etc/tether-monitoring/scrape.d/relay3.yml on the
+# monitoring node, put in the relay's name, `systemctl reload prometheus` (docs/monitoring.md).
+# With PROXY=nginx there, write nginx for caddy.
+scrape_configs:
+  - job_name: relay3
+    scheme: https
+    basic_auth: { username: prometheus, password_file: /etc/tether-monitoring/scrape.pass }
+    static_configs:
+      - { targets: ["relay3.example.com:443"], labels: { node: relay3, job: hbbs, __metrics_path__: /_metrics/hbbs } }
+      - { targets: ["relay3.example.com:443"], labels: { node: relay3, job: hbbr, __metrics_path__: /_metrics/hbbr } }
+      - { targets: ["relay3.example.com:443"], labels: { node: relay3, job: api, __metrics_path__: /_metrics/api } }
+      - { targets: ["relay3.example.com:443"], labels: { node: relay3, job: caddy, __metrics_path__: /_metrics/caddy } }
+      - { targets: ["relay3.example.com:443"], labels: { node: relay3, job: node, __metrics_path__: /_metrics/node } }
+  # Its public endpoints, probed from the monitoring node.
+  - job_name: relay3_probe
+    metrics_path: /probe
+    static_configs:
+      - { targets: ["https://relay3.example.com/readyz/relay"], labels: { probe: readyz, __param_module: http_2xx } }
+      - { targets: ["https://relay3.example.com/rendezvous/pubkey"], labels: { probe: pubkey, __param_module: http_2xx } }
+      - { targets: ["https://relay3.example.com/api/policy"], labels: { probe: policy, __param_module: http_2xx } }
+      - { targets: ["relay3.example.com:21116"], labels: { probe: tcp_rendezvous, __param_module: tcp_connect } }
+      - { targets: ["relay3.example.com:21117"], labels: { probe: tcp_relay, __param_module: tcp_connect } }
+    relabel_configs:
+      - { target_label: job, replacement: probe }
+      - { target_label: node, replacement: relay3 }
+      - { target_label: probe_from, replacement: relay1 }  # the monitoring node's name
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__address__], target_label: instance }
+      - { target_label: __address__, replacement: "127.0.0.1:9115" }

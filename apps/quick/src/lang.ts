@@ -28,6 +28,7 @@ export const TEXTS = {
   "password.once": { en: "One-time password", de: "Einmalpasswort" },
   "password.show": { en: "Show password", de: "Passwort anzeigen" },
   "password.hide": { en: "Hide password", de: "Passwort verbergen" },
+  "password.hidden": { en: "hidden", de: "verborgen" },
   "password.new": { en: "New password", de: "Neues Passwort" },
   "copy": { en: "Copy {what}", de: "{what} kopieren" },
   "copy.failed": { en: "Could not copy. Please try again.", de: "Kopieren hat nicht geklappt. Bitte versuchen Sie es noch einmal." },
@@ -35,6 +36,18 @@ export const TEXTS = {
   "offline": {
     en: "No connection to the support server, so your technician cannot connect yet. Please check your internet connection.",
     de: "Keine Verbindung zum Support-Server. Ihr Techniker kann sich deshalb noch nicht verbinden. Bitte prüfen Sie Ihre Internetverbindung.",
+  },
+  "offline.proxy": {
+    en: "The proxy of this network asks for a sign-in that TetherQS cannot give, so your technician cannot connect. Please ask your IT to let the support server through without a sign-in.",
+    de: "Der Proxy dieses Netzwerks verlangt eine Anmeldung, die TetherQS nicht leisten kann. Ihr Techniker kann sich deshalb nicht verbinden. Bitte lassen Sie Ihre IT den Support-Server ohne Anmeldung freigeben.",
+  },
+  "offline.pac": {
+    en: "This Mac uses an automatic proxy configuration (PAC) that TetherQS could not read. Please ask your IT to check it, or enter the HTTPS proxy in System Settings › Network.",
+    de: "Dieser Mac verwendet eine automatische Proxy-Konfiguration (PAC), die TetherQS nicht lesen konnte. Bitte lassen Sie Ihre IT sie prüfen, oder tragen Sie den HTTPS-Proxy in den Systemeinstellungen unter „Netzwerk“ ein.",
+  },
+  "diag.proxy.wpad": {
+    en: "This Mac looks for a proxy by itself (Auto Proxy Discovery). TetherQS does not use that; if this network needs a proxy, enter it in System Settings › Network.",
+    de: "Dieser Mac sucht selbst nach einem Proxy (automatische Proxy-Entdeckung). TetherQS nutzt das nicht. Braucht dieses Netzwerk einen Proxy, tragen Sie ihn in den Systemeinstellungen unter „Netzwerk“ ein.",
   },
   "id.moved": {
     en: "This device has a new ID, because the server knows the old one as another device.",
@@ -58,7 +71,8 @@ export const TEXTS = {
   // A Mac sends its microphone, not what its speakers play.
   "perm.audio": navigator.userAgent.includes("Mac") ? { en: "Microphone", de: "Mikrofon" } : { en: "Hear this computer's sound", de: "Ton dieses Computers hören" },
   "perm.restart": { en: "Restart this computer", de: "Diesen Computer neu starten" },
-  "perm.block_input": { en: "Block my mouse and keyboard", de: "Meine Maus und Tastatur sperren" },
+  // Windows does it once; the technician needs the new password or the user's OK again.
+  "after.restart": { en: "Open TetherQS again after the restart", de: "TetherQS nach dem Neustart wieder öffnen" },
   "perm.recording": { en: "Record the session", de: "Sitzung aufzeichnen" },
 
   "name.unknown": { en: "Unknown", de: "Unbekannt" },
@@ -157,6 +171,7 @@ export const TEXTS = {
   "diag.defaults": { en: "Defaults", de: "Standard" },
   "license": { en: "Free software under the GNU Affero General Public License v3.", de: "Freie Software unter der GNU Affero General Public License v3." },
   "source": { en: "Source code:", de: "Quellcode:" },
+  "licenses": { en: "Third-party licences", de: "Lizenzen der enthaltenen Software" },
 
   "support": { en: "Send to support", de: "An den Support senden" },
   "support.how": {

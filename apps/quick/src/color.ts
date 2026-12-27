@@ -9,10 +9,19 @@ function luminance(hex: string): number | null {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/** WCAG contrast of two luminances. */
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/** `hex` as text on this theme's surfaces, null where it has less than 4.5:1 (the theme's own accent
+ *  is used then). Measured on the surface nearest to text: parchment in light, tile-2 in dark. */
+export function accentText(hex: string, dark: boolean): string | null {
+  const l = luminance(hex);
+  return l !== null && contrast(l, luminance(dark ? "#2a2a2c" : "#f5f5f7")!) >= 4.5 ? hex : null;
+}
+
 /** Text colour on a fill of `hex`: black or white, whichever has the higher WCAG contrast. */
 export function onAccent(hex: string): "#000000" | "#ffffff" | null {
   const l = luminance(hex);
   if (l === null) return null;
-  // Contrast with black against contrast with white.
-  return (l + 0.05) / 0.05 > 1.05 / (l + 0.05) ? "#000000" : "#ffffff";
+  return contrast(l, 0) > contrast(l, 1) ? "#000000" : "#ffffff";
 }

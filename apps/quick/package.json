@@ -1,11 +1,12 @@
 {
   "name": "tether-quick",
   "private": true,
-  "version": "0.7.2",
+  "version": "0.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "licenses": "node ../../scripts/third-party.mjs dist/third-party.html src-tauri/Cargo.toml --npm . --vcpkg",
     "test": "node --test src/color.test.ts src/lang.test.ts src/perms.test.ts",
     "tauri": "tauri"
   },

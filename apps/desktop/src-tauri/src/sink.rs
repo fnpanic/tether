@@ -149,6 +149,10 @@ impl UiSink for TauriSink {
         }
     }
 
+    fn password_changed(&self) {
+        let _ = self.app.emit_to(EventTarget::webview_window("main"), "password", Evt { name: "changed", payload: Value::Null });
+    }
+
     fn cm_event(&self, name: &str, mut payload: Value) {
         if name == "chat" && !crate::policy::on("connect.chat") {
             return;

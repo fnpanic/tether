@@ -2,12 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TetherQS",
   "mainBinaryName": "TetherQS",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "identifier": "net.tether.quick",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1421",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && npm run licenses",
     "frontendDist": "../dist"
   },
   "app": {

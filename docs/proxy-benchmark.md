@@ -335,7 +335,7 @@ Not covered here: SELinux (WSL has none), the real Let's Encrypt, the systemd un
 
 ## Migration (per node) and rollback
 
-One node at a time, the Oracle backup first, a quiet hour (install.sh restarts every Tether
+One node at a time, the backup first, a quiet hour (install.sh restarts every Tether
 service: relayed sessions on that node reconnect through another relay within seconds; the
 TLS front is down until nginx has its certificate, typically under a minute).
 
@@ -386,7 +386,7 @@ The nginx.org repository and packages can stay (the packaged `nginx.service` is 
 | Download budget returns 503 (since 0.7.2: 32 updaters, 16 people, 6 of each per address) | updaters retry, people have their own budget and see a short page; release files belong on object storage (scaling.md) |
 | Basic-auth hash cost lowered to bcrypt 5 | the passwords are 24 random bytes |
 | `Server: nginx` header visible | no version; Caddy removed the header entirely |
-| `dnf install nginx` on the 1 GB Oracle VM needs ~700 MB for metadata (install.sh disables `dnf-makecache` there for that reason) | run the switch when the VM is idle, or `dnf install` first with Caddy stopped for a minute |
+| `dnf install nginx` on a 1 GB VM needs ~700 MB for metadata (install.sh disables `dnf-makecache` there for that reason) | run the switch when the VM is idle, or `dnf install` first with Caddy stopped for a minute |
 
 ## Not verified
 

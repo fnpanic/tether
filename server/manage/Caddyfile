@@ -1,0 +1,11 @@
+# The web server of an own small server for Tether Manage (server/manage/install.sh). Beside a relay the relay's
+# Caddyfile stays, which has the same import.
+{
+	admin off
+	# Nothing listens on port 80.
+	auto_https disable_redirects
+	servers {
+		max_header_size 32KB
+	}
+}
+import /etc/tether/sites.d/*.caddy

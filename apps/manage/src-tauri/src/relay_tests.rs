@@ -61,7 +61,7 @@ fn app(name: &str, relays: &[&String]) -> App {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let app = App { dir, keys: Mutex::new(Some(Keys::generate().unwrap())), diag: Mutex::new(None) };
-    app.write("settings.json", json!({ "server": relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(",") }).to_string().as_bytes()).unwrap();
+    set_relays(&app, &relays.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","));
     app
 }
 
@@ -70,7 +70,53 @@ fn put(files: &Files, path: &str, b: impl Into<Vec<u8>>) {
 }
 
 fn run<T>(f: impl std::future::Future<Output = T>) -> T {
-    tauri::async_runtime::block_on(f)
+    async_runtime::block_on(f)
+}
+
+/// A key holder's Tether Manage for scripts/test-manage-service.sh: does what `ASK` says with the
+/// functions behind Review and Sign and publish, with a vault of its own in the folder `KEY_HOLDER`,
+/// and prints the answer as one JSON line.
+#[cfg(feature = "service")]
+#[test]
+#[ignore = "a part of scripts/test-manage-service.sh"]
+fn key_holder() {
+    const PASSPHRASE: &str = "only for this test";
+    let dir = PathBuf::from(std::env::var("KEY_HOLDER").unwrap());
+    let a = App { dir, keys: Mutex::new(None), diag: Mutex::new(None) };
+    let vault = fs::read(a.path("keys.json")).ok();
+    let keys = vault.as_ref().map_or_else(Keys::generate, |v| Keys::open(v, PASSPHRASE)).unwrap();
+    if vault.is_none() {
+        a.write("keys.json", &keys.seal(PASSPHRASE).unwrap()).unwrap();
+    }
+    *a.keys.lock().unwrap() = Some(keys);
+    set_relays(&a, &std::env::var("RELAYS").unwrap());
+    let ask: Value = serde_json::from_str(&std::env::var("ASK").unwrap()).unwrap();
+    let done: R<Value> = run(async {
+        match ask["do"].as_str().unwrap() {
+            "key" => Ok(json!(tether_trust::key_to_b64(&a.own_key().unwrap()))),
+            // The Team page: exactly these key entries, each with its Tether Manage roles.
+            "team" => {
+                let seen: TeamDoc = serde_json::from_value(load_team(&a).await?["doc"].take()).map_err(err)?;
+                let entry = |m: &Value| TeamMember { name: m["name"].as_str().unwrap().into(), key: m["key"].as_str().unwrap().into(), write: false, audit: false, sbom: false, agent: false, customers: vec![], service: false, manage: serde_json::from_value(m["manage"].clone()).unwrap() };
+                let members = ask["members"].as_array().unwrap().iter().map(entry).collect();
+                publish_team(&a, TeamDoc { members, ..seen.clone() }, None, vec![seen]).await
+            }
+            // The Policy page: the proposal with this note, else an empty policy; then it is removed.
+            "policy" => {
+                let live = load_live(&a).await?["bundle"].take();
+                let list = proposals::list(&a, "policy").await?;
+                let one = list["proposals"].as_array().unwrap().iter().find(|p| p["note"] == ask["note"]);
+                let doc = one.map_or_else(|| Ok(Bundle::default()), |p| serde_json::from_value(p["doc"].clone())).map_err(err)?;
+                let out = publish(&a, doc, None, serde_json::from_value(live).ok().into_iter().collect()).await?;
+                if let Some(p) = one {
+                    proposals::delete(&a, "policy", &serde_json::from_value(p["ids"].clone()).unwrap(), false).await?;
+                }
+                Ok(json!({"from": one.map(|p| &p["author"]["name"]), "stale": one.map(|p| &p["stale"]), "relays": out["relays"]}))
+            }
+            what => Err(format!("not known: {what}")),
+        }
+    });
+    println!("\n{}", done.unwrap());
 }
 
 fn signed(doc: &impl Serialize, key: &SigningKey) -> Vec<u8> {
@@ -85,7 +131,7 @@ fn a_rotated_admin_key_goes_on_from_what_the_previous_one_signed() {
     let old_pub = tether_trust::key_to_b64(&old.verifying_key());
     let (r, files) = relay();
     let a = app("rotation", &[&r]);
-    let member = TeamMember { name: "Anna".into(), key: tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key()), write: true, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false };
+    let member = TeamMember { name: "Anna".into(), key: tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key()), write: true, audit: false, sbom: true, agent: true, customers: vec!["*".into()], service: false, manage: Vec::new() };
     let team = TeamDoc { serial: 7, oidc: None, roles: BTreeMap::new(), deny: Vec::new(), oidc_only: false, members: vec![member] };
     put(&files, "/api/policy", signed(&Bundle { serial: 40, ..Bundle::default() }, &old));
     put(&files, "/api/admin/team", team_upload(&team, &old).unwrap());
@@ -192,6 +238,7 @@ fn the_passphrase_changes_and_the_vault_stays() {
 
 /// A new installation has no relay until the administrator adds one; a settings file that cannot
 /// be read stops everything that needs a relay instead of falling back to another list.
+#[cfg(feature = "desktop")]
 #[test]
 fn no_relay_before_one_is_added() {
     let a = app("no-relay", &[]);
@@ -334,14 +381,14 @@ fn a_custom_app_that_a_relay_missed_is_brought_up_to_date() {
 
     // A revoke that reached no relay changes nothing: the link works, the app stays editable.
     let gone = "http://127.0.0.1:9";
-    a.write("settings.json", json!({"server": gone}).to_string().as_bytes()).unwrap();
+    set_relays(&a, gone);
     assert!(run(revoke_custom(&a, id)).is_err() && !a.custom_local(id).unwrap().revoked);
 
     // One that reached one relay only is repeated, not undone.
-    a.write("settings.json", json!({"server": format!("{r1},{gone}")}).to_string().as_bytes()).unwrap();
+    set_relays(&a, &format!("{r1},{gone}"));
     assert!(run(revoke_custom(&a, id)).unwrap().iter().any(|r| !r.ok));
     assert!(a.custom_local(id).unwrap().revoked);
-    a.write("settings.json", json!({"server": format!("{r1},{r2}")}).to_string().as_bytes()).unwrap();
+    set_relays(&a, &format!("{r1},{r2}"));
     let l = list();
     assert_eq!((state(&l[0]), l[0]["status"].as_str().unwrap()), (vec!["ok".to_owned(), "still-active".into()], "revoked"));
     assert!(run(sync_custom(&a, id)).unwrap().iter().any(|r| r.ok));

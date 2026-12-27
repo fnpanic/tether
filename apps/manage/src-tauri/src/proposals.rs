@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 use sha2::Digest;
-use tauri::State;
 
+use crate::shell::State;
 use crate::{App, RelayResult, R};
 
 pub const KINDS: [&str; 3] = ["policy", "team", "release"];
@@ -25,7 +25,7 @@ pub fn sha256_hex(b: &[u8]) -> String {
 /// Stores `doc` as a proposal on every relay. `base`: the hash of the live document its draft was
 /// started from (load_draft, load_team), not of what is live now: a publish in between makes it
 /// stale. "": not known, or a release.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn proposal_put(app: State<'_, App>, kind: String, doc: Value, note: String, base: String) -> R<Vec<RelayResult>> {
     put(&app, &kind, &doc, &note, &base).await
 }
@@ -79,7 +79,7 @@ fn merge(answers: Vec<(String, Value)>) -> Vec<Value> {
 }
 
 /// The proposals of `kind` on every relay, merged (`proposals`), and the relays that failed.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn proposals_list(app: State<'_, App>, kind: String) -> R<Value> {
     list(&app, &kind).await
 }
@@ -105,9 +105,9 @@ pub(crate) async fn list(app: &App, kind: &str) -> R<Value> {
 /// Removes a proposal from every relay that holds it (`ids`: relay → its id there). While someone
 /// is signed in, with their session key (not the vault's): the relay's `proposal-delete` record then
 /// names the key holder who published it and whether they proposed it themselves (`same_person`).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn proposal_delete(app: State<'_, App>, kind: String, ids: BTreeMap<String, String>) -> R<Vec<RelayResult>> {
-    delete(&app, &kind, &ids, crate::oidc::signed_in()).await
+    delete(&app, &kind, &ids, crate::signin::person().is_some()).await
 }
 
 pub(crate) async fn delete(app: &App, kind: &str, ids: &BTreeMap<String, String>, signed_in: bool) -> R<Vec<RelayResult>> {

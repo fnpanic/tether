@@ -62,7 +62,7 @@ a newer bundle wakes the update check. A policy publish therefore reaches every 
 
 ### 1.3 Measured today (2026-11-07, against the live relays, read-only)
 
-| | tether-desk | tether-desk2 |
+| | relay1 | relay2 |
 | --- | --- | --- |
 | TLS handshake (TLS 1.3, ECDSA P-256), server → client | 4 866 B | 4 871 B |
 | `latest.json` body | 771 B | 772 B |
@@ -403,7 +403,7 @@ B and C it is only the last resort.
 The index can list several URLs, so the binaries can live anywhere without trusting the host.
 
 **Decided and built (2026-11-07): Cloudflare Workers Static Assets** on
-`https://tether-dl.thomas-schend.workers.dev/<channel>/<app>/<platform>/<file>`. Free plan, no
+`https://<your worker>.workers.dev/<channel>/<app>/<platform>/<file>`. Free plan, no
 domain and no billing details (R2 needs them; the owner declined). Requests answered by a static
 asset are free and unlimited and do not count against the 100 000 Worker requests per day, as long
 as the script is not run first (no `run_worker_first`; the script only answers misses with 404).
@@ -583,7 +583,7 @@ broadcasts and download egress.
 | 0 | Trusted-comment binding both apps; technician `download()` + `install(bytes)` instead of `download_and_install`; `If-None-Match` per host; jittered fallback interval; TetherQS woken by policy changes | 1 | – | **done** (own commit, ships alone); the technician app installs via `restore_update` + `install(bytes)`; TetherQS also takes the highest version over all relays |
 | 1 | tether-api release generation + heartbeat `200 {"releases":G}`; client wakes on change (≤ 15 min latency for everyone on the new client) | 1 | – | **done** |
 | 2 | Signed release index: `tether-trust::release`, Manage signing + upload order, client verify/floor/multi-source, unsigned flags ignored; docs (api.md, updates.md, encryption.md W9 → fixed, SECURITY.md) | 3-4 | 0 | **done**; tether-api verifies the index on upload and serves it with `ETag: "<serial>"` (index fetches are counted); D2 is the constant `REQUIRE_SIGNED_INDEX` |
-| 3 | Rollout steps, `update.rollout` policy, halt, security flag, install when idle (both apps), heartbeat `update_state`; Manage rollout/halt UI and adoption view | 3 | 2 | **done**; adoption is in Grafana ("Devices by version", "Update states"); the Manage Devices page is unchanged |
+| 3 | Rollout steps, `update.rollout` policy, halt, security flag, install when idle (both apps), heartbeat `update_state`; Manage rollout/halt UI and adoption view | 3 | 2 | **done**; adoption is in Grafana ("Devices by version", "Update states"); since 0.8.0 Manage also shows it (Releases → Rollouts, and the Devices page) |
 | 4 | hbbs `ReleaseHint` (proto in both `hbb_common` copies, file watch, broadcast, send after registration), client hook + option mirror, `spread_secs`; load test | 2-3 | 1 | **done**, without the 10 000-host load test |
 | 5 | Compressed TetherQS download (`precompressed gzip`, `gzip_static`, reqwest `gzip`) | 0.5 | – | **done**, plus the `packed` entry for the CDN |
 | 6 | Metrics, alerts, Grafana row | 1 | 1-4 | **done** (not deployed) |
@@ -607,11 +607,11 @@ closed), then 2 → 3 (W9 fixed, safe rollouts), then 4 (seconds), 6, and 7 if d
   relay URL. Every binary is verified against sha256 + size + minisign signature + signed
   trusted-comment version from the signed index, so the CDN is untrusted. **Revised the same day:**
   no R2 (enabling it needs billing details, which the owner refuses): Workers Static Assets on
-  `tether-dl.thomas-schend.workers.dev`, free plan, 25 MiB per file, TetherQS.exe as a gzip copy
+  `<your worker>.workers.dev`, free plan, 25 MiB per file, TetherQS.exe as a gzip copy
   (§5.6).
-- **D2**: clients from this release verify the signed index whenever present; once a device has
+- **D2**: clients from 0.5.24 verify the signed index whenever present; once a device has
   accepted one it never accepts an unsigned manifest again (the highest serial is persisted); from
-  the next release the signed index is required (`tether_trust::release::REQUIRE_SIGNED_INDEX`, on since 0.5.25).
+  0.5.25 the signed index is required (`tether_trust::release::REQUIRE_SIGNED_INDEX`).
 - **D3**: expiry 30 days, warn only ("Update information is out of date" in Diagnostics/Settings),
   never refuse.
 - **D4**: staged rollout default 1 % → 10 % → 50 % → 100 % over 24 h (signed ramp), stable

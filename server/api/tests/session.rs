@@ -209,6 +209,91 @@ fn oid(n: u8) -> String {
     format!("00000000-0000-4000-8000-0000000000{n:02}")
 }
 
+/// A key entry with Tether Manage roles.
+fn manage_entry(name: &str, key: &SigningKey, roles: &[&str]) -> Value {
+    entry(name, key, json!({"sbom": false, "agent": false, "customers": [], "manage": roles}))
+}
+
+/// Every technician route.
+const TEAM_ROUTES: [(&str, &str, &str); 16] = [
+    ("GET", "/api/team/devices", ""),
+    ("GET", "/api/team/tags", ""),
+    ("PUT", "/api/team/tags", "{}"),
+    ("GET", "/api/team/audit?device=123456789", ""),
+    ("GET", "/api/team/status", ""),
+    ("GET", "/api/team/status/dev-9999", ""),
+    ("GET", "/api/team/status/dev-9999/sbom", ""),
+    ("GET", "/api/team/status/software?q=abc", ""),
+    ("POST", "/api/team/status/dev-9999/link", r#"{"tether_id":"123456789"}"#),
+    ("DELETE", "/api/team/status/dev-9999/link", ""),
+    ("POST", "/api/team/status/dev-9999/allow-claim", ""),
+    ("DELETE", "/api/team/status/dev-9999", ""),
+    ("POST", "/api/team/audit-event", r#"{"event":"export","what":"hosts","rows":1}"#),
+    ("GET", "/api/team/invites", ""),
+    ("POST", "/api/team/invites", "{}"),
+    ("DELETE", "/api/team/invites/0123456789abcdef", ""),
+];
+
+/// Tether Manage roles of a key entry without any sign-in settings: its own answer, no team route,
+/// the admin routes only with `kid`; proposals known by its key; removed: refused at once.
+#[test]
+fn a_key_entry_with_manage_roles() {
+    let admin = generate_key();
+    let s = spawn_in(new_dir(), &admin, &[]);
+    let (anna, ben, tech) = (generate_key(), generate_key(), generate_key());
+    let all = json!([manage_entry("Anna", &anna, &["policy-editor"]), manage_entry("Ben", &ben, &["key-holder", "auditor"]), entry("Tech", &tech, json!({}))]);
+    // Together with a team permission it is refused.
+    let mut both = all.clone();
+    both[0]["write"] = json!(true);
+    let r = s.publish(&admin, &team_doc(&admin, 1, both, json!({})));
+    assert_eq!(r.status, 400);
+    assert!(r.text().contains("grants no team permissions"), "{}", r.text());
+    assert_eq!(s.publish(&admin, &team_doc(&admin, 1, all.clone(), json!({}))).status, 204);
+    assert_eq!(s.me(&ben).json(), json!({"name": "Ben", "write": false, "audit": false, "sbom": false, "agent": false, "customers": [], "service": false, "manage": ["key-holder", "auditor"]}));
+    assert!(s.me(&tech).json().get("manage").is_none());
+    for (method, path, body) in TEAM_ROUTES {
+        let r = s.signed(&anna, true, method, path, body.as_bytes());
+        assert_eq!((r.status, r.text()), (403, "this key entry has only Tether Manage roles".into()), "{method} {path}");
+        assert_eq!(s.signed(&anna, false, method, path, body.as_bytes()).status, 403, "without kid: {method} {path}");
+    }
+    assert_eq!(s.signed(&anna, true, "GET", "/api/admin/team", b"").status, 200);
+    assert_eq!(s.signed(&anna, false, "GET", "/api/admin/team", b"").status, 401, "no kid: only the admin keys");
+    assert_eq!(s.signed(&tech, true, "GET", "/api/admin/team", b"").status, 401, "an entry without the roles");
+
+    let propose = |k: &SigningKey, kid: bool| s.signed(k, kid, "PUT", "/api/admin/proposals/policy", json!({"doc": {"serial": 1, "issued_at": 1}}).to_string().as_bytes()).json()["id"].as_str().unwrap().to_owned();
+    let delete = |k: &SigningKey, kid: bool, id: &str| s.signed(k, kid, "DELETE", &format!("/api/admin/proposals/policy/{id}"), b"").status;
+    let ids = [propose(&anna, true), propose(&anna, true), propose(&anna, true)];
+    let by_admin = propose(&admin, false);
+    assert_eq!(delete(&anna, true, &by_admin), 403, "not its author");
+    assert_eq!((delete(&anna, true, &ids[0]), delete(&ben, true, &ids[1]), delete(&admin, false, &ids[2]), delete(&ben, true, &by_admin)), (204, 204, 204, 204));
+    let own = propose(&admin, false);
+    assert_eq!(delete(&admin, false, &own), 204);
+    // Whether the remover proposed it: the bare admin key names nobody, so it is not known, also when both used it.
+    let recs: Vec<Value> = s.records(&admin, "proposal-delete").into_iter().filter(|r| r["result"] == 204).collect();
+    assert_eq!(recs.iter().map(|r| r["detail"]["same_person"].clone()).collect::<Vec<_>>(), [json!(true), json!(false), Value::Null, Value::Null, Value::Null]);
+    assert!(recs.iter().all(|r| r["detail"].as_object().unwrap().contains_key("same_person")));
+    let d = &recs[2]["detail"];
+    assert_eq!((d["author"].clone(), d["author_key"].clone(), d["author_oid"].clone()), (json!("Anna"), json!(team::key_id(&anna.verifying_key())), Value::Null));
+
+    // The head of a service's own log: the form checked, kept as sent.
+    let ev = |b: Value| s.signed(&ben, true, "POST", "/api/admin/audit-event", b.to_string().as_bytes()).status;
+    let good = json!({"event": "service-log", "key": "0123456789abcdef", "head": "ab".repeat(32), "sig": format!("{}==", "A".repeat(86))});
+    assert_eq!(ev(good.clone()), 204);
+    for (f, v) in [("key", json!("0123")), ("head", json!("AB".repeat(32))), ("sig", json!("AAAA")), ("rows", json!(1))] {
+        let mut bad = good.clone();
+        bad[f] = v;
+        assert_eq!(ev(bad), 400, "{f}");
+    }
+    let recs = s.records(&admin, "service-log");
+    assert_eq!((recs[0]["self_reported"].clone(), recs[0]["actor"]["name"].clone(), recs[0]["detail"].clone()), (json!(true), json!("Ben"), json!({"key": good["key"], "head": good["head"], "sig": good["sig"]})));
+
+    let mut left = all;
+    left.as_array_mut().unwrap().remove(0);
+    assert_eq!(s.publish(&admin, &team_doc(&admin, 2, left, json!({}))).status, 204);
+    assert_eq!((s.signed(&anna, true, "GET", "/api/admin/team", b"").status, s.me(&anna).status), (401, 401));
+    assert_eq!(s.signed(&ben, true, "GET", "/api/admin/team", b"").status, 200);
+}
+
 #[cfg(any(debug_assertions, feature = "test-hooks"))]
 mod with_the_mock {
     use super::*;
@@ -804,12 +889,21 @@ mod with_the_mock {
         let policy = json!({"serial": 3, "issued_at": 1});
         let put = |k: &SigningKey, kind: &str, doc: &Value| s.signed(k, true, "PUT", &format!("/api/admin/proposals/{kind}"), json!({"base": "", "note": "why", "doc": doc}).to_string().as_bytes());
         let signed_policy = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&policy).unwrap(), &admin)).unwrap();
+        // The same five roles held by a key entry of the document (a local account of a Tether Manage
+        // service) instead of a sign-in: every answer must be the same.
+        let keys: Vec<SigningKey> = (0..5).map(|_| generate_key()).collect();
+        let entries: Vec<Value> = ["auditor", "operator", "policy-editor", "publisher", "key-holder"].iter().zip(&keys).map(|(r, k)| manage_entry(&format!("Key {r}"), k, &[r])).chain([entry("Tech", &tech, json!({}))]).collect();
+        let doc = team_doc(&admin, 2, json!(entries), json!({"oidc": oidc_of(&m), "roles": manage_roles()}));
+        assert_eq!(s.publish(&admin, &doc).status, 204);
+        let callers = [("auditor", &auditor, &keys[0]), ("operator", &operator, &keys[1]), ("editor", &editor, &keys[2]), ("publisher", &publisher, &keys[3]), ("holder", &holder, &keys[4])];
         // (route, body, [auditor, operator, editor, publisher, key holder] may)
         let reads = ["/api/admin/status", "/api/admin/devices", "/api/admin/status/devices", "/api/admin/status/revoked", "/api/admin/audit?device=123456789", "/api/admin/team-audit", "/api/admin/policy-history", "/api/admin/releases", "/api/admin/host-keys"];
         for path in reads {
-            for (who, k) in [("auditor", &auditor), ("operator", &operator), ("editor", &editor), ("publisher", &publisher), ("holder", &holder)] {
-                let r = s.signed(k, true, "GET", path, b"");
-                assert_eq!(r.status, 200, "{who} GET {path}: {}", r.text());
+            for (who, k, e) in callers {
+                for (how, k) in [("session", k), ("key entry", e)] {
+                    let r = s.signed(k, true, "GET", path, b"");
+                    assert_eq!(r.status, 200, "{who} ({how}) GET {path}: {}", r.text());
+                }
             }
         }
         let rows: Vec<(&str, &str, Vec<u8>, [bool; 5])> = vec![
@@ -824,6 +918,8 @@ mod with_the_mock {
             // Signing and publishing: never with a session, whatever the role.
             ("PUT", "/api/admin/policy", signed_policy.clone(), [false; 5]),
             ("PUT", "/api/admin/team", doc.clone(), [false; 5]),
+            ("PUT", "/api/admin/server-keys", b"{}".to_vec(), [false; 5]),
+            ("PUT", "/api/admin/custom/x", b"{}".to_vec(), [false; 5]),
             ("PUT", "/api/admin/download-page", b"<p>x</p>".to_vec(), [false; 5]),
             ("POST", "/api/admin/host-keys", b"{}".to_vec(), [false; 5]),
             ("GET", "/api/admin/custom", vec![], [false; 5]),
@@ -833,10 +929,11 @@ mod with_the_mock {
             ("PUT", "/api/admin/release/stable/x/y.exe", b"build".to_vec(), [false; 5]),
         ];
         for (method, path, body, may) in &rows {
-            for ((who, k), ok) in [("auditor", &auditor), ("operator", &operator), ("editor", &editor), ("publisher", &publisher), ("holder", &holder)].into_iter().zip(may) {
+            for ((who, k, e), ok) in callers.into_iter().zip(may) {
                 let r = s.signed(k, true, method, path, body);
                 assert_eq!(r.status != 403, *ok, "{who} {method} {path}: {} {}", r.status, r.text());
                 assert!(r.status != 401, "{who} {method} {path}: {}", r.text());
+                assert_eq!(s.signed(e, true, method, path, body).status, r.status, "{who} as a key entry: {method} {path}");
             }
         }
         assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404, "nothing was published");
@@ -849,14 +946,30 @@ mod with_the_mock {
         assert_eq!(put(&editor, "team", &json!({"serial": 2, "members": [], "x": 1})).status, 400);
         assert_eq!(s.signed(&editor, true, "PUT", "/api/admin/proposals/policy", json!({"base": "nothex", "doc": policy}).to_string().as_bytes()).status, 400);
         assert_eq!(s.signed(&editor, true, "PUT", "/api/admin/proposals/other", json!({"doc": policy}).to_string().as_bytes()).status, 403);
-        for _ in 1..10 {
-            assert_eq!(put(&editor, "policy", &policy).status, 200);
+        // At most 3 of one author (a person, whatever their key; a key entry; the admin key), 10 in all.
+        let (editor2, _) = person("editor");
+        assert_eq!((put(&editor, "policy", &policy).status, put(&editor2, "policy", &policy).status), (200, 200));
+        for k in [&editor, &editor2] {
+            let r = put(k, "policy", &policy);
+            assert_eq!((r.status, r.text()), (409, "3 policy proposals of yours are waiting: delete one first".into()));
         }
-        let r = put(&editor, "policy", &policy);
-        assert_eq!(r.status, 409, "{}", r.text());
+        let mut entries = entries;
+        let more: Vec<SigningKey> = (0..2).map(|_| generate_key()).collect();
+        entries.extend(more.iter().enumerate().map(|(i, k)| manage_entry(&format!("Editor {i}"), k, &["policy-editor"])));
+        assert_eq!(s.publish(&admin, &team_doc(&admin, 3, json!(entries), json!({"oidc": oidc_of(&m), "roles": manage_roles()}))).status, 204);
+        for (k, n) in [(&keys[2], 3), (&more[0], 3), (&more[1], 1)] {
+            for _ in 0..n {
+                assert_eq!(put(k, "policy", &policy).status, 200);
+            }
+        }
+        let r = put(&more[1], "policy", &policy);
+        assert_eq!((r.status, r.text()), (409, "10 policy proposals are waiting: delete one first".into()));
         // Stored unsigned with its author; never live.
         let list = s.signed(&holder, true, "GET", "/api/admin/proposals/policy", b"").json();
-        let p0 = list["proposals"][0].clone();
+        let of = |oid: Value| list["proposals"].as_array().unwrap().iter().filter(|p| p["author"]["oid"] == oid).cloned().collect::<Vec<_>>();
+        let (mine, by_key) = (of(json!(oid(7))), of(Value::Null));
+        assert_eq!((mine.len(), by_key.len()), (3, 7));
+        let p0 = mine[0].clone();
         assert_eq!((list["live"].clone(), list["proposals"].as_array().unwrap().len()), (Value::Null, 10));
         assert_eq!((p0["kind"].clone(), p0["serial"].clone(), p0["doc"].clone(), p0["note"].clone(), p0["author"]["oid"].clone()), (json!("policy"), json!(3), policy.clone(), json!("why"), json!(oid(7))));
         assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404, "a proposal is never served as live");
@@ -864,7 +977,7 @@ mod with_the_mock {
         let id = p0["id"].as_str().unwrap();
         let admin_put = s.signed(&admin, false, "PUT", "/api/admin/proposals/policy", json!({"doc": policy}).to_string().as_bytes());
         assert_eq!(admin_put.status, 409, "full; the admin signature is accepted too");
-        let ids: Vec<String> = list["proposals"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect();
+        let ids: Vec<String> = mine.iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect();
         assert_eq!(s.signed(&editor, true, "DELETE", &format!("/api/admin/proposals/policy/{}", ids[1]), b"").status, 204, "its author");
         assert_eq!(s.signed(&publisher, true, "DELETE", &format!("/api/admin/proposals/policy/{}", ids[2]), b"").status, 403);
         assert_eq!(s.signed(&admin, false, "PUT", "/api/admin/policy", &signed_policy).status, 204);
@@ -882,11 +995,16 @@ mod with_the_mock {
         // Recorded with the person: proposals, the refused publish, the refused other route.
         let p = s.records(&admin, "proposal-put");
         assert_eq!(p.iter().filter(|r| r["result"] == 200).count(), 12);
+        assert_eq!(p.iter().filter(|r| r["result"] == 200 && r["actor"]["oid"].is_null()).count(), 7, "a key entry is named by its name and key id");
         assert_eq!((p[0]["actor"]["oid"].clone(), p[0]["detail"]["kind"].clone(), p[0]["detail"]["serial"].clone()), (json!(oid(7)), json!("policy"), json!(3)));
         assert!(p[0]["detail"]["id"].is_string());
         let refused: Vec<Value> = s.records(&admin, "policy-publish").into_iter().filter(|r| r["result"] == 403).collect();
-        assert_eq!(refused.len(), 5);
+        assert_eq!(refused.len(), 10);
         assert_eq!(refused[0]["actor"]["oid"], oid(5));
+        assert_eq!(refused[1]["actor"], json!({"key_fingerprint": team::key_id(&keys[0].verifying_key()), "name": "Key auditor"}));
+        for e in ["team-publish", "server-keys-publish", "custom-app-publish"] {
+            assert_eq!(s.records(&admin, e).iter().filter(|r| r["result"] == 403).count(), 10, "{e}: every refusal is recorded");
+        }
         let other = s.records(&admin, "admin-refused");
         assert!(other.iter().any(|r| r["detail"]["route"] == "GET /api/admin/custom" && r["actor"]["oid"] == oid(5)), "{other:?}");
         let del = s.records(&admin, "proposal-delete");
@@ -896,8 +1014,8 @@ mod with_the_mock {
         assert_eq!((del[0]["detail"]["author_oid"].clone(), del[0]["detail"]["same_person"].clone(), del[0]["detail"]["id"].clone()), (json!(oid(7)), json!(true), json!(ids[1])));
         assert_eq!((del[2]["detail"]["author_oid"].clone(), del[2]["detail"]["same_person"].clone(), del[2]["detail"]["serial"].clone()), (json!(oid(7)), json!(false), json!(3)));
         let up: Vec<Value> = s.records(&admin, "release-upload").into_iter().filter(|r| r["detail"]["path"] == "stable/x/y.exe").collect();
-        assert_eq!(up.len(), 5, "a session's release upload is recorded with the person: {up:?}");
-        assert!(up.iter().all(|r| r["result"] == 403 && r["actor"]["oid"].is_string()), "{up:?}");
+        assert_eq!(up.len(), 10, "a session's or key entry's release upload is recorded with the person: {up:?}");
+        assert!(up.iter().all(|r| r["result"] == 403 && r["actor"]["name"] != "admin"), "{up:?}");
         // Manage's own exports, self-reported by any role (and the admin signature); nothing else.
         let ev = |k: &SigningKey, kid: bool, b: Value| s.signed(k, kid, "POST", "/api/admin/audit-event", b.to_string().as_bytes()).status;
         assert_eq!(ev(&auditor, true, json!({"event": "export", "what": "team-activity", "rows": 12})), 204);
@@ -908,9 +1026,54 @@ mod with_the_mock {
         let ex = s.records(&admin, "export");
         assert_eq!(ex.iter().map(|r| (r["actor"]["name"].as_str().unwrap().to_owned(), r["self_reported"] == true, r["detail"].clone(), r["result"].as_u64().unwrap())).collect::<Vec<_>>(), [("Manage Auditor".to_owned(), true, json!({"what": "team-activity", "rows": 12}), 204), ("admin".to_owned(), true, json!({"what": "sessions", "rows": 3}), 204)]);
         // A document that drops the Manage role takes it away at once.
-        let doc2 = team_doc(&admin, 2, json!([]), json!({"oidc": oidc_of(&m), "roles": roles()}));
+        let doc2 = team_doc(&admin, 4, json!([]), json!({"oidc": oidc_of(&m), "roles": roles()}));
         assert_eq!(s.publish(&admin, &doc2).status, 204);
         assert_eq!(s.signed(&auditor, true, "GET", "/api/admin/status", b"").status, 401, "session ended: no mapped role");
+        assert_eq!(s.signed(&keys[0], true, "GET", "/api/admin/status", b"").status, 401, "a removed key entry is refused at once");
+    }
+
+    /// `manage_only`: a person with a technician and a Tether Manage role gets no team right from the
+    /// session, before and after a restart; without the flag they have both, and a person without a
+    /// Tether Manage role is refused.
+    #[test]
+    fn a_manage_only_sign_in_has_no_team_right() {
+        let m = mock();
+        let admin = generate_key();
+        let s = spawn_in(new_dir(), &admin, &[]);
+        // With this table software@tether.test has both kinds of role, editor@ only a team role.
+        let roles = json!({"Tether.Software": {"sbom": true, "write": true, "audit": true}, "Tether.Technician": {"manage": "operator"}, "Tether.Manage.PolicyEditor": {"write": true}});
+        assert_eq!(s.publish(&admin, &team_doc(&admin, 1, json!([]), json!({"oidc": oidc_of(&m), "roles": roles}))).status, 204);
+        let only = |s: &Srv, k: &SigningKey, token: &str| s.signed(k, true, "POST", "/api/team/session", json!({"access_token": token, "key": key_to_b64(&k.verifying_key()), "manage_only": true}).to_string().as_bytes());
+        let (desktop, service) = (generate_key(), generate_key());
+        assert_eq!(s.sign_in(&desktop, &m.token("software@tether.test", None).unwrap()).status, 200);
+        assert_eq!(s.signed(&desktop, true, "GET", "/api/team/devices", b"").status, 200);
+        assert_eq!(s.signed(&desktop, true, "GET", "/api/admin/status", b"").status, 200, "both, as before");
+        let tok = m.token("software@tether.test", None).unwrap();
+        let r = only(&s, &service, &tok);
+        assert_eq!(r.status, 200, "{}", r.text());
+        let v = r.json();
+        assert_eq!((v["manage"].clone(), v["roles"].clone(), v["sbom"].clone(), v["write"].clone(), v["customers"].clone()), (json!(["operator"]), json!(["Tether.Technician"]), json!(false), json!(false), json!([])));
+        let refused_everywhere = |s: &Srv, k: &SigningKey| {
+            for (method, path, body) in TEAM_ROUTES {
+                let r = s.signed(k, true, method, path, body.as_bytes());
+                assert_eq!(r.status, 403, "{method} {path}: {}", r.text());
+            }
+        };
+        refused_everywhere(&s, &service);
+        assert_eq!(s.me(&service).json(), v);
+        assert_eq!(s.signed(&service, true, "GET", "/api/admin/diag", b"").status, 200);
+        // The token it was used for gives no other sign-in, also not with the same key.
+        assert_eq!(s.sign_in(&service, &tok).reason(), "token-used");
+        let r = only(&s, &generate_key(), &m.token("editor@tether.test", None).unwrap());
+        assert_eq!((r.status, r.reason()), (403, "no-role".into()));
+        let s = restart(s, &admin, &[]);
+        refused_everywhere(&s, &service);
+        assert_eq!(s.signed(&service, true, "GET", "/api/admin/diag", b"").status, 200);
+        // The role that gave `manage` now gives a team right instead: the session ends, not changes.
+        let roles = json!({"Tether.Technician": {"write": true}});
+        assert_eq!(s.publish(&admin, &team_doc(&admin, 2, json!([]), json!({"oidc": oidc_of(&m), "roles": roles}))).status, 204);
+        assert_eq!((s.me(&service).status, s.me(&desktop).json()["write"].clone()), (401, json!(true)));
+        assert_eq!(s.sign_out(&desktop).status, 204);
     }
 
     /// A session's release upload is refused even when the session is gone before the body is in

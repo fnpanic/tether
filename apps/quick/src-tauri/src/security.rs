@@ -13,9 +13,13 @@ const ENFORCED: &[(&str, &str)] = &[
     // `direct-server` (the direct listener) is set by netpolicy.rs from policy `network.direct`.
     ("allow-auto-record-incoming", "N"),
     ("stop-service", "N"),
-    // Incoming screen sessions only: no camera view, no command line into the customer's computer.
+    // Incoming screen sessions only: no camera view, no command line into the customer's computer, no
+    // TCP tunnel through it.
     ("enable-camera", "N"),
     ("enable-terminal", "N"),
+    // Nobody blanks the customer's screen: the window has no switch for it.
+    ("enable-privacy-mode", "N"),
+    ("enable-tunnel", "N"),
 ];
 
 /// Forced like `ENFORCED`; the core reads these from the local config map.
@@ -64,6 +68,7 @@ mod tests {
         let forced = |m: &std::sync::RwLock<std::collections::HashMap<String, String>>, k: &str| m.read().unwrap().get(k).map(String::as_str) == Some("N");
         assert!(forced(&hbb_common::config::OVERWRITE_SETTINGS, "enable-camera"));
         assert!(forced(&hbb_common::config::OVERWRITE_SETTINGS, "enable-terminal"));
+        assert!(forced(&hbb_common::config::OVERWRITE_SETTINGS, "enable-tunnel"));
         assert!(forced(&hbb_common::config::OVERWRITE_LOCAL_SETTINGS, "allow-auto-record-outgoing"));
     }
 }

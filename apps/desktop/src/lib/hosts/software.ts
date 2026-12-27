@@ -2,6 +2,8 @@
 // have a matching program in their last uploaded software list; a host counts when the relay that
 // holds its newest list (`sbomRelay`, by `sbom.at`) names it. Each answer is kept 60 s.
 import { invoke } from "../ipc";
+import { count, locale, t as text } from "../lang";
+import { errorText } from "../policy";
 import type { Host } from "./model";
 import { parse, type Node, type SoftwareField, type SoftwareLookup } from "./query";
 
@@ -189,39 +191,30 @@ export function searcher(call: Call, relays: () => string[], onRun: (r: SwState)
   };
 }
 
-const n = (x: number, one: string, many = one + "s") => `${x.toLocaleString("en-US")} ${x === 1 ? one : many}`;
-const label = (t: SwTerm) => `“${t.q}”${t.v ? ` @${t.v}` : ""}`;
+const label = (t: SwTerm) => text("sw.term", { q: t.q }) + (t.v ? ` @${t.v}` : "");
 
 /** The lines under the search box (spec 10.4). `res` null: the search is still running (`busy`: the
  *  relays it waits for because they run another search). Then per term the count, then every relay
  *  that did not give a full answer, in words. A term not sent, or not answered yet, matches nothing. */
 export function chipLines(terms: SwTerm[], res: Results | null, hosts: Host[], relays: string[], busy: string[] = []): string[] {
   const out: string[] = [];
-  const none = "so it matches no computer, with or without -";
   for (const t of terms) {
-    if (tooShort(t)) out.push(`software: needs at least 2 characters (${label(t)}), ${none}`);
-    else if (tooLong(t)) out.push(`software: at most 64 characters, version at most 32, ${none}`);
-    else if (hidden(t)) out.push(`software: ${label(t)} contains an invisible or control character the server refuses; type it again. Until then it matches no computer`);
+    if (tooShort(t)) out.push(text("sw.short", { term: label(t) }));
+    else if (tooLong(t)) out.push(text("sw.long"));
+    else if (hidden(t)) out.push(text("sw.hidden", { term: label(t) }));
   }
   const ok = runnable(terms);
   if (!ok.length) return out;
-  if (!relays.length) return [...out, "Software search needs team access to a server."];
-  if (!res) {
-    const n = relays.length;
-    return [
-      `Searching installed software on ${n} ${n === 1 ? "server" : "servers"}… Until it answers, software terms match no computer.`,
-      ...busy.map((r) => `${r} is busy with another search; trying again…`),
-      ...out,
-    ];
-  }
+  if (!relays.length) return [...out, text("sw.team")];
+  if (!res) return [count("sw.running", relays.length), ...busy.map((r) => text("sw.busy", { relay: r })), ...out];
   const at = asOf(res);
-  const time = at === null ? "" : `, as of ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  const time = at === null ? "" : text("sw.asof", { time: new Date(at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) });
   const look = lookupFor(res);
   const without = hosts.filter((h) => !h.status?.sbom).length;
   for (const t of ok) {
     const f: SoftwareField = { k: "field", f: "software", op: "", v: t.q, ...(t.v ? { at: t.v } : {}) };
     const hit = hosts.filter((h) => look(f, h) === true).length;
-    out.push(`Installed software ${label(t)}: ${n(hit, "computer")}${time} (lists as of each computer's last upload; ${n(without, "computer")} without a list)`);
+    out.push(text("sw.result", { term: label(t), computers: count("computers", hit), time, without: count("computers", without) }));
   }
   const notes = new Set<string>();
   const answered = new Set<string>();
@@ -231,36 +224,36 @@ export function chipLines(terms: SwTerm[], res: Results | null, hosts: Host[], r
       if (!a) continue;
       if (a.ok) {
         answered.add(r);
-        if (a.more) notes.add(`more than 2000 computers match on ${r}: refine the search`);
-        if (a.pending) notes.add(`${r} is still indexing ${n(a.pending, "list")}: until it is done, its computers that it did not name are left out, with or without -`);
-        if (a.partial) notes.add(`${r} stopped before it searched every list: the result is incomplete`);
+        if (a.more) notes.add(text("sw.more", { relay: r }));
+        if (a.pending) notes.add(text("sw.pending", { relay: r, lists: count("sw.lists", a.pending) }));
+        if (a.partial) notes.add(text("sw.partial", { relay: r }));
         continue;
       }
       notes.add(
         a.why === "unsupported"
-          ? `${r} does not support software search (needs the relay update of release 0.7.0)`
+          ? text("sw.unsupported", { relay: r })
           : a.why === "off"
-            ? `software search is switched off on ${r}`
+            ? text("sw.off", { relay: r })
             : a.why === "forbidden"
-              ? `your team membership does not allow software search on ${r}`
+              ? text("sw.forbidden", { relay: r })
               : a.why === "busy"
-                ? `${r} stayed busy with other searches: press Enter to try again`
+                ? text("sw.stillbusy", { relay: r })
                 : a.why === "limit"
-                  ? `you ran more than 6 software searches a minute on ${r}: wait ${a.retry ?? 60} s, then press Enter`
+                  ? text("sw.limit", { relay: r, s: a.retry ?? 60 })
                   : a.why === "reportoff"
-                    ? `health reporting is switched off on ${r}: it holds no software lists to search`
+                    ? text("sw.reportoff", { relay: r })
                     : a.why === "overloaded"
-                      ? `${r}: the server is overloaded; try again shortly`
+                      ? text("sw.overloaded", { relay: r })
                       : a.why === "unavailable"
-                      ? `${r} is not ready to search yet (it is preparing its status data): press Enter to try again in ${a.retry ?? 30} s`
+                      ? text("sw.unavailable", { relay: r, s: a.retry ?? 30 })
                       : a.why === "offline"
-                        ? `${r} could not be reached`
-                        : `${r}: ${a.text}`,
+                        ? text("sw.offline", { relay: r })
+                        : `${r}: ${errorText(a.text)}`,
       );
     }
   }
   const failed = relays.filter((r) => !answered.has(r));
-  if (failed.length && answered.size) notes.add(`Results from ${[...answered].join(", ")} only.`);
+  if (failed.length && answered.size) notes.add(text("sw.only", { relays: [...answered].join(", ") }));
   return [...out, ...notes];
 }
 
@@ -271,12 +264,12 @@ export function negatedSoftware(node: Node | null, neg = false): boolean {
   if (node.k === "not") return negatedSoftware(node.c, !neg);
   return neg && node.k === "field" && node.f === "software";
 }
-export const NEGATED_NOTE = "Computers without a software list, or whose list is not indexed yet or could not be read, are not shown either way.";
+export const NEGATED_NOTE = text("sw.negated");
 
 /** With a `check:` term: the hosts whose summary left failing checks out, so the filter may miss them. */
 export function faultsHint(node: Node | null, hosts: Host[]): string | null {
   const has = (x: Node | null): boolean => !!x && (x.k === "and" || x.k === "or" ? x.c.some(has) : x.k === "not" ? has(x.c) : x.k === "field" && x.f === "check");
   if (!has(node)) return null;
   const c = hosts.filter((h) => (h.status?.more_faults ?? 0) > 0).length;
-  return c ? `${n(c, "computer")} ${c === 1 ? "has" : "have"} more failing checks than the summary holds; open ${c === 1 ? "it" : "them"} to see all` : null;
+  return c ? count("sw.faults", c) : null;
 }

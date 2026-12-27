@@ -1,21 +1,23 @@
 # UI layout audit
 
-Every window of the three apps checked for content that is cut off, half visible, overflowing,
+Every window of the three apps, and Tether Manage as a service in a browser, checked for content that is cut off, half visible, overflowing,
 overlapping or unreachable; rules in [DESIGN.md](../DESIGN.md). Last run 2026-11-08.
 
-Run it again: `node tools/ui-audit.mjs <desktop|quick|manage> <label> [scenario-regex]` (after
+Run it again: `node tools/ui-audit.mjs <desktop|quick|manage|service> <label> [scenario-regex]` (after
 `npm ci` in the app). It starts the app's Vite server, drives it in Edge (mock mode; TetherQS gets a
-stand-in for the Tauri IPC), takes a screenshot of each state and checks each one in the page:
+stand-in for the Tauri IPC; `service` is the built page of Tether Manage's service, from a stand-in server with its real headers), takes a screenshot of each state and checks each one in the page:
 elements clipped by a container that does not scroll, elements outside the window, text cut off
 without an ellipsis, interactive elements covered by another element of the same layer, and a
-page that scrolls sideways; in a German window also any English text of the app. Since round 2 also: a table or control that only fits by scrolling
+page that scrolls sideways; in a German window also any English text of the app. The `*-contrast` scenarios
+run in a Windows contrast theme (forced colours) and check that buttons have a border, and that switches, their
+knobs and selections can be told apart. Since round 2 also: a table or control that only fits by scrolling
 sideways inside its box (`hscroll`), a scroll area squeezed below 60 px (`scroll-tiny`), text cut
 with "…" and no tooltip (`ellipsis-notitle`) and a placeholder wider than its empty field
 (`placeholder-cut`); since round 3 a control whose label wraps taller than the control itself
 (`label-spill`: the extra line spills out of the button); since round 4 content wholly past the edge of a box that does not scroll (`cut-off`); since round 5 two notes on top of each other (`notes-overlap`). Results: `findings.json` next to the screenshots. The run ends
 with the count and exits 1 when there are issues; a state it could not reach and a script error in
 the page count as issues. Findings that wait for a fix in the app are in `KNOWN` in the tool: shown,
-not counted; remove the line with the fix. GitHub runs all three apps ([ci.md](ci.md)). `UIAUDIT_OUT` sets the
+not counted; remove the line with the fix. GitHub runs all four ([ci.md](ci.md)). `UIAUDIT_OUT` sets the
 output folder, `CLONE` the checkout to audit, `UIAUDIT_PORT` the Vite port.
 
 ## What was checked
@@ -24,12 +26,13 @@ Each state in light and dark, at every size of its window:
 
 | Window | Sizes (CSS px) | States |
 | --- | --- | --- |
-| Tether main, Simple | 1000×660 (default), 820×560 (min), 1280×672, 1093×566 (1366×768 at 125 %), 911×464 (at 150 %): work areas, taskbar off | Home, no recent devices, many recent devices, More menu, long ID input, Settings (all 7 sections), Recordings |
-| Tether main, Advanced | 1280×800 (default), 1000×600 (min), 1280×672, 1093×566, 911×464 | 5,000 hosts, no hosts, no match, detail panel, selection bar, palette, tag rules, tag colours, Team, open sessions, keyboard help, Settings |
+| Tether main, Simple, each state in English and German (`…-de`) | 1000×660 (default), 820×560 (min), 1280×672, 1093×566 (1366×768 at 125 %), 911×464 (at 150 %): work areas, taskbar off | Home, no recent devices, many recent devices, More menu, long ID input, Settings (all 7 sections, support ticket), Recordings, invitation |
+| Tether main, Advanced, each state in English and German | 1280×800 (default), 1000×600 (min), 1280×672, 1093×566, 911×464 | 5,000 hosts, no hosts, no match, detail panel, selection bar, palette, tag rules, tag colours, Team, open sessions, keyboard help, Settings, add, import, export, health |
 | Tether connection window, each state in English and German (`…-de`) | 380×560 (fixed), 380×464 | two clients, second tab, chat, new message, recording consent, request for screen, files, camera, command line and network, health agent line, no connection |
 | Tether session, each state in English and German | 1280×800 (default), 640×400 (min), 1280×672, 1093×566, 911×464 | toolbar, every menu, lock and restart confirmation, statistics, chat, notes over the picture, password, waiting, errors, reconnecting, remote restart, Mac permissions, Windows sessions, health agent dialogs, health panel; file transfer: jobs, overwrite, delete, new folder, password, connection lost |
 | TetherQS, each state in English and German (`…-de`) | 420×560 (fixed), 420×464 | idle, password shown, admin access on, click-only, long branding and logo, update and macOS banners, update required, request (long name; screen, files, camera, command line, network), request with banners, refused connection, session, chat with long messages, two sessions, two sessions with chat, recording allowed, Help/Diagnostics, Send to support with an error, recording consent, the health agent's question |
-| Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, signed in with a work account, all 11 pages, a rewritten team activity list, 10,000 devices, 4,500 session events, new group, add technician, new custom app, diagnostics ticket, policy publish sheet |
+| Tether Manage | 1180×800 (default), 900×600 (min), 1280×672, 1093×566, 911×464 | unlock, signed in with a work account, all 11 pages, a rewritten team activity list, 10,000 devices, 4,500 session events, new group, add technician, a replaced key in the team review, new custom app, diagnostics ticket, policy publish sheet |
+| Tether Manage as a service | the same sizes | sign-in (refused, not approved yet), account set-up (short password, done, used link), the pages of a policy editor, an operator's Diagnostics, a publisher's Releases, a key holder's Policy, Team and Releases, the log warning, the notice before the end of the session, the end of the session, a draft changed in another tab |
 
 Window chrome that only a real window has (reasoned from code): the Windows title bar controls
 (120 px, drawn by the page only in Tauri) still fit the Advanced title bar at 911 px; Manage uses

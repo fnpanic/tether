@@ -1,8 +1,8 @@
-// Layout audit (docs/ui-audit.md): node tools/ui-audit.mjs <desktop|quick|manage> <label> [scenario-regex]
+// Layout audit (docs/ui-audit.md): node tools/ui-audit.mjs <desktop|quick|manage|service> <label> [scenario-regex]
 // Every window state x window size x light/dark in Edge (mock mode; TetherQS with a Tauri IPC stand-in).
 // Screenshots and findings.json -> $UIAUDIT_OUT (default C:/vms/uiaudit)/<app>/<label>/. Needs `npm ci` per app.
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 const CLONE = process.env.CLONE ?? new URL("..", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
 const require = createRequire(`${CLONE}/apps/desktop/package.json`);
@@ -32,7 +32,14 @@ const SIZES = {
 const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
 // Layout is checked here, not speed: ten windows with 5000 hosts each keep a small CI machine busy for seconds.
 const CLICK = 20000;
-const btn = (p, name) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click({ timeout: CLICK });
+/** The session toolbar hides 2.2 s after the start, sooner than a busy PC gets here: its handle brings it back. */
+const btn = async (p, name) => {
+  const b = p.getByRole("button", { name, exact: typeof name === "string" }).first();
+  const handle = p.getByRole("button", { name: /^(Show toolbar|Symbolleiste anzeigen)$/ });
+  await b.or(handle).first().waitFor({ timeout: CLICK });
+  if (!(await b.isVisible()) && (await handle.isVisible())) await handle.click();
+  await b.click({ timeout: CLICK });
+};
 const txt = (p, re) => p.getByText(re).first().click({ timeout: CLICK });
 
 /** Desktop: an event from the backend, sent through the mock. */
@@ -45,10 +52,26 @@ async function englishLeft() {
   const all = [];
   for (const el of document.querySelectorAll("#root *")) {
     if (el.closest("[role=option], pre, [data-check], table")) continue;
-    for (const n of el.childNodes) if (n.nodeType === 3) all.push(n.textContent.trim());
+    if (el.tagName !== "TEXTAREA") for (const n of el.childNodes) if (n.nodeType === 3) all.push(n.textContent.trim());
     for (const a of ["aria-label", "title", "placeholder"]) if (el.hasAttribute(a)) all.push(el.getAttribute(a).trim());
   }
-  return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s)).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
+  return [...new Set(all)].filter((s) => (en.has(s) && !de.has(s)) || /\b(the|is|are|and|of|to|not|your|with|for|this|on|by)\b/.test(s.replace(/\S+:\S+/g, ""))).filter((s) => !s.includes("zzzz")).map((s) => ["english", s.slice(0, 120)]);
+}
+
+/** In the page of a Windows contrast theme (`*-contrast`): what is a switch, on or selected can be told apart. */
+function contrast() {
+  const out = [], bg = (el) => getComputedStyle(el).backgroundColor, seen = (el) => el.getClientRects().length > 0;
+  const page = bg(document.body), name = (el) => (el.getAttribute("aria-label") || el.innerText || el.title).trim().slice(0, 40);
+  if (!matchMedia("(forced-colors: active)").matches) return [["contrast", "forced colours are not on"]];
+  const tracks = { true: new Set(), false: new Set() };
+  for (const s of [...document.querySelectorAll("[role=switch]")].filter(seen)) {
+    tracks[s.getAttribute("aria-checked")]?.add(bg(s));
+    if (bg(s.firstElementChild) === bg(s)) out.push(["contrast", `the knob of "${name(s)}" cannot be seen`]);
+  }
+  if ([...tracks.true].some((c) => tracks.false.has(c))) out.push(["contrast", "on and off switches look the same"]);
+  for (const b of [...document.querySelectorAll("button")].filter(seen)) if (!parseFloat(getComputedStyle(b).borderTopWidth)) out.push(["contrast", `no border: ${name(b)}`]);
+  for (const x of [...document.querySelectorAll("[aria-checked=true],[aria-pressed=true],[aria-selected=true],[aria-current=true]")].filter(seen)) if (bg(x) === page) out.push(["contrast", `selected, but looks like the rest: ${name(x)}`]);
+  return out;
 }
 
 // ---- TetherQS stand-in for Tauri IPC
@@ -73,13 +96,13 @@ function fakeTauri(state) {
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 }
-const PERMS = ["keyboard", "clipboard", "file", "audio", "restart", "block_input"].map((name) => ({ name, allowed: true, locked: name === "restart" }));
+const PERMS = ["keyboard", "clipboard", "file", "audio", "restart"].map((name) => ({ name, allowed: true, locked: name === "restart" }));
 const qclient = (id, o = {}) => ({ id, peer_id: String(100000000 + id), name: "Thomas", authorized: true, is_file_transfer: false, keyboard: true, clipboard: true, file: true, audio: true, restart: true, block_input: false, ...o });
 const qstateEn = (o = {}, b = {}, u = {}) => ({
   id: "731204986", password: "k7x9q2", status: 1, version: "0.5.26", elevated: false, blocked: false, mac: null,
   branding: { title: "Tether Support", accent: "#0071e3", elevate: true, chat: true, approve_mode: "", consent_text: "Your technician wants to record this session.", diagnostics: true, perms: PERMS, custom_app: null, logo: "", ...b },
   update: { available: null, notes: "", required: false, forced_at: null, installing: false, error: null, check_failed: false, progress: null, serial: 1, stale: false, phase: "", waiting_idle: false, ...u },
-  clients: [], ...o,
+  clients: [], after_restart: true, ...o,
 });
 const LONG = "Praxis Dr. med. Hans-Joachim Müller-Lüdenscheidt und Kollegen Gemeinschaftspraxis";
 
@@ -88,30 +111,49 @@ const APPS = {
   desktop: {
     dir: "desktop", port: 5231,
     scenarios: [
-      ["home", "main", "/#/"],
-      ["home-many", "main", "/?hosts=200#/"],
-      ["home-empty", "main", "/?recent=0#/"],
-      ["home-id-refused", "main", "/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/", { act: (p) => btn(p, "Use a new ID") }],
-      ["hosts-id-refused", "adv", "/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts"],
-      ["home-more-menu", "main", "/#/", { act: (p) => btn(p, "More") }],
-      ["home-longid", "main", "/#/", { act: (p) => p.getByRole("textbox", { name: "Remote device ID" }).fill("1234567890123456789012345678901234567890") }],
-      ["home-search-none", "main", "/?hosts=200#/", { act: (p) => p.getByRole("textbox", { name: "Search recent devices" }).fill("zzzzzz") }],
-      ...["Security", "Unattended access", "Recording", "Appearance", "Network", "Diagnostics", "About"].map((s) => [`settings-${s.split(" ")[0].toLowerCase()}`, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: s, exact: true }).click(); } }]),
-      ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", "/#/", { act: async (p) => { await btn(p, "Settings"); await p.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Diagnostics", exact: true }).click(); await p.getByRole("textbox", { name: "Support ticket code" }).fill(code); await btn(p, "Send to support"); await sleep(400); await p.getByRole("button", { name: "Send to support" }).scrollIntoViewIfNeeded(); } }]),
-      ["recordings", "main", "/#/", { act: (p) => btn(p, "Recordings") }],
-      ["hosts", "adv", "/?hosts=5000#/hosts"],
-      ["hosts-empty", "adv", "/?hosts=0#/hosts"],
-      ["hosts-none-found", "adv", "/?hosts=5000#/hosts", { act: (p) => p.getByRole("textbox", { name: "Search hosts" }).fill("zzzzzzzz") }],
-      ["hosts-detail", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); } }],
-      ["hosts-selection", "adv", "/?hosts=5000#/hosts", { act: async (p) => { await p.getByRole("checkbox", { name: "Select all shown" }).click(); } }],
-      ["hosts-palette", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open command palette") }],
-      ["hosts-tag-rules", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Tag rules") }],
-      ["hosts-tag-colours", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Tag colours") }],
-      ["hosts-team", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Team") }],
-      ["hosts-open-sessions", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Open sessions") }],
-      ["hosts-shortcuts", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Keyboard shortcuts") }],
-      ["hosts-settings", "adv", "/?hosts=5000#/hosts", { act: (p) => btn(p, "Settings") }],
-      // The windows of a connection: every state in both languages (the main window is English).
+      // The main window in both languages.
+      ...["en", "de"].flatMap((lang) => {
+        const tr = (en, de) => (lang === "de" ? de : en);
+        const at = (path) => path + tr("", "?lang=de");
+        const SECTIONS = [["security", "Security", "Sicherheit"], ["unattended", "Unattended access", "Unbeaufsichtigt"], ["recording", "Recording", "Aufzeichnung"], ["appearance", "Appearance", "Darstellung"], ["network", "Network", "Netzwerk"], ["diagnostics", "Diagnostics", "Diagnose"], ["about", "About", "Info"]];
+        return [
+          ["home", "main", at("/#/")],
+          ["home-many", "main", at("/?hosts=200#/")],
+          ["home-empty", "main", at("/?recent=0#/")],
+          ["home-id-refused", "main", at("/?idnotice=held%203FA9%2001C2%2077DE%2040B1#/"), { act: (p) => btn(p, tr("Use a new ID", "Neue ID verwenden")) }],
+          ["hosts-id-refused", "adv", at("/?hosts=50&idnotice=held%203FA9%2001C2%2077DE%2040B1#/hosts")],
+          ["home-more-menu", "main", at("/#/"), { act: (p) => btn(p, tr(/^More for /, /^Mehr zu /)) }],
+          ["home-longid", "main", at("/#/"), { act: (p) => p.getByRole("combobox", { name: tr("Remote device ID", "ID des entfernten Computers") }).fill("1234567890123456789012345678901234567890") }],
+          ["home-search-none", "main", at("/?hosts=200#/"), { act: (p) => p.getByRole("textbox", { name: tr("Search recent devices", "Zuletzt verwendete Geräte durchsuchen") }).fill("zzzzzz") }],
+          ...SECTIONS.map(([id, en, de]) => [`settings-${id}`, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr(en, de), exact: true }).click(); } }]),
+          ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Diagnostics", "Diagnose"), exact: true }).click(); await p.getByRole("textbox", { name: tr("Support ticket code", "Ticket-Code vom Support") }).fill(code); await btn(p, tr("Send to support", "An den Support senden")); await sleep(400); await p.getByRole("button", { name: tr("Send to support", "An den Support senden") }).scrollIntoViewIfNeeded(); } }]),
+          ["settings-contrast", "main", at("/#/"), { contrast: true, act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Security", "Sicherheit") }).click(); }, expect: contrast }],
+          ["hosts-contrast", "adv", at("/?hosts=50#/hosts"), { contrast: true, act: (p) => p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(), expect: contrast }],
+          ["recordings", "main", at("/#/"), { act: (p) => btn(p, tr("Recordings", "Aufzeichnungen")) }],
+          ["hosts", "adv", at("/?hosts=5000#/hosts")],
+          ["hosts-empty", "adv", at("/?hosts=0#/hosts")],
+          ["hosts-none-found", "adv", at("/?hosts=5000#/hosts"), { act: (p) => p.getByRole("combobox", { name: tr("Search hosts", "Hosts suchen") }).fill("zzzzzzzz") }],
+          ["hosts-detail", "adv", at("/?hosts=5000#/hosts"), { act: async (p) => { await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); } }],
+          ["hosts-selection", "adv", at("/?hosts=5000#/hosts"), { act: async (p) => { await p.getByRole("checkbox", { name: tr("Select all shown", "Alle angezeigten auswählen") }).click(); } }],
+          ["hosts-palette", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Open command palette", "Befehlspalette öffnen")) }],
+          ["hosts-tag-rules", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Tag rules", "Tag-Regeln")) }],
+          ["hosts-tag-colours", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Tag colours", "Tag-Farben")) }],
+          ["hosts-team", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, "Team") }],
+          ["hosts-open-sessions", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Open sessions", "Offene Sitzungen")) }],
+          ["hosts-shortcuts", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Keyboard shortcuts", "Tastenkürzel")) }],
+          ["hosts-settings", "adv", at("/?hosts=5000#/hosts"), { act: (p) => btn(p, tr("Settings", "Einstellungen")) }],
+          ["home-invite", "main", at("/?invites=locked#/"), { act: (p) => btn(p, tr("Invite customer", "Kunden einladen")) }],
+          ...[["add", "Add host", "Host hinzufügen"], ["import", "Import", "Importieren"], ["export", "Export", "Exportieren"]].map(([id, en, de]) => [`hosts-${id}`, "adv", at("/?hosts=200#/hosts"), { act: async (p) => { await btn(p, tr("Open command palette", "Befehlspalette öffnen")); await p.keyboard.type(tr(en, de)); await p.keyboard.press("Enter"); } }]),
+          ["hosts-health", "adv", at("/?hosts=200#/hosts"), { act: async (p) => {
+            const id = await p.evaluate(async () => (await (await import("/src/lib/mock.ts")).mock.invoke("team_status"))[0].hosts.find((h) => h.overall === "crit").tether_id);
+            await p.getByRole("combobox", { name: tr("Search hosts", "Hosts suchen") }).fill(id); await sleep(400);
+            await p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(); await p.getByTestId("health-section").scrollIntoViewIfNeeded();
+          } }],
+        ].map(([name, set, path, o = {}]) => (lang === "de" ? [`${name}-de`, set, path, { ...o, expect: o.expect ?? englishLeft }] : [name, set, path, o]));
+      }),
+      ["cm-contrast", "cm", "/#/cm", { contrast: true, act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click(), expect: contrast }],
+      ["session-options-contrast", "session", "/#/session/mock?peer=184392571", { contrast: true, act: (p) => btn(p, "Session options"), expect: contrast }],
+      // The windows of a connection: every state in both languages.
       ...["en", "de"].flatMap((lang) => {
         const tr = (en, de) => (lang === "de" ? de : en);
         const m = (o) => emitMock("session", "msgbox", { title: "Connection Error", text: "", retry: false, ...o });
@@ -135,6 +177,8 @@ const APPS = {
           ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`cm-${n}`, "cm", cm("?cm=1"), { act: emitMock("cm", "add_connection", { ...qclient(1, { authorized: false, name: LONG }), ...c }) }]),
           ["session", "session", session()],
           ["session-keyboard", "session", session(), { act: (p) => btn(p, tr("Keyboard", "Tastatur")) }],
+          ["session-options", "session", session(), { act: (p) => btn(p, tr("Session options", "Sitzungsoptionen")) }],
+          ["session-blocked", "session", session(), { act: async (p) => { await emitMock("session", "block_input", { on: true })(p); await emitMock("session", "permission", { name: "audio", value: false })(p); await btn(p, tr("Session options", "Sitzungsoptionen")); } }],
           ["session-local", "session", session(), { act: async (p) => { await p.locator("canvas").focus(); await p.keyboard.press("Control+Alt+Home"); } }],
           ["session-actions", "session", session("?agentbuild=1"), { act: actions }],
           ["session-lock-confirm", "session", session(), { act: async (p) => { await actions(p); await p.getByText(tr("Lock screen…", "Bildschirm sperren …")).click(); } }],
@@ -194,6 +238,7 @@ const APPS = {
         ["request-plain", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "Thomas Example" })] }, { approve_mode: "both" }) }],
         ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
         ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
+        ["session-contrast", "quick", "/", { contrast: true, state: qstate({ clients: [qclient(1, { name: LONG }), qclient(2, { audio: false })] }), expect: contrast }],
         ["session-recording", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG, recording: true })] }) }],
         ["session-chat", "quick", "/", { state: qstate({ clients: [qclient(1)] }), emit: [{ name: "chat", payload: { id: 1, text: "Hi, I am connecting now. " + "z".repeat(200) } }], act: async (p) => { await p.getByTestId("qs-tab-chat").click(); for (const m of ["Hello", "x".repeat(300), "https://example.com/a/very/long/link/without/spaces/" + "y".repeat(120)]) { await p.getByTestId("qs-chat-input").fill(m); await p.getByTestId("qs-chat-input").press("Enter"); } } }],
         ["session-two", "quick", "/", { state: qstate({ clients: [qclient(1), qclient(2, { name: "Second technician" })] }, {}, { available: "0.5.27" }) }],
@@ -240,8 +285,17 @@ const APPS = {
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
       ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: CLICK }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
+      ["policy-contrast", "manage", "/", { page: "Policy", contrast: true, expect: contrast }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],
       ["team-add", "manage", "/", { page: "Team", act: (p) => btn(p, "Add key entry") }],
+      ["team-add-manage", "manage", "/", { page: "Team", act: async (p) => { await btn(p, "Add key entry"); await p.getByRole("checkbox", { name: "Operator" }).check({ timeout: CLICK }); await p.getByRole("dialog").getByText(/must run 0\.8\.0/).scrollIntoViewIfNeeded(); } }],
+      ["team-manage-roles", "manage", "/", { page: "Team", act: async (p) => { await btn(p, "Ben Kraus: Tether Manage roles"); await p.getByRole("checkbox", { name: "Key holder" }).check({ timeout: CLICK }); await p.getByRole("checkbox", { name: "Operator" }).check({ timeout: CLICK }); await btn(p, "Use these roles"); if (await p.getByRole("switch", { name: "Ben Kraus: write" }).isEnabled()) throw new Error("team permissions beside Tether Manage roles"); } }],
+      // Taking the last role away would make a technician: not saved.
+      ["team-manage-roles-none", "manage", "/", { page: "Team", act: async (p) => { await btn(p, "Ben Kraus: Tether Manage roles"); await p.getByRole("checkbox", { name: "Operator" }).check({ timeout: CLICK }); await btn(p, "Use these roles"); await btn(p, "Ben Kraus: Tether Manage roles"); await p.getByRole("checkbox", { name: "Operator" }).uncheck({ timeout: CLICK }); await p.getByText(/would be a technician entry/).waitFor({ timeout: CLICK }); if (await p.getByRole("button", { name: "Use these roles" }).isEnabled()) throw new Error("saves an entry without roles"); } }],
+      // Publishing waits for the version tick; old relays are named.
+      ["team-manage-publish", "manage", "/", { page: "Team", act: async (p) => { await btn(p, "Ben Kraus: Tether Manage roles"); await p.getByRole("checkbox", { name: "Operator" }).check({ timeout: CLICK }); await btn(p, "Use these roles"); await btn(p, "Sign and publish…"); const d = p.getByRole("dialog"), go = d.getByRole("button", { name: /^Sign and publish · 2/ }); await d.getByText(/older than 0\.8\.0 and refuses/).first().waitFor({ timeout: CLICK }); if (await go.isEnabled()) throw new Error("publishes without the tick"); await d.getByRole("checkbox", { name: /runs 0\.8\.0 or newer/ }).check({ timeout: CLICK }); await d.getByRole("checkbox", { name: /I compared the fingerprint/ }).check({ timeout: CLICK }); if (!(await go.isEnabled())) throw new Error("does not publish with the ticks"); } }],
+      // A key replaced under the same name: both fingerprints, and publishing waits for the comparison. A role change alone does not.
+      ["team-key-replaced", "manage", "/?signed", { page: "Team", act: async (p) => { const d = p.getByRole("dialog"), go = d.getByRole("button", { name: /^Sign and publish · 2/ }), tick = d.getByRole("checkbox", { name: /I compared the fingerprint/ }); await p.getByRole("switch", { name: "Ben Kraus: write" }).click({ timeout: CLICK }); await btn(p, "Sign and publish…"); await d.getByText(/gains write/).waitFor({ timeout: CLICK }); if ((await tick.count()) || !(await go.isEnabled())) throw new Error("asks for a comparison without a new key"); await d.getByRole("button", { name: "Cancel" }).click(); await btn(p, "Remove Ben Kraus"); await btn(p, "Add key entry"); await d.getByLabel("Name").fill("Ben Kraus"); await d.getByLabel("Public key").fill("QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8="); await btn(p, "Add"); await btn(p, "Sign and publish…"); await d.getByText(/key replaced, [0-9A-F]{4}(-[0-9A-F]{4}){3} → [0-9A-F]{4}(-[0-9A-F]{4}){3}\./).waitFor({ timeout: CLICK }); if (await go.isEnabled()) throw new Error("publishes without the comparison"); await tick.check({ timeout: CLICK }); if (!(await go.isEnabled())) throw new Error("does not publish with the tick"); } }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
       ["diag-created", "manage", "/", { page: "Diagnostics", act: async (p) => { const t = p.locator("main input, main textarea").first(); await t.fill(LONG); await btn(p, "Create ticket"); } }],
       ["diag-open", "manage", "/", { page: "Diagnostics", act: (p) => p.getByRole("button", { name: /^Open the upload/ }).first().click({ timeout: CLICK }) }],
@@ -259,6 +313,28 @@ const APPS = {
       ["proposal-release-publish", "manage", "/?stale", { page: "Releases", act: async (p) => { await btn(p, "Review…"); await p.evaluate(() => (window.__TAURI_INTERNALS__ = { invoke: async () => "C:/build/TetherQS.exe" })); await p.getByRole("textbox", { name: "File", exact: true }).locator("..").getByRole("button").click(); await btn(p, "Review and publish…"); await p.getByRole("dialog").getByText(/SHA256SUMS/).scrollIntoViewIfNeeded(); } }],
       ["propose-stale", "manage", "/?signin=policy-editor&stale", { noUnlock: true, act: async (p) => { await btn(p, "Propose…"); await p.getByRole("dialog").getByText(/can undo a newer change/).waitFor({ timeout: CLICK }); } }],
       ["signed-in", "manage", "/?signin=policy-editor", { noUnlock: true }],
+      ["proposal-start", "manage", "/?signin=policy-editor", { noUnlock: true, page: "Policy", act: async (p) => { await btn(p, "Start from this"); await btn(p, "Propose…"); await p.getByRole("dialog").getByText(/already waiting, from/).waitFor({ timeout: CLICK }); } }],
+    ],
+  },
+  // Tether Manage as a service: its own build, served by a stand-in under the real headers. `as`: who signs in.
+  service: {
+    dir: "manage", port: 5234, mock: "e2e/service-mock.mjs", build: ["build", "--mode", "service"],
+    scenarios: [
+      ["signin", "manage", "/"],
+      ["signin-refused", "manage", "/", { as: "nobody" }],
+      ["signin-pending", "manage", "/", { as: "nina", act: (p) => p.getByText(/^Read this fingerprint/).waitFor({ timeout: CLICK }) }],
+      ["enrol", "manage", "/enrol#good-link"],
+      ["enrol-short", "manage", "/enrol#good-link", { act: async (p) => { await p.getByRole("textbox", { name: /^Password/ }).fill("short"); await p.getByRole("textbox", { name: "Repeat password" }).fill("short"); await p.getByRole("textbox", { name: /^Code/ }).fill("123456"); await btn(p, "Set up the account"); await p.getByRole("alert").scrollIntoViewIfNeeded(); } }],
+      ["enrol-done", "manage", "/enrol#layout-audit", { act: async (p) => { for (const n of [/^Password/, "Repeat password"]) await p.getByRole("textbox", { name: n }).fill("correct horse battery"); await p.getByRole("textbox", { name: /^Code/ }).fill("123456"); await btn(p, "Set up the account"); await p.getByText(/^Read this fingerprint/).waitFor({ timeout: CLICK }); } }],
+      ["enrol-used", "manage", "/enrol#used-link"],
+      ...["Status and relays", "Policy", "Devices", "Sessions", "Team activity", "Team", "Releases"].map((n) => [`page-${n.replace(/ and.*/, "").replace(" ", "-").toLowerCase()}`, "manage", "/", { as: "erika", page: n }]),
+      ["page-diagnostics", "manage", "/", { as: "otto", page: "Diagnostics" }],
+      ["page-releases-publisher", "manage", "/", { as: "rita", page: "Releases" }],
+      ...["Policy", "Team", "Releases"].map((n) => [`key-holder-${n.toLowerCase()}`, "manage", "/", { as: "karl", page: n }]),
+      ["warning", "manage", "/", { as: "vera" }],
+      ["session-ending", "manage", "/", { as: "ida", act: async (p) => { await p.clock.install(); await p.reload(); await p.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: CLICK }); await sleep(1500); await p.clock.fastForward(61_000); await p.getByText(/^You will be signed out in/).waitFor({ timeout: CLICK }); } }],
+      ["session-ended", "manage", "/", { as: "erika", act: async (p) => { await p.context().clearCookies(); await btn(p, "Check the live policy again"); await p.getByRole("dialog", { name: "Your session has ended" }).waitFor({ timeout: CLICK }); } }],
+      ["other-tab", "manage", "/", { as: "paul", page: "Policy", act: async (p) => { const q = await p.context().newPage(); await q.goto(p.url()); await q.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: CLICK }); await sleep(1500); await p.getByRole("main").getByRole("radio", { name: "Off", exact: true }).first().click({ timeout: CLICK }); await p.getByRole("button", { name: "Load it again" }).waitFor({ timeout: CLICK }); } }],
     ],
   },
 };
@@ -383,15 +459,19 @@ function audit() {
 const KNOWN = [
   ["manage", /^(page-)?team-activity/, "hscroll: Time Relay Person"], // the table is wider than its card
   ["manage", /^gate-error$/, "clipped: Sign in"], // at 1366x768, 150 %
+  ["service", /^page-team-activity$/, "hscroll: Time Relay Person"],
   ["manage", /policy/, "placeholder-cut: Customer reference for the grant"],
   ["desktop", /^hosts-tag-rules$/, "placeholder-cut: Rule tag"], // by a pixel or two
+  ["desktop", /^hosts-tag-rules-de$/, "placeholder-cut: Tag der Regel"],
 ];
 
 // ---- run
 const cfg = APPS[app];
 const cwd = `${CLONE}/apps/${cfg.dir}`;
 if (process.env.UIAUDIT_PORT) cfg.port = +process.env.UIAUDIT_PORT; // a second run next to another one
-const vite = spawn(process.execPath, [`${cwd}/node_modules/vite/bin/vite.js`, "--port", String(cfg.port), "--strictPort"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+const VITE = `${cwd}/node_modules/vite/bin/vite.js`;
+if (cfg.build) execFileSync(process.execPath, [VITE, ...cfg.build], { cwd, stdio: ["ignore", "ignore", "inherit"] });
+const vite = spawn(process.execPath, cfg.mock ? [`${cwd}/${cfg.mock}`, String(cfg.port)] : [VITE, "--port", String(cfg.port), "--strictPort"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
 await new Promise((ok, fail) => { vite.stdout.on("data", (d) => String(d).includes("Local") && ok()); setTimeout(() => fail(new Error("vite timeout")), 60000); });
 const browser = await chromium.launch({ channel: "msedge" });
 const findings = [];
@@ -401,7 +481,7 @@ try {
     if (filter && !new RegExp(filter).test(name)) continue;
     const combos = SIZES[set].flatMap((s) => ["light", "dark"].map((t) => [...s, t]));
     await Promise.all(combos.map(async ([sz, w, h, dpr, theme]) => {
-        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, colorScheme: theme, reducedMotion: "reduce" });
+        const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, colorScheme: theme, reducedMotion: "reduce", forcedColors: o.contrast ? "active" : "none" });
         await ctx.addInitScript(() => { window.__mockCalls = []; window.open = () => null; try { localStorage.setItem("tether.mock.seen", "1"); } catch {} });
         if (o.state) await ctx.addInitScript(fakeTauri, o.state);
         const p = await ctx.newPage();
@@ -417,6 +497,13 @@ try {
             await p.locator("input[type=password]").first().fill("x");
             await p.locator("input[type=password]").first().press("Enter");
             await sleep(500);
+          }
+          if (o.as) {
+            await p.getByRole("textbox", { name: "Name", exact: true }).fill(o.as);
+            await p.getByRole("textbox", { name: "Password", exact: true }).fill("correct horse battery");
+            await p.getByRole("textbox", { name: /^Code/ }).fill("123456");
+            await btn(p, "Sign in");
+            await sleep(900);
           }
           if (o.page) { await p.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: new RegExp(`^${o.page}( ?\\d+)?$`) }).click(); await sleep(700); }
           if (o.emit) await p.waitForFunction(() => window.__listeners?.cm !== undefined, null, { timeout: 60000 });

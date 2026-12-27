@@ -318,8 +318,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    API dashboard's Releases row (generation, hints, index fetches, update states, downloads by
    version).
 7. Republish the **Download page** so its links point to the new files.
-8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and empty its list of skipped
-   tests: from then on the checks run new code against this release ([ci.md](ci.md)).
+8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and take the tests skipped
+   for the last release off its list (`admin_auth` stays): from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
 versions. Tether Manage asks for a tick first, unless the published one is halted. A version that
@@ -350,7 +350,7 @@ as repository secrets. What it does and does not do: [ci.md](ci.md#a-release-bui
    build signed with a certificate, delete the downloaded folder `macos` and take the Mac files from the Mac
    that holds the certificate, built from the same commit. Otherwise those Macs lose their permissions. (The
    unattended update, not active on Macs yet, would refuse the file: [macos.md](macos.md#builds-from-github).)
-4. Copy the folders that are left (`windows`, `quick`, `manage`, and `macos` if you kept it) into `dist/`, then
+4. Copy the folders that are left (`windows`, `quick`, `manage`, `relay`, and `macos` if you kept it) into `dist/`, then
    go on with step 3 of the list above (signing). Signing changes a Windows file, so its sum matches only
    before that.
 
@@ -473,6 +473,46 @@ same command again: the same version with the same bytes is not published anew, 
 index goes unchanged (rollout start kept) to the relays that lack it. Tokens are valid 1-30 days
 and, unless issued for one Tether ID, reusable until they expire or are revoked.
 
+## Mixed versions and the order of updates
+
+Relays, Tether Manage and the apps may run different versions for a while. This order never stops anybody:
+
+1. **Every relay**, one at a time, the backup first ([deployment.md](deployment.md#updating-a-relay)).
+2. **Every copy of Tether Manage**, on every administrator's PC, before anything new is published. Then the
+   [service](manage-service.md#updating), if you run one.
+3. **The apps**, with a staged rollout.
+4. **Last, what only new versions understand:** the first signed team document, the first key entry with Tether
+   Manage roles (0.8.0), policy features of the new version, stricter relay settings (`TETHER_SIG_V1=off`,
+   `HOST_KEYS=enforce`).
+
+| Together | What happens |
+| --- | --- |
+| Older app, newer relay | Works. Policy rules the app does not know are left out and logged |
+| Newer app, relay before 0.7.0 | Works without sign-in, device health and the software search |
+| Newer app, relay before 0.6.0 | The app's signed requests (host list, diagnostics lists) are refused: update the relay first |
+| Viewer before 0.7.0, newer host | Works; no menu item for the monitoring agent |
+| Newer viewer, host before 0.7.0 | Works; the agent request ends with "too old" after 10 seconds |
+| Any viewer, host from 0.8.0 | TCP tunnels are refused, whatever `permission.tunnel` says; the policy feature is only for older hosts |
+| Tether Manage before 0.7.0, newer relay | Works until the first signed team document; from then on its Team page cannot publish |
+| Tether Manage before 0.7.0, live policy with `health.agent` | It refuses a draft that has the feature. A draft from before publishes, **and takes the feature's rules out again**: update every copy first |
+| Newer Tether Manage, relay before 0.7.0 | A policy with `health.agent` and every team document are refused with 400; the rest works |
+| Relay before 0.8.0, team document with [Tether Manage roles of a key entry](management.md#tether-manage-roles-of-a-key-entry) | It refuses the document, and a proposal of one, with 400 (``unknown field `manage` ``) and keeps the one it has |
+| Tether Manage before 0.8.0, such a document live | On every relay: its Team page does not open and cannot publish the team document; everything else works. **While one relay still serves the old document** it opens that one and can publish it over the new one: update every copy first, and publish until every relay has the new one |
+| [Tether Manage as a service](manage-service.md) (0.8.0), relay before 0.8.0 | Local accounts cannot get a role, because that relay refuses the document (above) |
+| Apps (Tether, TetherQS) of any version, such a document live | No difference: they read only the sign-in settings, which are signed apart |
+| Relays of different versions | Devices keep the newest policy they saw. Sign-in is refused while one relay offers it and another does not |
+| Relay of 0.7.2 or newer, app before 0.7.2 | Works with `HOST_KEYS=count`. With `enforce` a refused older app takes a new ID ([deployment.md](deployment.md#changed-device-keys-host_keys)) |
+
+**Going back.** Apps do not install an older version by themselves. A relay goes back with the files its update
+kept ([deployment.md](deployment.md#updating-a-relay)); before a step back to 0.6 read about the team
+document and the nonces in [deployment.md](deployment.md#update-the-agent-through-tether-070). Before a step back to a
+version older than 0.8.0 publish a team document without Tether Manage roles of key entries: with such a document stored,
+the older relay admits no technician and offers no sign-in until a team document it can read is published. The same holds
+for a relay backup restored into an older version.
+
+The relay is tested against the last release in both directions with every change
+(`scripts/test-version-skew.sh`); the other rows come from the code and the tests of the single features.
+
 ## Relay deploy notes
 
 - tether-api writes `/var/lib/tether-api/release-generation` (group-readable); hbbs (user
@@ -484,9 +524,8 @@ and, unless issued for one Tether ID, reusable until they expire or are revoked.
   they are (no `precompressed`, see above); with nginx use `proxy_pass` and no `gzip_static`.
   Without that route Caddy serves both index files from disk, which works the same for clients
   (Caddy's own ETag, 404 when absent); only tether-api's index-fetch counter and the serial ETag
-  are missing. On 2026-11-09 relay 1's Caddyfile had no `@index` route at all and relay 2's still
-  the releases.json-only pattern (`scripts/caddy-index-v2.sh`, run on the relay, updates it, validated
-  before the reload).
+  are missing. `scripts/caddy-index-v2.sh`, run on the relay, updates an older Caddyfile that has the
+  route for `releases.json` only.
 - `download/<channel>/monitor.json`, the device-status agent's signed index (apps `monitor` and
   `monitor-packs` only; Tether's apps are refused in it and its apps in `releases.json`), needs
   the route too: `^/download/[a-z0-9-]+/(releases(-v2)?|monitor)\.json$` (Caddyfile and
@@ -494,8 +533,8 @@ and, unless issued for one Tether ID, reusable until they expire or are revoked.
   verifiable, but without the serial ETag. A `monitor.json` upload does not move the release
   generation G (Tether clients never take it as a Tether update; only Tether's agent manager reads
   it, above); its serials, summed over all channels, are the `releases` hint of status answers.
-- Order: tether-api (+ Caddyfile) first, then hbbs; clients and Manage after. Each step works
-  without the next ones; old clients ignore `ReleaseHint` and the heartbeat body.
+- Order: [above](#mixed-versions-and-the-order-of-updates); on the relay tether-api (+ Caddyfile) first,
+  then hbbs. Each step works without the next ones; old clients ignore `ReleaseHint` and the heartbeat body.
 - **Release order for the agent through Tether (0.7.0; apps and Manage built with [the
   switch](health.md#the-build-switch)):** relays first (the relay update of release 0.7.0:
   tether-api and hbbs, a relay has it when `GET /api/team/config` answers `200` or `404 no sign-in

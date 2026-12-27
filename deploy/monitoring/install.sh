@@ -2,20 +2,25 @@
 # Tether monitoring installer (docs/monitoring.md). Run as root on the relay nodes, from a copy
 # of this repository's deploy/monitoring (and server/caddy for the Caddyfile):
 #
-#   Every node scraped from the OTHER node (here: the Oracle backup):
-#     sudo PEER_HOST=<monitoring node's public name> SCRAPE_FROM=<its IP> SCRAPE_HASH='<bcrypt hash>' ./install.sh target
-#   The monitoring node (here: the Hetzner primary), after the line above was printed for it:
+#   One relay:
+#     sudo ./install.sh monitor
+#   Two relays, first the monitoring node:
 #     sudo REMOTE_HOST=<other node's public name> ./install.sh monitor
+#   then the other node, with the line the first command printed:
+#     sudo PEER_HOST=<monitoring node's public name> SCRAPE_FROM=<its IP> SCRAPE_HASH='<bcrypt hash>' ./install.sh target
 # The front end (Caddy or nginx, PROXY= in /etc/tether/server.env) gets the matching snippets;
 # REMOTE_PROXY=nginx on the monitoring node when the other node runs nginx (default caddy).
 #
 # target:  node_exporter + blackbox_exporter on localhost; with SCRAPE_FROM/SCRAPE_HASH also
 #          /_metrics/* in Caddy for the Prometheus on the monitoring node.
-# monitor: target, plus Prometheus, Alertmanager and Grafana (RPM repo) on localhost and Grafana
+# monitor: target, plus Prometheus, Alertmanager and Grafana (its RPM or APT repo) on localhost and Grafana
 #          at https://<this host>/grafana/ behind Caddy basic auth + Grafana login. Generates
 #          the secrets under /etc/tether-monitoring on first run and prints what to keep.
 # Optional for monitor: LOCAL_NAME / REMOTE_NAME (node labels, default: first label of the host
-# names), REMOTE_ADDR (default <REMOTE_HOST>:443), TELEGRAM_CHAT_ID + TELEGRAM_BOT_TOKEN.
+# names), REMOTE_ADDR (default <REMOTE_HOST>:443), PORT_MBIT (speed of the nodes' network port where
+# the card does not report it, default 1000), DEVICE_ALERTS=1|0 (alerts about the devices' health).
+# Notifications (docs/monitoring.md): TELEGRAM_CHAT_ID + TELEGRAM_BOT_TOKEN, ALERT_WEBHOOK_URL, and
+# WATCHDOG_URL, called every 5 minutes for a check outside this node. Everything but REMOTE_HOST is kept on re-runs.
 # Safe to re-run. Everything listens on 127.0.0.1; no firewall port is opened.
 set -euo pipefail
 ROLE="${1:?usage: install.sh target|monitor}"
@@ -30,9 +35,19 @@ esac
 [ -f /etc/tether/server.env ] || { echo "no /etc/tether/server.env: install the Tether relay first (server/install.sh)" >&2; exit 1; }
 HOST="$(sed -n 's/^RELAY_HOST=//p' /etc/tether/server.env)"
 PROXY="$(sed -n 's/^PROXY=//p' /etc/tether/server.env)"; PROXY="${PROXY:-caddy}"
-# The node whose public endpoints this node probes: the other one.
-[ "$ROLE" = monitor ] && PEER_HOST="${REMOTE_HOST:-}"
-: "${PEER_HOST:?PEER_HOST=<public host name of the other node> is required (monitor: REMOTE_HOST)}"
+# The node whose public endpoints this node probes: the other one, or with one relay itself.
+if [ "$ROLE" = monitor ]; then
+  if [ -z "${REMOTE_HOST+set}" ] && grep -q probe_local_from_remote $ETC/prometheus.yml 2>/dev/null; then
+    echo "this node also monitors another relay: name it with REMOTE_HOST=<its public name> (REMOTE_HOST= to stop monitoring it)" >&2; exit 1
+  fi
+  command -v dnf >/dev/null || command -v apt-get >/dev/null || { echo "Grafana needs dnf or apt-get" >&2; exit 1; }
+  for v in ALERT_WEBHOOK_URL WATCHDOG_URL; do
+    case "${!v:-}" in "" | http://* | https://*) ;; *) echo "$v must be an http(s) address" >&2; exit 1 ;; esac
+  done
+  case "${PORT_MBIT:-}" in *[!0-9]* | 0*) echo "PORT_MBIT must be a number" >&2; exit 1 ;; esac
+  PEER_HOST="${REMOTE_HOST:-$HOST}"
+fi
+: "${PEER_HOST:?PEER_HOST=<public host name of the monitoring node> is required}"
 
 # Official release binaries, checked against these SHA-256 sums (from each release's sha256sums.txt).
 declare -A SUM=(
@@ -74,6 +89,13 @@ secret() { [ -s "$1" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr -d '
 # worker that also carries thousands of WebSockets.
 bcrypt() { python3 -W ignore -c 'import crypt,sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_BLOWFISH, rounds=32)))' "$1" 2>/dev/null || /usr/local/bin/caddy hash-password --plaintext "$1"; }
 
+# channel <file> <value>: a value given now replaces the one of an earlier run. They are secrets.
+channel() {
+  [ -z "$2" ] || (umask 077; printf '%s' "$2" > "$1")
+  [ ! -f "$1" ] || { chgrp alertmanager "$1" && chmod 0640 "$1"; }
+}
+drop() { sed -i "/# @$1 begin/,/# @$1 end/d" "$2"; }   # the part of a config this node does not use
+
 install -d -m 0755 $ETC /etc/tether/caddy.d /etc/tether/nginx.d
 
 # ---- every node: host metrics and probes ----
@@ -113,8 +135,20 @@ fi
 
 # ---- monitoring node ----
 if [ "$ROLE" = monitor ]; then
-  : "${REMOTE_HOST:?REMOTE_HOST=<public host name of the other node> is required}"
+  one_relay=""; [ -n "${REMOTE_HOST:-}" ] || one_relay=1
+  REMOTE_HOST="${REMOTE_HOST:-$HOST}"
+  # What an earlier run was told stays; about the other node only while it is the same one.
+  kept() { sed -n "s/$1/\\1/p" $ETC/prometheus.yml 2>/dev/null | sed -n 1p; }
+  LOCAL_NAME="${LOCAL_NAME:-$(kept '.*"127\.0\.0\.1:21123"\], labels: { node: "\([^"]*\)".*' || true)}"
   LOCAL_NAME="${LOCAL_NAME:-${HOST%%.*}}"
+  if [ -n "$one_relay" ]; then
+    REMOTE_NAME="$LOCAL_NAME"   # it probes itself: one machine, one name
+  elif [ "$(kept '.*"https:\/\/\([^"\/]*\)\/readyz\/relay".*' || true)" = "$REMOTE_HOST" ]; then
+    other="$(sed -n '/job_name: hbbs_remote/,/static_configs/s/.*targets: \["\([^"]*\)"\], labels: { node: "\([^"]*\)".*/\1 \2/p' $ETC/prometheus.yml)"
+    REMOTE_ADDR="${REMOTE_ADDR:-${other%% *}}"
+    REMOTE_NAME="${REMOTE_NAME:-${other#* }}"
+    REMOTE_PROXY="${REMOTE_PROXY:-$(kept '.*job_name: \(caddy\|nginx\)_remote.*')}"
+  fi
   REMOTE_NAME="${REMOTE_NAME:-${REMOTE_HOST%%.*}}"
   REMOTE_ADDR="${REMOTE_ADDR:-$REMOTE_HOST:443}"
   sysuser prometheus /var/lib/prometheus
@@ -123,7 +157,7 @@ if [ "$ROLE" = monitor ]; then
   fetch alertmanager 0.34.2 alertmanager amtool
   install -d -o prometheus -g prometheus -m 0750 /var/lib/prometheus
   install -d -o alertmanager -g alertmanager -m 0750 /var/lib/alertmanager
-  install -d -m 0755 $ETC/rules $ETC/grafana $ETC/grafana/dashboards $ETC/grafana/provisioning/datasources $ETC/grafana/provisioning/dashboards
+  install -d -m 0755 $ETC/rules $ETC/scrape.d $ETC/grafana $ETC/grafana/dashboards $ETC/grafana/provisioning/datasources $ETC/grafana/provisioning/dashboards
 
   # Secrets (kept on re-runs): the scrape password Prometheus sends to the other node, Grafana's
   # admin password and the password of Caddy's basic auth in front of Grafana.
@@ -134,22 +168,45 @@ if [ "$ROLE" = monitor ]; then
   GRAFANA_HASH="$(bcrypt "$(cat $ETC/grafana-web.pass)")"
 
   fill "$HERE/prometheus/prometheus.yml" $ETC/prometheus.yml 0644
-  install -m 0644 "$HERE/prometheus/rules/tether.yml" $ETC/rules/tether.yml
+  [ -z "$one_relay" ] || drop two $ETC/prometheus.yml
+  [ -z "${PORT_MBIT:-}" ] || echo "$PORT_MBIT" > $ETC/port_mbit
+  sed "s/1\.25e8/$(($(cat $ETC/port_mbit 2>/dev/null || echo 1000) * 125000))/" "$HERE/prometheus/rules/tether.yml" > $ETC/rules/tether.yml
+  chmod 0644 $ETC/rules/tether.yml
+  case "${DEVICE_ALERTS:-$([ ! -f $ETC/rules/devices.yml ] || echo 1)}" in
+    1) install -m 0644 "$HERE/prometheus/rules-optional/devices.yml" $ETC/rules/ ;;
+    *) rm -f $ETC/rules/devices.yml ;;
+  esac
   /usr/local/bin/promtool check config $ETC/prometheus.yml
-  if [ -n "${TELEGRAM_CHAT_ID:-}" ] && [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
-    (umask 027; printf '%s' "$TELEGRAM_BOT_TOKEN" > $ETC/telegram.token); chgrp alertmanager $ETC/telegram.token
-    fill "$HERE/alertmanager/alertmanager.yml" $ETC/alertmanager.yml.tmp 0644
-    sed '0,/^  receiver: none$/s//  receiver: telegram/' $ETC/alertmanager.yml.tmp > $ETC/alertmanager.yml && rm $ETC/alertmanager.yml.tmp
-  elif ! grep -q 'receiver: telegram' $ETC/alertmanager.yml 2>/dev/null; then
-    # No notification channel yet: drop the telegram receiver (it needs a chat id).
-    sed '/^  - name: telegram$/,$d' "$HERE/alertmanager/alertmanager.yml" > $ETC/alertmanager.yml
+  # Written on the first run and when a channel is named; otherwise yours stays, changes by hand included.
+  am=$ETC/alertmanager.yml
+  if [ ! -f $am ] || [ -n "${TELEGRAM_CHAT_ID:-}${TELEGRAM_BOT_TOKEN:-}${ALERT_WEBHOOK_URL:-}${WATCHDOG_URL:-}" ]; then
+    # The channels of an earlier run stay.
+    TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-$(sed -n 's/^ *chat_id: *//p' $am 2>/dev/null | head -n1 || true)}"
+    channel $ETC/telegram.token "${TELEGRAM_BOT_TOKEN:-}"
+    channel $ETC/webhook.url "${ALERT_WEBHOOK_URL:-}"
+    channel $ETC/watchdog.url "${WATCHDOG_URL:-}"
+    fill "$HERE/alertmanager/alertmanager.yml" $am.tmp 0644
+    [ -n "$TELEGRAM_CHAT_ID" ] && [ -s $ETC/telegram.token ] || drop telegram $am.tmp
+    [ -s $ETC/webhook.url ] || drop webhook $am.tmp
+    [ -s $ETC/watchdog.url ] || drop watchdog $am.tmp
+    /usr/local/bin/amtool check-config $am.tmp
+    [ ! -f $am ] || cmp -s $am $am.tmp || cp -p $am $am.bak
+    mv $am.tmp $am
   fi
   chmod 0644 $ETC/alertmanager.yml
   /usr/local/bin/amtool check-config $ETC/alertmanager.yml
   for u in prometheus alertmanager; do install -m 0644 "$HERE/systemd/$u.service" /etc/systemd/system/; done
 
-  # Grafana OSS from Grafana's RPM repository: dnf-automatic keeps it patched like the OS.
-  if ! rpm -q grafana >/dev/null 2>&1; then
+  # Grafana OSS from Grafana's repository: the OS's automatic updates keep it patched.
+  if rpm -q grafana >/dev/null 2>&1 || dpkg -s grafana >/dev/null 2>&1; then
+    :
+  elif ! command -v dnf >/dev/null; then
+    install -d -m 0755 /etc/apt/keyrings
+    curl -fsSL -o /etc/apt/keyrings/grafana.asc https://apt.grafana.com/gpg.key
+    echo "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
+    apt-get update
+    apt-get install -y grafana
+  else
     cat > /etc/yum.repos.d/grafana.repo <<'EOF'
 [grafana]
 name=grafana
@@ -200,7 +257,7 @@ fi
 # (the admin API is off, so no reload; about a second without HTTPS).
 if [ "$caddy_changed" = 1 ]; then
   t="$(mktemp -d)"
-  cp /etc/tether/caddy.d/*.caddy "$t/" 2>/dev/null || true
+  cp /etc/tether/caddy.d/* "$t/" 2>/dev/null || true
   for f in /etc/tether/caddy.d/*.new; do [ -f "$f" ] && cp "$f" "$t/$(basename "${f%.new}")"; done
   cf=/etc/tether/Caddyfile; [ -f $cf.new ] && cf=$cf.new
   sed "s|/etc/tether/caddy.d/|$t/|" $cf > "$t/Caddyfile"
@@ -243,11 +300,18 @@ fi
 echo
 echo "Tether monitoring ($ROLE) installed on $HOST."
 if [ "$ROLE" = monitor ]; then
-  echo "On $REMOTE_HOST run:"
-  echo "  sudo PEER_HOST=$HOST SCRAPE_FROM=<public IP of this node> SCRAPE_HASH='$(bcrypt "$(cat $ETC/scrape.pass)")' ./install.sh target"
-  echo
+  if [ -z "$one_relay" ]; then
+    echo "On $REMOTE_HOST run:"
+    echo "  sudo PEER_HOST=$HOST SCRAPE_FROM=<public IP of this node> SCRAPE_HASH='$(bcrypt "$(cat $ETC/scrape.pass)")' ./install.sh target"
+    echo
+  fi
   echo "Grafana: https://$HOST/grafana/"
   echo "  browser prompt ($PROXY): user tether, password in $ETC/grafana-web.pass"
   echo "  Grafana login: user admin, password in $ETC/grafana-admin.pass (first start only)"
   echo "Keep both passwords in your password manager: sudo cat $ETC/grafana-web.pass $ETC/grafana-admin.pass"
+  echo
+  grep -qE '^ *- (bot_token|url_file: .*webhook|to:|api_url|service_key|routing_key|channel)' $ETC/alertmanager.yml ||
+    echo "WARNING: alerts reach nobody: they only show in Grafana. Name a channel (TELEGRAM_* or ALERT_WEBHOOK_URL, docs/monitoring.md)."
+  grep -q 'watchdog.url' $ETC/alertmanager.yml ||
+    echo "WARNING: nobody is told when this node itself is down: give WATCHDOG_URL (docs/monitoring.md)."
 fi

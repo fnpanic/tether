@@ -10,15 +10,13 @@
 #   bash scripts/release-index-v1.sh          # switch to releases.json only
 #   bash scripts/release-index-v1.sh --on     # write releases-v2.json again from the next publish
 #
-# Env: MANAGE_DIR (default %APPDATA%\tether-manage), RELAY_SSH (targets, default both production
-# relays), SSH_KEY (default ~/.ssh/tether_oracle). For a test against other relays: RELAY_EXEC
+# Env: MANAGE_DIR (default %APPDATA%\tether-manage), RELAY_SSH (every relay as
+# "user@host user@host", required), SSH_KEY (default: what ssh itself uses). For a test against other relays: RELAY_EXEC
 # (runs "<target> <shell command>", default ssh), RELAY_DATA (data folder or glob, default
 # /var/lib/tether-api), SUDO (default sudo), RELAY_HTTPS (base URLs to check, default Manage's relays).
 set -euo pipefail
 MANAGE_DIR=${MANAGE_DIR:-${TETHER_MANAGE_DIR:-$APPDATA/tether-manage}}
-RELAY_SSH=${RELAY_SSH:-"opc@158.101.205.185 opc@92.5.231.71"}
-SSH_KEY=${SSH_KEY:-$HOME/.ssh/tether_oracle}
-RELAY_EXEC=${RELAY_EXEC:-"ssh -o LogLevel=ERROR -i $SSH_KEY"}
+RELAY_EXEC=${RELAY_EXEC:-"ssh -o LogLevel=ERROR${SSH_KEY:+ -i $SSH_KEY}"}
 RELAY_DATA=${RELAY_DATA:-/var/lib/tether-api}
 SUDO=${SUDO-sudo}
 MARKER="$MANAGE_DIR/release-index-v1-only"
@@ -31,6 +29,7 @@ if [ "${1:-}" = --on ]; then
   exit 0
 fi
 [ -z "${1:-}" ] || { echo "usage: $0 [--on]" >&2; exit 2; }
+: "${RELAY_SSH:?name every relay: RELAY_SSH=\"user@host user@host\"}"
 
 : >"$MARKER"
 echo "Tether Manage: writes releases.json only from now on ($MARKER)"
@@ -49,7 +48,8 @@ for t in $RELAY_SSH; do
   $RELAY_EXEC "$t" "$remote"
 done
 # Every relay must answer 404 for it now (the channels Manage publishes to: stable and test).
-host_list=${RELAY_HTTPS:-$(python -c "import json,sys;print(' '.join(s.strip() for s in json.load(open(sys.argv[1])).get('server','https://tether-desk.duckdns.org').split(',') if s.strip()))" "$MANAGE_DIR/settings.json" 2>/dev/null || echo https://tether-desk.duckdns.org)}
+host_list=${RELAY_HTTPS:-$(python -c "import json,sys;print(' '.join(s.strip() for s in json.load(open(sys.argv[1])).get('server','').split(',') if s.strip()))" "$MANAGE_DIR/settings.json" 2>/dev/null || true)}
+[ -n "$host_list" ] || { echo "no relays in $MANAGE_DIR/settings.json: set RELAY_HTTPS" >&2; exit 1; }
 fail=0
 for h in $host_list; do
   for ch in stable test; do

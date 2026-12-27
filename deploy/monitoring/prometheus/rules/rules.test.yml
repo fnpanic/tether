@@ -4,76 +4,76 @@ evaluation_interval: 30s
 tests:
   - interval: 30s
     input_series:
-      - series: 'up{job="node",node="tether-desk2"}'
+      - series: 'up{job="node",node="relay2"}'
         values: '1 1 0 0 0 0 0 0'
-      - series: 'hbbs_relay_failover{job="hbbs",node="tether-desk2"}'
+      - series: 'hbbs_relay_failover{job="hbbs",node="relay2"}'
         values: '0 0 1 1 1 1 1 1'
-      - series: 'hbbs_relay_healthy{job="hbbs",node="tether-desk2",relay="tether-desk.duckdns.org",role="primary"}'
+      - series: 'hbbs_relay_healthy{job="hbbs",node="relay2",relay="relay1.example.com",role="primary"}'
         values: '1 1 0 0 0 0 0 0'
-      - series: 'probe_ssl_earliest_cert_expiry{job="probe",node="tether-desk",instance="https://tether-desk.duckdns.org/readyz/relay"}'
+      - series: 'probe_ssl_earliest_cert_expiry{job="probe",node="relay1",instance="https://relay1.example.com/readyz/relay"}'
         values: '864000x40'
-      - series: 'node_filesystem_avail_bytes{job="node",node="tether-desk",mountpoint="/",fstype="xfs"}'
+      - series: 'node_filesystem_avail_bytes{job="node",node="relay1",mountpoint="/",fstype="xfs"}'
         values: '10x40'
-      - series: 'node_filesystem_size_bytes{job="node",node="tether-desk",mountpoint="/",fstype="xfs"}'
+      - series: 'node_filesystem_size_bytes{job="node",node="relay1",mountpoint="/",fstype="xfs"}'
         values: '100x40'
-      - series: 'tether_api_requests_total{job="api",node="tether-desk",endpoint="heartbeat",code="204"}'
+      - series: 'tether_api_requests_total{job="api",node="relay1",endpoint="heartbeat",code="204"}'
         values: '0+10x40'
-      - series: 'tether_api_requests_total{job="api",node="tether-desk",endpoint="heartbeat",code="500"}'
+      - series: 'tether_api_requests_total{job="api",node="relay1",endpoint="heartbeat",code="500"}'
         values: '0+10x40'
-      - series: 'hbbr_sessions{job="hbbr",node="tether-desk",transport="ws"}'
+      - series: 'hbbr_sessions{job="hbbr",node="relay1",transport="ws"}'
         values: '200x40'
     alert_rule_test:
       - eval_time: 4m
         alertname: NodeDown
         exp_alerts:
-          - exp_labels: { severity: critical, job: node, node: tether-desk2 }
+          - exp_labels: { severity: critical, job: node, node: relay2 }
             exp_annotations:
-              summary: "tether-desk2 is not reachable"
-              description: "node_exporter on tether-desk2 has not answered for 2 minutes (host down, or for the other node its Caddy /_metrics path)."
+              summary: "relay2 is not reachable"
+              description: "node_exporter on relay2 has not answered for 2 minutes (host down, or for the other node its Caddy /_metrics path)."
       - eval_time: 1m
         alertname: NodeDown
         exp_alerts: []
       - eval_time: 2m
         alertname: RelayFailover
         exp_alerts:
-          - exp_labels: { severity: critical, job: hbbs, node: tether-desk2 }
+          - exp_labels: { severity: critical, job: hbbs, node: relay2 }
             exp_annotations:
-              summary: "hbbs on tether-desk2 hands out backup relays"
+              summary: "hbbs on relay2 hands out backup relays"
               description: "No primary relay is healthy: new sessions go over the backup relay."
       - eval_time: 3m
         alertname: RelayUnhealthy
         exp_alerts:
-          - exp_labels: { severity: critical, job: hbbs, node: tether-desk2, relay: tether-desk.duckdns.org, role: primary }
+          - exp_labels: { severity: critical, job: hbbs, node: relay2, relay: relay1.example.com, role: primary }
             exp_annotations:
-              summary: "relay tether-desk.duckdns.org unhealthy (seen by hbbs on tether-desk2)"
-              description: "The primary relay tether-desk.duckdns.org has failed hbbs's 3 s health check for a minute; hbbs does not hand it out."
+              summary: "relay relay1.example.com unhealthy (seen by hbbs on relay2)"
+              description: "The primary relay relay1.example.com has failed hbbs's 3 s health check for a minute; hbbs does not hand it out."
       - eval_time: 20m
         alertname: DiskAlmostFull
         exp_alerts:
-          - exp_labels: { severity: warning, job: node, node: tether-desk, mountpoint: /, fstype: xfs }
+          - exp_labels: { severity: warning, job: node, node: relay1, mountpoint: /, fstype: xfs }
             exp_annotations:
-              summary: "/ on tether-desk is 90% full"
+              summary: "/ on relay1 is 90% full"
               description: "Over 85 % used. tether-api refuses uploads below 2 GiB free; Prometheus keeps 30 days."
       - eval_time: 15m
         alertname: ApiErrors
         exp_alerts:
-          - exp_labels: { severity: warning, node: tether-desk }
+          - exp_labels: { severity: warning, node: relay1 }
             exp_annotations:
-              summary: "tether-api on tether-desk: 50% of requests fail with 5xx"
+              summary: "tether-api on relay1: 50% of requests fail with 5xx"
               description: "Check journalctl -u tether-api (500 internal, 503 busy or admin disabled, 507 storage)."
       - eval_time: 15m
         alertname: HbbrSaturated
         exp_alerts:
-          - exp_labels: { severity: warning, node: tether-desk }
+          - exp_labels: { severity: warning, node: relay1 }
             exp_annotations:
-              summary: "hbbr on tether-desk near its limit (200)"
+              summary: "hbbr on relay1 near its limit (200)"
               description: "Over 150 relayed sessions (tune to the node's bandwidth: a CX23 has ~1 Gbit/s shared) or over 80 % of its file descriptors."
       - eval_time: 15m
         alertname: CertificateExpiringSoon
         exp_alerts:
-          - exp_labels: { severity: warning, job: probe, node: tether-desk, instance: "https://tether-desk.duckdns.org/readyz/relay" }
+          - exp_labels: { severity: warning, job: probe, node: relay1, instance: "https://relay1.example.com/readyz/relay" }
             exp_annotations:
-              summary: "TLS certificate of https://tether-desk.duckdns.org/readyz/relay expires in 9d 23h 45m 0s"
+              summary: "TLS certificate of https://relay1.example.com/readyz/relay expires in 9d 23h 45m 0s"
               description: "Caddy renews 30 days ahead: renewal has failed for over two weeks. Check tether-https logs (TLS-ALPN-01 on 443)."
   - interval: 1m
     input_series:
@@ -81,9 +81,9 @@ tests:
         values: '0+3750000000x40'
       - series: 'node_network_speed_bytes{job="node",node="relay3",device="eth0"}'
         values: '125000000x40'
-      - series: 'hbbs_connections{job="hbbs",node="tether-desk",transport="ws"}'
+      - series: 'hbbs_connections{job="hbbs",node="relay1",transport="ws"}'
         values: '16000x40'
-      - series: 'node_netstat_TcpExt_ListenOverflows{job="node",node="tether-desk"}'
+      - series: 'node_netstat_TcpExt_ListenOverflows{job="node",node="relay1"}'
         values: '0 0 0 0 0 120 120 120 120 120'
     alert_rule_test:
       - eval_time: 30m
@@ -96,49 +96,49 @@ tests:
       - eval_time: 35m
         alertname: CapacitySignalling
         exp_alerts:
-          - exp_labels: { severity: warning, node: tether-desk }
+          - exp_labels: { severity: warning, node: relay1 }
             exp_annotations:
-              summary: "tether-desk holds 16000 WebSockets"
+              summary: "relay1 holds 16000 WebSockets"
               description: "Every front holds every device. The plan is 10 000 devices with 2x burst room per front (docs/scaling.md): more than 15 000 means the device count has outgrown it."
       - eval_time: 6m
         alertname: ListenQueueOverflow
         exp_alerts:
-          - exp_labels: { severity: warning, job: node, node: tether-desk }
+          - exp_labels: { severity: warning, job: node, node: relay1 }
             exp_annotations:
-              summary: "tether-desk dropped 120 incoming connections (listen queue full)"
+              summary: "relay1 dropped 120 incoming connections (listen queue full)"
               description: "A reconnect storm overflowed a listen backlog: check somaxconn (sysctl 90-tether.conf) and the front end's backlog."
   - interval: 1m
     input_series:
-      - series: 'tether_api_release_generation{job="api",node="tether-desk"}'
+      - series: 'tether_api_release_generation{job="api",node="relay1"}'
         values: '5x20'
-      - series: 'hbbs_release_generation{job="hbbs",node="tether-desk"}'
+      - series: 'hbbs_release_generation{job="hbbs",node="relay1"}'
         values: '4x20'
-      - series: 'tether_api_release_generation{job="api",node="tether-desk2"}'
+      - series: 'tether_api_release_generation{job="api",node="relay2"}'
         values: '5x20'
-      - series: 'hbbs_release_generation{job="hbbs",node="tether-desk2"}'
+      - series: 'hbbs_release_generation{job="hbbs",node="relay2"}'
         values: '5x20'
-      - series: 'tether_api_release_index_serial{job="api",node="tether-desk",channel="stable"}'
+      - series: 'tether_api_release_index_serial{job="api",node="relay1",channel="stable"}'
         values: '7x20'
-      - series: 'tether_api_release_index_serial{job="api",node="tether-desk2",channel="stable"}'
+      - series: 'tether_api_release_index_serial{job="api",node="relay2",channel="stable"}'
         values: '6x20'
       # 6 days left at 70m; the relay with the later index does not hide it, releases.json (index="") is not this rule's.
-      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk",channel="stable",index="monitor"}'
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="relay1",channel="stable",index="monitor"}'
         values: '522600x80'
-      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk2",channel="stable",index="monitor"}'
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="relay2",channel="stable",index="monitor"}'
         values: '2592000x80'
-      - series: 'tether_api_release_index_expires_timestamp{job="api",node="tether-desk",channel="stable",index=""}'
+      - series: 'tether_api_release_index_expires_timestamp{job="api",node="relay1",channel="stable",index=""}'
         values: '2592000x80'
-      - series: 'tether_api_devices_update_state{job="api",node="tether-desk",state="failed"}'
+      - series: 'tether_api_devices_update_state{job="api",node="relay1",state="failed"}'
         values: '5x40'
-      - series: 'tether_api_devices_update_state{job="api",node="tether-desk",state="idle"}'
+      - series: 'tether_api_devices_update_state{job="api",node="relay1",state="idle"}'
         values: '95x40'
     alert_rule_test:
       - eval_time: 3m
         alertname: ReleaseGenerationMismatch
         exp_alerts:
-          - exp_labels: { severity: warning, node: tether-desk }
+          - exp_labels: { severity: warning, node: relay1 }
             exp_annotations:
-              summary: "tether-desk: hbbs does not push the current release generation"
+              summary: "relay1: hbbs does not push the current release generation"
               description: "tether-api is at another release generation than hbbs for 2 minutes: the push hint is broken (hbbs cannot read /var/lib/tether-api/release-generation: group tether-api, restart hbbs). Devices still learn of releases from the heartbeat within 15 minutes."
       - eval_time: 5m
         alertname: ReleaseIndexMismatch
@@ -170,3 +170,66 @@ tests:
             exp_annotations:
               summary: "5% of active devices report a failed update"
               description: "Downloads or verification fail on many devices: a bad upload (sha256 or signature), a blocked CDN without relay fallback, or 503s from the download cap. Consider halting the rollout (Tether Manage › Releases › Rollouts)."
+  # The other node's prober stops: its series are gone, only up is left. One alert, not one per probe.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="probe",node="relay1",probe="readyz",probe_from="relay2"}'
+        values: '1 1 0x20'
+      - series: 'up{job="probe",node="relay1",probe="policy",probe_from="relay2"}'
+        values: '1 1 0x20'
+      - series: 'up{job="probe",node="relay2",probe="readyz",probe_from="relay1"}'
+        values: '1x22'
+      - series: 'probe_success{job="probe",node="relay1",probe="readyz",probe_from="relay2"}'
+        values: '1 1 stale'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ProbeNotRunning
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ProbeFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ProbeNotRunning
+        exp_alerts:
+          - exp_labels: { severity: warning, node: relay2, probe_from: relay2 }
+            exp_annotations:
+              summary: "no outside checks from relay2"
+              description: "blackbox_exporter on relay2 has not answered for 5 minutes: the relay it probes is not checked from outside, its certificate included. Check systemctl status blackbox_exporter there."
+  # Cloud VMs: a network card without a speed (-1, or no series), and 1 GB of memory. The large node has 64 GB.
+  - interval: 1m
+    input_series:
+      - series: 'node_network_transmit_bytes_total{job="node",node="vm1",device="eth0"}'
+        values: '0+3750000000x40'
+      - series: 'node_network_speed_bytes{job="node",node="vm1",device="eth0"}'
+        values: '-125000x40'
+      - series: 'node_network_transmit_bytes_total{job="node",node="vm2",device="eth0"}'
+        values: '0+3750000000x40'
+      - series: 'node_network_transmit_bytes_total{job="node",node="vm3",device="eth0"}'
+        values: '0+375000000x40'
+      - series: 'node_memory_MemAvailable_bytes{job="node",node="vm1"}'
+        values: '4e8x40'
+      - series: 'node_memory_MemTotal_bytes{job="node",node="vm1"}'
+        values: '1e9x40'
+      - series: 'node_memory_MemAvailable_bytes{job="node",node="large"}'
+        values: '3.2e10x40'
+      - series: 'node_memory_MemTotal_bytes{job="node",node="large"}'
+        values: '6.4e10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CapacityEgress
+        exp_alerts:
+          - exp_labels: { severity: warning, node: vm1 }
+            exp_annotations:
+              summary: "vm1 sends 50% of its port"
+              description: "Over 40 % for 15 minutes: after a location failure the remaining relays would run above 65 %. Add a relay node (docs/scaling.md)."
+          - exp_labels: { severity: warning, node: vm2 }
+            exp_annotations:
+              summary: "vm2 sends 50% of its port"
+              description: "Over 40 % for 15 minutes: after a location failure the remaining relays would run above 65 %. Add a relay node (docs/scaling.md)."
+      - eval_time: 35m
+        alertname: CapacityMemory
+        exp_alerts:
+          - exp_labels: { severity: warning, job: node, node: large }
+            exp_annotations:
+              summary: "large uses 50% of its memory"
+              description: "Over 40 % for 30 minutes: a reconnect burst (2x WebSockets) or a failover would not fit under 65 %."

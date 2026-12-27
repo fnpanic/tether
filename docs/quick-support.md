@@ -1,7 +1,8 @@
 # TetherQS — customer quick-support module
 
 TetherQS (`apps/quick`) is the small program a customer downloads and starts when they need help.
-It is one portable `TetherQS.exe`: no installer, no admin rights, no service, no tray. It shows an
+It is one portable `TetherQS.exe`: no installer, no admin rights, no service, no tray, no start with Windows
+(except once, [after a restart](#after-a-restart), when the customer asked for it). It shows an
 ID and a one-time password; the technician connects to it from the Tether technician app.
 
 It runs the same RustDesk core as the technician app (`vendor/rustdesk`, Tauri bridge
@@ -63,8 +64,9 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    **Chat** (tab next to Permissions on the card): each message from the technician restores the
    window if it is minimized, switches to the Chat tab, shows a short notice and flashes the
    taskbar button (TetherQS does not take the focus). The customer can reply there.
-   The one-time password changes as soon as it has let someone in, so within one session nothing
-   asks again: the host lets the same technician window back in with the same session key and
+   The one-time password changes as soon as it has let someone in, and again when the last screen
+   session ends or drops, so a password read on the screen during a session does not work afterwards.
+   Within one session nothing asks again: the host lets the same technician window back in with the same session key and
    companion secret after a dropped connection or a reloaded window (whether the session was
    accepted by click or by password), while the session runs and for up to 2 minutes after its
    connection ended. The returning connection keeps the permissions the customer last set, and
@@ -126,7 +128,7 @@ pipe names carry the user's SID (`\\.\pipe\Tether-QS-<SID>\query…`; `IPC_SCOPE
 
 Networking is the technician app's 443-only policy (copied `netpolicy.rs`): WebSocket/TLS to the
 relay, plus the direct paths beside it (LAN, WebRTC with STUN/TURN on UDP 21116) when no proxy is
-in use and policy `network.direct` allows them ([corporate-networks.md](corporate-networks.md)); system proxy (env, WinHTTP static/PAC/WPAD) detected and refreshed every
+in use and policy `network.direct` allows them ([corporate-networks.md](corporate-networks.md)); system proxy (env, WinHTTP static/PAC/WPAD; Mac: static/PAC; [sign-in](corporate-networks.md#proxies-that-want-a-sign-in)) detected and refreshed every
 minute. Policy, heartbeat, update, custom app and diagnostics requests take the technician app's routes
 (`policy::http`): through that proxy, then direct; to a relay on port 443, then TLS on port 80. The
 route that worked last is tried first. Certificates are always checked against the system's trust store,
@@ -176,6 +178,36 @@ second user's TetherQS found the first one's pipe and closed.
 - One TetherQS per user: a second start in the same Windows session shows the open window. In
   another session of the same user a message says that it already runs there.
 - macOS: two users of one Mac still get the same ID, so only one of them should run TetherQS at a time.
+
+## After a restart
+
+A technician can restart the computer from the session (**Remote actions → Restart**) while the
+customer's **Restart this computer** switch is on. TetherQS then ends with the session. From 0.8.0 on
+Windows the customer can switch on **Open TetherQS again after the restart** below it, on the request or
+during the session. It is off by default, belongs to that one session (also after its connection dropped
+and came back) and works once.
+
+When that technician starts the restart, TetherQS puts itself on the user's once-only start list
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce`, value `Tether-QS`,
+`apps/quick/src-tauri/src/after_restart.rs`). Windows takes the entry off the list at the next sign-in
+of this user, before it runs it. TetherQS opens with the **same ID**, a **new one-time password** and
+without admin access: the technician needs the customer's Accept or the new password, as for any session.
+
+Nothing stays behind:
+
+- The entry carries the time of the restart. It opens TetherQS only when the computer really started
+  after that time and the sign-in is within an hour of it. After a sign-out without a restart Windows
+  uses the entry up at the next sign-in (up to about a minute after it) and nothing opens.
+- When Windows refuses the restart, the entry goes at once; when the restart has not come after a
+  minute, or TetherQS is started by hand, it goes too. When TetherQS closes before that (by the customer, or
+  policy `customer.close-after-session`), it takes the entry with it unless Windows is shutting down.
+- With **Restart this computer** off, by the customer or by policy `permission.restart`, the restart is
+  refused before an entry is written, and the switch is not there.
+
+The switch is not shown on a Mac, when TetherQS runs as another user than the one signed in, and
+when its path is too long for the list (260 characters with its arguments). Where the organisation has
+switched the list off (Windows policy "Do not process the run once list"), nothing opens and the entry
+stays until the next start of TetherQS by hand. Test in the VM: `apps/desktop/e2e/vm-restart-e2e.mjs`.
 
 ## Admin access (UAC)
 
@@ -235,7 +267,7 @@ defaults and make no policy/heartbeat requests.
 | Key | Effect in TetherQS |
 | --- | --- |
 | `customer.title` | Window title / company name in the title bar |
-| `customer.accent-color` | Accent colour (`#rrggbb`, invalid values fall back to the default) |
+| `customer.accent-color` | Accent colour (`#rrggbb`, invalid values fall back to the default). Links and the focus ring use it only where it has 4.5:1 contrast to the background, otherwise the built-in blue |
 | `customer.welcome` | Text above the ID |
 | `customer.close-after-session` | Quit 2 s after the last session ends |
 | `customer.elevate` | Offer **Allow admin access** |

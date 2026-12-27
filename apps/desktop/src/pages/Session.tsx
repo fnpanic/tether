@@ -20,6 +20,7 @@ import {
   Scan,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Video,
   X,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import { WindowsSessions } from "../components/WindowsSessions";
 import { FileTransfer } from "./FileTransfer";
 import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
 import { canRetry, classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
+import { warningKey } from "../lib/power";
 import { passwordWhy, RESUME_GRACE_MS } from "../lib/login";
 import { SWITCH_LIMIT_MIN, windowGate, type WinQuestion, type WinSession } from "../lib/winsession";
 import { errorText, isOn, usePolicy } from "../lib/policy";
@@ -43,6 +45,7 @@ import { HealthSection, useStatusHost } from "../components/hosts/Health";
 import { AgentDialog } from "../components/AgentDialog";
 import { AGENT_MENU, agentMenu } from "../lib/agent";
 import { loadPerms, useAgentBuild, usePerms } from "../lib/signin";
+import { sessionOptions, TOGGLES, type SessionOption } from "../lib/sessionOptions";
 import { ADMIN_ON, elevationError, hostNote, NOTE_TEXT, UAC_SETTLE_MS, uacOutcome, type HostNote } from "../lib/elevation";
 
 interface Display {
@@ -50,6 +53,8 @@ interface Display {
   y: number;
   width: number;
   height: number;
+  /** The pointer is part of the host's picture. */
+  cursor_embedded?: boolean;
 }
 
 interface PeerInfo {
@@ -60,6 +65,7 @@ interface PeerInfo {
   current_display: number;
   /** The remote side runs as a service (SYSTEM): Ctrl+Alt+Del, lock screen and UAC work. */
   sas_enabled?: boolean;
+  can_block_input?: boolean;
 }
 
 interface Quality {
@@ -163,6 +169,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const [kbd, setKbd] = useState<KbdSettings | null>(null);
   // The person at the remote computer turned "Control mouse and keyboard" off.
   const [controlOff, setControlOff] = useState(false);
+  // Session options (toolbar): this side's switches, what the host's person or policy turned off, and
+  // whether the host blocks its own mouse and keyboard (only the host's answer changes that).
+  const [toggles, setToggles] = useState<Record<string, boolean>>({});
+  const [denied, setDenied] = useState<string[]>([]);
+  const [blocked, setBlocked] = useState(false);
+  const readToggles = () =>
+    Promise.all(TOGGLES.map(async (name) => [name, await invoke<boolean>("session_get_toggle", { key, name })] as const)).then((all) => setToggles(Object.fromEntries(all)), () => {});
+  const toggle = (name: string) => act(invoke<boolean>("session_toggle", { key, name }).then((on) => setToggles((v) => ({ ...v, [name]: on }))));
   // Windows admin prompt notices from a TetherQS host (lib/elevation); the session goes on.
   const [notes, setNotes] = useState<HostNote[]>([]);
   const notesRef = useRef(notes);
@@ -334,6 +348,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           break;
         case "peer_info":
           setInfo(p);
+          // The host ends a block with the connection it was asked on.
+          setBlocked(false);
+          readToggles();
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
           invoke("session_apply_fluxrt", { key }).then(() => askFps(pace.current.fps, true), () => {});
           if (p.displays?.length) {
@@ -370,6 +387,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           break;
         case "permission":
           if (p.name === "keyboard") setControlOff(!p.value);
+          setDenied((d) => d.filter((n) => n !== p.name).concat(p.value ? [] : [p.name]));
           if (p.name !== "recording" || recRef.current.state !== "pending") break;
           // The host user answered our request (see cm_record_consent).
           if (p.value) startRecording();
@@ -378,12 +396,15 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             toast.show(t("rec.declined"));
           }
           break;
+        case "block_input":
+          setBlocked(!!p.on);
+          break;
         case "displays":
           setInfo((i) => (i ? { ...i, displays: p.displays } : i));
           break;
         case "switch_display":
           setDisplayIdx(p.display);
-          setDisplay({ x: p.x, y: p.y, width: p.width, height: p.height });
+          setDisplay({ x: p.x, y: p.y, width: p.width, height: p.height, cursor_embedded: p.cursor_embedded });
           pipeRef.current?.setDisplay(p.display);
           break;
         case "close_success": // the first picture
@@ -534,9 +555,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     if (type === "info" && title === "tether-own-window") return toast.show(fromCore(text));
     // Files copied here or there did not all arrive on the Mac they were pasted on.
     if (type === "info" && title === "tether-paste-failed") return toast.show(fromCore(text), 8000);
+    // The host could not block its mouse and keyboard, or not free them; the session goes on.
+    if (title === "Block user input") return toast.show(t("opt.block.failed", { why: fromCore(text) }), 8000);
+    if (title === "Unblock user input") return toast.show(t("opt.unblock.failed", { why: fromCore(text) }), 8000);
     if (type === "connecting") return setPhase({ kind: "connecting", text: failureText(text) || t("connecting") });
     if (type === "success" || type === "info" || type === "nocancel-info") return;
     if (text.toLowerCase().includes("waiting") || type.includes("wait")) return setPhase({ kind: "connecting", text: t("waiting") });
+    setDenied([]); // the next connection reports its own
     // Only a session that was working reconnects on its own; a first connect shows the error.
     if (everConnected.current) {
       const step = onFailure(series.current, classify({ type, title, text, retry }), Date.now(), limitMin.current || (gate.held === "switching" ? SWITCH_LIMIT_MIN : 0));
@@ -840,20 +865,23 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     <div className="dark relative flex h-full flex-col bg-black text-white">
       {/* stage */}
       <div ref={stageRef} className={`relative min-h-0 flex-1 ${fit === "original" ? "overflow-auto" : "overflow-hidden"} grid place-items-center`}>
-        <canvas
-          key={useGl ? "gl" : "2d"}
-          ref={canvasRef}
-          tabIndex={0}
-          style={{
-            cursor,
-            touchAction: "none", // a finger or pen drags on the remote computer; the browser would pan and cancel it
-            ...(fit === "fit"
-              ? fitSize(frameSize, stage)
-              : { width: frameSize.w / devicePixelRatio, height: frameSize.h / devicePixelRatio }),
-            opacity: connected && frameSize.w ? 1 : phase.kind === "reconnecting" ? 0.35 : 0,
-          }}
-          className="block outline-none transition-opacity duration-300"
-        />
+        <div className="relative">
+          <canvas
+            key={useGl ? "gl" : "2d"}
+            ref={canvasRef}
+            tabIndex={0}
+            style={{
+              cursor: viewOnly ? "default" : cursor, // the remote pointer is drawn by itself then
+              touchAction: "none", // a finger or pen drags on the remote computer; the browser would pan and cancel it
+              ...(fit === "fit"
+                ? fitSize(frameSize, stage)
+                : { width: frameSize.w / devicePixelRatio, height: frameSize.h / devicePixelRatio }),
+              opacity: connected && frameSize.w ? 1 : phase.kind === "reconnecting" ? 0.35 : 0,
+            }}
+            className="block outline-none transition-opacity duration-300"
+          />
+          <RemotePointer display={display} show={connected && !!frameSize.w && (viewOnly || !!toggles["show-remote-cursor"])} />
+        </div>
         {phase.kind === "reconnecting" ? (
           <ReconnectOverlay attempt={phase.attempt} text={phase.text} />
         ) : phase.kind !== "connected" || !frameSize.w ? (
@@ -865,10 +893,10 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             {t("rec.not")}
           </div>
         )}
-        {connected && (controlOff || notes.length > 0) && (
+        {connected && (controlOff || blocked || notes.length > 0) && (
           // Narrow window: lower while the "Keyboard: this window" note hangs below the toolbar.
           <div className={`pointer-events-none absolute top-16 left-1/2 z-10 flex w-max max-w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col items-center gap-2 ${local ? "max-[1100px]:top-[84px]" : ""}`}>
-            {[...(controlOff ? [t("control.off")] : []), ...notes.map((n) => NOTE_TEXT[n])].map((text) => (
+            {[...(controlOff ? [t("control.off")] : []), ...(blocked ? [t("opt.block.on")] : []), ...notes.map((n) => NOTE_TEXT[n])].map((text) => (
               <div key={text} role="status" data-testid="host-note" className="rounded-2xl border border-white/10 bg-black/75 px-4 py-2 text-center text-footnote text-white/85 backdrop-blur">
                 {text}
               </div>
@@ -1000,6 +1028,10 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             </TB>
           )}
           {kbd && <KeyboardMenu kbd={kbd} mac={/mac/i.test(info?.platform ?? "")} onChange={setKeyboard} onForceQuit={() => act(invoke("session_mac_force_quit", { key }))} onType={viewOnly || controlOff ? undefined : () => act(invoke("session_type_clipboard", { key }))} />}
+          <OptionsMenu
+            items={sessionOptions({ toggles, denied, blocked, viewOnly, controlOff, canBlock: !!info?.can_block_input })}
+            onToggle={(name) => (name === "block-input" ? act(invoke("session_toggle", { key, name: blocked ? "unblock-input" : "block-input" })) : toggle(name))}
+          />
           <ActionsMenu
             windows={(info?.platform ?? "").toLowerCase().startsWith("windows")}
             service={!!info?.sas_enabled}
@@ -1111,6 +1143,7 @@ function TB({ label, active, expanded, children, onClick }: { label: string; act
       aria-label={label}
       title={label}
       aria-expanded={expanded}
+      aria-pressed={expanded === undefined ? active : undefined}
       onClick={onClick}
       className={`no-drag relative grid h-9 min-w-9 place-items-center rounded-full px-2 transition ${active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
     >
@@ -1139,20 +1172,15 @@ export function fitSize(f: { w: number; h: number }, stage: { w: number; h: numb
 
 type KbdSettings = { dir: "pc-mac" | "mac-pc" | ""; shortcuts: boolean; system_keys: boolean; alt_tab_remote: boolean; hook: boolean };
 
-/** Keyboard: typing the clipboard (`onType`: none while the host takes no input), PC/Mac shortcut
- *  mapping, system keys (hook) and Alt+Tab. See docs/keyboard.md. */
-function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSettings; mac: boolean; onChange: (v: Partial<Record<"shortcuts" | "systemKeys" | "altTabRemote", boolean>>) => void; onForceQuit: () => void; onType?: () => void }) {
-  const [open, setOpen] = useState(false);
-  const item = (label: string, hint: string, on: boolean | null, run: () => void) => (
+/** One line of a toolbar menu; `on`: a switch and its state. */
+function MenuItem({ label, hint, on, disabled, onClick }: { label: string; hint: string; on: boolean | null; disabled?: boolean; onClick: () => void }) {
+  return (
     <button
-      key={label}
       role={on == null ? "menuitem" : "menuitemcheckbox"}
       aria-checked={on ?? undefined}
-      onClick={() => {
-        setOpen(false);
-        run();
-      }}
-      className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition hover:bg-white/10"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition hover:bg-white/10 disabled:pointer-events-none disabled:opacity-45"
     >
       <span className="mt-0.5 w-4 shrink-0">{on && <Check size={15} />}</span>
       <span className="flex flex-col">
@@ -1160,6 +1188,73 @@ function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSet
         <span className="text-footnote text-white/50">{hint}</span>
       </span>
     </button>
+  );
+}
+
+/** Sound, clipboard, files, pointer, block input: stays open, so that the new state is seen. */
+function OptionsMenu({ items, onToggle }: { items: SessionOption[]; onToggle: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="no-drag relative">
+      <TB label={t("opt")} active={open} expanded={open} onClick={() => setOpen(!open)}>
+        <SlidersHorizontal size={17} />
+      </TB>
+      {open && (
+        <div role="menu" className="animate-fade absolute right-0 top-11 z-30 max-h-[calc(100vh-7rem)] w-80 overflow-y-auto rounded-xl border border-white/10 bg-tile p-1 shadow-float" onMouseLeave={() => setOpen(false)}>
+          {items.map(({ name, ...i }) => (
+            <MenuItem key={name} {...i} onClick={() => onToggle(name)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The host's pointer over the picture (its parent has the picture's size). It has its own state:
+ *  positions come many times a second. Gone while this side's own mouse is over the picture and moves. */
+function RemotePointer({ display: d, show }: { display: Display; show: boolean }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [img, setImg] = useState<{ png: string; hotx: number; hoty: number; width: number; height: number } | null>(null);
+  const node = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const known = new Map<string, typeof img>();
+    const sub = subscribe("session", ({ name, payload: p }) => {
+      if (name === "cursor_position") setAt({ x: p.x, y: p.y });
+      else if (name === "peer_info") setAt(null);
+      else if (name === "cursor_data") (known.set(p.id, p), setImg(p));
+      else if (name === "cursor_id" && known.has(p.id)) setImg(known.get(p.id)!);
+    });
+    const own = () => setAt(null);
+    const picture = node.current!.parentElement!;
+    picture.addEventListener("pointermove", own);
+    return () => {
+      sub.off();
+      picture.removeEventListener("pointermove", own);
+    };
+  }, []);
+  const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+  const seen = show && !d.cursor_embedded && at && img && at.x >= d.x && at.y >= d.y && at.x < d.x + d.width && at.y < d.y + d.height;
+  return (
+    <span ref={node} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      {seen && (
+        <img
+          data-testid="remote-pointer"
+          alt=""
+          src={`data:image/png;base64,${img.png}`}
+          className="absolute max-w-none"
+          style={{ left: pct(at.x - d.x - img.hotx, d.width), top: pct(at.y - d.y - img.hoty, d.height), width: pct(img.width, d.width), height: pct(img.height, d.height) }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** Keyboard: typing the clipboard (`onType`: none while the host takes no input), PC/Mac shortcut
+ *  mapping, system keys (hook) and Alt+Tab. See docs/keyboard.md. */
+function KeyboardMenu({ kbd, mac, onChange, onForceQuit, onType }: { kbd: KbdSettings; mac: boolean; onChange: (v: Partial<Record<"shortcuts" | "systemKeys" | "altTabRemote", boolean>>) => void; onForceQuit: () => void; onType?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const item = (label: string, hint: string, on: boolean | null, run: () => void) => (
+    <MenuItem key={label} label={label} hint={hint} on={on} onClick={() => (setOpen(false), run())} />
   );
   return (
     <div className="no-drag relative">
@@ -1221,7 +1316,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
               onElevate,
               adminOn,
             )}
-          {item(t("actions.lock"), service ? t("actions.lock.hint") : t("actions.lock.no"), () => onAsk("lock"))}
+          {item(t("actions.lock"), service || !windows ? t("actions.lock.hint") : t("actions.lock.no"), () => onAsk("lock"))}
           {item(t("actions.restart"), t("actions.restart.hint"), () => onAsk("restart"))}
           {agent && item(AGENT_MENU, agent.hint, onAgent, agent.disabled)}
         </div>
@@ -1233,15 +1328,7 @@ function ActionsMenu({ windows, service, adminOn, onCad, onElevate, onAsk, agent
 function ConfirmAction({ what, windows, service, onCancel, onConfirm }: { what: "lock" | "restart"; windows: boolean; service: boolean; onCancel: () => void; onConfirm: () => void }) {
   const lock = what === "lock";
   const title = lock ? t("lock.title") : t("restart.title");
-  const text = lock
-    ? service
-      ? t("lock.service")
-      : windows
-        ? t("lock.qs")
-        : t("lock.other")
-    : service
-      ? t("restart.service")
-      : t("restart.qs");
+  const text = t(warningKey(what, windows, service));
   return (
     <div role="dialog" aria-label={title} className="animate-rise absolute left-1/2 top-16 z-30 w-[360px] -translate-x-1/2 rounded-2xl border border-white/10 glass p-4 text-center shadow-float">
       <div className="text-callout font-semibold">{title}</div>
@@ -1282,6 +1369,7 @@ function QualityMenu({ value, onChange, sharpen, onSharpen }: { value: string; o
                 onChange(q.value);
                 setOpen(false);
               }}
+              aria-pressed={q.value === value}
               className={`flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition hover:bg-white/10 ${q.value === value ? "bg-white/10" : ""}`}
             >
               <span className="text-caption font-normal">{q.label}</span>

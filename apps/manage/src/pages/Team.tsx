@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { host, inTauri, invoke, when, type RelayResult } from "../lib/ipc";
+import { host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type RelayResult } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
-import { emptyOidc, grantText, lockedOut, sameDoc, standardRoles, teamChanges, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
-import { ROLES, ROLE_TEXT, type Role } from "../lib/roles";
+import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
+import { isMe, ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
 import { Proposals, ProposeSheet, removeProposal, StaleTick, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
@@ -60,10 +60,56 @@ function TeamChangeList({ changes }: { changes: TeamChange[] }) {
   );
 }
 
+const NEEDS_080 = "Before such an entry is published, every relay and every copy of Tether Manage must run 0.8.0 or newer. An older relay refuses the document; an older Tether Manage can no longer open the new one. As long as one relay still has the old document, an older Tether Manage can publish that one again and undo the new one: publish until every relay has it.";
+
+/** The Tether Manage roles of one key entry. */
+function ManageRoles({ roles, onChange }: { roles: Role[]; onChange: (r: Role[]) => void }) {
+  return (
+    <fieldset className="text-caption">
+      <legend className="mb-1 font-semibold">Tether Manage roles</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {ROLES.map((r) => (
+          <label key={r} className="flex items-center gap-2">
+            <input type="checkbox" checked={roles.includes(r)} onChange={(e) => onChange(ROLES.filter((x) => (x === r ? e.target.checked : roles.includes(x))))} />
+            {ROLE_TEXT[r]}
+          </label>
+        ))}
+      </div>
+      <p className="mt-1 text-muted">For a person who uses Tether Manage with this key (a local account). The entry then has no team permission in the desktop app. No role signs or publishes: that needs the keys.</p>
+      {roles.length > 0 && <p className="mt-1 text-warn">{NEEDS_080}</p>}
+    </fieldset>
+  );
+}
+
+function EditManageRoles({ member, onSave, onClose }: { member: DocMember; onSave: (r: Role[]) => void; onClose: () => void }) {
+  const [roles, setRoles] = useState<Role[]>(member.manage ?? []);
+  const emptied = !roles.length && !!member.manage?.length;
+  return (
+    <Modal
+      onClose={onClose}
+      width={560}
+      title={<h2 className="text-headline font-semibold">{member.name}</h2>}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={emptied} onClick={() => onSave(roles)}>
+            Use these roles
+          </Button>
+        </div>
+      }
+    >
+      <ManageRoles roles={roles} onChange={setRoles} />
+      {emptied && <p className="mt-2 text-caption text-warn">Without a role this would be a technician entry, which sees the device list and shared tags and can create invitations. To take the person's access away, cancel and remove the entry.</p>}
+      {roles.length > 0 && !member.manage?.length && <p className="mt-2 text-caption text-warn">The entry loses its team permissions and customers.</p>}
+    </Modal>
+  );
+}
+
 function AddMember({ members, onAdd, onClose }: { members: DocMember[]; onAdd: (m: DocMember) => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [service, setService] = useState(false);
+  const [roles, setRoles] = useState<Role[]>([]);
   const [fp, setFp] = useState<string | null>(null);
   const nameErr = name ? nameProblem(name.trim()) : null;
   const keyErr = key.trim() ? keyProblem(key, members) : null;
@@ -80,13 +126,13 @@ function AddMember({ members, onAdd, onClose }: { members: DocMember[]; onAdd: (
       title={
         <>
           <h2 className="text-headline font-semibold">Add a key entry</h2>
-          <p className="mt-1 text-caption text-muted">A service (the bridge, a script) or a break-glass technician who works with a key instead of signing in. The app shows its public key and fingerprint under Team; compare the fingerprint.</p>
+          <p className="mt-1 text-caption text-muted">A service (the bridge, a script), a break-glass technician who works with a key instead of signing in, or a person's local account for Tether Manage. The app shows its public key and fingerprint under Team; compare the fingerprint.</p>
         </>
       }
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!ok} onClick={() => onAdd({ name: name.trim(), key: key.replace(/\s+/g, ""), write: false, audit: false, sbom: true, agent: false, customers: ["*"], service })}>
+          <Button variant="primary" disabled={!ok} onClick={() => onAdd(withManage({ name: name.trim(), key: key.replace(/\s+/g, ""), write: false, audit: false, sbom: true, agent: false, customers: ["*"], service }, roles))}>
             Add
           </Button>
         </div>
@@ -106,7 +152,11 @@ function AddMember({ members, onAdd, onClose }: { members: DocMember[]; onAdd: (
             Fingerprint <code className="select-text font-mono font-semibold">{fp}</code>
           </p>
         )}
-        <Toggle label="Service entry (keeps working with sign-in only)" checked={service} onChange={setService} />
+        <label className="flex items-center gap-3 text-caption">
+          <Toggle label="Service entry (keeps working with sign-in only)" checked={service} onChange={setService} />
+          Service entry (keeps working with sign-in only)
+        </label>
+        <ManageRoles roles={roles} onChange={setRoles} />
       </div>
     </Modal>
   );
@@ -155,17 +205,19 @@ export function Team() {
   const { state, can, toast } = useApp();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // In the app's state: unpublished changes are still here after a visit to another page.
-  const { teamDraft, setTeamDraft } = useApp();
+  const { teamDraft, setTeamDraft, teamEdited } = useApp();
   const draft = teamDraft?.doc ?? null;
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [rolesOf, setRolesOf] = useState<number | null>(null);
   const [newRole, setNewRole] = useState("");
   const [newDeny, setNewDeny] = useState("");
   const [sheet, setSheet] = useState<"publish" | "propose" | null>(null);
   const [reviewing, setReviewing] = useState<Proposal | null>(null);
   const proposals = useProposals("team", can("read-proposals-policy"));
-  const fps = useFingerprints(draft?.members.map((m) => m.key) ?? []);
+  const fps = useFingerprints([loaded?.doc, ...(loaded?.split.map((s) => s.doc) ?? []), draft].flatMap((d) => d?.members.map((m) => m.key) ?? []));
+  const fp = (key: string) => fps[key] ?? "…";
 
   const load = (discard = false) => {
     setError(null);
@@ -193,6 +245,13 @@ export function Team() {
   const changed = useRef(false);
   changed.current = !!draft && (!loaded || dirty);
   useEffect(() => () => void (changed.current || setTeamDraft(null)), []);
+  // Until the relays' document is there to compare, a draft kept from an earlier visit counts as changed.
+  teamEdited.current = !!draft && (!loaded || !sameDoc(loaded.doc, draft)) && !(teamDraft?.proposed && sameDoc(teamDraft.proposed, draft));
+  // Its proposal is gone from the relays: the draft is only here again.
+  useEffect(() => {
+    const waiting = proposals.list;
+    if (waiting) setTeamDraft((d) => (d?.proposed && !waiting.some((p) => !p.unreadable && sameDoc(p.doc, d.proposed!)) ? { ...d, proposed: undefined } : d));
+  }, [proposals.list]);
   const reloadAll = async () => {
     if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
@@ -201,18 +260,24 @@ export function Team() {
   const edit = (f: (d: TeamDoc) => TeamDoc) => setTeamDraft((t) => t && { ...t, doc: f(t.doc) });
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
-  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft)] : [];
-  const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft) })) : [];
+  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft, fp)] : [];
+  const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft, fp) })) : [];
   const older = loaded?.differ.filter((s) => !split.some((x) => x.server === s)) ?? [];
-  const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
+  const all = [...changes, ...split.flatMap((s) => s.changes)];
+  const mustTick = all.some((c) => c.confirm);
+  const mustCompare = all.some((c) => c.newKey);
   const reviewed = loaded ? [loaded.doc, ...loaded.split.map((s) => s.doc)] : [];
   const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
+  const [compared, setCompared] = useState(false);
   // Publishing it can undo a newer change.
   const stale = !!(loaded && teamDraft && changes.length && loaded.base !== teamDraft.base);
   const [staleOk, setStaleOk] = useState(false);
+  // The first entry with Tether Manage roles: older versions refuse the whole document.
+  const needs080 = !!(loaded && draft && hasManageEntries(draft) && !hasManageEntries(loaded.doc));
+  const [ok080, setOk080] = useState(false);
   // A tick covers only the changes it was set for.
-  useEffect(() => (setTicked(false), setStaleOk(false)), [loaded]);
+  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false)), [loaded]);
   const out = draft ? lockedOut(draft) : [];
   const editable = can("sign") || can("propose-team");
 
@@ -226,12 +291,12 @@ export function Team() {
           <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => (accept(), setSheet("publish"), load())} title={problem ?? undefined}>
             Sign and publish…
           </Button>
+        ) : can("propose-team") ? (
+          <Button variant="primary" disabled={!dirty || !!problem} onClick={() => setSheet("propose")} title={problem ?? "Stored for a key holder to sign and publish"}>
+            Propose…
+          </Button>
         ) : (
-          can("propose-team") && (
-            <Button variant="primary" disabled={!dirty || !!problem} onClick={() => setSheet("propose")} title={problem ?? "Stored for a key holder to sign and publish"}>
-              Propose…
-            </Button>
-          )
+          SERVICE && <span className="text-caption text-muted">{SIGN_ON_PC}</span>
         )}
       </PageHeader>
       <ErrorText error={error} />
@@ -249,12 +314,14 @@ export function Team() {
               }
             : undefined
         }
+        start={(p) => setTeamDraft({ doc: p.doc as TeamDoc, base: p.base })}
+        dirty={teamEdited.current}
       />
       {reviewing && (
         <p className="mb-4 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the proposal of {reviewing.author.name} ({when(reviewing.created)})
           {reviewing.stale.length > 0 && <span className="text-warn"> · it was not started from what is live now</span>}
-          {state.signin.upn && reviewing.author.upn === state.signin.upn && <span className="text-warn"> · you proposed it yourself</span>}
+          {isMe(state.signin, reviewing.author) && <span className="text-warn"> · you proposed it yourself</span>}
         </p>
       )}
       {loaded && !loaded.signed && (
@@ -378,11 +445,16 @@ export function Team() {
                 <Plus size={16} /> Add key entry
               </Button>
             </div>
-            <p className="mt-1 text-caption text-muted">Apps that work with their own key: services (the bridge, scripts) and, until everyone signs in, technicians.</p>
+            <p className="mt-1 text-caption text-muted">Who works with an own key: services (the bridge, scripts), local accounts with Tether Manage roles and, until everyone signs in, technicians.</p>
             <Table head={["Name", "Fingerprint", "write", "audit", "sbom", "agent", "Customers", "Service", ""]} empty={!draft.members.length && "No key entries."}>
               {draft.members.map((m, i) => (
                 <tr key={m.key}>
-                  <td className="font-semibold">{m.name}</td>
+                  <td>
+                    <span className="font-semibold">{m.name}</span>
+                    <button type="button" aria-label={`${m.name}: Tether Manage roles`} className="block text-left text-footnote text-muted underline" onClick={() => setRolesOf(i)}>
+                      {m.manage?.length ? `Manage: ${manageText(m.manage)}` : "Manage roles…"}
+                    </button>
+                  </td>
                   <td>
                     <code className="select-text font-mono text-footnote" title={m.key}>
                       {fps[m.key] ?? "…"}
@@ -390,11 +462,11 @@ export function Team() {
                   </td>
                   {(["write", "audit", "sbom", "agent"] as const).map((k) => (
                     <td key={k}>
-                      <Toggle label={`${m.name}: ${k}`} checked={m[k]} onChange={(v) => setMember(i, { [k]: v })} />
+                      <Toggle label={`${m.name}: ${k}`} checked={m[k]} disabled={!!m.manage?.length} onChange={(v) => setMember(i, { [k]: v })} />
                     </td>
                   ))}
                   <td>
-                    <TextField aria-label={`${m.name}: customers`} value={m.customers.join(", ")} onChange={(e) => setMember(i, { customers: patterns(e.target.value) })} />
+                    <TextField aria-label={`${m.name}: customers`} disabled={!!m.manage?.length} value={m.customers.join(", ")} onChange={(e) => setMember(i, { customers: patterns(e.target.value) })} />
                   </td>
                   <td>
                     <Toggle label={`${m.name} is a service`} checked={m.service} onChange={(v) => setMember(i, { service: v })} />
@@ -410,6 +482,16 @@ export function Team() {
           </Card>
         </fieldset>
       )}
+      {rolesOf !== null && draft?.members[rolesOf] && (
+        <EditManageRoles
+          member={draft.members[rolesOf]}
+          onClose={() => setRolesOf(null)}
+          onSave={(r) => {
+            edit((d) => ({ ...d, members: d.members.map((x, j) => (j === rolesOf ? withManage(x, r) : x)) }));
+            setRolesOf(null);
+          }}
+        />
+      )}
       {adding && draft && (
         <AddMember
           members={draft.members}
@@ -420,19 +502,20 @@ export function Team() {
           }}
         />
       )}
-      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={proposals.load} />}
-      {sheet === "publish" && loaded && draft && (
+      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={() => (setTeamDraft((t) => t && { ...t, proposed: t.doc }), proposals.load())} />}
+      {!SERVICE && sheet === "publish" && loaded && draft && (
         <PublishSheet
           title="Sign and publish the team document"
           action="Sign and publish"
-          blocked={(mustTick && !ticked) || (stale && !staleOk) || !!notice}
+          blocked={(mustTick && !ticked) || (mustCompare && !compared) || (stale && !staleOk) || (needs080 && !ok080) || !!notice}
+          relayWarning={(r) => (hasManageEntries(draft) && !r.detail?.manage_entries ? "This relay is older than 0.8.0 and refuses this document: update it first." : null)}
           run={async (skip) => {
             const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip, reviewed }).catch(async (e) => {
               await load();
               throw e;
             });
             if (r.relays.some((x) => x.ok) && reviewing) {
-              removeProposal(reviewing).then(proposals.load, () => {});
+              removeProposal(reviewing).then(proposals.load, (e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
               setReviewing(null);
             }
             load(true);
@@ -441,7 +524,9 @@ export function Team() {
           onClose={() => {
             setSheet(null);
             setTicked(false);
+            setCompared(false);
             setStaleOk(false);
+            setOk080(false);
           }}
           warning={
             <>
@@ -463,6 +548,18 @@ export function Team() {
             </div>
           ))}
           {stale && <StaleTick what={reviewing ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
+          {needs080 && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={ok080} onChange={(e) => setOk080(e.target.checked)} />
+              This is the first document with Tether Manage roles for a key entry. Every relay and every copy of Tether Manage runs 0.8.0 or newer: older ones refuse the document.
+            </label>
+          )}
+          {mustCompare && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={compared} onChange={(e) => setCompared(e.target.checked)} />
+              I compared the fingerprint with the person, for every added or replaced key above: by phone or in person, not through the way the key came.
+            </label>
+          )}
           {mustTick && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />

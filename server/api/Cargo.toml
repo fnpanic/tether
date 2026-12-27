@@ -42,13 +42,17 @@ opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
 
+# teamaudit.rs is also part of Tether Manage's service build, which sets it (apps/manage/src-tauri/build.rs).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tether_service)"] }
+
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
 
 # tiny_http with a bounded body drain (patched/tiny_http/src/util/equal_reader.rs), a read
-# timeout on accepted connections (src/lib.rs), `Connection: close` let through (src/response.rs)
+# and a write timeout on accepted connections (src/lib.rs), `Connection: close` let through (src/response.rs)
 # no connection left in the thread pool's queue (src/util/task_pool.rs) and a bounded request
 # head (src/client.rs: 8 KiB a line, 100 headers, 64 KiB in all; else 431).
 [patch.crates-io]

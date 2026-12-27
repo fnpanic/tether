@@ -48,12 +48,7 @@ jobs:
       - name: Test tools/macbuild
         run: python3 -m unittest discover -s tools/macbuild
       - name: Package
-        run: |
-          d=dist/tether-server
-          mkdir -p $d/bin
-          cp "$RUNNER_TEMP"/relay/bin/{hbbs,hbbr,tether-api} $d/bin/
-          cp -r server/install.sh server/rotate-key.sh server/backup.sh server/systemd server/caddy server/nginx server/sysctl $d/
-          tar -C dist -czf tether-server-linux-x86_64.tar.gz tether-server
+        run: bash scripts/package-relay.sh "$RUNNER_TEMP/relay" tether-server-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: tether-server-linux-x86_64, path: tether-server-linux-x86_64.tar.gz }
       - name: Docker image
@@ -76,10 +71,17 @@ jobs:
         working-directory: tools/turn-bench
         run: cargo check --locked
 
-  # The Helm chart and the alert rules.
+  # The Helm chart, the alert rules, the installers of monitoring and of Tether Manage
+  # as a service, and TLS on port 80.
   deploy-files:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" prometheus
+      - run: bash scripts/fetch-monitoring-tools.sh "$RUNNER_TEMP/tools" files
       - run: bash scripts/test-deploy-files.sh "$RUNNER_TEMP/tools"
+      # These run in a private user and network namespace, which Ubuntu 24.04 keeps from other programs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bash scripts/test-monitoring-install.sh "$RUNNER_TEMP/tools"
+      - run: bash scripts/test-port80.sh "$RUNNER_TEMP/tools/dl-caddy/caddy"
+      # Tether Manage as a service, with a stand-in for the program (checks.yml, manage-service: the real one).
+      - run: bash scripts/test-manage-service-install.sh "$RUNNER_TEMP/tools"

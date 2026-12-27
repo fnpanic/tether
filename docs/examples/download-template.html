@@ -26,7 +26,6 @@ details{margin-top:10px;font-size:13px;color:var(--muted)}
 details summary{cursor:pointer}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}dd{margin:0;overflow-wrap:anywhere}
 .notes{white-space:pre-line}
-.trustline{margin-top:8px;font-size:13px}
 .warn{margin-top:28px;border:1px solid var(--hairline);border-radius:14px;background:var(--warnbg);padding:4px 18px}
 .warn summary{font-size:14px;font-weight:600;color:var(--warn);padding:12px 0}
 .warn ul{margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6;color:var(--ink)}
@@ -66,7 +65,6 @@ footer{margin-top:72px;font-size:12px;color:var(--muted)}
             <dt>Mirror</dt><dd><a href="{{tether.technician.windows.cdn_url}}">CDN download</a></dd>
             <dt>What's new</dt><dd class="notes">{{tether.technician.windows.notes}}</dd>
           </dl>
-          <p class="trustline">Optional: to remove the "Unknown publisher" prompt on this PC, run our <a href="/download/Install%20Tether%20certificate.cmd" download>trust file</a> once (double-click it; if a warning appears click More info &rarr; Run anyway, then Yes).</p>
         </details>
       </div>
       {{/tether.technician.windows}}
@@ -88,7 +86,6 @@ footer{margin-top:72px;font-size:12px;color:var(--muted)}
             <dt>Mirror</dt><dd><a href="{{tether.customer.windows.cdn_url}}">CDN download</a></dd>
             <dt>What's new</dt><dd class="notes">{{tether.customer.windows.notes}}</dd>
           </dl>
-          <p class="trustline">Optional: to remove the "Unknown publisher" prompt on this PC, run our <a href="/download/Install%20Tether%20certificate.cmd" download>trust file</a> once (double-click it; if a warning appears click More info &rarr; Run anyway, then Yes).</p>
         </details>
       </div>
       {{/tether.customer.windows}}
@@ -100,7 +97,7 @@ footer{margin-top:72px;font-size:12px;color:var(--muted)}
         <summary>If Windows shows a warning when you open it &mdash; what to click</summary>
         <ul>
           <li><b>"Windows protected your PC"</b> (blue box): click <b>More info</b>, then <b>Run anyway</b>. This is normal for a newly released app.</li>
-          <li><b>"Unknown publisher"</b> or a permission prompt: click <b>Yes</b>. (You can remove this prompt with the optional trust file under "Details" above.)</li>
+          <li><b>"Unknown publisher"</b> or a permission prompt: click <b>Yes</b>.</li>
           <li><b>Flagged as a virus</b> (rare &mdash; a false alarm some antivirus raise on remote-control software): open <b>Windows Security &rarr; Virus &amp; threat protection &rarr; Protection history</b>, find the Tether item, choose <b>Allow</b>, then open the file again.</li>
         </ul>
       </details>

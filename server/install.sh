@@ -7,13 +7,14 @@
 # RELAY_SERVERS (every relay hbbs hands out, for several relays; default: the list installed
 # before, else this host; see docs/relay-ha.md),
 # PROXY=caddy|nginx (front end; default: the one installed before, else caddy; nginx comes from
-# nginx.org's signed repository, see docs/proxy-benchmark.md), CADDY_VERSION (default below).
+# nginx.org's signed repository, see docs/proxy-benchmark.md), CADDY_VERSION (default in caddy/get-caddy.sh),
+# TLS_PORT_80=on|off (serve the apps on port 80 as well, for networks that block 443; default: as
+# installed before, else off; docs/deployment.md "Port 80").
 # Safe to re-run; an existing /etc/tether/api.env is kept, ADMIN_PUB_KEY replaces only its own line.
 # Picks bin/ (x86_64) or bin-arm64/ (aarch64, e.g. Oracle Cloud Ampere) automatically.
 set -euo pipefail
 HOST="${1:?usage: install.sh <public-host-name> [bin-dir]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
 # nginx-prometheus-exporter (PROXY=nginx): official release, SHA-256 from its checksums file.
 NGX_EXPORTER_VERSION=1.5.3
 declare -A NGX_EXPORTER_SUM=(
@@ -26,6 +27,8 @@ PROXY="${PROXY:-caddy}"
 # The relay list: as asked, else the one this host already uses (a re-run must not drop the other
 # relays of an HA setup), else this host alone (below).
 RELAY_SERVERS="${RELAY_SERVERS:-$(sed -n 's/^RELAY_SERVERS=//p' /etc/tether/server.env 2>/dev/null || true)}"
+TLS_PORT_80="${TLS_PORT_80:-$(sed -n 's/^TLS_PORT_80=//p' /etc/tether/server.env 2>/dev/null || true)}"
+case "$TLS_PORT_80" in on | off | "") ;; *) echo "TLS_PORT_80 must be on or off" >&2; exit 1 ;; esac
 case "$PROXY" in caddy | nginx) ;; *) echo "PROXY must be caddy or nginx" >&2; exit 1 ;; esac
 case "$(uname -m)" in
   x86_64 | amd64) DEFAULT_BIN="$HERE/bin"; GOARCH=amd64 ;;
@@ -50,22 +53,13 @@ install -d -o tether-https -g tether-https -m 0750 /var/lib/tether-https
 install -d -m 0755 /etc/tether
 # Optional Caddy snippets (the monitoring installer puts /_metrics/* and /grafana/* there).
 install -d -m 0755 /etc/tether/caddy.d
+# Sites of other programs on this server, with names of their own (server/manage/install.sh).
+install -d -m 0755 /etc/tether/sites.d
 install -m 0755 "$BIN/hbbs" "$BIN/hbbr" "$BIN/tether-api" /usr/local/bin/
 install -m 0755 "$HERE/backup.sh" /usr/local/bin/tether-backup
 
-# Caddy: official static release binary, checked against the release's checksum file. Installed
-# with PROXY=nginx too, so switching back is a re-run without downloads.
-if ! /usr/local/bin/caddy version 2>/dev/null | grep -q "^v$CADDY_VERSION "; then
-  tmp="$(mktemp -d)"
-  base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION"
-  tarball="caddy_${CADDY_VERSION}_linux_$GOARCH.tar.gz"
-  curl -fsSL -o "$tmp/$tarball" "$base/$tarball"
-  curl -fsSL -o "$tmp/sums" "$base/caddy_${CADDY_VERSION}_checksums.txt"
-  (cd "$tmp" && grep " $tarball\$" sums | sha512sum -c -)
-  tar -xzf "$tmp/$tarball" -C "$tmp" caddy
-  install -m 0755 "$tmp/caddy" /usr/local/bin/caddy
-  rm -rf "$tmp"
-fi
+# Installed with PROXY=nginx too, so switching back is a re-run without downloads.
+bash "$HERE/caddy/get-caddy.sh"
 
 if [ "$PROXY" = nginx ]; then
   # nginx mainline + its ACME module from nginx.org (signed packages; the OS's automatic updates
@@ -103,6 +97,7 @@ if [ "$PROXY" = nginx ]; then
   resolver="$(awk '$1 == "nameserver" {print $2; exit}' /etc/resolv.conf)"
   case "$resolver" in *:*) resolver="[$resolver]" ;; esac
   sed -e "s|@RELAY_HOST@|$HOST|g" -e "s|@RESOLVER@|${resolver:-127.0.0.53}|g" "$HERE/nginx/nginx.conf" > /etc/tether/nginx.conf.new
+  [ "$TLS_PORT_80" != on ] || sed -i -e '/# @redirect begin/,/# @redirect end/d' -e 's/# @port80 //' /etc/tether/nginx.conf.new
   chmod 0644 /etc/tether/nginx.conf.new
   # The test needs the pid directory, which exists only while the nginx unit runs (RuntimeDirectory).
   run_made=""
@@ -120,10 +115,16 @@ fi
 #   RELAY_SERVERS="a.example|http://127.0.0.1:21121/readyz,b.example|https://b.example/readyz/relay"
 # RELAY_HOST is also the name tether-api accepts signed requests for (tether-api.service reads this file).
 # Other settings in it stay (a restored relay has those of its backup).
-other="$(grep -vE '^(RELAY_HOST|RELAY_SERVERS|PROXY)=' /etc/tether/server.env 2>/dev/null || true)"
+other="$(grep -vE '^(RELAY_HOST|RELAY_SERVERS|PROXY|TLS_PORT_80)=' /etc/tether/server.env 2>/dev/null || true)"
 printf 'RELAY_HOST=%s\nRELAY_SERVERS=%s\nPROXY=%s\n' "$HOST" "${RELAY_SERVERS:-$HOST|http://127.0.0.1:21121/readyz}" "$PROXY" > /etc/tether/server.env
+[ "$TLS_PORT_80" != on ] || echo TLS_PORT_80=on >> /etc/tether/server.env
 [ -z "$other" ] || printf '%s\n' "$other" >> /etc/tether/server.env
 install -m 0644 "$HERE/caddy/Caddyfile" /etc/tether/Caddyfile
+if [ "$TLS_PORT_80" = on ]; then
+  install -m 0644 "$HERE"/caddy/port80.* /etc/tether/caddy.d/
+else
+  rm -f /etc/tether/caddy.d/port80.global /etc/tether/caddy.d/port80.site
+fi
 if [ -n "${ADMIN_PUB_KEY:-}" ]; then
   other="$(grep -v '^ADMIN_PUB_KEY=' /etc/tether/api.env 2>/dev/null || true)"
   echo "ADMIN_PUB_KEY=$ADMIN_PUB_KEY" > /etc/tether/api.env
@@ -148,9 +149,12 @@ else
   fi
 fi
 # Kernel limits for 10 000 hosts / 3 000 sessions per node (docs/scaling.md); -e skips keys this
-# kernel lacks (nf_conntrack before the firewall loaded it).
+# kernel lacks. nf_conntrack is loaded first, also at every start: its limit exists only then.
 if [ -f "$HERE/sysctl/90-tether.conf" ]; then
   install -m 0644 "$HERE/sysctl/90-tether.conf" /etc/sysctl.d/90-tether.conf
+  install -d -m 0755 /etc/modules-load.d
+  echo nf_conntrack > /etc/modules-load.d/tether.conf
+  modprobe nf_conntrack 2>/dev/null || true
   sysctl -e -q -p /etc/sysctl.d/90-tether.conf || true
 fi
 if [ -n "${DUCKDNS_DOMAIN:-}" ] && [ -n "${DUCKDNS_TOKEN:-}" ]; then
@@ -180,7 +184,7 @@ if command -v restorecon >/dev/null; then
 fi
 
 # Host firewall first, so the front end can get its certificate on the first try: relay ports, 443
-# and 80 (the front end listens on 80 itself and redirects to https; never forward 80 to the TLS port).
+# and 80 (the front end listens on 80 itself, see TLS_PORT_80; never forward 80 to the TLS port).
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
   # Oracle Linux / RHEL family.
   firewall-cmd --permanent --add-port=21115-21117/tcp --add-port=21116/udp --add-port=443/tcp --add-port=80/tcp
@@ -209,13 +213,18 @@ fi
 # The services exit or lose data when they cannot read their files (e.g. restored as root).
 chown -R tether:tether /var/lib/tether
 chown -R tether-api:tether-api /var/lib/tether-api
+# The certificate of Tether Manage as a service (server/manage/install.sh): the front end does not start without it.
+[ ! -d /etc/tether/tls ] || chown -R root:tether-https /etc/tether/tls
 for f in /var/lib/tether/id_ed25519*; do
   case "$f" in *.pub) ;; *) [ ! -e "$f" ] || chmod 0600 "$f" ;; esac
 done
 
 systemctl daemon-reload
 systemctl enable tether-hbbr tether-hbbs tether-api tether-https
-systemctl restart tether-hbbr tether-hbbs tether-api tether-https
+# hbbr last and alone: it waits up to 5 minutes for sessions of stock RustDesk clients, and HTTPS
+# must not wait with it.
+systemctl restart tether-hbbs tether-api tether-https
+systemctl restart tether-hbbr
 if [ "$PROXY" = nginx ]; then systemctl enable tether-nginx-exporter && systemctl restart tether-nginx-exporter; fi
 systemctl enable --now tether-backup.timer
 [ -f /etc/tether/duckdns.env ] && systemctl enable --now tether-ddns.timer
@@ -247,7 +256,8 @@ if [ "$up" -lt 4 ]; then
 fi
 echo
 echo "Tether relay is running on $HOST"
-echo "Cloud firewall (e.g. Oracle VCN security list) must allow: TCP 443, TCP 80, and for stock RustDesk clients TCP 21115-21117, UDP 21116"
+echo "Cloud firewall (your provider's own) must allow: TCP 443, TCP 80, and for stock RustDesk clients TCP 21115-21117, UDP 21116"
 echo "DNS for $HOST must point here before $PROXY can get its certificate (TLS-ALPN-01 on 443)."
 echo "Build clients with:"
 echo "  TETHER_SERVER=$HOST TETHER_PUB_KEY=$(cat /var/lib/tether/id_ed25519.pub)"
+echo "  TETHER_ADMIN_PUB_KEY=... TETHER_UPDATER_PUB_KEY=...   (from Tether Manage, Keys)"

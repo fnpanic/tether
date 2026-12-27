@@ -748,17 +748,14 @@ On tether-api's `/metrics` ([monitoring.md](monitoring.md)):
 | `tether_api_requests_total{endpoint="team"}` | The member routes (`/api/team/*`), the summary included. They used to count as `other`. |
 
 The shipped rule `MonitorIndexExpiringSoon` warns 7 days before a published `monitor.json` expires
-([monitoring.md](monitoring.md#alerts)). Ideas for more rules (examples, not shipped):
+([monitoring.md](monitoring.md#alerts)). Rules about the devices themselves are optional
+(`DEVICE_ALERTS=1`, [monitoring.md](monitoring.md#alerts)). Ideas for more:
 
 ```
-# hosts critical (with `for: 15m` in the rule)
-tether_api_status_hosts{state="crit"} > 0
-# many hosts stopped reporting at once: usually the network or the relay, not the machines
-tether_api_status_hosts{state="stale"} > 0.2 * sum(tether_api_status_hosts)
 # the status store is locked or switched off
 sum(rate(tether_api_requests_total{endpoint="status",code="503"}[10m])) > 0
-# background writes failing
-increase(tether_api_status_write_errors[15m]) > 0
+# more than ten devices with a warning
+tether_api_status_hosts{state="warn"} > 10
 ```
 
 With several relays a device posts to one at a time, so each relay's gauges count the devices that
@@ -1184,8 +1181,8 @@ version it says "Customer 4711" when the device has a customer reference.
 The device's software list is stored on the relay too, when the operator enabled it
 ([The software list](#the-software-list)); the app shows it under [Software](#software).
 
-Titles, hints and groups come from the report in German and English; the app uses the language of
-the system and falls back to the other one. Everything is shown as plain text, shortened to fit
+Titles, hints and groups come from the report in German and English; the app uses its own
+language and falls back to the other one. Everything is shown as plain text, shortened to fit
 (titles 120, hints 600, values 80 characters). In a session window, a **Health** button in the
 toolbar opens the same information for the connected host.
 

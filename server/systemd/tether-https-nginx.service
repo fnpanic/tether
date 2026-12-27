@@ -2,7 +2,8 @@
 # Caddy unit otherwise): same name, so every runbook (systemctl restart tether-https) still works.
 [Unit]
 Description=Tether relay HTTPS/WebSocket front end (nginx, TCP 443)
-After=network-online.target tether-hbbs.service tether-hbbr.service
+# Not after hbbr: systemd would then stop this first and start it only when hbbr has drained (5 min).
+After=network-online.target
 Wants=network-online.target
 
 [Service]

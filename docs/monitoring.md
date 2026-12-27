@@ -1,15 +1,15 @@
 # Relay monitoring
 
 Prometheus metrics from hbbs, hbbr, tether-api, Caddy and the hosts, public endpoint probes from
-the other node, alert rules, and Grafana dashboards. Everything is free software, runs on the two
-relay nodes themselves and listens on 127.0.0.1; nothing new is reachable from the Internet except
+the other node, alert rules, and Grafana dashboards. Everything is free software, runs on the
+relays themselves (one, two or more) and listens on 127.0.0.1; nothing new is reachable from the Internet except
 Grafana behind two passwords and `/_metrics/*` for the monitoring node's IP only.
 
 Why Prometheus + Grafana (checked November 2026): they are still the common self-hosted baseline.
 The usual alternatives are drop-in compatible rather than replacements: VictoriaMetrics (a
 PromQL-compatible store that uses less RAM, worth it at much larger scale), Grafana Mimir
 (multi-tenant, for platform teams), and OpenTelemetry, which has become the instrumentation and
-transport layer but still needs a backend like Prometheus. None of that pays off for two nodes and
+transport layer but still needs a backend like Prometheus. None of that pays off for a few nodes and
 a few thousand series. Sources: [AppSignal, 5 alternatives to Prometheus in 2026](https://blog.appsignal.com/2026/06/18/5-alternatives-to-prometheus-in-2026.html),
 [Simple Observability, Prometheus alternatives](https://simpleobservability.com/blog/prometheus-alternatives),
 [SigNoz, Grafana alternatives](https://signoz.io/blog/grafana-alternatives/).
@@ -17,40 +17,44 @@ a few thousand series. Sources: [AppSignal, 5 alternatives to Prometheus in 2026
 ## Architecture
 
 ```
-            Hetzner tether-desk (monitoring node)                 Oracle tether-desk2
+            relay1 (monitoring node)                               relay2
  ┌───────────────────────────────────────────────────┐    ┌──────────────────────────────────┐
  │ Grafana 127.0.0.1:3000 ◄── Caddy /grafana/ (443)  │    │ Caddy /_metrics/* (443)          │
- │    │                       basic auth + login     │    │   only from 46.224.17.114        │
+ │    │                       basic auth + login     │    │   only from relay1's IP          │
  │ Prometheus 127.0.0.1:9090 ── 30 d, ≤ 4 GB ────────┼────┼─► + basic auth, then localhost:  │
  │    │  scrapes localhost:                          │HTTPS│   hbbs 21123  hbbr 21124        │
  │    │  hbbs 21123 hbbr 21124 api 21120 caddy 21125 │    │   api 21120   caddy 21125        │
  │    │  node 9100  blackbox 9115                    │    │   node 9100   blackbox 9115 ──┐  │
- │ Alertmanager 127.0.0.1:9093 ── Telegram (opt.)    │    └───────────────────────────────┼──┘
- │ blackbox 9115 ──► probes tether-desk2's public ───┼──────────────────────►            │
- │                    endpoints                      │◄──────── probes tether-desk ◄──────┘
+ │ Alertmanager 127.0.0.1:9093 ── your channels      │    └───────────────────────────────┼──┘
+ │ blackbox 9115 ──► probes relay2's public ─────────┼──────────────────────►            │
+ │                    endpoints                      │◄────────── probes relay1 ◄─────────┘
  └───────────────────────────────────────────────────┘
 ```
 
-- **Where it runs:** Prometheus, Alertmanager and Grafana on the Hetzner primary (CX23, 4 GB; they
-  take about 300-450 MB together, capped by systemd at 600 + 128 + 512 MB). The Oracle backup
-  (1 GB) runs only node_exporter and blackbox_exporter (about 20 MB each).
+- **Where it runs:** Prometheus, Alertmanager and Grafana on the monitoring node, one of the relays
+  (give it 2 GB or more; they take about 300-450 MB together, capped by systemd at 600 + 128 + 512 MB). The other
+  relay runs only node_exporter and blackbox_exporter (about 20 MB each).
 - **Binaries:** official static releases of Prometheus, Alertmanager, node_exporter and
   blackbox_exporter in `/usr/local/bin` (pinned versions, SHA-256 checked by the installer), run by
-  hardened systemd units as their own system users. Grafana OSS from Grafana's RPM repository, so
-  the nightly dnf-automatic run patches it with the OS. Under SELinux enforcing all of them run as
+  hardened systemd units as their own system users. Grafana OSS from Grafana's RPM or
+  APT repository, so the OS's own automatic updates patch it where they cover that repository. Under SELinux enforcing all of them run as
   `unconfined_service_t` like the Tether services (binaries in `/usr/local/bin`, `bin_t`); no
   booleans, port labels or policy modules are needed. No containers.
-- **The other node** is scraped over HTTPS through its Caddy at `https://tether-desk2.duckdns.org/_metrics/<job>`:
+- **The other node** is scraped over HTTPS through its Caddy at `https://relay2.example.com/_metrics/<job>`:
   connections from any IP other than the monitoring node's are closed at once; the monitoring
   node then needs the scrape password (basic auth, bcrypt in the Caddy snippet). No firewall port,
   no tunnel, and the same certificate the relay already has. WireGuard would work too but adds a
   kernel interface, keys and a UDP port to both firewalls for no gain at this size.
-- **Probes** run from the other node: Hetzner's blackbox_exporter probes the Oracle endpoints,
-  Oracle's (through its `/_metrics/probe`) probes Hetzner's. A probe that fails therefore means
-  "not reachable from outside", not "process down".
-- **Gap:** when the Hetzner node itself is down nothing alerts, because Prometheus is on it. For
-  that, point the always-firing `Watchdog` alert at a free dead man's switch such as
-  healthchecks.io (Alertmanager webhook receiver, see Notifications); not configured.
+- **Probes** run from the other node: each blackbox_exporter probes the other relay's endpoints (the
+  second relay's through its `/_metrics/probe`). A probe that fails therefore means "not reachable
+  from outside", not "process down".
+- **One relay** probes its own public name. That checks the name, the certificate and the services, not
+  the way in from the Internet; the check outside that `WATCHDOG_URL` calls can watch
+  `https://<host>/readyz/relay` too. Behind a router that does not lead a machine back to its own public
+  address these probes fail: put the name with 127.0.0.1 into the node's `/etc/hosts`.
+- **When the monitoring node itself is down** nothing on it can alert. For that the always-firing
+  `Watchdog` alert calls an address outside (`WATCHDOG_URL`, see [Notifications](#notifications)) that
+  reports when the calls stop. The installer warns as long as none is set.
 
 ## Metrics reference
 
@@ -159,7 +163,8 @@ nginx are `deploy/monitoring/nginx/*.conf` (+ `*.htpasswd`, bcrypt), installed i
 `/etc/tether/nginx.d/` and applied with a graceful `systemctl reload tether-https`.
 
 Scale-out alerts (`tether-headroom` group): `CapacityEgress`, `CapacityCpu`, `CapacityMemory`
-(> 40 %: what still fits under 65 % after losing the largest location, docs/scaling.md),
+(> 40 %: what still fits under 65 % after losing the largest location, docs/scaling.md; memory only on
+nodes of 8 GB and more, a small one is watched by `MemoryLow`),
 `CapacitySignalling` (> 15 000 WebSockets on a front), `ListenQueueOverflow`.
 
 ### Hosts and probes
@@ -219,6 +224,7 @@ Overview and in Grafana › Alerting (Alertmanager data source).
 | NodeDown | node_exporter of a node unreachable for 2 min (for the other node: also its Caddy path) | critical |
 | TargetDown | hbbs/hbbr/api/caddy/blackbox/alertmanager metrics unreachable for 5 min | warning |
 | ProbeFailed | a public endpoint fails from the other node for 3 min | critical |
+| ProbeNotRunning | the blackbox_exporter that probes a relay does not answer for 5 min | warning |
 | RelayUnhealthy | a relay fails hbbs's health check for 1 min | critical |
 | RelayFailover | an hbbs hands out backups (no healthy primary) for 30 s | critical |
 | ServiceUnitFailed | a watched systemd unit is failed | warning |
@@ -238,13 +244,22 @@ Overview and in Grafana › Alerting (Alertmanager data source).
 | MonitorIndexExpiringSoon | a published `monitor.json` (the health agent's index) expires within 7 days (for 1 h); silent without one | warning |
 | UpdateFailuresHigh | more than 2 % of active devices report `failed` for 30 min | warning |
 | UpdateStale | devices report an expired release index for 1 h | info |
-| Watchdog | always (proves the pipeline; never notified) | none |
+| Watchdog | always (proves the pipeline; goes only to `WATCHDOG_URL`) | none |
 
-The 150-session threshold of HbbrSaturated is a guess for a CX23's shared ~1 Gbit/s: tune it in
-`tether.yml` once real numbers exist.
+The 150-session threshold of HbbrSaturated is a guess for a small cloud server's shared ~1 Gbit/s: tune
+it in `tether.yml` once real numbers exist.
 
-No rule for device health is shipped: whether a critical host is worth a page depends on the fleet.
-`tether_api_status_hosts` and examples of rules are in [health.md](health.md#metrics).
+`CapacityEgress` needs the speed of the network port. Where the network card does not report one (most
+cloud servers) it counts with 1 Gbit/s; give the installer `PORT_MBIT=<Mbit/s>` if yours differs.
+
+Optional, with `DEVICE_ALERTS=1` (kept on re-runs, `DEVICE_ALERTS=0` removes them), from the devices'
+health reports ([health.md](health.md#metrics)). They name no device:
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| DevicesCritical | devices in critical state for 15 min | warning |
+| DevicesSilent | five devices or more, and over a fifth of all, stopped reporting for 1 h | warning |
+| DeviceStatusWriteErrors | tether-api could not store reports in the last 15 min | warning |
 
 Since device status, `/api/team/*` requests count as `endpoint="team"` and the status routes as
 `endpoint="status"`; before, both counted as `endpoint="other"`. Check dashboards and alert rules
@@ -252,24 +267,36 @@ of your own that select `endpoint="other"` (the shipped ones do not).
 
 ### Notifications
 
-Off by default (Alertmanager receiver `none`). Proposed free channel: **Telegram**, natively
-supported by Alertmanager (`telegram_configs`), pushes to the phone, no server to run:
+Without a channel alerts only show in Grafana; the installer says so at its end. Give it one or more, in
+the same command as the rest. They are kept on later runs without them:
+
+| Variable | What |
+|---|---|
+| `TELEGRAM_CHAT_ID`, `TELEGRAM_BOT_TOKEN` | messages of a Telegram bot, below |
+| `ALERT_WEBHOOK_URL` | an address that takes [Alertmanager's JSON](https://prometheus.io/docs/alerting/latest/configuration/#webhook_config) by POST, such as a bridge to your chat or ticket system |
+| `WATCHDOG_URL` | called about every five minutes as long as the monitoring works, for a check outside this node |
+
+**Telegram** pushes to the phone and needs no server of its own:
 
 1. In Telegram, talk to @BotFather, `/newbot`, keep the token. Send the new bot any message, then
    open `https://api.telegram.org/bot<token>/getUpdates` and read `"chat":{"id":…}`.
-2. On the monitoring node: `sudo TELEGRAM_CHAT_ID=<id> TELEGRAM_BOT_TOKEN=<token> REMOTE_HOST=tether-desk2.duckdns.org ./install.sh monitor`
-   (token in `/etc/tether-monitoring/telegram.token`, 0640 root:alertmanager).
+2. On the monitoring node: `sudo TELEGRAM_CHAT_ID=<id> TELEGRAM_BOT_TOKEN=<token> REMOTE_HOST=relay2.example.com ./install.sh monitor`
+   (without `REMOTE_HOST` for one relay).
 3. Test: `amtool --alertmanager.url=http://127.0.0.1:9093 alert add Test severity=warning node=test`.
 
-Alternatives: ntfy.sh (a webhook receiver; topics on the public server are readable by anyone who
-guesses the name), e-mail via a free SMTP relay (`email_configs`). A dead man's switch for the
-monitoring node itself: a healthchecks.io check plus a `webhook_configs` receiver routed for
-`alertname="Watchdog"` with `repeat_interval: 5m`.
+**`WATCHDOG_URL`** is for a dead man's switch: a service somewhere else that tells you when the calls stop.
+healthchecks.io has a free plan and can be run by yourself; make a check there with a period of 5
+minutes and a grace time of 15, and give its ping address. The service gets the alert's text and the
+monitoring node's host name, nothing about devices.
+
+**E-mail** and the other receivers of Alertmanager: add them by hand to the receiver `admin` in
+`/etc/tether-monitoring/alertmanager.yml` and `systemctl reload alertmanager`. The installer leaves the
+file alone as long as you name no channel; when you do, it writes the file again and keeps yours as
+`alertmanager.yml.bak`.
 
 ## Access to Grafana
 
-`https://tether-desk.duckdns.org/grafana/` from anywhere (no IP allow-list, the admin's IP is
-dynamic):
+`https://<monitoring node>/grafana/` from anywhere (no IP allow-list):
 
 1. the browser asks for Caddy's password: user `tether`, password `/etc/tether-monitoring/grafana-web.pass`
    (bcrypt in `/etc/tether/caddy.d/grafana.caddy`); without it nothing of Grafana is reachable;
@@ -280,42 +307,48 @@ No anonymous access, no sign-up, no Gravatar, no public snapshots, no update che
 `Secure` and `SameSite=Strict`; Caddy's `Authorization` header is not passed to Grafana.
 Read the passwords once with `sudo cat /etc/tether-monitoring/grafana-web.pass /etc/tether-monitoring/grafana-admin.pass`
 and keep them in a password manager. Prometheus and Alertmanager have no web access from outside;
-use an SSH tunnel if needed: `ssh -L 9090:127.0.0.1:9090 tadmin@tether-desk.duckdns.org`.
+use an SSH tunnel if needed: `ssh -L 9090:127.0.0.1:9090 <you>@relay1.example.com`.
 
 ## Install
 
-From a checkout of this branch (LF line endings), copy `deploy/monitoring` and `server/caddy` to
-both nodes, keeping the layout (`<dir>/deploy/monitoring`, `<dir>/server/caddy`):
+For relays installed with `server/install.sh`, on a systemd Linux with `dnf` or `apt-get` (x86_64 or
+arm64). Copy `deploy/monitoring` and `server/caddy` of the release's source to every node, keeping the
+layout, with LF line endings:
 
 ```bash
-# on the PC
-tar -czf /tmp/mon.tgz deploy/monitoring server/caddy
-scp /tmp/mon.tgz tadmin@tether-desk.duckdns.org:/tmp/
-scp -i ~/.ssh/tether_oracle /tmp/mon.tgz opc@tether-desk2.duckdns.org:/tmp/
+tar -czf mon.tgz deploy/monitoring server/caddy
+scp mon.tgz <you>@relay1.example.com:
+ssh <you>@relay1.example.com 'mkdir -p mon && tar -xzf mon.tgz -C mon'
 ```
 
-The hbbs, hbbr and tether-api binaries must be the ones with metrics (this branch; deploy them the
-usual way, docs/relay-ha.md). Old binaries keep working; their targets just show as down.
+**One relay:** `cd mon/deploy/monitoring && sudo ./install.sh monitor`, then open Grafana. Done.
 
-1. **Hetzner (monitoring node):**
+**Two relays:**
+
+1. On the monitoring node:
    ```bash
-   mkdir -p /tmp/mon && tar -xzf /tmp/mon.tgz -C /tmp/mon && cd /tmp/mon/deploy/monitoring
-   sudo REMOTE_HOST=tether-desk2.duckdns.org ./install.sh monitor
+   cd mon/deploy/monitoring
+   sudo REMOTE_HOST=relay2.example.com ./install.sh monitor
    ```
    Installs the exporters, Prometheus, Alertmanager, Grafana, the new Caddyfile (if the node's is
    older; the old one is kept as `Caddyfile.bak-<date>`) and `caddy.d/grafana.caddy`, validates the
    Caddy config, restarts Caddy (about a second without HTTPS). It prints the command for step 2
    with the bcrypt hash of the scrape password, and where the Grafana passwords are.
-2. **Oracle (scraped node):**
+2. On the other relay:
    ```bash
-   mkdir -p /tmp/mon && tar -xzf /tmp/mon.tgz -C /tmp/mon && cd /tmp/mon/deploy/monitoring
-   sudo PEER_HOST=tether-desk.duckdns.org SCRAPE_FROM=46.224.17.114 SCRAPE_HASH='<hash printed in step 1>' ./install.sh target
+   cd mon/deploy/monitoring
+   sudo PEER_HOST=relay1.example.com SCRAPE_FROM=<relay1's public IP> SCRAPE_HASH='<hash printed in step 1>' ./install.sh target
    ```
-3. Check on Hetzner: `curl -s 127.0.0.1:9090/api/v1/targets | grep -o '"health":"[a-z]*"' | sort | uniq -c`
+3. Check on the monitoring node: `curl -s 127.0.0.1:9090/api/v1/targets | grep -o '"health":"[a-z]*"' | sort | uniq -c`
    (all `up`), then open Grafana.
 
-Re-running either command is safe (secrets are kept). Nothing is opened in firewalld, the
-Hetzner Cloud Firewall or the OCI security list. Files: `/etc/tether-monitoring/` (configs,
+**More than two relays:** run step 2 on each further one too, with the same hash. On the monitoring node
+copy `prometheus/more-relays.example.yml` to `/etc/tether-monitoring/scrape.d/<name>.yml`, put in that
+relay's name and `sudo systemctl reload prometheus`. The installer never touches that folder. (Its two
+WebSocket probes are left out: they carry the second relay's host name.)
+
+Re-running either command is safe (secrets and options are kept, `REMOTE_PROXY` and the names and address of
+the nodes too; name `REMOTE_HOST` again, the installer refuses to drop the second relay by accident). Nothing is opened in a firewall. Files: `/etc/tether-monitoring/` (configs,
 secrets), `/var/lib/prometheus`, `/var/lib/alertmanager`, `/var/lib/grafana`,
 `/etc/tether/caddy.d/`, units in `/etc/systemd/system/`.
 
@@ -327,6 +360,7 @@ secrets), `/var/lib/prometheus`, `/var/lib/alertmanager`, `/var/lib/grafana`,
 | `/etc/tether-monitoring/grafana-web.pass` | Caddy basic auth in front of Grafana (user `tether`) | root only (0600); bcrypt in `caddy.d/grafana.caddy` |
 | `/etc/tether-monitoring/grafana-admin.pass` | Grafana `admin` password (first start) | grafana (0640) |
 | `/etc/tether-monitoring/telegram.token` | Telegram bot token (optional) | alertmanager (0640) |
+| `/etc/tether-monitoring/webhook.url`, `watchdog.url` | the addresses to call (optional); whoever knows one can post to it | alertmanager (0640) |
 
 To change one, edit/delete the file and re-run the installer (for Grafana's admin password after
 the first start: `sudo grafana cli admin reset-admin-password '<new>'`; for the scrape password,
@@ -344,9 +378,10 @@ to the pod name). tether-api's `/metrics` is loopback-only and not scraped in th
 
 | Alert / symptom | First checks |
 |---|---|
-| NodeDown (Oracle) | `ssh` to it; `systemctl status node_exporter tether-https`; from Hetzner `curl -su prometheus:$(sudo cat /etc/tether-monitoring/scrape.pass) https://tether-desk2.duckdns.org/_metrics/node \| head` (401 = password, connection closed = IP not allowed: did the Hetzner IP change?) |
-| NodeDown (Hetzner) | you will not get it (see Gap); the nightly reboot at 04:00 shows as a short gap |
+| NodeDown (another node) | `ssh` to it; `systemctl status node_exporter tether-https`; from the monitoring node `curl -su prometheus:$(sudo cat /etc/tether-monitoring/scrape.pass) https://relay2.example.com/_metrics/node \| head` (401 = password, connection closed = IP not allowed: did the monitoring node's IP change?) |
+| No sign of life at `WATCHDOG_URL` | the monitoring node is down, or `systemctl status prometheus alertmanager` on it |
 | ProbeFailed `readyz` | `curl -s https://<host>/readyz/relay`; 503 `draining` = hbbr stopping; `journalctl -u tether-hbbr -n 50` |
+| ProbeNotRunning | `systemctl status blackbox_exporter` on the node it names; until then the relay it probes is not checked from outside |
 | ProbeFailed `ws_*` / `tcp_*` | Caddy (`systemctl status tether-https`), firewalld/cloud firewall, hbbs/hbbr up? |
 | RelayUnhealthy / RelayFailover | Signalling dashboard › Relay health: which relay, seen by whom. `printf rs \| nc -q1 127.0.0.1 21115` on the node lists what hbbs hands out. Sessions move to the backup by themselves; fix the primary's hbbr / network. |
 | CertificateExpiringSoon | `journalctl -u tether-https \| grep -i -E 'acme\|certificate'`; TLS-ALPN-01 needs 443 reachable and DNS pointing at the node |
@@ -368,6 +403,9 @@ installer (or copy to `/etc/tether-monitoring/rules/` and `systemctl reload prom
 - Unit tests: `vendor/rustdesk-server/src/metrics.rs` (rendering, counters, bounded relay labels,
   the localhost listener) and `server/api/src/metrics.rs` (endpoint set, histogram, timeouts), run
   by `scripts/test-relay.sh`.
+- The installer: `scripts/test-monitoring-install.sh` (one and two relays, Debian and RPM, options kept, a
+  real Alertmanager delivering to a local listener). Nothing is installed. The rules:
+  `scripts/test-deploy-files.sh`. Both take the tools of `scripts/fetch-monitoring-tools.sh <dir> files`.
 - End to end on one Linux machine: `scripts/fetch-monitoring-tools.sh` then
   `scripts/test-monitoring.sh [build-dir]` (after `scripts/build-relay.sh`). Checks every target
   up, every dashboard panel query non-empty, all rules healthy, RelayFailover fired during a

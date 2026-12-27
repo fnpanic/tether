@@ -7,18 +7,109 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.7.2 (2026-12-27)
+### 0.8.0 (2026-12-27)
+
+Update the relays first, then Tether Manage, then the apps.
+
+#### Policy and passwords
+- Tether and TetherQS ask every relay for the policy and the server key list; the newest signed one counts. A relay that
+  is down or has an older version no longer holds back a change.
+- When no relay answers, the check is repeated after a few seconds and then at growing intervals, so a computer that
+  starts before its network has its policy soon after the network is up.
+- The one-time password also changes when the last remote session ends. A password read on the screen during a session
+  does not work afterwards; a dropped session still comes back by itself.
+
+#### German and accessibility
+- The whole technician app is in German and English: home, host list, Settings, updates, health, recordings, tray
+  menu, file dialogs, notifications, the administrator prompt and the Mac menu bar. It follows the system;
+  Settings > Appearance > **Language** changes it for this user. Dates and numbers follow the language.
+- Switches, selections and buttons can be seen in Windows contrast themes, in all three apps.
+- Screen readers are told about a connection request and which device is selected in the host list.
+- ID suggestions work with the arrow keys and Enter; the menu of a recent device closes with Escape.
+- Error messages in the main window no longer start with an internal word such as "busy:".
+
+#### Sessions
+- **Session options** in the toolbar switch sound, clipboard and file copy and paste during a session, and show the
+  remote pointer. A view-only session always shows it.
+- **Block remote mouse and keyboard** for Windows PCs with Tether installed. Off until the PC allows it in
+  Settings > Security or by policy `permission.block-input`, which is now off by default. The menu shows what the PC
+  reports. The block ends with the connection, when a second technician connects, and after five seconds without a
+  sign of life from the technician's app.
+- Lock and restart have texts that fit a Mac, with a note about FileVault.
+- `--view-camera` and `--terminal` are refused with a message. Hosts always refuse TCP tunnels;
+  `permission.tunnel` only affects versions before 0.8.0.
+
+#### TetherQS
+- After a restart the technician started, TetherQS can open once more with the same ID and a new password, if the
+  customer switches on "Open TetherQS again after the restart" (Windows). No start entry stays behind.
+- The switch "Block my mouse and keyboard" is gone; it had no effect there.
+- Links stay readable with any brand colour.
+
+#### Company networks
+- Proxies that want a Windows sign-in (Negotiate, NTLM) work with the Windows account. No password is asked for or
+  stored. If a sign-in is missing and not possible, Tether and TetherQS say so.
+- Of several proxies in the settings or a PAC file, the first one that works is used.
+- Mac: automatic proxy configuration (PAC files) is supported; a file that cannot be read is reported.
+- User name and password in a proxy address may be percent-encoded.
+- After a change to a network with an inspecting proxy, the system's certificate check is used without a restart.
+
+#### Tether Manage
+- The released apps trust two admin keys, the one in use and a second one kept offline. When the first is lost or stolen,
+  policies and releases can be signed with the second.
+- Devices: assign all devices shown to a group in one step, filter by update state, and remove assignments of devices
+  not seen for 180 days or listed by no relay from the draft.
+- Rollouts shows how many devices run a release and how many failed to update.
+- A policy over 256 KiB is named before publishing, with what takes up the room.
+- A key entry on the Team page can have Tether Manage roles instead of team permissions, for people without an
+  organisation sign-in. No role signs or publishes. Update every relay and every copy of Tether Manage to 0.8.0
+  before you publish the first such entry, and publish until every relay has it.
+- The review of a team document shows the fingerprint of every added, replaced or removed key. A name that gets another
+  key is marked as security-relevant with both fingerprints. Publishing a new or replaced key needs the confirmation that
+  you compared the fingerprint with the person.
+- Team activity shows "admin (signer not named)" for changes signed with the admin key alone.
+- One author can have at most 3 open proposals of each kind. The record of a removed proposal names its author.
+
+#### Tether Manage as a service (optional)
+- Tether Manage can also run on a small Linux server of your own, for several people in a browser
+  ([docs/manage-service.md](docs/manage-service.md)). It holds no signing keys: policies, team documents and releases
+  from it are proposals that a key holder signs with Tether Manage on a PC.
+- Local accounts: a one-time link, a password and an authenticator app. An account can do nothing until a key holder has
+  added its key to the team document with Tether Manage roles. Every person works in a separate process.
+- Its own audit log. Sign-ins and changes are refused when they cannot be recorded. Signed marks of the log are kept on
+  the relays, `audit-check` compares a copy with them, and Team activity shows it as "This service".
+- `server/manage/install.sh` installs and updates it, on a server of its own or beside a relay. It opens the page only
+  for the networks you name, makes a daily backup and keeps the program before an update.
+- In every Tether Manage: "Start from this" loads a waiting policy or team proposal as your own draft, a proposal a relay
+  cannot read is listed and can be removed, and you are told when another proposal of the same kind is waiting.
+- In every Tether Manage: removing a proposal says which relay refused, and only its author and key holders see the button.
+  A busy relay is asked again instead of showing an error. The CSV of Team activity has the key id as a new last column.
+- One person can make at most 300 changes, exports and opened support files an hour in the service, so nobody can push
+  older days out of its log.
+
+#### Relay and operation
+- Optional TLS on port 80 for networks that block 443 (`TLS_PORT_80=on` in `install.sh`, off by default).
+- Install and update restart the HTTPS front end at once. The connection tracking limit also holds after a reboot.
+- A relay ends the connection of a client that stops reading its answer.
+- Every release has a ready-made relay archive for Linux x86_64. The Helm chart checks its settings for several
+  relays.
+- Monitoring works with one relay or more, also on Debian and Ubuntu. Alerts go to Telegram and/or a webhook, a
+  watchdog address reports when the monitoring node itself is down, and device health alerts are optional.
+- The apps and the relay archive contain the licences of the third-party software in them, C libraries included.
+- Docs: an operator guide without assumptions about one installation, a page about mass deployment, and one table
+  with the order of updates.
+
+## [0.7.2] — 2026-12-27
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
 PCs that several people use, and check the group of shared PCs once.
 
-#### Two-factor sign-in
+### Two-factor sign-in
 - Connecting with a password to a computer that has two-factor sign-in on works: the session window and the file
   transfer window ask for the 6-digit code. Before, the session ended with "2FA Required".
 - A wrong code is asked for again, also on a fast network, and a failure to send it is shown.
 
-#### Tether as a Windows service
+### Tether as a Windows service
 - The password, two-factor sign-in, permissions, approval and server settings belong to the PC. Changing them needs
   an administrator: Windows asks once per change. Picture quality, codec, microphone and the one-time password stay
   free. See [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows).
@@ -36,7 +127,7 @@ PCs that several people use, and check the group of shared PCs once.
 - Tether and TetherQS check their own program file before they ask for administrator rights, and the app and its
   helper check each other. Three upstream fixes for that helper are included.
 
-#### Device keys
+### Device keys
 - Relay: when a device registers a known Tether ID with a different key, the relay counts and lists it. With
   `HOST_KEYS=enforce` it refuses the change until an administrator allows that device; the default `count` accepts it
   as before.
@@ -47,7 +138,7 @@ PCs that several people use, and check the group of shared PCs once.
 - `tether --set-id` also accepts the numeric IDs a relay gives out.
 - Heartbeats are signed: the device list no longer changes on unsigned reports about a device that signs its own.
 
-#### Tether Manage
+### Tether Manage
 - After a change of the admin key, the policy, the team document and the server key list can be published again with
   the new key; what the previous key signed is marked and listed in full. The steps are in
   [docs/management.md](docs/management.md).
@@ -66,7 +157,7 @@ PCs that several people use, and check the group of shared PCs once.
 - Publishing from a second PC keeps the files on the download CDN that another PC put there.
 - A policy editor without the keys can load older policy versions that were published from another PC.
 
-#### Downloads and relay
+### Downloads and relay
 - While a release is halted, private links and the standard download page go back to the newest version that was
   published and not halted itself, or say that there is none.
 - The download page is not published to a relay that lacks one of its files.
@@ -77,12 +168,12 @@ PCs that several people use, and check the group of shared PCs once.
   unauthenticated requests per source address.
 - Monitoring: the signalling dashboard shows changed device keys.
 
-### 0.7.1 (2026-12-25)
+## [0.7.1] — 2026-12-25
 
 Update the relays first, then the apps. Publish a policy with `connect.invitations` only after that: an older
 relay does not accept it.
 
-#### Invitation links (optional, off by default)
+### Invitation links (optional, off by default)
 - ID and one-time password stay the way to connect and work as before. A technician who switches on
   Settings > Security > **Invitation links** also gets **Invite customer**: a link that works for one computer and
   a limited time (1, 4 or 24 hours). The customer opens it, starts TetherQS and reads out no numbers; Tether shows
@@ -96,7 +187,7 @@ relay does not accept it.
   code**, in German and English.
 - Relay: the invitation page `/q/i`, its API, audit events and metrics. Only a hash of a code is stored.
 
-#### Connection and messages
+### Connection and messages
 - Tether and TetherQS show Ready only while the computer is registered at a relay. Without a connection they
   say Offline within seconds and come back by themselves; when the app's own background process does not
   answer, they say that instead of blaming the network.
@@ -108,11 +199,11 @@ relay does not accept it.
   technician's session window, so two people can compare them, for example on the phone.
 - Manage: a lasting notice when the policy draft could not be saved.
 
-#### German
+### German
 - The session window, the file transfer window and the connection window on the computer being helped are in
   German on a German system. The host list and Settings stay in English.
 
-#### Session window
+### Session window
 - **Type clipboard text** also works in console windows (Command Prompt, PowerShell, Windows Terminal) when the
   remote computer has 0.7.1. It uses the keyboard layout of that window; the limits are in
   [docs/keyboard.md](docs/keyboard.md).
@@ -135,7 +226,7 @@ relay does not accept it.
   toolbar buttons.
 - A slow or unreachable folder no longer freezes the windows of the app.
 
-#### TetherQS
+### TetherQS
 - Several Windows users signed in to one PC can run TetherQS at the same time, each with their own ID and
   password. If two users had the same ID, the one who starts second gets a new one and a message says so.
 - If an updated version does not start, the previous version comes back and says so, also when the window is
@@ -146,9 +237,9 @@ relay does not accept it.
 - Policy, update and custom app requests use the same network fallbacks as Tether.
 - "Allow admin access" can no longer start two restarts at once.
 
-### 0.7.0 (2026-12-25)
+## [0.7.0] — 2026-12-25
 
-#### File transfer
+### File transfer
 - Deleting a link to a folder on the remote device removes only the link, never the files it leads to
   (before, those were deleted). The dialog says that it is a link. The remote device needs 0.7.0 for
   viewers of older versions; a Windows device on 0.6.x answers such a delete with an error.
@@ -170,7 +261,7 @@ relay does not accept it.
   incomplete file.
 - Session log: transfers of files with unusual or very long names are recorded (needs the new relay).
 
-#### Unattended computers
+### Unattended computers
 - `--set-password` warns when the computer, by policy or in its Settings, does not accept the
   permanent password.
 - Windows computers with Tether's service install updates themselves while no session runs and nobody
@@ -185,14 +276,14 @@ relay does not accept it.
 - A forced update opens the main window for its countdown when Tether is closed to the tray.
 - Installing the service from a deployment script no longer leaves an invisible Tether window behind.
 
-#### TetherQS in German
+### TetherQS in German
 - TetherQS speaks German on a German system and English on any other: the window, the Accept card,
   recording and administrator prompts, errors, update messages and the macOS permission questions.
 - Texts your organisation has set (title, welcome text, recording question) are shown exactly as
   written, also when they repeat the built-in wording. To get the German version of a built-in text,
   set the feature back to Default in Tether Manage.
 
-#### Recording
+### Recording
 - A recording that starts while another one is being collected for upload is uploaded too.
 - TetherQS always shows a consent question; with the policy text off or empty it is the built-in one.
 - Tether no longer freezes while a recording uploads, and a new recording can start meanwhile. Finished
@@ -204,7 +295,7 @@ relay does not accept it.
 - TetherQS: "Recording allowed" has a switch to stop the recording, and questions of several technicians
   come one after the other. A double click on Allow answers one question only.
 
-#### Sessions, hosts and team
+### Sessions, hosts and team
 - Keyboard > **Type clipboard text** types your clipboard into the remote computer, for example a
   password at the sign-in screen (up to 4,096 characters; not in console windows yet).
 - With several relays, switching between them no longer removes names and tags. **Remove hosts** says what
@@ -214,7 +305,7 @@ relay does not accept it.
 - Session log: when the first relay does not answer, a computer sends its records to its other relays.
   The log of a host is read from every relay, and names a relay whose records could not be read.
 
-#### Relay
+### Relay
 - Running `install.sh` again with `ADMIN_PUB_KEY` keeps the other settings in `/etc/tether/api.env`.
 - `tether-backup restore --replace-live` always saves the present state first, also when the server key
   is missing or the peer database is damaged, and replaces nothing if that fails.
@@ -226,7 +317,7 @@ relay does not accept it.
   published to it again. The update script makes a backup first and stops when that fails.
 - `install.sh` works again on a machine that never had a relay, and keeps settings added to `server.env`.
 
-#### Tether Manage
+### Tether Manage
 - When the relays went back to an older team document, the review also lists the changes against the
   document they serve now, and publishing needs that review.
 - Local copies of team documents signed with another admin key are not used, and the Team page says so.
@@ -243,7 +334,7 @@ relay does not accept it.
 - Importing a key backup keeps the previous keys as a file and says first what the backup lacks.
 - The recording setting says that "always" still asks and does not cover unattended sessions.
 
-#### Health monitoring
+### Health monitoring
 - Installing, upgrading, enrolling and removing a health agent **through** Tether, TetherQS and Tether
   Manage is only in builds made with `TETHER_HEALTH_AGENT=1` and is off in the normal ones: it has not
   run on a real Windows machine yet. Health data in the host list does not need it.
@@ -256,7 +347,7 @@ relay does not accept it.
 - Notifications held back by the one-hour limit are shown after the hour if the state is still there.
 - New alert `MonitorIndexExpiringSoon`, 7 days before `monitor.json` expires.
 
-#### Development
+### Development
 - The `desktop` workflow, started by hand, builds every file of a release from one commit and offers
   them with their SHA-256 sums. It publishes and signs nothing.
 - Getting started: a route without a build PC, with GitHub Actions in a fork.
@@ -264,101 +355,6 @@ relay does not accept it.
   SCTP and TURN crates, Helm chart, alert rules, and the relay against the last release
   ([docs/ci.md](docs/ci.md)). A weekly check for known advisories, a monthly one for upstream releases.
 - The workflows use no signing keys, and every action is pinned to a commit.
-
-### 0.6.5 (2026-12-25; files built, frozen)
-
-#### Fixed
-- Sessions to a Mac no longer show a second, late mouse pointer in the picture: only your own is
-  left. Newer macOS versions drew the pointer into the picture although Tether asked for one without
-  it. From macOS 15 on Tether captures the screen with ScreenCaptureKit, which leaves it out. The Mac
-  needs the update; the computer you connect from does not.
-- Mac: **Stop Sharing** in the menu bar ends the sessions. They do not reconnect by themselves.
-
-### 0.6.4 (published 2026-12-24; this number is closed)
-
-#### Security
-- Deeply nested JSON from another computer or in a diagnostics upload is refused with an error
-  (serde_json 1.0.157).
-- Direct connections: malformed packets are refused with an error, and the memory and computing time
-  the other side can use up are limited. WebRTC library updated: damaged encrypted records are
-  refused and only AES-GCM is offered.
-- Clipboard: requests from the other side are answered only for copied files, and only while file
-  transfer is allowed. A refused paste ends at once. With **Use clipboard** or **Transfer files** off,
-  a computer no longer offers its copied files. With **Use clipboard** off it also ignores files copied
-  on the other side.
-- A host ignores permissions that arrive through a server or relay: only its own settings and policy
-  count. Switches changed before Accept share no clipboard or cursor data.
-- Switching **Transfer files** off ends running transfers, in Tether and TetherQS. A new file transfer
-  from that session then needs Accept, also when the technician logged in with a password; a computer
-  that allows only passwords refuses it.
-- Closing the connection window ends the session for good, now also on a Mac, where the session ran on
-  without a window: a reconnect needs Accept or a valid password.
-- Windows: Tether, TetherQS and Tether Manage load system libraries from the Windows system folder
-  only.
-- From RustDesk: the display recovery after privacy mode writes display settings only, unrequested
-  clipboard data is refused, sound plays only during an accepted call, very large wheel movements are
-  limited.
-
-#### Fixed
-- Copy and paste works again after a reconnect to a computer that had switched it off before.
-- File transfer shows an error when the other computer has switched it off, instead of an empty list.
-- Windows: a connection window that could not be started no longer blocks an automatic reconnect.
-- Tether: switching **Transfer files** off on a request that still waits no longer declines it.
-- Windows computers with somebody signed in over Remote Desktop: Tether asks which Windows session to
-  show, also for file transfer. Before, there was never a picture.
-  If the host cannot switch to it, or a reconnect lands in another one, Tether says so before it shows
-  anything.
-- After a reconnect the session returns to the monitor you were watching. Computers whose main
-  monitor is not the first one show a picture at once.
-- A halted release no longer blocks older versions through its own minimum version; the minimum
-  version in the policy still does.
-- On Windows a "port unreachable" reply no longer pushes a direct connection onto the relay.
-- Tether Manage: refuses to build a release index on an older one than this PC published, also when
-  every relay answers. Halt still works, with a warning; for a release the relays' index does not
-  contain it signs nothing (before, it signed the older index again and so lifted other halts).
-- Tether Manage: **Publish…** on the Team page also works when only a relay's roster differs.
-
-#### Added
-- Settings › About, TetherQS › Help and the download page link to the source code of the build
-  (`TETHER_SOURCE_URL`, `TETHER_SOURCE_COMMIT`; `{{tether.source}}` for custom download pages).
-- Docs: [A technician leaves](docs/technician-leaves.md).
-
-### Relay hotfix (2026-12-24, from the 0.6.3 sources; no new app needed)
-
-- **One message could stop hbbs or hbbr**: 64 KB of nested groups overflowed the stack in the
-  protobuf library, without any login (RUSTSEC-2024-0437; protobuf 3.7.2).
-- **hbbr passes frames on piece by piece** instead of putting each together in memory, so one client
-  paired with itself can no longer make it hold gigabytes (200 pairs with 16 MiB frames that nobody
-  reads: 48 MB in all). Both directions now run at the same time. Limits for data before pairing,
-  connections per address (`MAX_CONN_PER_IP`) and receivers that stopped reading: numbers in
-  [SECURITY.md](SECURITY.md); new metric `hbbr_limited_total`; `MemoryMax=70%` in both units.
-- **hbbs refuses ids, uuids and keys over 256 bytes.** It stored them in memory and on disk, up to
-  512 KB each, from anyone.
-- **A caller can no longer set the permissions of a relayed session**: hbbs passed
-  `control_permissions` from the caller on to the host, which applied them. This also protects hosts
-  that are not updated.
-- **hbbs keeps its UDP socket** when an answer cannot be sent. One datagram naming port 0 made it
-  open a new socket and lose everything queued on the old one (registrations, STUN, TURN).
-- **tether-api keeps accepting** after running out of file descriptors or threads; before, it stayed
-  up and answered nobody until it was restarted.
-- tether-api limits the request head (8 KiB per line, 100 headers, 64 KiB in all), Caddy 32 KB.
-- hbbs answers over UDP only to a caller that has just asked for a UDP connection; before, a
-  datagram could name any address for hbbs to send to.
-- hbbs limits the WebSocket handshake like hbbr (64 KiB, 10 s) and takes connection offers up to
-  8 KiB (the apps send less than 1 KiB).
-- hbbr: two sides that arrive at the same moment always meet, and a pairing id used again keeps its
-  full waiting time.
-- **The session audit history can no longer be pushed out**: days inside the retention are never
-  deleted to make room. A day may use half of the free space, an address a tenth of that; refused
-  records are counted (`tether_api_audit_refused_total`, alert `AuditRecordsRefused`).
-  `AUDIT_MAX_MB` is 1000 by default (was 50).
-- **TURN: at most 16 peers and 16 channels per allocation** are stored; addresses the relay never
-  sends to take no place. Two sessions to one host started in the same second keep their relayed
-  path (each offer has its own credential). Bad datagrams no longer fill the log.
-- Caddy 2.11.9 (security fixes since 2.10.2) in the installer, the Helm chart and the rollout.
-- `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
-  `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
-  `restore.sh` per run. Relays report the build they run.
 
 ### Security fixes (2026-12-06)
 
@@ -391,7 +387,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
 - **Docs:** the Helm chart's `externalTrafficPolicy: Cluster` without `trustedProxies` turns every
   per-IP limit into one limit for all clients.
 
-### Device health (not in a numbered version yet)
+### Device health
 
 - **Health of supported machines in the host list.** A relay can now store health reports from a
   monitoring agent, a separate program that is not part of Tether: a device enrols once with a
@@ -509,7 +505,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   are not a pass.
 - Checked and not checked: to be filled in at release.
 
-### Software search in the host list (for 0.7.0; off by default; not in a numbered version yet)
+### Software search in the host list
 
 - **Find every computer that has a program.** New search term `software:<text>[@<version
   prefix>]` in the host list, quotes for spaces (`software:chrome`,
@@ -546,7 +542,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   test was not run in WebKit (it does not run on the build PC); the desktop app itself ran only
   against a mock relay (the relay's tests replay the desktop's request, not the app).
 
-### Staff sign-in, roles and the team audit log (for 0.7.0; not in a numbered version yet)
+### Staff sign-in, roles and the team audit log
 
 - **Sign-in with the organisation's account (OpenID Connect; Microsoft Entra ID documented).**
   The desktop app and Tether Manage sign in through the system browser (authorization code with
@@ -662,7 +658,7 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   Linux check stopped at a missing system package); the vendored core's own tests could not be
   built here, so the session message's logic is tested from the desktop crate; WebKit e2e not run.
 
-### Instances: two organisations' Tether on one PC (not in a numbered version yet)
+### Instances: two organisations' Tether on one PC
 
 - **`TETHER_INSTANCE`**, an optional build value (1 to 16 characters `a-z 0-9`), builds a
   technician app that installs beside the default one or beside another instance: with `north`
@@ -686,7 +682,102 @@ re-reviewed). Tests pass; nothing here was tried on a real machine, a real Mac o
   `--config` stopped at it. Not checked: installing it, two builds side by side, the service and firewall
   rule on a real PC, updates, the macOS build.
 
-### 0.6.3 (2026-11-23; files in dist/, ready to publish; frozen)
+## [0.6.5] — 2026-12-25 (not published)
+
+### Fixed
+- Sessions to a Mac no longer show a second, late mouse pointer in the picture: only your own is
+  left. Newer macOS versions drew the pointer into the picture although Tether asked for one without
+  it. From macOS 15 on Tether captures the screen with ScreenCaptureKit, which leaves it out. The Mac
+  needs the update; the computer you connect from does not.
+- Mac: **Stop Sharing** in the menu bar ends the sessions. They do not reconnect by themselves.
+
+## [0.6.4] — 2026-12-24
+
+### Security
+- Deeply nested JSON from another computer or in a diagnostics upload is refused with an error
+  (serde_json 1.0.157).
+- Direct connections: malformed packets are refused with an error, and the memory and computing time
+  the other side can use up are limited. WebRTC library updated: damaged encrypted records are
+  refused and only AES-GCM is offered.
+- Clipboard: requests from the other side are answered only for copied files, and only while file
+  transfer is allowed. A refused paste ends at once. With **Use clipboard** or **Transfer files** off,
+  a computer no longer offers its copied files. With **Use clipboard** off it also ignores files copied
+  on the other side.
+- A host ignores permissions that arrive through a server or relay: only its own settings and policy
+  count. Switches changed before Accept share no clipboard or cursor data.
+- Switching **Transfer files** off ends running transfers, in Tether and TetherQS. A new file transfer
+  from that session then needs Accept, also when the technician logged in with a password; a computer
+  that allows only passwords refuses it.
+- Closing the connection window ends the session for good, now also on a Mac, where the session ran on
+  without a window: a reconnect needs Accept or a valid password.
+- Windows: Tether, TetherQS and Tether Manage load system libraries from the Windows system folder
+  only.
+- From RustDesk: the display recovery after privacy mode writes display settings only, unrequested
+  clipboard data is refused, sound plays only during an accepted call, very large wheel movements are
+  limited.
+
+### Fixed
+- Copy and paste works again after a reconnect to a computer that had switched it off before.
+- File transfer shows an error when the other computer has switched it off, instead of an empty list.
+- Windows: a connection window that could not be started no longer blocks an automatic reconnect.
+- Tether: switching **Transfer files** off on a request that still waits no longer declines it.
+- Windows computers with somebody signed in over Remote Desktop: Tether asks which Windows session to
+  show, also for file transfer. Before, there was never a picture.
+  If the host cannot switch to it, or a reconnect lands in another one, Tether says so before it shows
+  anything.
+- After a reconnect the session returns to the monitor you were watching. Computers whose main
+  monitor is not the first one show a picture at once.
+- A halted release no longer blocks older versions through its own minimum version; the minimum
+  version in the policy still does.
+- On Windows a "port unreachable" reply no longer pushes a direct connection onto the relay.
+- Tether Manage: refuses to build a release index on an older one than this PC published, also when
+  every relay answers. Halt still works, with a warning; for a release the relays' index does not
+  contain it signs nothing (before, it signed the older index again and so lifted other halts).
+- Tether Manage: **Publish…** on the Team page also works when only a relay's roster differs.
+
+### Added
+- Settings › About, TetherQS › Help and the download page link to the source code of the build
+  (`TETHER_SOURCE_URL`, `TETHER_SOURCE_COMMIT`; `{{tether.source}}` for custom download pages).
+- Docs: [A technician leaves](docs/technician-leaves.md).
+
+### Relay hotfix (2026-12-24, from the 0.6.3 sources; no new app needed)
+
+- **One message could stop hbbs or hbbr**: 64 KB of nested groups overflowed the stack in the
+  protobuf library, without any login (RUSTSEC-2024-0437; protobuf 3.7.2).
+- **hbbr passes frames on piece by piece** instead of putting each together in memory, so one client
+  paired with itself can no longer make it hold gigabytes (200 pairs with 16 MiB frames that nobody
+  reads: 48 MB in all). Both directions now run at the same time. Limits for data before pairing,
+  connections per address (`MAX_CONN_PER_IP`) and receivers that stopped reading: numbers in
+  [SECURITY.md](SECURITY.md); new metric `hbbr_limited_total`; `MemoryMax=70%` in both units.
+- **hbbs refuses ids, uuids and keys over 256 bytes.** It stored them in memory and on disk, up to
+  512 KB each, from anyone.
+- **A caller can no longer set the permissions of a relayed session**: hbbs passed
+  `control_permissions` from the caller on to the host, which applied them. This also protects hosts
+  that are not updated.
+- **hbbs keeps its UDP socket** when an answer cannot be sent. One datagram naming port 0 made it
+  open a new socket and lose everything queued on the old one (registrations, STUN, TURN).
+- **tether-api keeps accepting** after running out of file descriptors or threads; before, it stayed
+  up and answered nobody until it was restarted.
+- tether-api limits the request head (8 KiB per line, 100 headers, 64 KiB in all), Caddy 32 KB.
+- hbbs answers over UDP only to a caller that has just asked for a UDP connection; before, a
+  datagram could name any address for hbbs to send to.
+- hbbs limits the WebSocket handshake like hbbr (64 KiB, 10 s) and takes connection offers up to
+  8 KiB (the apps send less than 1 KiB).
+- hbbr: two sides that arrive at the same moment always meet, and a pairing id used again keeps its
+  full waiting time.
+- **The session audit history can no longer be pushed out**: days inside the retention are never
+  deleted to make room. A day may use half of the free space, an address a tenth of that; refused
+  records are counted (`tether_api_audit_refused_total`, alert `AuditRecordsRefused`).
+  `AUDIT_MAX_MB` is 1000 by default (was 50).
+- **TURN: at most 16 peers and 16 channels per allocation** are stored; addresses the relay never
+  sends to take no place. Two sessions to one host started in the same second keep their relayed
+  path (each offer has its own credential). Bad datagrams no longer fill the log.
+- Caddy 2.11.9 (security fixes since 2.10.2) in the installer, the Helm chart and the rollout.
+- `scripts/deploy-relay-update.sh` updates exactly one relay per run, stops when hbbr differs and
+  `HBBR=1` is not set, installs the hbbs and hbbr units too, checks the running programs and writes a
+  `restore.sh` per run. Relays report the build they run.
+
+## [0.6.3] — 2026-11-23
 
 Six files in `dist/` (Windows setup and TetherQS signed; Mac files universal, as built by the
 runner, SHA-256 equal on the Mac and the PC). Checked on them: Defender finds nothing in any of
@@ -717,7 +808,7 @@ entry lists.
 
 - Browser mock (website demo, `npm run dev`): a session shows the host that was clicked instead of always Design-Studio; Disconnect, Cancel and full screen work in a browser tab (they called the desktop window API). No change in the installed apps.
 
-### 0.6.2 (published 2026-11-12, stable channel; this number is closed)
+## [0.6.2] — 2026-11-12
 
 Checked on these files: still page identical to the host's screen and identical again after a
 forced restart of the video; `vm-e2e.mjs` 5/5; scrolling 117/151 ms (median/p95), 21 pictures/s
@@ -781,7 +872,7 @@ use, the Intel Mac slice, the F-Secure and Temp-junction cases themselves, pasti
 through the clipboard, TetherQS with its portable service on the new core, the corporate-proxy
 path.
 
-### 0.6.1 (2026-11-11; files in dist/, ready to publish; frozen)
+## [0.6.1] — 2026-11-11
 
 Checked on the 0.6.1 files: `vm-e2e.mjs` 5/5 (TetherQS and viewer 0.6.1, direct egress), the file
 transfer checks through the UI, `mac-webview-drag-e2e.mjs` 4/4 (Mac host and Windows viewer
@@ -794,6 +885,8 @@ review fixes below. What came after it that evening is 0.6.1 for all three apps:
 transfer fixes and the picture and latency changes in the next two sections. A published
 number is never built again: Tether Manage takes a version the relays already have as up to
 date, and devices that installed it would not take a second file under the same number.
+
+## [0.6.0] — 2026-11-11
 
 ### One version number for every app: 0.6.0 (published 2026-11-11), 0.6.1 (built)
 

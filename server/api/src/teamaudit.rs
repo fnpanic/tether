@@ -27,6 +27,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -266,6 +267,22 @@ impl Log {
         self.tx.try_send(Msg::Flush(t)).is_ok() && r.recv_timeout(wait).is_ok()
     }
 
+    /// Queues `r` and waits until it is written and synced; false when that failed, for this record
+    /// or for another one meanwhile (a Tether Manage service refuses the change then).
+    #[cfg(any(test, tether_service))]
+    pub fn record(&self, r: Rec) -> bool {
+        let before = self.failures();
+        self.submit(r);
+        self.flush(Duration::from_secs(10)) && self.failures() == before
+    }
+
+    /// Everything counted since start that is not in the log as it should be.
+    #[cfg(any(test, tether_service))]
+    pub fn failures(&self) -> u64 {
+        let c = &self.counters;
+        [&c.queue_full, &c.log_full, &c.write_failed, &c.write_errors].iter().map(|n| n.load(Relaxed)).sum()
+    }
+
     /// Hash of the last line written (64 zeros: none yet).
     pub fn head(&self) -> String {
         self.head.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -488,7 +505,9 @@ impl Writer {
         for (day, n) in files {
             if day != self.day && (day < cutoff || total + need > self.max_bytes) && fs::remove_file(self.dir.join(format!("{day}.jsonl"))).is_ok() {
                 total -= n;
-                eprintln!("team-audit: {day} removed ({})", if day < cutoff { "older than TEAM_AUDIT_RETENTION_DAYS" } else { "TEAM_AUDIT_MAX_MB reached" });
+                // The settings of whoever writes this log: a relay, or Tether Manage as a service.
+                let (days, size) = if cfg!(tether_service) { ("AUDIT_DAYS", "AUDIT_MB") } else { ("TEAM_AUDIT_RETENTION_DAYS", "TEAM_AUDIT_MAX_MB") };
+                eprintln!("team-audit: {day} removed ({})", if day < cutoff { format!("older than {days}") } else { format!("{size} reached") });
             }
         }
         self.total = total;
@@ -828,32 +847,43 @@ pub fn posted(body: &[u8]) -> Result<(&'static str, Target, Value), String> {
     Ok((event, Target { uuid: p.uuid, tether_id: p.tether_id, customer: None }, detail))
 }
 
-/// `POST /api/admin/audit-event`: what Tether Manage reports it did that no relay sees, an export
-/// (`{"event":"export","what":"team-activity"|"sessions"|"devices","rows":n}`). Event and detail.
+/// `POST /api/admin/audit-event`: what Tether Manage reports that no relay sees: an export
+/// (`{"event":"export","what":"team-activity"|"sessions"|"devices","rows":n}`), or the newest line of
+/// a Tether Manage service's own log (`{"event":"service-log","key","head","sig"}`: the id of its log
+/// key, the line's hash, the signature; kept as sent, only the form is checked). Event and detail.
 pub fn manage_posted(body: &[u8]) -> Result<(&'static str, Value), String> {
     #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct M {
-        event: String,
-        what: String,
-        rows: u64,
+    #[serde(tag = "event", rename_all = "kebab-case", deny_unknown_fields)]
+    enum M {
+        Export { what: String, rows: u64 },
+        ServiceLog { key: String, head: String, sig: String },
     }
-    let m: M = serde_json::from_slice(body).map_err(|e| e.to_string())?;
-    if m.event != "export" {
-        return Err("unknown event".into());
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    match serde_json::from_slice(body).map_err(|e| e.to_string())? {
+        M::Export { what, rows } => {
+            let what = ["team-activity", "sessions", "devices"].into_iter().find(|w| *w == what).ok_or("bad what")?;
+            if rows > 10_000_000 {
+                return Err("rows: at most 10000000".into());
+            }
+            Ok(("export", json!({"what": what, "rows": rows})))
+        }
+        M::ServiceLog { key, head, sig } => {
+            if !hex(&key, 16) || !hex(&head, 64) {
+                return Err("key: 16, head: 64 lower-case hex digits".into());
+            }
+            if base64::engine::general_purpose::STANDARD.decode(&sig).map_or(true, |b| b.len() != 64) {
+                return Err("sig: standard base64 of a 64-byte signature".into());
+            }
+            Ok(("service-log", json!({"key": key, "head": head, "sig": sig})))
+        }
     }
-    let what = ["team-activity", "sessions", "devices"].into_iter().find(|w| *w == m.what).ok_or("bad what")?;
-    if m.rows > 10_000_000 {
-        return Err("rows: at most 10000000".into());
-    }
-    Ok(("export", json!({"what": what, "rows": m.rows})))
 }
 
 /// Tests that measure the process's RSS hold this, and so do tests that allocate many MB.
-#[cfg(test)]
+#[cfg(all(test, not(tether_service)))]
 pub(crate) static RSS_TEST: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
+#[cfg(all(test, not(tether_service)))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
@@ -1046,6 +1076,24 @@ mod tests {
         assert!(w.write(rec(T - 10, "d"), T - 10, false));
         assert!(problems(&answer(&dir, "/x", &w.prev)).is_empty());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `record` says whether the line is on the disk: not when today's file alone is at the size cap,
+    /// nor when it cannot be written.
+    #[test]
+    fn record_tells_a_written_line_from_a_lost_one() {
+        let dir = tmp();
+        let log = Log::start(dir.clone(), 90, 1 << 20, false).unwrap();
+        assert!(log.record(rec(crate::now(), "a")));
+        assert!(fs::read_to_string(day_file(&dir, crate::now())).unwrap().contains("\"a\""));
+        drop(log);
+        let log = Log::start(dir.clone(), 90, 10, false).unwrap();
+        assert!(!log.record(rec(crate::now(), "b")), "the size cap");
+        assert_eq!(log.failures(), 1);
+        drop(log);
+        let log = Log::start(dir.clone(), 90, 1 << 20, false).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!log.record(rec(crate::now(), "c")), "no folder to write to");
     }
 
     #[test]

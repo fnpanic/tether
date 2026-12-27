@@ -21,7 +21,7 @@ try {
     await p.getByRole("button", { name: /^site\s/ }).click();
     await p.getByRole("button", { name: "Expand site" }).click();
     await p.getByRole("button", { name: "Expand customer" }).click();
-    await p.getByRole("textbox", { name: "Search hosts" }).fill("#customer:acme -#env:test is:online");
+    await p.getByRole("combobox", { name: "Search hosts" }).fill("#customer:acme -#env:test is:online");
     await p.waitForTimeout(300);
     await p.locator("[role=row][data-id]").nth(2).click();
     await p.locator("[role=row][data-id]").nth(4).click({ modifiers: ["Shift"] });

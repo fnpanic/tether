@@ -205,3 +205,38 @@ textarea {
   border: 2px solid transparent;
   background-clip: content-box;
 }
+
+/* Windows contrast themes drop every background: what is on, selected or a status dot gets its
+   colour from the system palette here (docs/ui-audit.md, scenarios `*-contrast`). */
+@media (forced-colors: active) {
+  button,
+  [role="switch"] {
+    border: 1px solid ButtonText;
+  }
+  [role="switch"],
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) {
+    forced-color-adjust: none;
+  }
+  [role="switch"] {
+    background: Canvas;
+  }
+  [role="switch"] > span {
+    background: ButtonText;
+    margin: -1px;
+  }
+  [role="switch"][aria-checked="true"],
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) {
+    background: Highlight;
+    color: HighlightText;
+  }
+  [role="switch"][aria-checked="true"] > span {
+    background: HighlightText;
+  }
+  :is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current="true"]):not([role="switch"]) * {
+    color: inherit;
+  }
+  /* Dots and progress bars: a fill without text. */
+  :is(.bg-ok, .bg-warn, .bg-danger, .bg-accent, .bg-faint, .bg-muted, .bg-current):empty {
+    forced-color-adjust: none;
+  }
+}

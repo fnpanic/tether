@@ -23,6 +23,7 @@ const { OLD_SETUP, NEW_SETUP, OLD_TECH, TECH_EXE, RDP } = process.env;
 if (![OLD_SETUP, NEW_SETUP, OLD_TECH, TECH_EXE].every((f) => f && existsSync(f))) throw new Error("OLD_SETUP, NEW_SETUP, OLD_TECH and TECH_EXE are needed");
 const KEEP = process.argv.includes("--keep");
 const NO_CHECKPOINT = process.argv.includes("--no-checkpoint");
+const OLD_071 = /_0\.7\.1_/.test(process.env.OLD_SETUP || ""); // before the fixes of 0.7.2
 const START_STATE = process.env.START_STATE || join(tmpdir(), "vm-service-start.json");
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : null;
 const HERE = import.meta.dirname;
@@ -467,8 +468,8 @@ const PARTS = {
     const print = await fingerprint();
     await sleep(5000);
     const old = state();
-    // The check below must be able to fail: the old version did copy them.
-    record("old version: the service has password and 2FA, the profile a copy", !!old.svc.password && !!old.svc.tfa && leaked(old.svc, old.users.customer).includes("key"), { version: old.version, copies: leaked(old.svc, old.users.customer), saved });
+    // The check below must be able to fail: 0.7.1 did copy them.
+    record(`old version: the service has password and 2FA, the profile ${OLD_071 ? "a" : "no"} copy`, !!old.svc.password && !!old.svc.tfa && leaked(old.svc, old.users.customer).includes("key") === OLD_071, { version: old.version, copies: leaked(old.svc, old.users.customer), saved });
     record("old version: the password signs in, 2FA is asked", (await signIn(id, pw)) === "code");
     record("(the technician app of the old version here is the published one)", inVm("(Get-FileHash $exe).Hash").toLowerCase() === createHash("sha256").update(readFileSync(OLD_TECH)).digest("hex"));
 
@@ -535,7 +536,7 @@ const PARTS = {
       await sleep(25000);
       return { code_field: await codeField(v).isVisible(), picture: await hasPicture(v), window: (await v.evaluate(() => document.body.innerText)).replace(/\s+/g, " ").slice(0, 160) };
     });
-    record("(the technician app of the old version has no field for the code and gets no session)", got.code_field === false && got.picture === false, { got });
+    record(`(the technician app of the old version has ${OLD_071 ? "no" : "a"} field for the code and gets no session without it)`, got.code_field === !OLD_071 && got.picture === false, { got });
   },
 
   async user() {

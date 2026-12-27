@@ -19,6 +19,7 @@ is left.
 | Device identity key (Ed25519) | Each device's config file (`Tether.toml`), unencrypted, `0600` on Unix |
 | Server key (Ed25519) | `/var/lib/tether/id_ed25519` on every relay node |
 | Admin key, updater key | Tether Manage vault on the admin's PC (argon2id + XChaCha20-Poly1305) |
+| Accounts of Tether Manage as a service (optional) | `/var/lib/tether-manage` on its server (`0700`): each person's key, sealed with their password; drafts; the service's log and its key. Never the admin or updater key |
 | Host secrets at rest | Permanent password hash, 2FA secret, remembered passwords (obfuscated, see below) |
 | Metadata | Device IDs, IPs, machine uuids, connection times on hbbs/hbbr/tether-api; audit log |
 | Device health reports | `status/` on each relay: pinned device keys, the last report and the history of each device that runs a monitoring agent; readable by the relay operator and team members |
@@ -33,7 +34,10 @@ is left.
    server key), which is the one place a relay node is trusted with more than availability.
 3. **Admin PC ↔ everything**: the admin key signs policies, server key lists, team documents and
    custom apps; the updater key signs code. Clients verify both against compiled-in public keys.
-4. **Local user ↔ Tether processes**: the local IPC and config folder; Tether's own windows are
+4. **Browser ↔ Tether Manage as a service ↔ relays** (optional): HTTPS from the office network or VPN only. The service acts at the
+   relays for the people signed in, with their roles; the relays refuse it every signing route
+   ([below](#tether-manage-as-a-service)).
+5. **Local user ↔ Tether processes**: the local IPC and config folder; Tether's own windows are
    guarded against remote input ([below](#tethers-own-windows-are-for-the-local-user-only-056)).
 
 ### Actors
@@ -54,7 +58,8 @@ is left.
 | Stolen technician laptop | Remembered peer passwords (obfuscated with the machine uid, so readable), trusted-device tokens, the team member key | Admin actions: the technician app has no admin key; if Tether Manage is on the same laptop, its vault still needs the passphrase | Unattended access to remembered hosts until their passwords change; the team key: its key entry's rights until removed from the team document, or a signed-in person's session until it ends (sign-out, deny list; [Team access](#team-access)) |
 | Malicious update server (compromised relay serving `/download/`) | Withhold updates; serve an old copy of the signed release index (a device that already accepted a newer serial refuses it) | Make a client run code not signed by the updater key (minisign key `1AD0C3FBDCA3B4EA`, verified before install); change version, minimum version or rollout (the release index is signed by the admin key; the unsigned `latest.json` is not read by builds with `REQUIRE_SIGNED_INDEX`); offer an older signed build under a higher version (the signed trusted comment names file and version) | Denial of service: no updates while the device reaches no other source (after 30 days the app warns that the update information is out of date). Builds before the signed index: W9 |
 | Holder of an enrolment grant (public: it is in the policy) | Enrol agents for Tether IDs whose identity key it holds, up to 30 new pins a minute per IP and `STATUS_MAX_DEVICES` | Enrol or link anything without a Tether proof by the key hbbs holds for the ID named; read anything | Many fake agents for IDs it registered itself (hbbs accepts new IDs freely): revoke the grant, remove their devices, renew |
-| Person with a Tether Manage role (signed in, no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
+| Person with a Tether Manage role (signed in, or a key entry with the role; no keys) | Read what the role allows on the relays' admin routes; an Operator removes devices, revokes tokens and handles diagnostics tickets; store unsigned proposals | Sign or publish anything (the relays refuse a session or key entry on every signing route; the vault does not sign while someone without KeyHolder is signed in) | A key holder may publish their own proposal without a second person (recorded as `same_person`) |
+| Whoever controls the server of Tether Manage as a service (intruder or its administrator) | Act as the people signed in at that time, within their Tether Manage roles: read device lists, session logs and support files, delete tickets, remove devices, revoke tokens, store or remove proposals; show false pages; learn passwords typed meanwhile | Sign or publish anything, give anyone a role, start or see a session, run code on a device (it has no admin or updater key; the relays refuse a session or key entry on every signing route); change what a relay recorded | A key holder who signs a false proposal; accounts' keys work until their entries are removed from the team document ([after a break-in](docs/manage-service.md#after-a-break-in)) |
 | Holder of the admin and updater keys | Change policy within the floor, trust another server key, ship signed code; in apps built with the agent switch, set `health.agent`, which makes Tether's service install or remove the signed agent on every machine the policy reaches | Turn off TLS verification or end-to-end encryption by policy (`FLOOR`) | Fully trusted: guard the vault and passphrase |
 | Mac build runner sender | Run signed jobs on the build Mac | Run unsigned jobs, act as another sender, replay jobs ([docs/mac-build-runner.md](docs/mac-build-runner.md#security-model)) | A job is arbitrary code as the Mac user |
 
@@ -80,7 +85,7 @@ compromise that reaches content.
 | Control | Default | Where |
 | --- | --- | --- |
 | Approval | Incoming sessions need either a click on **Accept** on the host or a valid password (configurable to click-only or password-only). Accept is never pre-selected in either app. The request names the viewer's ID, says that the name is chosen by the other side and not verified, and says what is asked for (screen control, file transfer, camera, command line, network access). In the desktop app another request or a chat message never changes the request that is shown, and when the shown connection ends, a waiting request is never shown by itself; in TetherQS a new request appears above the running sessions' cards and Help closes. | Settings › Security |
-| One-time password | **10 characters** from a 32-character alphabet, 50 bits (upstream default is 6). Rotated after 10 consecutive wrong attempts. Never sent: the viewer answers a per-connection challenge with `SHA256(SHA256(password ‖ salt) ‖ challenge)` inside the encrypted stream. | `security.rs` DEFAULTS, core `server/connection.rs` (`check_update_temporary_password`, `verify_h1`) |
+| One-time password | **10 characters** from a 32-character alphabet, 50 bits (upstream default is 6). Changed when it has let somebody in, when the last remote session ends or drops (so one read on the screen during a session is no longer valid), and after 10 consecutive wrong attempts. Never sent: the viewer answers a per-connection challenge with `SHA256(SHA256(password ‖ salt) ‖ challenge)` inside the encrypted stream. | `security.rs` DEFAULTS, core `server/connection.rs` (`check_update_temporary_password`, `verify_h1`) |
 | Permanent password | **≥ 12 characters, ≥ 3 character classes, ≤ 128.** Validated in Rust (authoritative) and in the UI. | `security.rs::check_password_strength`, `src/lib/security.ts` |
 | Two-factor authentication | Optional TOTP (RFC 6238, 6 digits) required after the password. Enrolment needs a verified code before it takes effect. | Settings › Unattended access, core `auth_2fa.rs` |
 | Windows session | A Windows host with several signed-in users asks the viewer which session to show. Until a valid answer it sends no picture, sound or clipboard and drops input and every other request that would start something; a session it cannot switch to closes the connection. Every login names the session it runs in, and the viewer shows nothing until that is the chosen session with the same user, or the technician accepts the other one; after a choice the viewer's core also holds back clipboard, copied files and sound, both ways, from the start of every later connection until the window has compared. A 0.6.3 host names only the user and does not wait: two sessions of the same user cannot be told apart when it does not ask. | core `server/connection.rs` (`wait_windows_session`, `is_allowed_before_windows_session`), `client/io_loop.rs` (`windows_held`), `src/lib/winsession.ts` |
@@ -92,7 +97,7 @@ compromise that reaches content.
 
 | Control | Mechanism | Where |
 | --- | --- | --- |
-| Policy integrity | Policies are signed by the **admin key** (Ed25519), which never leaves the admin's PC. Clients verify against compile-time public keys, so a compromised relay cannot push or alter a policy. Lower serials are rejected (no rollback); both apps keep the highest accepted serial beside the cache (`policy-serial`). Layers resolve as defaults < profile < custom app < group < machine, with one exception: a custom app's setting is ignored for every feature the policy profile locks (`off`, `locked` or `hidden`), so a custom app can add restrictions and defaults but never unlock what the policy locks. The relay and Tether Manage validate a bundle strictly and refuse to publish a bad rule. In an app one rule never fails the policy: a rule with an unknown feature or a bad value is skipped and named in the log (`policy rules not applied`), a rule with a state or field from a newer Tether Manage is skipped silently, and the rest applies; TetherQS opens a custom app's attached profile the same way. Still refused as a whole: broken JSON, unknown top-level or group fields, an assignment to a group that does not exist. A policy that locks a permission off also takes it from running sessions and from sessions that resume, in both apps (desktop: in the connection window's process, at its next policy check), and a running file-transfer connection is closed when file transfer is locked off. | `crates/tether-trust` (`policy::resolve_with`, `Bundle::validate`, `Bundle::from_json`, `custom::open_app`), `apps/*/src-tauri/src/policy.rs`, desktop `sink::enforce_permission_locks` / `revoke_locked`, TetherQS `commands::revoke_denied`, `sink::take_denied` |
+| Policy integrity | Policies are signed by the **admin key** (Ed25519), which never leaves the admin's PC. Clients verify against compile-time public keys, so a compromised relay cannot push or alter a policy. They ask every relay and take the highest serial, so one relay alone cannot hold a newer policy or server key list back. Lower serials are rejected (no rollback); both apps keep the highest accepted serial beside the cache (`policy-serial`). Layers resolve as defaults < profile < custom app < group < machine, with one exception: a custom app's setting is ignored for every feature the policy profile locks (`off`, `locked` or `hidden`), so a custom app can add restrictions and defaults but never unlock what the policy locks. The relay and Tether Manage validate a bundle strictly and refuse to publish a bad rule. In an app one rule never fails the policy: a rule with an unknown feature or a bad value is skipped and named in the log (`policy rules not applied`), a rule with a state or field from a newer Tether Manage is skipped silently, and the rest applies; TetherQS opens a custom app's attached profile the same way. Still refused as a whole: broken JSON, unknown top-level or group fields, an assignment to a group that does not exist. A policy that locks a permission off also takes it from running sessions and from sessions that resume, in both apps (desktop: in the connection window's process, at its next policy check), and a running file-transfer connection is closed when file transfer is locked off. | `crates/tether-trust` (`policy::resolve_with`, `Bundle::validate`, `Bundle::from_json`, `custom::open_app`), `apps/*/src-tauri/src/policy.rs`, desktop `sink::enforce_permission_locks` / `revoke_locked`, TetherQS `commands::revoke_denied`, `sink::take_denied` |
 | Policy in the background service | The Windows service (`--server`) refuses **new** incoming sessions while policy `connect.incoming` is off or policy `update.minimum-version` is above its version, also at the logon screen: the app writes the refusal text into the core option `tether-refuse-incoming`, and the host sends it as the login error before any password exchange. Running sessions are not ended. The release index's mandatory/minimum state is enforced by the app and the connection window, not at the logon screen. The service has its own device id (option `tether-install-uuid`, taken over from the user's app at *Install as service*), and the windows beside it use that one, so a group applies to the PC whoever is signed in. TetherQS (from 0.7.1) refuses in the same way, also while a required update is missing, from its start on with the cached release index. | both apps `policy::apply_incoming`; desktop `incoming_refusal`, `store_service_uuid`, `uuid_known`, `pick_uuid`; core `connection.rs::on_open`; [docs/unattended.md](docs/unattended.md#policy-in-the-service) |
 | Server key list | The admin key also signs which server keys devices trust (`GET /api/server-keys`). Whoever holds the admin key can therefore make devices trust another server key; it still needs a path into the TLS relay connection to use it. New server private keys are sealed in the vault like the other keys. Devices keep the highest accepted serial beside the cache (`server-keys.serial`), so deleting the cache does not reopen a rollback. The private key file exported for the relays is created readable by the current user only, and Manage keeps asking to delete it. Manage refuses to publish a key list that lacks the key a relay reports it signs with (when no relay reports its key, it publishes and says the list could not be checked), starts a new rotation from the relays' signing key, refuses to save key files into a folder that already holds another `id_ed25519` pair, and deletes only a pair whose public key is a server key of the vault. | `tether_trust::serverkeys`, `apps/manage/src-tauri/src/keys.rs`, [docs/key-rotation.md](docs/key-rotation.md) |
 | Security floor | TLS verification, end-to-end encryption, 443-only networking and "no silent recording" are not policy features. The apps apply them on top of any policy. | `tether_trust::policy::FLOOR`, `security.rs`, `netpolicy.rs` |
@@ -103,11 +108,12 @@ compromise that reaches content.
 | Update integrity | Installers and TetherQS are signed with the updater key (minisign, key id `1AD0C3FBDCA3B4EA`) and verified against the compiled-in `TETHER_UPDATER_PUB_KEY` before installation. Clients below the minimum version cannot start or accept sessions. Release metadata (version, file, size, sha256, mandatory, minimum version, rollout, halt) comes from the release index signed by the **admin key**; a serial floor per channel refuses older indexes, and the unsigned `latest.json` is not read (`REQUIRE_SIGNED_INDEX`). Both apps also check the signed trusted comment (file name and version) of every artifact, so an older signed build cannot be offered under a higher version (W9). A device below a release's or the policy's minimum version is offered the release whatever its place in a staged rollout or `update.rollout = late`, never a halted release (both apps). TetherQS never swaps its exe while a session runs and counts a download as staged only after it verified. | `update.rs` (both apps), `tether_trust::release`, [docs/updates.md](docs/updates.md) |
 | Updates by the service | From 0.7.0 a computer with Tether's service installs updates without a person (Windows: the service as SYSTEM; macOS: the root daemon). It takes only an entry of the admin-signed index that a relay answered with now, not expired, not halted, reached by the rollout and above the running version. The file goes into a folder only SYSTEM/Administrators or root can write (created with that access; a link or another owner is refused), is read back and verified there against the index (size, SHA-256, minisign signature, file name and version) and, on Windows, locked while the setup runs; the setup unpacks its parts into the same folder, not the shared temp folder. macOS also requires the installed app's signing identity. Never during a session or while Tether is open for a user (macOS cannot refuse a session that begins in the moment of the swap: it goes on in the old bundle); on Windows the old program comes back when the new one does not keep hosting. `update.enabled = N` switches it off. Attempts are recorded before they start (1 h, 6 h, 24 h, three installs per version). No setting of a standard user names the file or version. | desktop `unattended.rs`, `update::service_offer`, `agent::win::{secure_dir, open_locked}`; [docs/unattended.md](docs/unattended.md#updates) |
 | Permanent password set by a script | `tether --set-password` (0.7.0) needs administrator rights, reads the password from standard input only and applies the strength rule of Settings. It asks a relay for the policy first and changes nothing when none answers and none is cached. The core's `--password <pw>` command is refused. Where policy `security.permanent-password` is off, the hosting process itself refuses a new password, whichever program asks. | desktop `cli.rs`, `policy::apply_core`; core `ipc.rs`; [docs/cli.md](docs/cli.md#setting-the-permanent-password) |
-| Settings of the Windows service | From 0.7.2, where Tether runs as a service, its settings belong to the PC and not to whoever is signed in. The service answers a window without administrator rights only from an allow-list (`ipc/gate.rs`): status, the ID, the one-time password and the options with their secrets left out. The device key, the password hash, the 2FA secret and a proxy password are never given to it, and it can change picture quality, codec, microphone and the one-time password, nothing else. Everything else needs an elevated process: Settings asks Windows once (UAC) and hands the change to a helper of the same program over a one-shot pipe that only this user and Administrators can open; both ends check the other's program, and the window also checks that the client is the process it started. The helper takes only the options of Settings, a strong password or 2FA, and when another account confirmed the prompt it first asks in its own window, naming the change. No value is on a command line or in a log. Windows without the service, TetherQS and macOS are unchanged: there host and user are the same account. Policy `security.user-settings` lets standard users change (not read) these settings again, for the whole profile or by machine policy; a group can turn it off but not on. | core `ipc/gate.rs`, `ipc/windows.rs`; desktop `admin_settings.rs`, `policy::users_may_change`; [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows) |
+| Settings of the Windows service | From 0.7.2, where Tether runs as a service, its settings belong to the PC and not to whoever is signed in. The service answers a window without administrator rights only from an allow-list (`ipc/gate.rs`): status, the ID, the one-time password and the options with their secrets left out (a proxy address without its user name and password). The device key, the password hash, the 2FA secret and a proxy password are never given to it, and it can change picture quality, codec, microphone and the one-time password, nothing else. Everything else needs an elevated process: Settings asks Windows once (UAC) and hands the change to a helper of the same program over a one-shot pipe that only this user and Administrators can open; both ends check the other's program, and the window also checks that the client is the process it started. The helper takes only the options of Settings, a strong password or 2FA, and when another account confirmed the prompt it first asks in its own window, naming the change. No value is on a command line or in a log. Windows without the service, TetherQS and macOS are unchanged: there host and user are the same account. Policy `security.user-settings` lets standard users change (not read) these settings again, for the whole profile or by machine policy; a group can turn it off but not on. | core `ipc/gate.rs`, `ipc/windows.rs`; desktop `admin_settings.rs`, `policy::users_may_change`; [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows) |
 | Windows of the host process | From 0.7.2 the host accepts a connection window (`--cm`) only when the pipe is served by the same program in the same Windows session. Otherwise it starts its own window, and without one it refuses the session. | core `ipc/windows.rs` `connect_window` |
 | TetherQS's admin helper | From 0.7.2 the program file is locked (no writing, renaming or deleting) and compared with the file the running process was started from before a helper is started from it; helper and TetherQS check each other's program, and the picture is passed in named memory that only SYSTEM, administrators and that user can open. Between the customer's Yes and the start of the elevated process Windows itself protects the file no further, and without a code signature its prompt names no publisher. | core `platform/windows/own_exe.rs`, `ipc/portable.rs`, `server/portable_service` |
 | Recording consent | Tether's recorder requires an explicit Allow from the other party for every session, regardless of policy. A reconnect of the same session (resume ticket, up to 2 minutes) keeps the answer until the person switches it off. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
 | Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). Tether Manage reads at most 4 MiB of an upload's `diagnostics.json` and shows at most 8 MiB of text. | `diag.rs`, `server/api` |
+| Sign-in at a proxy | Where a proxy that somebody set up offers `Negotiate` or `NTLM`, Windows (SSPI) signs in with the account the process runs as; Tether never sees, asks for or stores that password. Not for a proxy announced by the network (WPAD), and each method not again for 30 minutes after a refusal. The sign-in is done on a port of `127.0.0.1` that wants a random password of the running process, so other programs of the PC cannot use it. As with every program that signs in at an `http://` proxy, the proxy could try to pass the sign-in on elsewhere: name only proxies you run. | `proxy.rs` (`sign_in`); [docs/corporate-networks.md](docs/corporate-networks.md#proxies-that-want-a-sign-in) |
 
 ### Invitation links
 
@@ -183,7 +189,8 @@ belongs to, and what it may do, comes from one of two places:
 - **A key entry** in the team document: services (the bridge, scripts) and break-glass staff, and,
   until everyone signs in, technicians as before 0.7.0. The administrator adds the public key with
   a name after comparing its fingerprint out of band. With `oidc_only` only entries marked as a
-  service keep working.
+  service keep working. From 0.8.0 an entry can have Tether Manage roles instead of team rights,
+  never both (below).
 
 **The signed mapping.** Who is a member and with what rights (`write`, `audit`, `sbom`, `agent`,
 `customers`), which directory roles map to which rights or Tether Manage roles, the deny list and the
@@ -247,15 +254,22 @@ state a current one, so the list of changes in the publish sheet is the check th
 address and SHA-256 values of a release proposal are shown as not verified: a matching file is the
 proposed one, not necessarily the built one. The key holder confirms with a tick that the file comes
 from the build run and matches its `SHA256SUMS`; Tether Manage cannot check that itself. The same person may propose and sign (a key holder can publish alone anyway);
-the record says so (`same_person`). A publish without a sign-in (break-glass) is recorded under the
+the record says so (`same_person`; `null` when the relay cannot know it). A publish without a sign-in (break-glass) is recorded under the
 admin key only, naming no person ([docs/management.md](docs/management.md#sign-in-and-roles)).
+
+From 0.8.0 a key entry of the team document can have these roles too
+([docs/management.md](docs/management.md#tether-manage-roles-of-a-key-entry)): the same routes, the same refusals,
+the same records, under the entry's name and key id. Unlike a session such a key has no end date: whoever holds it has
+the roles until a document without the entry reaches the relay, then at once no more. A sign-in can ask for Tether Manage
+alone (`manage_only`): that session never has technician rights, even when the person does, also after the document changes.
 
 **The team audit log.** Every member and admin request that reads or changes a device's data,
 every sign-in (and refusal) and every admin change is one JSON line in
 `team-audit/<day>.jsonl` on the relay that served it (`0600`): time, person (name, `oid`, user name,
 key id), IP address, event, device, a short detail, result; never report or list contents, search
 hits or tokens. Events the desktop reports about itself (exports, session starts, agent requests)
-are marked `self_reported`. One writer thread with a bounded queue: a full queue or a write error
+are marked `self_reported`, and so are the log heads a Tether Manage service leaves there (the relay checks only their
+form). One writer thread with a bounded queue: a full queue or a write error
 drops records, counted in the log, the metrics and the journal; the relay keeps serving (fails
 open) and refuses to start without a writable audit folder. **Tamper limits:** each line carries
 the SHA-256 of the line before (`prev`), so an edited, removed or inserted line shows as a break,
@@ -274,6 +288,65 @@ refused tokens a minute per key; requests without `kid` (desktops before 0.7.0) 
 every key entry outside the state lock, at most two at a time (`429 busy` beyond); at most 2 000
 entries and 256 KiB per document (a plain roster 500 and 64 KiB), 5 000 sessions; body limit 512 KiB
 (tags); `team/team.json`, `team/sessions.json` and `team/tags.json` are `0600`.
+
+### Tether Manage as a service (0.8.0)
+
+Optional; installation and accounts: [docs/manage-service.md](docs/manage-service.md).
+
+`tether-manage-server` offers part of Tether Manage in the browser, to several people, from an own
+small Linux server. It signs and publishes nothing and has no vault: a policy, team document or
+release from it is a proposal that a key holder signs on a PC. Its command list is in
+`apps/manage/src-tauri/src/service.rs`; anything else is `404`.
+
+- **People.** An administrator of the server makes an account and hands over a link (one use, 24
+  hours). The person sets a password (14 characters or more) and an authenticator. The account's
+  Ed25519 key is made then and sealed together with the authenticator's secret (argon2id, 64 MiB;
+  XChaCha20-Poly1305) under that password: the server's disk alone gives no key, but lets somebody
+  try passwords. The key can do nothing until a key holder has compared its fingerprint and put it
+  into the signed team document with Tether Manage roles. Every relay that answers must name the same
+  person and roles, and none may refuse. Each code works once; five tries a minute per account, twenty per address; every
+  refusal of a name, password or code reads the same.
+- **One process per person.** Only it holds the opened key. It gets the password over a pipe, may
+  allocate 256 MiB, and shuts itself in with Landlock: it can open that person's folder, read the
+  service's log and the system's files, and start no program. A seccomp filter keeps it from copying itself, so
+  that nothing with the key is left when the front ends it, and it has a limit of threads. It asks the relays again every 50
+  seconds and after each refused request, and ends when the entry is gone, or after ten minutes
+  without any relay's answer. That needs Linux 6.2: before it Landlock does not cover emptying
+  a file, so a worker taken over could empty the log or somebody else's files, though not read or
+  write them; every page then says so, as it does without any Landlock. Before Linux 6.12 such a
+  worker can also end the service's other processes. From Linux 6.7 it can connect only to the TCP ports
+  of the relays and the proxy, and to 53.
+- **The front trusts no worker.** Name, account and key in the log are fixed at the sign-in. A
+  worker that sends a line over 32 MB or takes none for 30 seconds is ended, and with the last session
+  of a person their worker always. One person has at most eight requests at once and 300 recorded changes, exports
+  and opened support files in an hour; refused sign-ins of one address are recorded one by one up to 20 an hour, then counted.
+  Of a worker's answers the log takes the results, names of configured relays and, when it ends a session
+  itself, its reason (at most 500 characters, in its own words).
+  Limit: a worker that was taken over can talk to the service as the web server in front does. Browser
+  addresses in the log and the limits per address hold only while none is.
+- **Browser.** The session is a random token in a `__Host-` cookie (`Secure`, `HttpOnly`,
+  `SameSite=Strict`), kept only as its hash: 15 minutes without use, 10 hours at most. Requests need
+  the service's own `Host` and `Origin` and JSON. The service speaks plain HTTP on `127.0.0.1`
+  behind a web server with TLS, and refuses requests from anywhere but there and `TRUSTED_PROXY`. Its
+  pages load only the service's own files (no inline script or style), ask no other host and cannot be framed.
+- **Its log** (`audit/<day>.jsonl`) has the form of the team audit log, but the service *fails
+  closed*: a change is on the disk before it is sent, and is refused, like a sign-in, when it cannot
+  be written; reading goes on with a warning. Notes, documents, passwords, codes and names of
+  unknown accounts are not in it. At each sign-in, at the end of a session and every hour somebody is signed in,
+  the log's head goes to the relays, signed with the log's own key. `audit-check` compares a copy of the log with these
+  heads: a line before a kept head cannot be changed unnoticed, lines after the newest one can. Days that
+  are missing though the service would still keep them are a fault too. The result of a change
+  is what the relays said: `207` with the relays in `failed` when only some took it.
+- **Network.** It listens on 127.0.0.1. The web server in front lets in only the networks in `MANAGE_ALLOW`, for which the
+  installer has no default; opening the page to everybody needs `MANAGE_ALLOW=all` and gives a warning on each run. With an own web
+  server that limit is the administrator's task.
+- **The server.** Its own system user without any capability, `0700` data, a read-only system, a system call filter, no core dumps, a
+  memory limit and nothing of it in the swap (`server/manage/tether-manage.service`). `manage.env` is readable by root only, the TLS key by root
+  and the web server.
+
+Whoever has root on that server, or runs code as the service's user, acts as the people signed in
+at that time, within their roles, and can record passwords as they are typed. They get no signing key, and what they propose still
+needs a key holder's signature. Keep the service on the office network or a VPN.
 
 ### Device status (health reports)
 
@@ -624,14 +697,24 @@ on, the relay reads part of each list:
 
 ## Least privilege and attack surface
 
+**Blocking the host's mouse and keyboard** (session menu, from 0.8.0) works on a Windows host with the Tether service
+only and is off until the PC's owner allows it (Settings, or policy `permission.block-input`). The host tells the viewer whether it is
+blocked; the block ends with the connection, when the permission is taken away, when the technician
+turns it off and when a second technician connects. Ctrl+Alt+Del always works at the PC. TetherQS never blocks its customer.
+
+**TetherQS and start with Windows:** none, except one entry in the user's `RunOnce` list, written as a
+restart from the session begins and only if the customer switched that on for this session
+([docs/quick-support.md](docs/quick-support.md#after-a-restart)). It restores neither a password nor admin access.
+
 Settings below are **forced** for every Tether process (UI, server, service and connection manager)
 in both apps. Neither the user nor a remote peer can change them (`security.rs` and `netpolicy.rs`
 in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
 
 - `allow-remote-config-modification = N`: set as a precaution. No code in this build reads the
   option, and the build has no remote path that changes a host's settings.
-- `enable-camera = N`, `enable-terminal = N`: no camera view and no remote terminal on any Tether
-  host.
+- `enable-camera = N`, `enable-terminal = N`, `enable-tunnel = N`: no camera view, no remote
+  terminal and no TCP tunnel on any Tether host. The policy feature `permission.tunnel` only
+  concerns hosts before 0.8.0.
 - `enable-lan-discovery = N`: the device is not discoverable on the local network.
 - `enable-check-update = N`, `allow-auto-update = N`: no requests to third-party update servers.
 - `allow-insecure-tls-fallback = N`: HTTPS never downgrades.
@@ -643,6 +726,8 @@ in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
   refused) and the same password / Accept / permission checks. The LAN lookup answer carries the
   ID and port only (no host or user names).
 - `enable-remote-printer = N`: no virtual printer driver.
+- `enable-privacy-mode = N`: no blank screen on the host. What the core has for it needs a driver or a
+  DLL that Tether does not ship.
 - `allow-auto-record-incoming/outgoing = N`: nothing is written to disk without an explicit action.
   The outgoing one is forced in the local settings map, where the core reads it
   (`security.rs::ENFORCED_LOCAL`).
@@ -771,9 +856,9 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   (stock RustDesk clients; UDP 21116 is also STUN/TURN for WebRTC), not 21118/21119 and not the
   health ports.
   Port 80: `install.sh` only opens it, on every firewall type; the front end answers it with a
-  redirect to https (nginx: `return 301`). `install.sh` adds no forward of 80 to 443. TLS on port
-  80, the clients' fallback route, therefore works only where such a forward was added by hand,
-  as [docs/deployment.md](docs/deployment.md) records for the production relays.
+  redirect to https. TLS on port 80, the clients' fallback route, works only on a relay installed with
+  `TLS_PORT_80=on` ([docs/deployment.md](docs/deployment.md#port-80)): the same service and
+  certificate as on 443.
 - Client IPs behind Caddy: hbbs takes the last `X-Forwarded-For` hop, which Caddy sets to the
   peer it saw; Caddy overwrites `X-Real-IP` (read by hbbr) the same way. A client that goes through
   Caddy/nginx cannot choose the IP the brute-force and IP-change checks see. Since 21118/21119
@@ -830,8 +915,8 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   the connection closed with `Connection: close` (tiny_http, patched in
   `server/api/patched/tiny_http`, used to read the
   rest, and allocated the whole declared `Content-Length` to do so, so one request with a huge one
-  ended the process). The patch also gives each accepted connection a 30 s read timeout (stalled
-  request heads, small bodies and idle keep-alive connections are dropped), serves a burst of
+  ended the process). The patch also gives each accepted connection a 30 s read and write timeout (stalled
+  request heads, small bodies, idle keep-alive connections and clients that do not read their answer are dropped), serves a burst of
   connections at once and bounds the request head (a line over 8 KiB, more than 100 headers or
   over 64 KiB in all: `431`, closed; unbounded, a few dozen 1 MB headers had the process
   killed at MemoryMax). Caddy refuses heads over 32 KB (`max_header_size`), nginx lines over
@@ -886,20 +971,20 @@ Update the status here and there together.
 
 | ID | Weakness | Status |
 | --- | --- | --- |
-| W1 | Key exchange version 0 (one key, same nonces both ways) is accepted from and used with non-Tether peers; the shield still shows | fixed in the next release |
-| W2 | Legacy (non-multiplexed) TCP tunnels switch to raw mode: no inner encryption (needs `permission.tunnel`, default N) | fixed in the next release |
-| W3 | The trusted server key and custom server are local options (UI only with `settings.server`; a machine admin always) | fixed in the next release |
-| W4 | Rendezvous/relay endpoints given as IP addresses use plain `ws://` | fixed in the next release |
+| W1 | Key exchange version 0 (one key, same nonces both ways) was accepted from and used with non-Tether peers | fixed in 0.5.23: refused outside WebRTC |
+| W2 | Legacy (non-multiplexed) TCP tunnels had no inner encryption (needed `permission.tunnel`, default N) | fixed in 0.5.23: refused; from 0.8.0 a host refuses every tunnel |
+| W3 | The trusted server key and custom server are local options (UI only with `settings.server`; a machine admin always) | fixed in 0.5.23 |
+| W4 | Rendezvous/relay endpoints given as IP addresses used plain `ws://` | fixed in 0.5.23 |
 | W5 | hbbs/hbbr WebSocket ports 21118/21119 bound all interfaces; reached directly (no host firewall) they took client-sent IP headers and had no TLS | fixed, deployed 2026-11-07 |
 | W6 | Host authenticity rests on hbbs and the server key (no pinning, no viewer key); fingerprints can be compared by hand | open — by design today |
-| W7 | Connecting by IP address skips the handshake and the refusal (plaintext against a stock host) | fixed in the next release |
+| W7 | Connecting by IP address skipped the handshake and the refusal | fixed in 0.5.23: refused |
 | W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule); with the replaced key a Tether proof for that ID passes too ([Device status](#device-status-health-reports)) | over UDP a registered key is never changed; over TCP/WebSocket closed by `HOST_KEYS=enforce` (0.7.2: a changed key needs an approval signed with the admin key); open while a relay runs the default `count`, which accepts and reports it |
-| W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in the next release (trusted-comment check, signed release index with serial floor) |
+| W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in 0.5.24 (trusted-comment check, signed release index with serial floor); 0.5.25 accepts nothing else |
 | W10 | macOS direct listener is not limited to the local subnet | open |
 | W11 | Traffic analysis: frame sizes and keystroke timing visible to relay and proxy | open |
 | W12 | A captured challenge response allows offline password guessing | open |
 | W13 | Audit records are unauthenticated and can be forged | open — by design today |
-| W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from the next release; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
+| W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from 0.6.0; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
 | W15 | The recording upload token travels in the public policy bundle (`GET /api/policy` needs no authentication): anyone who reaches the relay can read it | open — by design today: the token must be write-only (PUT/create; no list, read or overwrite) |
 | W16 | A release upload slot was granted on an unverified `Tether-Sig` header (the signature covers the body), so made-up uploads could hold the 4 release slots | fixed in 0.7.2: the signature is checked before the body, over the hash the upload names; uploads of older Tether Manage versions share one separate slot |
 | W17 | A forged UDP `RegisterPk` (an ID's uuid and its unchanged key) or `RegisterPeer` (from the host's IP) moves the address hbbs stores for a host registered over UDP until it registers again. Hosts registered over TCP/WebSocket (all Tether hosts) are not affected while their connection is open | fixed for TCP/WebSocket hosts, deployed 2026-11-10; open for UDP hosts (stock clients) |
@@ -934,6 +1019,8 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
   ([docs/sign-in.md](docs/sign-in.md#what-was-checked)).
 - The team audit log shows changes only against a chain head kept elsewhere: whoever controls a
   relay can rewrite or stop its log ([Team access](#team-access)).
+- Tether Manage as a service gives no protection against the people who administer its server, and its local accounts have no
+  end date ([Tether Manage as a service](#tether-manage-as-a-service)).
 - A device's Tether ID in the health view rests on a Tether proof (which rests on hbbs's record of
   the ID's key, W8), or on a token issued for that ID or a technician's confirmation, both the word
   of a trusted person ([Device status](#device-status-health-reports)). On a machine with Tether's

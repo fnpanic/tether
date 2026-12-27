@@ -7,6 +7,7 @@ import { label, newId, normTag, TAG_COLORS, tagColor, type Host, type Store, typ
 import { exportCsv, exportFaultsCsv, exportJson, mergeImport, parseImport, type Imported } from "../../lib/hosts/io";
 import { parse, search } from "../../lib/hosts/query";
 import { actions, teamSync, useHosts, useReadOnly } from "../../lib/hosts/store";
+import { count, fromCore, num, t } from "../../lib/lang";
 import { errorText } from "../../lib/policy";
 import { signInView, type SignIn } from "../../lib/signin";
 import { ago, Kbd, TagChip, TagDot, TagInput } from "./bits";
@@ -14,7 +15,7 @@ import { ago, Kbd, TagChip, TagDot, TagInput } from "./bits";
 const H = ({ children }: { children: React.ReactNode }) => <h2 className="text-headline font-semibold">{children}</h2>;
 const P = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-caption text-muted">{children}</p>;
 /** Shown instead of the controls for what a team shares, to a member who may not change it. */
-const Managed = ({ what }: { what: string }) => <p className="mt-4 rounded-xl bg-parchment px-4 py-3 text-caption text-muted">Managed by your team: {what} can only be changed by members with write permission.</p>;
+const Managed = ({ what }: { what: string }) => <p className="mt-4 rounded-xl bg-parchment px-4 py-3 text-caption text-muted">{t("managed.write", { what })}</p>;
 
 /** Add/remove tags on many hosts. Shows how many of the selection carry each tag now. */
 export function BulkTags({ hosts, meta, known, onClose }: { hosts: Host[]; meta: Store["tags"]; known: string[]; onClose: () => void }) {
@@ -27,30 +28,30 @@ export function BulkTags({ hosts, meta, known, onClose }: { hosts: Host[]; meta:
   }, [hosts]);
   return (
     <Modal onClose={onClose} width={480}>
-      <H>Tags for {ids.length.toLocaleString()} hosts</H>
-      <P>Added tags go on every selected host. Remove takes a tag off all of them.</P>
+      <H>{t("bulk", { hosts: count("hosts.count", ids.length) })}</H>
+      <P>{t("bulk.hint")}</P>
       {ro ? (
-        <Managed what="tags" />
+        <Managed what={t("managed.tags")} />
       ) : (
         <div className="mt-4">
-          <TagInput autoFocus known={known} onAdd={(t) => actions.addTags(ids, [t])} placeholder="Add tag to all (customer:acme)" />
+          <TagInput autoFocus known={known} onAdd={(t) => actions.addTags(ids, [t])} placeholder={t("bulk.add")} />
         </div>
       )}
-      <div className="mt-4 max-h-[280px] space-y-1 overflow-y-auto" aria-label="Tags in the selection">
-        {counts.length === 0 && <div className="text-caption text-muted">The selected hosts have no tags yet.</div>}
-        {counts.map(([t, n]) => (
-          <div key={t} className="flex h-8 items-center gap-2 rounded-md px-1 hover:bg-tile-2">
-            <TagChip tag={t} meta={meta} />
-            <span className="text-footnote text-muted">{n === ids.length ? "all" : `${n.toLocaleString()} of ${ids.length.toLocaleString()}`}</span>
+      <div className="mt-4 max-h-[280px] space-y-1 overflow-y-auto" aria-label={t("bulk.list")}>
+        {counts.length === 0 && <div className="text-caption text-muted">{t("bulk.none")}</div>}
+        {counts.map(([tag, n]) => (
+          <div key={tag} className="flex h-8 items-center gap-2 rounded-md px-1 hover:bg-tile-2">
+            <TagChip tag={tag} meta={meta} />
+            <span className="text-footnote text-muted">{n === ids.length ? t("bulk.all") : t("bulk.of", { n: num(n), all: num(ids.length) })}</span>
             <span className="flex-1" />
             {n < ids.length && !ro && (
-              <Button size="sm" variant="ghost" onClick={() => actions.addTags(ids, [t])}>
-                Add to all
+              <Button size="sm" variant="ghost" onClick={() => actions.addTags(ids, [tag])}>
+                {t("bulk.addall")}
               </Button>
             )}
             {!ro && (
-              <Button size="sm" variant="ghost" className="!text-danger" onClick={() => actions.removeTags(ids, [t])}>
-                Remove
+              <Button size="sm" variant="ghost" className="!text-danger" onClick={() => actions.removeTags(ids, [tag])}>
+                {t("agent.ask.remove.do")}
               </Button>
             )}
           </div>
@@ -58,7 +59,7 @@ export function BulkTags({ hosts, meta, known, onClose }: { hosts: Host[]; meta:
       </div>
       <div className="mt-6 flex justify-end">
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </Modal>
@@ -71,20 +72,20 @@ export function TagColors({ tags, meta, onClose }: { tags: string[]; meta: Store
   const ro = useReadOnly();
   return (
     <Modal onClose={onClose} width={460}>
-      <H>Tag colours</H>
-      <P>A colour set on a namespace (site) applies to all its tags (site:berlin, site:munich).</P>
-      {ro && <Managed what="tag colours" />}
+      <H>{t("colors")}</H>
+      <P>{t("colors.hint")}</P>
+      {ro && <Managed what={t("colors")} />}
       <div className="mt-4 max-h-[360px] space-y-1 overflow-y-auto">
         {nss.map((k) => (
           <div key={k} className="flex h-9 items-center gap-3">
             <span className="w-32 truncate text-caption">{k}</span>
-            <div className="flex gap-1" role="radiogroup" aria-label={`Colour of ${k}`}>
+            <div className="flex gap-1" role="radiogroup" aria-label={t("colors.of", { name: k })}>
               {TAG_COLORS.map((c) => (
                 <button
                   key={c}
                   role="radio"
                   aria-checked={tagColor(k, meta) === c}
-                  aria-label={c}
+                  aria-label={t(`color.${c}`)}
                   disabled={ro}
                   onClick={() => setColor(k, c)}
                   className={`grid h-6 w-6 place-items-center rounded-full ${tagColor(k, meta) === c ? "ring-2 ring-focus" : ""}`}
@@ -98,7 +99,7 @@ export function TagColors({ tags, meta, onClose }: { tags: string[]; meta: Store
       </div>
       <div className="mt-6 flex justify-end">
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </Modal>
@@ -122,29 +123,29 @@ export function Rules({ hosts, store, onClose }: { hosts: Host[]; store: Store; 
   const counts = useMemo(() => new Map(store.rules.map((r) => [r.id, search(hosts, `#${r.tag}`).length])), [store.rules, hosts]);
   return (
     <Modal onClose={onClose} width={620}>
-      <H>Tag rules</H>
-      <P>Hosts that match a search get its tag automatically (dashed chip). Rules use the same syntax as the search box and update as hosts change.</P>
+      <H>{t("rules")}</H>
+      <P>{t("rules.text")}</P>
       <div className="mt-4 space-y-1">
-        {store.rules.length === 0 && <div className="text-caption text-muted">No rules yet. Example: hosts whose name starts with BER- get site:berlin.</div>}
+        {store.rules.length === 0 && <div className="text-caption text-muted">{t("rules.none")}</div>}
         {store.rules.map((r) => (
           <div key={r.id} className="flex h-10 items-center gap-3 rounded-md px-2 hover:bg-tile-2">
             <Toggle
-              label={`Rule ${r.tag} on`}
+              label={t("rules.on", { tag: r.tag })}
               disabled={ro}
               checked={!r.off}
               onChange={(v) => actions.setStore((s) => ({ ...s, rules: s.rules.map((x) => (x.id === r.id ? { ...x, off: !v } : x)) }))}
             />
             <TagChip tag={r.tag} meta={store.tags} />
-            <span className="text-footnote text-muted">when</span>
+            <span className="text-footnote text-muted">{t("rules.when")}</span>
             <code className="min-w-0 flex-1 truncate font-mono text-footnote">{r.when}</code>
-            <span className="text-footnote text-muted">{r.off ? "off" : `${(counts.get(r.id) ?? 0).toLocaleString()} hosts`}</span>
-            <IconButton label={`Delete rule ${r.tag}`} className="disabled:opacity-40" disabled={ro} onClick={() => actions.setStore((s) => ({ ...s, rules: s.rules.filter((x) => x.id !== r.id) }))}>
+            <span className="text-footnote text-muted">{r.off ? t("rules.off") : count("hosts.count", counts.get(r.id) ?? 0)}</span>
+            <IconButton label={t("rules.delete", { tag: r.tag })} className="disabled:opacity-40" disabled={ro} onClick={() => actions.setStore((s) => ({ ...s, rules: s.rules.filter((x) => x.id !== r.id) }))}>
               <Trash2 size={15} />
             </IconButton>
           </div>
         ))}
       </div>
-      {ro && <Managed what="tag rules" />}
+      {ro && <Managed what={t("rules")} />}
       <form
         hidden={ro}
         className="mt-5 grid grid-cols-[160px_1fr_auto] items-start gap-2"
@@ -153,19 +154,19 @@ export function Rules({ hosts, store, onClose }: { hosts: Host[]; store: Store; 
           add();
         }}
       >
-        <TextField className="!h-9 !text-caption" placeholder="Tag (site:berlin)" aria-label="Rule tag" value={tag} onChange={(e) => setTag(e.target.value.slice(0, 64))} />
+        <TextField className="!h-9 !text-caption" placeholder={t("rules.tag")} aria-label={t("rules.tag.label")} value={tag} onChange={(e) => setTag(e.target.value.slice(0, 64))} />
         <div>
-          <TextField className="!h-9 font-mono !text-caption" placeholder="e.g. host:BER- or os:mac" title="Search, e.g. host:BER- or os:mac -#env:prod" aria-label="Rule search" value={when} onChange={(e) => setWhen(e.target.value.slice(0, 1000))} />
-          <div className="mt-1 text-footnote text-muted">{when ? (p.error ? `${p.error}. ` : "") + `${n.toLocaleString()} hosts match now` : " "}</div>
+          <TextField className="!h-9 font-mono !text-caption" placeholder={t("rules.search")} title={t("rules.search.hint")} aria-label={t("rules.search.label")} value={when} onChange={(e) => setWhen(e.target.value.slice(0, 1000))} />
+          <div className="mt-1 text-footnote text-muted">{when ? (p.error ? `${p.error}. ` : "") + count("rules.match", n) : " "}</div>
         </div>
         <Button type="submit" variant="primary" size="md" disabled={!normTag(tag) || !p.node}>
-          <Plus size={15} /> Add rule
+          <Plus size={15} /> {t("rules.add")}
         </Button>
       </form>
-      <div className="mt-2 text-footnote text-muted">Health and software terms (health:, product:, check:, software: …) are not available in rules: there they are plain words. Use them in the search box or a saved search.</div>
+      <div className="mt-2 text-footnote text-muted">{t("rules.limits")}</div>
       <div className="mt-4 flex justify-end">
         <Button variant="pearl" onClick={onClose}>
-          Close
+          {t("close")}
         </Button>
       </div>
     </Modal>
@@ -222,7 +223,7 @@ export function Export({
     try {
       if (await saveFile(fmt === "faults" ? `tether-health-faults-${day}.csv` : `tether-hosts-${day}.${fmt}`, content, fmt === "json" ? "application/json" : "text/csv")) {
         if (useHosts.getState().store.team?.enabled) void invoke("team_audit_export", { what: fmt === "faults" ? "failing" : "hosts", rows: exportRows(fmt, content) }).catch(() => {});
-        onToast("Hosts exported");
+        onToast(t("export.done"));
         onClose();
       }
     } catch (e) {
@@ -231,43 +232,43 @@ export function Export({
   };
   return (
     <Modal onClose={onClose} width={580}>
-      <H>Export hosts</H>
-      <P>Names, tags, pins, tag colours, rules and saved searches{health ? ", and each host's health: state, counts, products, agent and last report" : ""}. Passwords are never part of the host list.</P>
+      <H>{t("export")}</H>
+      <P>{health ? t("export.text.health") : t("export.text")} {t("export.nopw")}</P>
       <div className="mt-5 space-y-4">
         <div className="flex items-center justify-between">
-          <span className="text-caption">Format</span>
+          <span className="text-caption">{t("export.format")}</span>
           <Segmented
             value={fmt}
             onChange={setFmt}
-            options={[{ value: "json", label: "JSON (everything)" }, { value: "csv", label: "CSV (spreadsheet)" }, ...(health ? [{ value: "faults" as const, label: "Failing checks (CSV)" }] : [])]}
+            options={[{ value: "json", label: t("export.json") }, { value: "csv", label: t("export.csv") }, ...(health ? [{ value: "faults" as const, label: t("export.faults") }] : [])]}
           />
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-caption">Hosts</span>
+          <span className="text-caption">{t("hosts")}</span>
           <Segmented
             value={scope}
             onChange={setScope}
             options={[
-              { value: "all", label: fmt === "faults" ? "All" : "All with tags or names" },
-              { value: "shown" as const, label: `Shown (${shown.length.toLocaleString()})` },
-              ...(selection.length ? [{ value: "sel" as const, label: `Selected (${selection.length.toLocaleString()})` }] : []),
+              { value: "all", label: fmt === "faults" ? t("export.all") : t("export.named") },
+              { value: "shown" as const, label: t("export.shown", { n: num(shown.length) }) },
+              ...(selection.length ? [{ value: "sel" as const, label: t("export.selected", { n: num(selection.length) }) }] : []),
             ]}
           />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-caption">Include notes</div>
-            <div className="text-footnote text-muted">Notes can contain customer details. Off by default.</div>
+            <div className="text-caption">{t("export.notes")}</div>
+            <div className="text-footnote text-muted">{t("export.notes.hint")}</div>
           </div>
-          <Toggle label="Include notes" checked={notes && fmt !== "faults"} disabled={fmt === "faults"} onChange={setNotes} />
+          <Toggle label={t("export.notes")} checked={notes && fmt !== "faults"} disabled={fmt === "faults"} onChange={setNotes} />
         </div>
       </div>
       <div className="mt-7 flex justify-end gap-2">
         <Button variant="pearl" onClick={onClose}>
-          Cancel
+          {t("cancel")}
         </Button>
         <Button variant="primary" onClick={go}>
-          Export…
+          {t("export.do")}
         </Button>
       </div>
     </Modal>
@@ -288,35 +289,35 @@ export function Import({ store, onClose, onToast }: { store: Store; onClose: () 
   };
   const pick = async () => {
     if (inTauri) {
-      const t = await invoke<string | null>("hosts_import").catch((e) => (setErr(errorText(e)), null));
-      if (t != null) read(t);
+      const text = await invoke<string | null>("hosts_import").catch((e) => (setErr(errorText(e)), null));
+      if (text != null) read(text);
     }
   };
   const n = imp ? Object.keys(imp.hosts).length : 0;
   const isNew = imp ? Object.keys(imp.hosts).filter((id) => !store.hosts[id]).length : 0;
   return (
     <Modal onClose={onClose} width={480}>
-      <H>Import hosts</H>
-      <P>A Tether export (JSON) or a CSV with a header row: id, name, tags (space separated), pinned, notes. Tags are added to the ones a host has; names and notes in the file replace the old ones.</P>
-      {ro && <Managed what="names, tags, rules and saved searches (only pins and notes are imported here)" />}
+      <H>{t("import")}</H>
+      <P>{t("import.text")}</P>
+      {ro && <Managed what={t("import.managed")} />}
       <div className="mt-5">
         {inTauri ? (
           <Button variant="secondary" onClick={pick}>
-            Choose file…
+            {t("import.choose")}
           </Button>
         ) : (
-          <input type="file" accept=".json,.csv,.txt" aria-label="Import file" onChange={(e) => e.target.files?.[0]?.text().then(read)} className="text-caption" />
+          <input type="file" accept=".json,.csv,.txt" aria-label={t("import.file")} onChange={(e) => e.target.files?.[0]?.text().then(read)} className="text-caption" />
         )}
       </div>
       {err && <div className="mt-3 text-caption text-danger">{err}</div>}
       {imp && (
         <div className="mt-4 rounded-xl bg-parchment px-4 py-3 text-caption" data-testid="import-preview">
           <div>
-            <b>{n.toLocaleString()}</b> hosts ({isNew.toLocaleString()} new), {imp.rules.length} rules, {imp.searches.length} saved searches
+            <b>{count("hosts.count", n)}</b> ({t("import.new", { n: num(isNew) })}), {count("rules.count", imp.rules.length)}, {count("searches.count", imp.searches.length)}
           </div>
           {imp.skipped.length > 0 && (
             <div className="mt-1 text-footnote text-warn">
-              Skipped {imp.skipped.length}: {imp.skipped.slice(0, 3).join("; ")}
+              {t("import.skipped", { n: imp.skipped.length, list: imp.skipped.slice(0, 3).join("; ") })}
               {imp.skipped.length > 3 ? " …" : ""}
             </div>
           )}
@@ -324,18 +325,18 @@ export function Import({ store, onClose, onToast }: { store: Store; onClose: () 
       )}
       <div className="mt-7 flex justify-end gap-2">
         <Button variant="pearl" onClick={onClose}>
-          Cancel
+          {t("cancel")}
         </Button>
         <Button
           variant="primary"
           disabled={!imp || (!n && !imp.rules.length && !imp.searches.length)}
           onClick={() => {
             actions.setStore((s) => mergeImport(s, imp!));
-            onToast(`${n.toLocaleString()} hosts imported`);
+            onToast(count("import.done", n));
             onClose();
           }}
         >
-          Import
+          {t("import.do")}
         </Button>
       </div>
     </Modal>
@@ -363,24 +364,24 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
     <Modal onClose={onClose} width={520}>
       <div className="flex items-center gap-3">
         <Users size={20} className="text-muted" />
-        <H>Team</H>
+        <H>{t("team")}</H>
       </div>
-      <P>Share tags, names, rules and saved searches with your team, and see your organisation's devices. Your administrator adds this app's key in Tether Manage (Team). Notes stay on this PC.</P>
+      <P>{t("team.text")}</P>
       <div className="mt-5 rounded-xl bg-parchment px-4 py-3">
-        <div className="text-footnote text-muted">This app's key</div>
+        <div className="text-footnote text-muted">{t("team.key")}</div>
         <div className="mt-1 flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate font-mono text-footnote">{team.identity?.key ?? "…"}</code>
-          <IconButton label="Copy key" onClick={() => team.identity && copyText(team.identity.key, "Key copied", onToast)}>
+          <IconButton label={t("team.key.copy")} onClick={() => team.identity && copyText(team.identity.key, t("team.key.copied"), onToast)}>
             <Copy size={14} />
           </IconButton>
         </div>
         <div className="mt-1 text-footnote text-muted">
-          Fingerprint <span className="font-mono text-ink">{team.identity?.fingerprint ?? "…"}</span> · read it out to your administrator to compare.
+          {t("team.fingerprint")} <span className="font-mono text-ink">{team.identity?.fingerprint ?? "…"}</span> {t("team.fingerprint.hint")}
         </div>
       </div>
       {team.signin?.alarm && (
         <div role="alert" className="mt-3 rounded-xl bg-danger/10 px-4 py-3 text-caption font-semibold text-danger" data-testid="signin-alarm">
-          {team.signin.alarm}
+          {fromCore(team.signin.alarm)}
         </div>
       )}
       {sv.show && (
@@ -396,17 +397,17 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
             </div>
             {sv.action === "sign-in" && (
               <Button size="sm" variant="primary" className="shrink-0" onClick={() => void actions.signIn()}>
-                Sign in
+                {t("team.signin")}
               </Button>
             )}
             {sv.action === "sign-out" && (
               <Button size="sm" variant="pearl" className="shrink-0" onClick={() => void actions.signOut()}>
-                Sign out
+                {t("team.signout")}
               </Button>
             )}
             {sv.action === "cancel" && (
               <Button size="sm" variant="pearl" className="shrink-0" onClick={() => void actions.signInCancel()}>
-                Cancel
+                {t("cancel")}
               </Button>
             )}
           </div>
@@ -420,24 +421,24 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
       <div className="mt-5 space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-caption">Sync with my team</div>
+            <div className="text-caption">{t("team.sync")}</div>
             <div className="text-footnote text-muted" data-testid="team-status">
               {!cfg?.enabled
-                ? "Off: everything stays on this PC."
+                ? t("team.sync.off")
                 : team.me
-                  ? `Signed in as ${team.me.name}${team.me.write ? "" : " (read only)"}${cfg.synced ? ` · synced ${ago(cfg.synced / 1000)}` : ""}${team.syncing ? " · syncing…" : ""}`
-                  : (team.error ?? "Checking…")}
+                  ? `${t("signin.as", { name: team.me.name })}${team.me.write ? "" : t("team.readonly")}${cfg.synced ? t("team.synced", { ago: ago(cfg.synced / 1000) }) : ""}${team.syncing ? t("team.syncing") : ""}`
+                  : (team.error ?? t("set.checking"))}
             </div>
           </div>
-          <Toggle label="Sync with my team" checked={!!cfg?.enabled} onChange={enable} />
+          <Toggle label={t("team.sync")} checked={!!cfg?.enabled} onChange={enable} />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-caption">Show organisation devices</div>
-            <div className="text-footnote text-muted">{org ? `${org.toLocaleString()} devices from the relay's heartbeats` : "Devices that report to your relay (ID, OS, version, last seen; no addresses)."}</div>
+            <div className="text-caption">{t("team.devices")}</div>
+            <div className="text-footnote text-muted">{org ? count("team.devices.count", org) : t("team.devices.hint")}</div>
           </div>
           <Toggle
-            label="Show organisation devices"
+            label={t("team.devices")}
             disabled={!cfg?.enabled}
             checked={!!cfg?.enabled && cfg.showOrg !== false}
             onChange={(v) => {
@@ -449,18 +450,18 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-caption">Notify me when a host turns critical or stops reporting</div>
-            <div className="text-footnote text-muted">Windows only. At most once an hour per host, while the host list is open. Only on this PC.</div>
+            <div className="text-caption">{t("team.notify")}</div>
+            <div className="text-footnote text-muted">{t("team.notify.hint")}</div>
           </div>
-          <Toggle label="Notify me when a host turns critical or stops reporting" disabled={!cfg?.enabled} checked={!!cfg?.enabled && cfg.healthNotify !== false} onChange={(v) => actions.setTeam({ healthNotify: v })} />
+          <Toggle label={t("team.notify")} disabled={!cfg?.enabled} checked={!!cfg?.enabled && cfg.healthNotify !== false} onChange={(v) => actions.setTeam({ healthNotify: v })} />
         </div>
       </div>
       <div className="mt-7 flex justify-end gap-2">
         <Button variant="pearl" disabled={!cfg?.enabled || team.syncing} onClick={() => void actions.teamRefresh().then(() => teamSync())}>
-          <RefreshCw size={14} /> Sync now
+          <RefreshCw size={14} /> {t("team.sync.now")}
         </Button>
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </Modal>
@@ -476,8 +477,8 @@ export function AddHost({ known, onClose, onAdded }: { known: string[]; onClose:
   const ok = /^[A-Za-z0-9_.@:-]{6,64}$/.test(clean);
   return (
     <Modal onClose={onClose} width={440}>
-      <H>Add host</H>
-      <P>Keep a device in your list before you first connect to it.</P>
+      <H>{t("hosts.add")}</H>
+      <P>{t("add.text")}</P>
       <form
         className="mt-5 space-y-3"
         onSubmit={(e) => {
@@ -488,26 +489,26 @@ export function AddHost({ known, onClose, onAdded }: { known: string[]; onClose:
           onClose();
         }}
       >
-        <TextField autoFocus placeholder="ID" aria-label="Host ID" className="font-mono" value={/^\d[\d\s]*$/.test(id) ? formatId(id) : id} onChange={(e) => setId(e.target.value.slice(0, 64))} />
+        <TextField autoFocus placeholder="ID" aria-label={t("add.id")} className="font-mono" value={/^\d[\d\s]*$/.test(id) ? formatId(id) : id} onChange={(e) => setId(e.target.value.slice(0, 64))} />
         {ro ? (
-          <Managed what="names and tags" />
+          <Managed what={t("managed.names")} />
         ) : (
           <>
-            <TextField placeholder="Name (optional)" aria-label="Host name" value={name} onChange={(e) => setName(e.target.value.slice(0, 64))} />
+            <TextField placeholder={t("add.name")} aria-label={t("add.name.label")} value={name} onChange={(e) => setName(e.target.value.slice(0, 64))} />
             <div className="flex flex-wrap gap-1">
               {tags.map((t) => (
                 <TagChip key={t} tag={t} meta={{}} onRemove={() => setTags(tags.filter((x) => x !== t))} />
               ))}
             </div>
-            <TagInput known={known} onAdd={(t) => !tags.includes(t) && setTags([...tags, t])} placeholder="Tags (optional)" />
+            <TagInput known={known} onAdd={(t) => !tags.includes(t) && setTags([...tags, t])} placeholder={t("add.tags")} />
           </>
         )}
         <div className="flex justify-end gap-2 pt-4">
           <Button type="button" variant="pearl" onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!ok}>
-            Add host
+            {t("hosts.add")}
           </Button>
         </div>
       </form>
@@ -519,7 +520,7 @@ export function SaveSearch({ query, onClose }: { query: string; onClose: () => v
   const [name, setName] = useState("");
   return (
     <Modal onClose={onClose} width={420}>
-      <H>Save search</H>
+      <H>{t("save")}</H>
       <P>
         <code className="font-mono text-footnote">{query}</code>
       </P>
@@ -532,13 +533,13 @@ export function SaveSearch({ query, onClose }: { query: string; onClose: () => v
           onClose();
         }}
       >
-        <TextField autoFocus placeholder="Name (Berlin servers)" aria-label="Search name" value={name} onChange={(e) => setName(e.target.value)} />
+        <TextField autoFocus placeholder={t("save.name")} aria-label={t("save.name.label")} value={name} onChange={(e) => setName(e.target.value)} />
         <div className="mt-6 flex justify-end gap-2">
           <Button type="button" variant="pearl" onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={!name.trim()}>
-            Save
+            {t("save.do")}
           </Button>
         </div>
       </form>
@@ -560,16 +561,16 @@ export function Sessions({ hosts, onClose, onToast }: { hosts: Map<string, Host>
   useEffect(() => {
     const load = () => invoke<OpenSession[]>("sessions_open").then((l) => setList(l ?? []), () => {});
     load();
-    const t = setInterval(load, 2000);
-    return () => clearInterval(t);
+    const timer = setInterval(load, 2000);
+    return () => clearInterval(timer);
   }, []);
   const act = (p: Promise<unknown>, ok: string) => p.then(() => onToast(ok), (e) => onToast(errorText(e)));
   return (
     <Modal onClose={onClose} width={600}>
-      <H>Open sessions</H>
-      <P>Every session window of this app. Keys go to the remote computer at once.</P>
-      <div className="mt-4 space-y-1" aria-label="Open sessions">
-        {list.length === 0 && <div className="rounded-xl bg-parchment px-4 py-6 text-center text-caption text-muted">No open sessions.</div>}
+      <H>{t("sessions")}</H>
+      <P>{t("sessions.text")}</P>
+      <div className="mt-4 space-y-1" aria-label={t("sessions")}>
+        {list.length === 0 && <div className="rounded-xl bg-parchment px-4 py-6 text-center text-caption text-muted">{t("sessions.none")}</div>}
         {list.map((s) => {
           const h = hosts.get(s.peer);
           const remote = s.conn === "default";
@@ -580,32 +581,32 @@ export function Sessions({ hosts, onClose, onToast }: { hosts: Map<string, Host>
                   {h ? label(h) : formatId(s.peer)}
                 </div>
                 <div className="font-mono text-footnote text-muted">
-                  {formatId(s.peer)} · {remote ? "Remote control" : "File transfer"}
+                  {formatId(s.peer)} · {remote ? t("conn.control") : t("ft.title")}
                 </div>
               </div>
-              <Button size="sm" variant="pearl" onClick={() => invoke<boolean>("session_focus_window", { key: s.key }).then((ok) => !ok && onToast("That window has closed."))}>
-                Show
+              <Button size="sm" variant="pearl" onClick={() => invoke<boolean>("session_focus_window", { key: s.key }).then((ok) => !ok && onToast(t("sessions.gone")))}>
+                {t("sessions.show")}
               </Button>
               {remote && (
                 <>
-                  <IconButton label="Send Ctrl+Alt+Del" onClick={() => act(invoke("session_ctrl_alt_del", { key: s.key }), "Ctrl+Alt+Del sent")}>
+                  <IconButton label={t("actions.cad")} onClick={() => act(invoke("session_ctrl_alt_del", { key: s.key }), t("sessions.cad.sent"))}>
                     <Keyboard size={15} />
                   </IconButton>
                   {confirm === `lock:${s.key}` ? (
-                    <Button size="sm" variant="danger" title="If Tether is not installed as a service there (TetherQS), you cannot see the lock screen or sign back in." onClick={() => (setConfirm(null), act(invoke("session_lock_screen", { key: s.key }), "Screen locked"))}>
-                      Lock now?
+                    <Button size="sm" variant="danger" title={t("sessions.lock.hint")} onClick={() => (setConfirm(null), act(invoke("session_lock_screen", { key: s.key }), t("sessions.locked")))}>
+                      {t("sessions.lock.ask")}
                     </Button>
                   ) : (
-                    <IconButton label="Lock remote screen" onClick={() => setConfirm(`lock:${s.key}`)}>
+                    <IconButton label={t("sessions.lock")} onClick={() => setConfirm(`lock:${s.key}`)}>
                       <Lock size={15} />
                     </IconButton>
                   )}
                   {confirm === `restart:${s.key}` ? (
-                    <Button size="sm" variant="danger" onClick={() => (setConfirm(null), act(invoke("session_restart_remote", { key: s.key }), "Restart requested"))}>
-                      Restart now?
+                    <Button size="sm" variant="danger" onClick={() => (setConfirm(null), act(invoke("session_restart_remote", { key: s.key }), t("sessions.restarted")))}>
+                      {t("sessions.restart.ask")}
                     </Button>
                   ) : (
-                    <IconButton label="Restart remote computer" onClick={() => setConfirm(`restart:${s.key}`)}>
+                    <IconButton label={t("sessions.restart")} onClick={() => setConfirm(`restart:${s.key}`)}>
                       <Power size={15} />
                     </IconButton>
                   )}
@@ -617,7 +618,7 @@ export function Sessions({ hosts, onClose, onToast }: { hosts: Map<string, Host>
       </div>
       <div className="mt-6 flex justify-end">
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </Modal>
@@ -625,53 +626,53 @@ export function Sessions({ hosts, onClose, onToast }: { hosts: Map<string, Host>
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["Ctrl K", "Command palette: connect to any host, run any command"],
-  ["/  or  Ctrl F", "Search"],
-  ["↑ ↓  Page Up/Down  Home End", "Move"],
-  ["Shift ↑ ↓", "Extend the selection"],
-  ["Space", "Select / unselect"],
-  ["Ctrl A", "Select all shown"],
-  ["Enter", "Connect"],
-  ["Shift Enter", "Transfer files"],
-  ["Alt Enter", "View only"],
-  ["T", "Tags of the selection"],
-  ["P", "Pin / unpin"],
-  ["N", "Edit notes"],
-  ["E", "Rename"],
-  ["Delete", "Remove from the list"],
-  ["Esc", "Clear selection, then search"],
-  ["?", "This help"],
+  ["Ctrl K", t("help.palette")],
+  ["/  or  Ctrl F", t("search")],
+  ["↑ ↓  Page Up/Down  Home End", t("help.move")],
+  ["Shift ↑ ↓", t("help.extend")],
+  ["Space", t("help.select")],
+  ["Ctrl A", t("hosts.selectall")],
+  ["Enter", t("login.connect")],
+  ["Shift Enter", t("files")],
+  ["Alt Enter", t("viewonly")],
+  ["T", t("help.tags")],
+  ["P", t("hosts.pin.toggle")],
+  ["N", t("help.notes")],
+  ["E", t("help.rename")],
+  ["Delete", t("help.remove")],
+  ["Esc", t("help.escape")],
+  ["?", t("help.this")],
 ];
 
 const SYNTAX: [string, string][] = [
-  ["berlin srv", "Fuzzy words in ID, name, hostname, user, OS, version, tags, notes (all must match)"],
-  ["#site:berlin", "Tag, including its children (#site matches site:berlin, site:munich)"],
-  ["#customer:ac*", "Tag prefix"],
-  ["a | b,  a OR b", "Either"],
-  ["-#env:prod,  NOT x", "Not"],
-  ["( … )", "Grouping: (#site:berlin | #site:munich) -#env:test"],
-  ["is:online  is:offline  is:pinned  is:org  is:recent  is:manual", "Status and source"],
-  ["os:mac  host:BER-  user:anna  id:1234  name:\"front desk\"", "Fields"],
-  ["ver:<0.5.21  ver:0.5", "Version (compare or prefix)"],
-  ["seen:<7d  seen:>30d", "Last activity (m, h, d, w)"],
-  ["has:notes  has:tags  has:name", "Has a value"],
-  ["health:crit  health:stale  health:none", "Health: crit, warn, stale, setup, ok, none (no monitor agent), conflict (two devices linked to one host)"],
-  ["health:attention", "What Needs attention lists: critical, link conflict, not reporting (without computers that have only client products: most likely switched off)"],
-  ["product:records  version:26.3  role:server", "Detected products, version prefix, role (server, client, single)"],
-  ["check:backup  check:backup=crit", "A check whose id contains the text is not OK; =crit or =warn: in that state"],
-  ["software:garnet  software:\"garnet browser\"@126", "An installed program (name or publisher contains the text, @ a version prefix), as of each computer's last upload; Enter searches the servers"],
-  ["agent:0.1  agent:none", "Monitor agent version"],
-  ["since:3d", "Not OK for at least that long (m, h, d, w). Health terms are plain words in tag rules"],
+  ["berlin srv", t("syntax.words")],
+  ["#site:berlin", t("syntax.tag")],
+  ["#customer:ac*", t("syntax.prefix")],
+  ["a | b,  a OR b", t("syntax.or")],
+  ["-#env:prod,  NOT x", t("syntax.not")],
+  ["( … )", t("syntax.group", { example: "(#site:berlin | #site:munich) -#env:test" })],
+  ["is:online  is:offline  is:pinned  is:org  is:recent  is:manual", t("syntax.is")],
+  ["os:mac  host:BER-  user:anna  id:1234  name:\"front desk\"", t("syntax.fields")],
+  ["ver:<0.5.21  ver:0.5", t("syntax.version")],
+  ["seen:<7d  seen:>30d", t("syntax.seen")],
+  ["has:notes  has:tags  has:name", t("syntax.has")],
+  ["health:crit  health:stale  health:none", t("syntax.health")],
+  ["health:attention", t("syntax.attention")],
+  ["product:records  version:26.3  role:server", t("syntax.product")],
+  ["check:backup  check:backup=crit", t("syntax.check")],
+  ["software:garnet  software:\"garnet browser\"@126", t("syntax.software")],
+  ["agent:0.1  agent:none", t("syntax.agent")],
+  ["since:3d", t("syntax.since")],
 ];
 
 export function Help({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} width={720}>
-      <H>Keyboard and search</H>
+      <H>{t("help")}</H>
       {/* Scrolls on a short window (1366x768 at 150 %), so Done stays on screen. */}
       <div className="mt-5 grid max-h-[calc(100vh-200px)] grid-cols-2 gap-8 overflow-y-auto">
         <div>
-          <div className="text-footnote font-semibold text-muted">Shortcuts</div>
+          <div className="text-footnote font-semibold text-muted">{t("help.shortcuts")}</div>
           <dl className="mt-2 space-y-1.5">
             {SHORTCUTS.map(([k, v]) => (
               <div key={k} className="flex items-center justify-between gap-3 text-caption">
@@ -686,7 +687,7 @@ export function Help({ onClose }: { onClose: () => void }) {
           </dl>
         </div>
         <div>
-          <div className="text-footnote font-semibold text-muted">Search syntax</div>
+          <div className="text-footnote font-semibold text-muted">{t("help.syntax")}</div>
           <dl className="mt-2 space-y-2">
             {SYNTAX.map(([k, v]) => (
               <div key={k}>
@@ -699,7 +700,7 @@ export function Help({ onClose }: { onClose: () => void }) {
       </div>
       <div className="mt-6 flex justify-end">
         <Button variant="primary" onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </Modal>

@@ -17,9 +17,8 @@ Short version:
 - hbbr (relay), a network observer and a TLS-inspecting proxy see metadata (including keystroke
   timing) but not content. None of them can take a Tether-to-Tether session to plaintext, because
   Tether refuses unencrypted sessions.
-- There are cases where the inner encryption is broken or absent: key exchange version 0 with
-  non-Tether peers, legacy TCP tunnels, connecting by IP address. They are listed with their status
-  under [Known weaknesses](#11-known-weaknesses).
+- Cases of older versions in which the inner encryption was weak or absent (with non-Tether peers) are
+  refused today. They are listed with their status under [Known weaknesses](#11-known-weaknesses).
 - **The viewer learns the host's public key from hbbs, signed with the server key.** Nothing else
   authenticates the host: there is no key pinning and no host-side display of its own key. Whoever
   holds the server private key **and** can answer the viewer's rendezvous requests (control of an
@@ -139,25 +138,19 @@ Step by step, with the code:
    `hbb_common/src/tcp.rs:404-424`).
 5. **Key exchange version.** The host advertises `KX_VERSION_LATEST = 1` inside its signed
    `IdPk` (`server.rs:294-298`, `tcp.rs:31`); the viewer picks `min(advertised, 1)`
-   (`tcp.rs:40-42`, `client.rs:2022-2028`); the host refuses a pick above what it offered and
-   accepts any pick at or below it, including 0 (`server.rs:327-333`).
+   (`tcp.rs:40-42`, `client.rs:2022-2028`); the host refuses a pick above what it offered, and since
+   0.5.23 both sides refuse version 0 (`kx_version_refused`, `check_kx_pick`).
    - **Version 1** (every Tether build): two stream keys, one per direction,
      `BLAKE2b-256(key = K, "rdkx-spl" ‖ direction ‖ advertised ‖ picked ‖ eph_V ‖ eph_H)`
      (`tcp.rs:348-380`). The viewer, which sent the sealed key, sends with the "initiator" key.
      Changing the advertised or picked version, or either ephemeral key, gives different keys and
      the first frame fails to decrypt (unit tests `test_split_binds_the_transcript`,
      `test_split_directions_use_different_keys` in `tcp.rs`).
-   - **Version 0** (the original scheme): one key for both directions (`stream.rs:104-108`),
-     and both directions count nonces from 1 (`test_v0_shares_one_key_across_directions`), so
-     every nonce is used twice under the same key. Against anyone in the path this is broken, not
-     just weak: the XSalsa20 keystream repeats (the XOR of two plaintexts leaks), the Poly1305
-     one-time key repeats (forgery becomes possible), and a frame can be reflected back to its
-     sender, which accepts it as the peer's. Two Tether builds never pick it, but it is reachable:
-     a Tether host accepts version 0 from a viewer that picks it, and a Tether viewer runs it
-     against a host that advertises no version (a stock RustDesk host, which Tether's hbbs also
-     serves on 21115-21117). Such a session still counts as encrypted and shows the shield.
-     Changing the unauthenticated `PublicKey.kx_version` in transit does not force it: the two
-     sides then derive different keys and the first frame fails. See [W1](#w1-key-exchange-version-0).
+   - **Version 0** (the original scheme) used one key for both directions and does not meet today's
+     standard. Tether refuses it on every stream except inside WebRTC, where DTLS does the
+     encryption: a session with a stock RustDesk peer older than 1.5.1 does not start. Changing the
+     unauthenticated `PublicKey.kx_version` in transit does not force another version: the two sides
+     then derive different keys and the first frame fails. See [W1](#w1-key-exchange-version-0).
 6. **Record encryption.** Every frame after the exchange is `secretbox` (XSalsa20-Poly1305,
    256-bit key, 128-bit tag) with a 24-byte nonce whose first 8 bytes are a per-direction
    little-endian counter starting at 1 (`tcp.rs:248-252, 382-402`). The receiver increments its
@@ -170,12 +163,8 @@ Step by step, with the code:
 7. **What is inside.** The session is one stream of protobuf `Message`s: video and audio frames,
    keyboard and mouse, clipboard, file transfer, chat, permissions, all sent with `send` on the
    same `Stream`, so all of it is encrypted. File transfer opened as its own connection runs the
-   same handshake. **Exception: legacy TCP tunnels.** A port forward that is not multiplexed
-   switches the stream to raw mode after login on both ends (`set_raw()`: host
-   `connection.rs:1373-1380`, viewer `port_forward.rs:261, 532`; raw mode drops the cipher,
-   `tcp.rs:178-181`, `websocket.rs:416-418`), so the tunnelled bytes cross the relay without the
-   inner encryption ([W2](#w2-legacy-tcp-tunnels-are-not-end-to-end-encrypted)). Multiplexed
-   forwards (`pf.multiplex`, `connection.rs:1838-1847`) stay encrypted. Message sizes and timing
+   same handshake. **Legacy TCP tunnels:** a port forward that is not multiplexed
+   would run without the inner encryption; Tether hosts refuse it, and from 0.8.0 every tunnel ([W2](#w2-legacy-tcp-tunnels-are-not-end-to-end-encrypted)). Message sizes and timing
    are not hidden (no padding): each key press is its own small `KeyEvent` frame, so the relay,
    TURN and an inspecting proxy see typing rhythm and key counts ([W11](#w11-traffic-analysis)).
 8. **Login.** Only after the exchange does the host send `Hash{salt, challenge}`, the challenge
@@ -190,7 +179,7 @@ session.
 **Per-session uniqueness:** new ephemeral key pairs and a new session key for every connection,
 including every reconnect.
 
-## 4. No plaintext fallback, and where it is missing
+## 4. No plaintext fallback
 
 | Case | Behaviour | Code |
 | --- | --- | --- |
@@ -199,15 +188,15 @@ including every reconnect.
 | LAN direct path without signed key or not encrypted | Refused | `client.rs:297-307` |
 | Direct listener (21118) | Same key exchange as the relay | `rendezvous_mediator.rs:1488-1494` |
 | Relay or proxy strips the key or the version | Fails closed (refusal or decryption error): denial of service, not a downgrade | as above, `server.rs:327-333`, `tcp.rs:358-380` |
-| Peer that speaks only version 0 | Runs version 0, reported as encrypted | [W1](#w1-key-exchange-version-0) |
-| Legacy (non-multiplexed) TCP tunnel | Raw after login, no inner encryption | [W2](#w2-legacy-tcp-tunnels-are-not-end-to-end-encrypted) |
-| **Viewer connects by IP address or `host:port`** | No rendezvous, no handshake (`client.rs:609-636`), and the insecure-session refusal is skipped for direct IP access (`io_loop.rs:247`). A Tether host refuses such a connection (step 3 above), but **a stock RustDesk host with direct IP access enabled would get an unencrypted session without a warning.** The ID field, `tether://` links and the CLI accept IPs (`apps/desktop/src-tauri/src/security.rs:81-92`). The session window then shows no shield, but no dialog; the challenge response also crosses unencrypted. | [W7](#w7-connecting-by-ip-address) |
+| Peer that speaks only version 0 | Refused by both sides (0.5.23) | [W1](#w1-key-exchange-version-0) |
+| Legacy (non-multiplexed) TCP tunnel | Refused by the host (0.5.23; from 0.8.0 every tunnel) | [W2](#w2-legacy-tcp-tunnels-are-not-end-to-end-encrypted) |
+| Viewer connects by IP address or `host:port` | Refused before any connection (0.5.23, `peer_target_refused` in client.rs) | [W7](#w7-connecting-by-ip-address) |
 
 ## 5. Transport paths
 
 | Path | Wire | Inner protection | Who is in the middle |
 | --- | --- | --- | --- |
-| Relay (default, and always with a proxy) | WSS `/ws/relay` on 443 (fallback route for Tether's own servers: TLS on port 80, `websocket.rs:655, 740-782`; a relay named by IP address is plain `ws://`, [W4](#w4-plain-ws-for-ip-endpoints)) to Caddy/nginx, then plain WebSocket on localhost to hbbr (`server/caddy/Caddyfile:27-37`) | Section 3 (secretbox, version 1) | Proxy (if any), Caddy, hbbr |
+| Relay (default, and always with a proxy) | WSS `/ws/relay` on 443 (fallback route for Tether's own servers: TLS on port 80, `websocket.rs:655, 740-782`; a relay named by IP address is refused, [W4](#w4-plain-ws-for-ip-endpoints)) to Caddy/nginx, then plain WebSocket on localhost to hbbr (`server/caddy/Caddyfile:27-37`) | Section 3 (secretbox, version 1) | Proxy (if any), Caddy, hbbr |
 | LAN direct | TCP 21118, found by a UDP broadcast lookup that names the target ID in clear (`tether-find <id>`, `src/lan.rs:129-150`). On Windows the firewall rule limits the listener to the local subnet (`apps/desktop/src-tauri/windows/hooks.nsh:37-38`); on macOS it listens whenever the application firewall is off, with no subnet limit ([W10](#w10-macos-direct-listener-not-subnet-limited)) | Section 3; refused unless secured (`client.rs:297-307`) | none; LAN observers see the looked-up ID |
 | WebRTC (IPv6 direct, NAT punch, TURN) | ICE over UDP; offer/answer travel inside the hbbs WebSocket. STUN/TURN only on hbbs UDP 21116 of Tether's own relays (`netpolicy.rs:71-82`); behind a proxy ICE is LAN-only ([corporate-networks.md](corporate-networks.md)) | DTLS (webrtc-rs) only. The handshake of section 3 still runs, but the version is forced to 0 and `WebRTCStream::set_key` ignores the key: "WebRTC traffic is DTLS-encrypted regardless; the secretbox key is unused" (`hbb_common/src/webrtc.rs:1384-1390`, `client.rs:2022-2028`, `server.rs:291-298`). | TURN on hbbs relays DTLS records |
 | Plain TCP/UDP rendezvous and relay (21115-21117, 21116/udp) | not used by Tether (`disable-udp`, `allow-websocket` forced); open on the server for stock RustDesk clients | – | – |
@@ -256,7 +245,8 @@ sequenceDiagram
   and the host sends it to hbbs in `RegisterPk`), so treat this as obfuscation, not encryption.
 - **One-time password.** 10 characters by default (`apps/desktop/src-tauri/src/security.rs:26-29`)
   from a 32-character alphabet (`config.rs:111-114`), i.e. 50 bits. The user (Settings) or admin
-  policy may set 6 or 8 ([policy.md](policy.md)). It rotates after 10 consecutive wrong attempts from any address
+  policy may set 6 or 8 ([policy.md](policy.md)). It changes when it has let somebody in, when the last remote session
+  ends or drops (`AuthedConnID::drop`; from 0.8.0), and after 10 consecutive wrong attempts from any address
   (`connection.rs:2656-2700`).
 - **Brute-force limits** (`connection.rs:4661-4745`), per source address as the host sees it
   (for relayed sessions: the address hbbs reports, `rendezvous_mediator.rs:772`): more than 6
@@ -456,10 +446,10 @@ end-to-end handshake. Each relay keeps its own records; an approval goes to all 
 | | Session content (screen, input, clipboard, files, audio, chat) | Passwords | Device IDs | IP addresses | Timing and sizes | Other |
 | --- | --- | --- | --- | --- | --- | --- |
 | hbbs operator | No (but see section 8 with the server key) | No | Yes: every registration and who asks for whom | Yes, all clients (X-Forwarded-For) | Connection times; not session volume | machine uuid, device public keys, connection type (remote, file transfer, terminal, …), WebRTC SDP incl. ICE candidates, TURN credentials it issued |
-| hbbr operator | No (except legacy tunnels, W2, and version 0, W1) | No | The host's ID (inside the clear `SignedId` at the start of the stream) | Both ends (X-Real-IP) | Yes: every frame's size and time, including keystroke timing | relay uuid, presented server public key, the host's ephemeral key and version, the viewer's `PublicKey` message |
+| hbbr operator | No  | No | The host's ID (inside the clear `SignedId` at the start of the stream) | Both ends (X-Real-IP) | Yes: every frame's size and time, including keystroke timing | relay uuid, presented server public key, the host's ephemeral key and version, the viewer's `PublicKey` message |
 | TURN on hbbs | No (DTLS) | No | – | Both ends | Yes | – |
 | Network observer | No | No | No (TLS); on the LAN, the ID being looked up (`tether-find`) | Yes | Yes (TLS record sizes) | relay host name (SNI) |
-| TLS-inspecting proxy | No (except W1, W2) | No | Yes | Yes | Yes | everything hbbs sees from the clients behind it (machine uuids included), and hbbr's view of their streams |
+| TLS-inspecting proxy | No | No | Yes | Yes | Yes | everything hbbs sees from the clients behind it (machine uuids included), and hbbr's view of their streams |
 | Tether Manage admin | No | No | Yes | Yes (heartbeats, audit) | No | audit log: time, host ID and machine uuid, technician's claimed ID and name, technician IP, approval method, session id, alarms, file paths and up to 10 file names with sizes per transfer ([api.md](api.md), [SECURITY.md](../SECURITY.md#session-audit-log)); records are unauthenticated and can be forged. Holds the admin and updater keys, so can change trusted server keys and ship signed code: the admin is fully trusted. |
 | Team member | No | No | Yes | No in the device list; yes in audit records with the `audit` flag | No | [SECURITY.md](../SECURITY.md#team-access) |
 
@@ -483,23 +473,18 @@ code behaves as described today.
 
 ### W1. Key exchange version 0
 
-A Tether host accepts version 0 and a Tether viewer runs it against a host that advertises no
-version (`server.rs:327-333`, `tcp.rs:40-42`). Version 0 reuses one key and the same nonces in
-both directions (`stream.rs:104-108`, `tcp.rs:248-252, 382-402`): keystream and Poly1305 key
-reuse, reflection of frames. Only reachable with a non-Tether peer; the shield still shows.
-Section 3, step 5.
+Version 0 of the key exchange uses one key in both directions. Up to 0.5.22 Tether still accepted it
+from non-Tether peers. Section 3, step 5.
 
-Status: fixed in the next release (CHANGELOG [Unreleased]): both sides refuse version 0 outside WebRTC (`kx_version_refused`, `check_kx_pick` in server.rs, `secure_connection` in client.rs); stock RustDesk peers older than 1.5.1 are refused. Effective once both ends run it.
+Status: fixed in 0.5.23: both sides refuse version 0 outside WebRTC (`kx_version_refused`, `check_kx_pick` in server.rs, `secure_connection` in client.rs); stock RustDesk peers older than 1.5.1 are refused. Effective once both ends run it.
 
 ### W2. Legacy TCP tunnels are not end-to-end encrypted
 
-A non-multiplexed port forward switches both ends to raw mode after login
-(`connection.rs:1373-1380`, `port_forward.rs:261, 532`), so the tunnelled bytes are protected only
-by the TLS to Caddy: hbbr and a TLS-inspecting proxy see them. The host allows it when
-`enable-tunnel` is on (policy `permission.tunnel`, default N, `crates/tether-trust/src/policy.rs:122`).
-The Tether viewer does not start port forwards; other RustDesk viewers can. Section 3, step 7.
+A port forward that is not multiplexed is protected only by the TLS to the relay. No Tether app opens
+one; other RustDesk viewers could, where the policy `permission.tunnel` (default N) allowed it.
+Section 3, step 7.
 
-Status: fixed in the next release: the host refuses non-multiplexed tunnels (`legacy_tunnel_refused` in connection.rs) and the viewer only opens the multiplexed, encrypted tunnel (port_forward.rs).
+Status: fixed in 0.5.23: the host refuses non-multiplexed tunnels (`legacy_tunnel_refused` in connection.rs). From 0.8.0 `enable-tunnel` is forced to `N`: a Tether host refuses every tunnel, and `permission.tunnel` only concerns older ones.
 
 ### W3. The trust anchor can be changed locally
 
@@ -510,7 +495,7 @@ refuses to write them unless policy allows `settings.server` (default N,
 them with `--option` (`src/core_main.rs:515-534`). Whoever sets them decides which key vouches for
 hosts.
 
-Status: fixed in the next release: while `settings.server` is off, policy blanks `key`, `custom-rendezvous-server` and `relay-server` on every apply (policy.rs `apply_core`), so values written earlier or by `--option` are not used; `id@server` targets other than `@public` are refused (`peer_target_refused` in client.rs). Also closed in Tether builds: upstream's custom-client routes, which set server and key from the exe file name or the environment variable `RUSTDESK_APPNAME` (`get_license_from_exe_name` in platform/windows.rs) or from `custom.txt` beside the exe (`load_custom_client` in common.rs).
+Status: fixed in 0.5.23: while `settings.server` is off, policy blanks `key`, `custom-rendezvous-server` and `relay-server` on every apply (policy.rs `apply_core`), so values written earlier or by `--option` are not used; `id@server` targets other than `@public` are refused (`peer_target_refused` in client.rs). Also closed in Tether builds: upstream's custom-client routes, which set server and key from the exe file name or the environment variable `RUSTDESK_APPNAME` (`get_license_from_exe_name` in platform/windows.rs) or from `custom.txt` beside the exe (`load_custom_client` in common.rs).
 
 ### W4. Plain `ws://` for IP endpoints
 
@@ -518,7 +503,7 @@ A rendezvous or relay endpoint that is an IP address (an `id@1.2.3.4` peer, an I
 server, or a relay name hbbs hands out) gets `ws://` without TLS (`hbb_common/src/websocket.rs:628-649`).
 End-to-end encryption is unaffected; the signalling (IDs, uuids, keys, SDP) is then in clear.
 
-Status: fixed in the next release: `websocket::check_tls` allows only `wss://` (or `ws://` to loopback) once the apps call `require_tls()` in `apply_policy`.
+Status: fixed in 0.5.23: `websocket::check_tls` allows only `wss://` (or `ws://` to loopback) once the apps call `require_tls()` in `apply_policy`.
 
 ### W5. hbbs/hbbr WebSocket ports reachable directly
 
@@ -541,10 +526,9 @@ Status: open — by design today.
 
 ### W7. Connecting by IP address
 
-No rendezvous, no handshake, no refusal (`client.rs:609-636`, `io_loop.rs:247`). Fails against a
-Tether host; runs unencrypted against a stock RustDesk host with direct IP access. Section 4.
+A connection by address has no rendezvous, and with it no signed host key. Section 4.
 
-Status: fixed in the next release: the viewer refuses address peers (IP or host:port) before any connection (`peer_target_refused` in client.rs).
+Status: fixed in 0.5.23: the viewer refuses address peers (IP or host:port) before any connection (`peer_target_refused` in client.rs).
 
 ### W8. Key replacement at hbbs via RegisterPk
 
@@ -566,7 +550,7 @@ Finding (2026-11-07): the minisign signature covers a trusted comment
 app checked it, so the rollback worked with any older signed build. The technician app also read
 the manifest twice (check, then install), so the installed version was not the checked one.
 
-Fix (next release, [update-design.md](update-design.md)):
+Fix (0.5.24, [update-design.md](update-design.md)):
 
 - Both apps verify the trusted comment after the signature: `file:` and `version:` must equal the
   offered ones (`tether_trust::release::verify_artifact`), and the technician app installs exactly
@@ -582,7 +566,7 @@ Fix (next release, [update-design.md](update-design.md)):
 - Remaining: a stolen admin key can block sessions (as through policy); code still needs the
   updater key as well.
 
-Status: fixed in the next release.
+Status: fixed in 0.5.24; from 0.5.25 the signed index is required.
 
 ### W10. macOS direct listener not subnet-limited
 
@@ -623,7 +607,7 @@ relay's host name to the signed text (`tether-admin-v2`, `reqauth::sign_request_
 accepts v2 only for the names in its `RELAY_HOST` (`sig_relay` in `server/api/src/main.rs`).
 [api.md](api.md#admin-endpoints-signed-requests).
 
-Status: v2 in the next release (Tether Manage and the technician app sign v2); open while a relay accepts v1. Remedy: relays first (with `RELAY_HOST`), then the apps, then `TETHER_SIG_V1=off` in `api.env`.
+Status: v2 since 0.6.0 (Tether Manage and the technician app sign v2); open while a relay accepts v1. Remedy: relays first (with `RELAY_HOST`), then the apps, then `TETHER_SIG_V1=off` in `api.env`.
 
 ### W15. The recording upload token is public
 

@@ -21,6 +21,10 @@ export interface SignIn {
   signed_in: boolean;
   name?: string;
   upn?: string;
+  /** The directory account; none for a local account of the service. */
+  oid?: string | null;
+  /** Fingerprint of the person's key (in the service). */
+  key?: string;
   roles?: string[];
   exp?: number;
   manage: Role[];
@@ -28,6 +32,12 @@ export interface SignIn {
   alarm: string | null;
   relays: { relay: string; ok: boolean; text: string }[];
 }
+
+/** Fingerprints as relays write them (hex) and as people read them (upper case, in groups). */
+const plain = (fp: string) => fp.replace(/-/g, "").toLowerCase();
+
+/** Whether `author` is who is signed in, as the relay decides it (server/api proposals.rs `same_author`). */
+export const isMe = (s: SignIn, author: { key_fingerprint: string; oid?: string }) => s.signed_in && (s.oid ? author.oid === s.oid : !author.oid && !!s.key && plain(author.key_fingerprint) === plain(s.key));
 
 export interface Access {
   /** The keys are unlocked on this PC. */

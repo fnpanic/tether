@@ -3,7 +3,7 @@
 #  - system proxy (WinINet, per user) -> TLS-inspecting proxy on the host (mitmproxy, Zscaler-style)
 #  - proxy CA in LocalMachine\Root, as Zscaler deploys it
 #  - new Tether build (443-only policy), reboot, report ID + in-VM network audit
-param([string]$Name = 'tether-bench', [string]$Proxy = '172.30.240.1:8080')
+param([string]$Name = 'tether-bench', [string]$Proxy = '172.30.240.1:8080', [Parameter(Mandatory)][string]$RelayHost)
 Start-Transcript -Path 'C:\vms\vm-corp.log' -Force | Out-Null
 try {
   Remove-Item C:\vms\corp-ids.json, C:\vms\corp-audit.json -ErrorAction SilentlyContinue
@@ -18,8 +18,8 @@ try {
   Copy-Item 'C:\vms\payload\tether\tether.exe' -Destination 'C:\Tether\tether.exe' -ToSession $s -Force
   Copy-Item "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer" -Destination 'C:\bench\corp-ca.cer' -ToSession $s -Force
   Copy-Item 'C:\install\remote-support\tools\bench\netaudit.ps1' -Destination 'C:\bench\netaudit.ps1' -ToSession $s -Force
-  Invoke-Command -Session $s -ArgumentList $Proxy -ScriptBlock {
-    param($Proxy)
+  Invoke-Command -Session $s -ArgumentList $Proxy, $RelayHost -ScriptBlock {
+    param($Proxy, $RelayHost)
     $hostIp = $Proxy.Split(':')[0]
     Import-Certificate -FilePath C:\bench\corp-ca.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
     $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
@@ -32,8 +32,8 @@ try {
     Set-NetFirewallProfile -All -DefaultOutboundAction Block
     # Tether's own outbound allow rule from setup would bypass the policy: none exists, but be sure.
     Get-NetFirewallRule -Direction Outbound -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Tether*' } | Remove-NetFirewallRule
-    "direct 443 blocked: $(-not (Test-NetConnection tether-desk.duckdns.org -Port 443 -WarningAction SilentlyContinue).TcpTestSucceeded)"
-    "direct 21116 blocked: $(-not (Test-NetConnection tether-desk.duckdns.org -Port 21116 -WarningAction SilentlyContinue).TcpTestSucceeded)"
+    "direct 443 blocked: $(-not (Test-NetConnection $RelayHost -Port 443 -WarningAction SilentlyContinue).TcpTestSucceeded)"
+    "direct 21116 blocked: $(-not (Test-NetConnection $RelayHost -Port 21116 -WarningAction SilentlyContinue).TcpTestSucceeded)"
     Restart-Computer -Force
   }
   Remove-PSSession $s -ErrorAction SilentlyContinue

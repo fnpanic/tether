@@ -1,114 +1,109 @@
-# Production relay deployment
+# Running a relay
 
-Tether's relay runs on an **Oracle Cloud Always Free** VM and is reached through a permanent free
-DNS name. Clients are built against the **name**, never the IP, so an IP change does not break
-installed clients.
+Installing, updating and backing up a relay on a Linux server with systemd. The way from nothing to
+a first session: [getting-started.md](getting-started.md). Kubernetes: [kubernetes.md](kubernetes.md).
+Names like `relay.example.com` stand for your own.
 
-| Item | Value |
+## What you need
+
+| | |
 | --- | --- |
-| Relay name | `tether-desk.duckdns.org` |
-| Server key (`TETHER_PUB_KEY`) | `fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=` |
-| Host | OCI `VM.Standard.E2.1.Micro` (Always Free), Oracle Linux 9, region eu-amsterdam-1 |
-| Public IP | ephemeral (free); the DNS name follows it |
-| Ports | **TCP 443** (Caddy → `/ws/id`, `/ws/relay`; what Tether clients use) and **TCP 80**. `install.sh` only opens port 80; the front end listens there and answers with a redirect to https. On the production relays a firewalld forward of 80 to 443 was added by hand (step 4 below), which is what serves TLS on port 80 for the fallback route in [connection-resilience.md](connection-resilience.md); `install.sh` does not add it (its comment says never to forward 80 to the TLS port). Legacy TCP 21115–21117 and UDP 21116 are still open for stock RustDesk clients and can be closed. |
-| Services | `tether-hbbs`, `tether-hbbr` (patched for WebSocket hosts), `tether-https` (Caddy, Let's Encrypt), `tether-api` (policy, heartbeats, releases, download page, diagnostics; `MemoryMax=64M`), `tether-ddns.timer` (systemd, enabled at boot) |
-| Admin key | `ADMIN_PUB_KEY` in `/etc/tether/api.env`: the public half of the Tether Manage admin key (comma-separated to trust several during a rotation). Without it the admin endpoints answer 503. |
-| Device status | Optional health reports from a monitoring agent ([health.md](health.md)); on by default, needs `ADMIN_PUB_KEY`. Settings in `/etc/tether/api.env`: `STATUS=off` switches it off (every status route answers 503), `STATUS_TARGET_RPS` (default 10 posts per second the devices are paced to), `STATUS_MAX_DEVICES` (default 20000; more needs a larger `MemoryMax` in `tether-api.service`, [scaling.md](scaling.md)). Data in `/var/lib/tether-api/status/`: in the relay's backup ([Backup and restore](#backup-and-restore)). Without `keys.jsonl` every device has to enrol again; without `revoked.json` revoked enrolment tokens work again until they expire. The other files there are reports and caches. An unreadable `keys.jsonl` or `revoked.json` locks only the status routes (503) until it is repaired and tether-api restarted ([health.md](health.md#the-locked-state)). Deploy order before the first monitor publish, on every relay: the new tether-api binary first, then the proxy configuration (Caddyfile or nginx.conf, which sends `monitor.json` to tether-api) ([updates.md](updates.md#device-status-agent-monitorjson-and-enrolment-tokens)). Agents that Tether installs enrol with a Tether proof, which tether-api checks against hbbs (`HBBS_PEER_URL`, default `http://127.0.0.1:21122`, fits a relay where both run on one server): [below](#update-the-agent-through-tether-070). |
-| Download page | `https://tether-desk.duckdns.org/` (published from Tether Manage; files under `/var/lib/tether-api/download/<channel>/…`) |
-| Data | `/var/lib/tether` (key pair `id_ed25519` + peer DB). Losing `id_ed25519` means a key rotation ([key-rotation.md](key-rotation.md)): keep a copy of the backup elsewhere ([Backup and restore](#backup-and-restore)). |
-| Several organisations | One deployment (relay, keys, roster, builds) per organisation whose technicians must not see another's machines: [several-organisations.md](several-organisations.md). |
-| Server key rotation | `/etc/tether/keys.env` (`KEYS_ACCEPT=<old public key>` while a new key signs), read by hbbs and hbbr; `server/rotate-key.sh switch|retire|rollback`. Steps: [key-rotation.md](key-rotation.md#operator-steps). |
+| Server | Linux with systemd and `apt-get` or `dnf`, x86_64 (arm64: build the three programs there yourself). 1 GB of memory carries a small deployment ([scaling.md](scaling.md)); on 1 GB add a swap file. A real machine or VM: a container without systemd does not work |
+| Name | A public DNS name. Build the apps for the **name**, never the IP address: then the server can move. Without a domain of your own, a free DuckDNS name works (`DUCKDNS_DOMAIN`, `DUCKDNS_TOKEN` below) |
+| Ports | **TCP 443** in, for everything a Tether app does; the certificate (Let's Encrypt) is requested through it too. TCP 80 only redirects browsers to https, unless you switch on [TLS on port 80](#port-80). UDP 21116 is optional: it lets devices find a direct path (STUN) and carries TURN ([stun-turn.md](stun-turn.md)). TCP 21115–21117 are only for stock RustDesk clients |
+| Memory | On small cloud images check for a `crashkernel` reservation (`cat /proc/cmdline`): it can take 448 MB of 1 GB. `install.sh` switches off `dnf-makecache.timer` below 1.5 GB, which needs about 700 MB |
 
-## Cost
+`install.sh` opens the ports in firewalld, ufw or iptables on the server itself. A cloud provider's own
+firewall (security list, security group) you open yourself.
 
-Everything used is in Oracle's Always Free tier and costs nothing: one E2.1.Micro instance, the
-default VCN, an ephemeral public IP and the default boot volume. DuckDNS is free with no expiry.
-No other paid resources were created.
+## Installing
 
-## How it was set up
-
-1. `dist/linux-relay` copied to the VM, then `sudo ./install.sh tether-desk.duckdns.org`. The
-   installer opens firewalld and creates the hardened systemd units. It gives everything in
-   `/var/lib/tether` to user `tether` (private keys 0600; hbbs and hbbr exit when they cannot read
-   the key) and in `/var/lib/tether-api` to `tether-api`, keeps settings added to `server.env` and `api.env`, and ends with an error when one of the four services does not stay up (active 4
-   seconds in a row within 30 s). On hosts with raw iptables it inserts its rules before the first
-   REJECT rule.
-2. OCI security list: ingress rules for TCP 21115–21117 and UDP 21116 from `0.0.0.0/0`.
-3. DuckDNS: `/etc/tether/duckdns.env` (root-only, holds the token), plus
-   `server/systemd/tether-ddns.{service,timer}`, which refresh the name every 5 minutes and at boot. The service runs as a systemd
-   `DynamicUser` (not root) and passes the URL with the token to curl on stdin, so the token is in
-   no command line.
-4. HTTPS front end (443-only clients, see [corporate-networks.md](corporate-networks.md)):
-   - Caddy static binary at `/usr/local/bin/caddy`, system user `tether-https`;
-   - `server/caddy/Caddyfile` copied to `/etc/tether/Caddyfile`, with `RELAY_HOST=tether-desk.duckdns.org` in `/etc/tether/server.env`;
-   - `server/systemd/tether-https.service` enabled; TCP 443 opened in the OCI security list and firewalld;
-   - port 80 fallback, added by hand on these relays (not by `install.sh`, which only opens 80 so the front end can redirect to https): `firewall-cmd --permanent --add-forward-port=port=80:proto=tcp:toport=443 --add-port=80/tcp` plus an OCI ingress rule for TCP 80;
-   - the certificate comes from Let's Encrypt via TLS-ALPN-01 on 443 (no port 80 needed) and renews automatically.
-   - Alternative front end: `sudo PROXY=nginx ./install.sh <host>` installs nginx from nginx.org
-     with its ACME module instead (same routes, same unit name, 2.7× less memory per device);
-     why and how to switch and back: [proxy-benchmark.md](proxy-benchmark.md). The switch also works
-     on a fresh node, and `server.env` (which names the proxy the next run keeps) is written only
-     after the new proxy config passed its test. nginx sends `releases.json`, `releases-v2.json` and `monitor.json`
-     to tether-api and has no `gzip_static`.
-5. Relay API (`tether-api`, 0.3.0+): binary at `/usr/local/bin/tether-api` (`install`, not `mv`,
-   so SELinux labels are right), user `tether-api`, data in `/var/lib/tether-api` (0750; Caddy's
-   user is in group `tether-api` to read `download/`), `server/systemd/tether-api.service`,
-   `/etc/tether/api.env` with `ADMIN_PUB_KEY=<base64>`. The unit also reads `/etc/tether/server.env`
-   for `RELAY_HOST`: tether-api accepts the signed requests of current apps (`Tether-Sig: v2`) only
-   for that name, and answers them with 401 without it. `TETHER_SIG_V1=off` in `api.env` refuses the
-   older signatures once every Tether Manage and technician app is updated
-   ([api.md](api.md#admin-endpoints-signed-requests)). **Update order:** first every relay, with
-   `RELAY_HOST` set to the host name(s) entered for it in Tether Manage; then Tether Manage and
-   the apps; last `TETHER_SIG_V1=off`. The apps do not fall back to v1 by themselves.
-   Roll out the new `Caddyfile` / `nginx.conf` together with the new tether-api: tether-api closes
-   an idle connection after 30 s, and the proxies now keep idle connections to it for 20 s only
-   (`keepalive 20s` / `keepalive_timeout 20s`).
-   Docker: the containers run as uid 65532. On an **existing** docker-compose relay run
-   `sudo chown -R 65532:65532 data && sudo chmod 0700 data` before `docker compose up -d` with the
-   new image; otherwise hbbs and hbbr cannot open their database and key and restart in a loop. Restart `tether-https` after changing the
-   Caddyfile (its admin API is off). A fresh server gets all of this from
-   `sudo ADMIN_PUB_KEY=<key> ./install.sh tether-desk.duckdns.org`.
-6. VM tuning for the 1 GB micro shape:
-   - kdump disabled and the `crashkernel` reservation removed (it reserved 448 MB, which starved
-     the VM until it froze);
-   - a 2 GB swap file added as a safety net.
-   - `dnf-makecache.timer` disabled (`install.sh` does this on VMs under 1.5 GB): its metadata refresh
-     needs ~700 MB and stalled relay 1 for several minutes on 2026-11-04 (OOM killer, SSH and HTTPS
-     timing out; clients moved to relay 2). On an existing relay:
-     `sudo systemctl disable --now dnf-makecache.timer`.
-
-## Relay 2 (high availability)
-
-A second, independent node with the same stack and the **same key pair**
-([relay-ha.md](relay-ha.md)).
-
-| Item | Value |
-| --- | --- |
-| Name | `tether-desk2.duckdns.org` (DuckDNS, `tether-ddns.timer`) |
-| Host | OCI instance `tether-relay-2`, `ocid1.instance.oc1.eu-amsterdam-1.anqw2ljr2k2q4vycutwdi4p62yb5ee6ody3rzy6k3kgvyfcpoqiau4sndjtq`, `VM.Standard.E2.1.Micro` (Always Free), Oracle Linux 9.8, AD-1, same subnet and security list as relay 1 |
-| Public IP | `92.5.231.71` (ephemeral, free) |
-| Key | `/var/lib/tether/id_ed25519{,.pub}` copied from relay 1 (`fe8A7xTX…`) |
-| Relay list | `/etc/tether/server.env`: `RELAY_SERVERS=tether-desk2.duckdns.org\|http://127.0.0.1:21121/readyz,tether-desk.duckdns.org\|https://tether-desk.duckdns.org/readyz/relay` |
-| Admin key | `ADMIN_PUB_KEY=LdVr9FeDLNbgO6T8PPHddPsicLPr5Hkly1MXqmaLwKI=` |
-| Tuning | crashkernel removed, kdump disabled, 2 GB `/swapfile` (as relay 1) |
-
-Cost check at creation (2026-11-03): `vm-standard-e2-1-micro-count` limit 2, 1 used before; the
-Always Free block storage allowance is 200 GB, 47 GB used before, plus the new 47 GB default boot
-volume. No other resources were created.
-
-Set up with the bundle from this repository (binaries with drain support):
+In the folder of the relay download or of your own build ([getting-started.md](getting-started.md#3-install-the-relay)):
 
 ```bash
-sudo DUCKDNS_DOMAIN=tether-desk2 DUCKDNS_TOKEN=<token> ADMIN_PUB_KEY=<key> \
-  RELAY_SERVERS='tether-desk2.duckdns.org|http://127.0.0.1:21121/readyz,tether-desk.duckdns.org|https://tether-desk.duckdns.org/readyz/relay' \
-  ./install.sh tether-desk2.duckdns.org      # after copying the key pair into /var/lib/tether
+sudo ADMIN_PUB_KEY=<admin public key from Tether Manage> ./install.sh relay.example.com
+sudo cat /var/lib/tether/id_ed25519.pub     # TETHER_PUB_KEY for building the apps
 ```
+
+| Setting (before `./install.sh`) | |
+| --- | --- |
+| `ADMIN_PUB_KEY` | The public half of the admin key; comma-separated to trust several during a rotation. Without it the admin routes answer 503 |
+| `DUCKDNS_DOMAIN`, `DUCKDNS_TOKEN` | Keeps `<domain>.duckdns.org` pointed at this server, every 5 minutes and at boot |
+| `RELAY_SERVERS` | Every relay of the deployment, for several ([relay-ha.md](relay-ha.md)) |
+| `PROXY=nginx` | nginx (1.19.5 or newer, so not the one of Ubuntu 22.04 or Debian 11) in place of Caddy as the front end: 2.7 times less memory per device ([proxy-benchmark.md](proxy-benchmark.md)) |
+| `TLS_PORT_80=on` | [Port 80](#port-80) |
+
+All of them are kept when `install.sh` runs again without them. It ends with an error when one of the
+four services does not stay up.
+
+| Installed | Where |
+| --- | --- |
+| Services | `tether-hbbs` (IDs), `tether-hbbr` (relayed sessions), `tether-api` (policy, releases, device list, download page), `tether-https` (Caddy or nginx), `tether-backup.timer`, with DuckDNS `tether-ddns.timer` |
+| Settings | `/etc/tether/server.env` (hbbs, hbbr, front end), `/etc/tether/api.env` (tether-api). Lines you add stay. Restart the service after a change |
+| Data | `/var/lib/tether`: the server key `id_ed25519` and the peer database. Losing the key means a [key rotation](key-rotation.md). `/var/lib/tether-api`: policy, releases, audit logs. Both are in the [backup](#backup-and-restore), releases excepted |
+| Rotation | `/etc/tether/keys.env` while a second server key is accepted; `rotate-key.sh switch`, `retire`, `rollback` ([key-rotation.md](key-rotation.md#operator-steps)) |
+
+Look after it with:
+
+```bash
+sudo systemctl status tether-hbbs tether-hbbr tether-https tether-api
+sudo journalctl -u tether-hbbs -f
+```
+
+Alerts and dashboards are a separate step: [monitoring.md](monitoring.md).
+
+**Request signatures.** tether-api accepts the signed requests of current apps (`Tether-Sig: v2`) only for
+the name in `RELAY_HOST` (`server.env`, set by `install.sh`): enter the relay in Tether Manage under
+exactly this name. `TETHER_SIG_V1=off` in `api.env` refuses the older signatures; set it when every
+Tether Manage and technician app is newer than 0.5 ([api.md](api.md#admin-endpoints-signed-requests)).
+
+**Device status.** Health reports from a monitoring agent ([health.md](health.md)) are accepted as soon
+as `ADMIN_PUB_KEY` is set. In `api.env`: `STATUS=off` switches them off, `STATUS_TARGET_RPS` (default 10)
+is the number of posts a second the devices are paced to, `STATUS_MAX_DEVICES` (default 20000) the
+limit; more needs a larger `MemoryMax` in `tether-api.service` ([scaling.md](scaling.md)). An unreadable
+`keys.jsonl` or `revoked.json` locks only these routes ([health.md](health.md#the-locked-state)).
+
+**Tether Manage as a service**, for several people in a browser, has its own installer and is best put on a server of
+its own: [manage-service.md](manage-service.md). Beside a relay it adds a site with a name of its own to the front end,
+in `/etc/tether/sites.d/` (Caddy `*.caddy`, nginx `*.conf`). `install.sh` keeps what is there.
+
+**Several organisations** need one deployment each: [several-organisations.md](several-organisations.md).
+
+**A second relay** is installed the same way, with the same server key and a list of both
+([relay-ha.md](relay-ha.md)):
+
+```bash
+# after copying id_ed25519 and id_ed25519.pub of the first relay into /var/lib/tether
+sudo ADMIN_PUB_KEY=<key> \
+  RELAY_SERVERS='relay2.example.com|http://127.0.0.1:21121/readyz,relay.example.com|https://relay.example.com/readyz/relay' \
+  ./install.sh relay2.example.com
+```
+
+**Docker Compose** (`server/docker-compose.yml`) starts only `hbbs` and `hbbr`: enough for stock RustDesk
+clients, not for Tether. The containers run as uid 65532. When you update one of before 0.5, run
+`sudo chown -R 65532:65532 data && sudo chmod 0700 data` first, or both restart in a loop.
+
+## Port 80
+
+Some networks let port 80 out but not 443. Tether apps try TLS on port 80 beside 443, so such a network
+works when the relay answers TLS there. A new relay does not: its port 80 redirects browsers to https.
+To switch it on:
+
+```bash
+sudo TLS_PORT_80=on ./install.sh relay.example.com
+```
+
+Port 80 then carries the same encrypted service as 443, with the same certificate, and a browser that
+speaks plain HTTP there is still redirected. The choice is kept in `server.env`; `TLS_PORT_80=off` takes
+it back. TCP 80 must be open in the cloud firewall.
+
+A relay whose firewall already forwards 80 to 443 has the same effect and needs nothing. Do not use both.
 
 ## Building clients for this relay
 
 ```bash
-TETHER_SERVER=tether-desk.duckdns.org \
-TETHER_PUB_KEY=fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8= \
+TETHER_SERVER=relay.example.com \
+TETHER_PUB_KEY=<server public key> \
 TETHER_ADMIN_PUB_KEY=<admin public key from Tether Manage> \
 TETHER_UPDATER_PUB_KEY=<updater public key from Tether Manage> \
 npx tauri build --bundles nsis           # apps/desktop (technician installer)
@@ -119,62 +114,33 @@ A technician app for a second organisation that must install beside this one on 
 built with `TETHER_INSTANCE` and the `--config` of `scripts/instance-config.sh`
 ([several-organisations.md](several-organisations.md#two-organisations-on-one-pc)).
 
-Release builds refuse to compile without the four values. They are stored as GitHub Actions
-secrets in `fnpanic/tether` for the macOS and Windows CI builds. After a server key rotation
-(phase 2 of [key-rotation.md](key-rotation.md)) set `TETHER_PUB_KEY` (secret and
-`scripts/build-macos.sh`) to the new key, so new installs start with it; installed clients follow
-the signed key list and need no reinstall. Publish the artifacts with
-Tether Manage (Releases); see [updates.md](updates.md).
-
-## Operations
-
-```bash
-ssh -i ~/.ssh/tether_oracle opc@tether-desk.duckdns.org
-sudo systemctl status tether-hbbs tether-hbbr tether-https tether-api tether-ddns.timer
-sudo journalctl -u tether-hbbs -f
-```
-
-## Update: hbbs with WebRTC signalling and STUN (direct IPv6 / NAT hole punching)
-
-Only `hbbs` changes (bundle `dist/linux-relay`, checksums in `dist/SHA256SUMS`; since 2026-11-05 it also contains the TURN server, see [stun-turn.md](stun-turn.md)). No firewall, OCI,
-key, `api.env` or Caddy change: the STUN responder uses UDP 21116, which firewalld and the OCI
-security list (`Default Security List for vcn-20261103-1048`, ingress `udp 0.0.0.0/0 21116`)
-already open on both relays. Relayed sessions do not use hbbs and keep running; hosts
-re-register within seconds. One relay at a time, relay 2 first:
-
-```bash
-# from the PC, Git Bash, in C:\install\remote-support
-grep linux-relay/bin/hbbs dist/SHA256SUMS; sha256sum dist/linux-relay/bin/hbbs   # must match
-for ip in 92.5.231.71 158.101.205.185; do
-  scp -i ~/.ssh/tether_oracle dist/linux-relay/bin/hbbs opc@$ip:/tmp/hbbs.new
-  ssh -i ~/.ssh/tether_oracle opc@$ip 'set -e
-    sudo cp -p /usr/local/bin/hbbs /usr/local/bin/hbbs.bak-0.5
-    sudo install -m 0755 /tmp/hbbs.new /usr/local/bin/hbbs && rm /tmp/hbbs.new
-    sudo restorecon /usr/local/bin/hbbs
-    sudo systemctl restart tether-hbbs
-    sleep 3; systemctl is-active tether-hbbs; curl -s localhost:21122/readyz'
-  python tools/turn-bench/turn-check.py $ip   # STUN ok + TURN Allocate -> 401
-done
-```
-
-Rollback per relay: `sudo install -m 0755 /usr/local/bin/hbbs.bak-0.5 /usr/local/bin/hbbs && sudo systemctl restart tether-hbbs`.
-Clients from 0.5.x keep working with the new hbbs (they send no offer); new clients against the
-old hbbs stay on the relay (see [relay-ha.md](relay-ha.md#ipv6-and-nat-hole-punching-webrtcice)).
+Release builds refuse to compile without the four values. For builds on GitHub store them as secrets
+of your repository. After a server key rotation (phase 2 of [key-rotation.md](key-rotation.md)) set
+`TETHER_PUB_KEY` to the new key wherever you build, so new installs start with it; installed clients
+follow the signed key list and need no reinstall. Publish the artifacts with Tether Manage (Releases);
+see [updates.md](updates.md).
 
 ## Updating a relay
 
-The bundle `dist/linux-relay` is built with `scripts/build-relay.sh` and tested with
-`scripts/test-relay.sh`; `dist/SHA256SUMS` lists it. `scripts/deploy-relay-update.sh` rolls it out to
+Unpack the new relay download on the server and run its `install.sh <name>` again: it keeps settings,
+keys and data, and restarts the services. That includes the front end on 443, so relayed Tether sessions are cut at once and
+reconnect: do it at a quiet time ([relay-ha.md](relay-ha.md)). The up to 300 s for running
+sessions (`DRAIN_TIMEOUT`) help only stock RustDesk clients on port 21117. With several relays one at a time. The order of relay, Tether Manage and apps:
+[updates.md](updates.md#mixed-versions-and-the-order-of-updates).
+
+From a PC with the sources there is also a script that checks more. It expects your own build as
+`dist/linux-relay`, made with `scripts/build-relay.sh` and tested with `scripts/test-relay.sh`;
+`dist/SHA256SUMS` lists it. `scripts/deploy-relay-update.sh` rolls it out to
 **one** relay per run. Take the backup relay first, check it, then run it for the primary:
 
 ```bash
-# from the PC, Git Bash, in the repository
+# Git Bash, in the repository
 HBBR=1 bash scripts/deploy-relay-update.sh <user>@<backup relay> ~/.ssh/<key>
 ```
 
 Without `HBBR=1` it stops when the bundle's hbbr differs from the installed one, so a relay is never
 left half updated without notice. With it hbbr restarts too: open relayed sessions get up to 300 s to
-end (`DRAIN_TIMEOUT`), the rest reconnect.
+end (`DRAIN_TIMEOUT`). The front end restarts last on every run, and sessions still open through it reconnect.
 
 It checks first and stops without changing anything when a check fails: the bundle matches
 `dist/SHA256SUMS`, the `tether` user can read `/var/lib/tether/id_ed25519` (hbbs and hbbr exit
@@ -312,7 +278,10 @@ overrides that: it first makes a backup of the present state (also when the serv
 `restore` does not take such an archive, unpack what you need with `tar`), and replaces nothing when that
 fails. A damaged peer database is saved as it is. If the disk cannot read it at all, the message names the
 file: move it to another folder and run the command again. Then `restore` stops the services, replaces
-key, settings and data, and leaves the releases. The relay is down until `install.sh` has run. If a service
+key, settings and data, and leaves the releases. `/etc/tether` comes back as it was: if
+[Tether Manage as a service](manage-service.md) was added after that backup, run its installer again with its settings.
+If it was there already, its page and certificate are back, its accounts are not: restore
+[its own backup](manage-service.md#backup) as well. The relay is down until `install.sh` has run. If a service
 does not stop, it starts the others again and changes nothing.
 
 With two relays, the other one keeps serving, and its server key is the same; restore the lost one
@@ -336,8 +305,8 @@ key of the Tether ID (`GET /peer-pk/<id>` on hbbs's health port) and checks the 
   plain `http://<host>:<port>`, since hbbs's health port has no TLS: keep it on loopback or a trusted
   private network; `off` refuses proof enrolments with `503 tether proof needs HBBS_PEER_URL`).
   hbbs: `PEER_LOOKUP_FROM` (comma-separated CIDRs, default empty: loopback only; a bad entry stops
-  hbbs at start; the health port listens on IPv4 only). On these relays, where tether-api and hbbs
-  run on the same VM, the defaults work and nothing is set. Where tether-api runs elsewhere (for
+  hbbs at start; the health port listens on IPv4 only). Where tether-api and hbbs run on the same
+  server, the defaults work and nothing is set. Where tether-api runs elsewhere (for
   example in Kubernetes, [kubernetes.md](kubernetes.md)), set both, and keep `PEER_LOOKUP_FROM` narrow:
   anyone inside it can look up any ID's key.
 - **No proxy route.** Caddy and nginx forward only `/rendezvous/pubkey` to the health port;
@@ -365,5 +334,3 @@ key of the Tether ID (`GET /peer-pk/<id>` on hbbs's health port) and checks the 
   601 s after stopping tether-api before starting 0.6.
 - **Check.** On the relay, `curl -s localhost:21122/peer-pk/<a Tether ID registered there>` prints
   the key; from another address the same request gets `404`.
-- **Not tried yet:** none of this has been deployed to these relays or run against a real
-  installation.

@@ -7,7 +7,11 @@ signed requests. Each signature names the relay it is for (`Tether-Sig: v2 host=
 the error "The server redirects to another address, which this app does not follow. Enter the
 server's own https:// address." Nothing in it is needed by technicians or customers.
 
-**Update order (request signatures).** A relay accepts a v2 signature only for its own name, and
+From 0.8.0 the same pages can also run as a service on a small Linux server, for several people in a browser. It holds no
+keys, so signing and publishing stay with this app: [manage-service.md](manage-service.md).
+
+**Update order (request signatures; the whole order:
+[updates.md](updates.md#mixed-versions-and-the-order-of-updates)).** A relay accepts a v2 signature only for its own name, and
 no app falls back to v1 by itself. So:
 
 1. First every relay: the new tether-api with `RELAY_HOST` set to the host name(s) entered for it
@@ -76,7 +80,8 @@ publishing stay with a key holder's keys."). The set-up in Microsoft Entra ID an
 [sign-in.md](sign-in.md). The person's **Tether Manage roles** come from the directory's app roles,
 mapped in the team document ([Team](#team)): a role entry with `manage` set to `auditor`,
 `operator`, `policy-editor`, `publisher` or `key-holder` gives that role and no team access in the
-desktop app.
+desktop app. From 0.8.0 a key entry can have these roles as well, without an identity provider
+([Team](#tether-manage-roles-of-a-key-entry)).
 
 **The keys stay with the key holders.** The admin and updater keys are in the vault on a key
 holder's PC, as before; a sign-in never brings them to anyone else. Signed-in requests to the relays
@@ -125,7 +130,7 @@ relay refuse them.
 
 People without the keys prepare changes as **proposals**, stored unsigned on every relay
 (`PUT /api/admin/proposals/<kind>`, kinds `policy`, `team`, `release`; at most 10 per kind and
-relay; [api.md](api.md#tether-manage-sessions-on-admin-routes)). A proposal is never live: nothing
+relay, from 0.8.0 at most 3 of them by one person; [api.md](api.md#tether-manage-sessions-on-admin-routes)). A proposal is never live: nothing
 changes for devices or staff until a key holder reviews it, signs it with the vault and publishes
 it. **Propose…** opens a sheet with the changes against what is live and a "Note for the key
 holder" (at most 500 characters): "Stored on the relays unsigned, with your name; nothing changes
@@ -139,13 +144,15 @@ against what the proposer saw. **Security-relevant changes come first**, marked 
 policy the relay servers (`servers.list`), `settings.server`, `security.*`, `health.*`,
 `update.channel`, `update.enabled`, `update.minimum-version`, `permission.tunnel`, `customer.elevate`, `connect.incoming` and
 the recording upload target and token; for a team document the sign-in settings, `oidc_only`, the
-deny list, every role with a Tether Manage role, any role or entry that gains `write`, `sbom`,
-`agent`, `*` or a customer, and service switches. Publishing then needs a tick: for a policy that
+deny list, every role and key entry with a Tether Manage role, any role or entry that gains `write`, `sbom`,
+`agent`, `*` or a customer, service switches, and a key replaced under the same name. Publishing then needs a tick: for a policy that
 changes `servers.list`, `settings.server` or `update.minimum-version` "I checked the relay servers
 and the minimum version above: devices connect through these servers, and versions below the
 minimum cannot start or accept sessions."; for a team document that changes the sign-in settings or a
 KeyHolder mapping "I checked the sign-in settings and the KeyHolder mapping above: they decide who
-can sign in and who signs for the organisation." After the publish, Tether Manage removes the
+can sign in and who signs for the organisation."; for a team document with a new key "I compared the fingerprint
+with the person, for every added or replaced key above: by phone or in person, not through the way the key
+came." After the publish, Tether Manage removes the
 proposal from the relays. **Remove** deletes one (its author, a key holder, or the admin key).
 
 **Stale drafts and proposals.** A policy or team draft remembers which live document it was started
@@ -162,10 +169,16 @@ a draft has the same content as what is live, it counts as started from it. The 
 what the proposal states: the list of changes in the publish sheet is what counts. Proposals stored
 by an earlier version name what was live when they were sent.
 
+**Start from this** (from 0.8.0) loads a colleague's policy or team proposal as your own draft, to
+change it and propose it again. It keeps what the proposal was started from, so a stale one stays
+stale. When another proposal of the same kind waits already, the propose sheet says so and names its
+author: key holders publish them one by one, and once one is published the others are stale.
+
 **The same person may propose and sign.** A key holder can publish directly anyway, so Tether
 Manage does not forbid it: it names the proposer and warns "you proposed it yourself (no second
 person checks it)", and the relay's `proposal-delete` record says whether the person removing it
-after the publish is the proposer (`same_person`). The two-person rule therefore binds only people
+after the publish is the proposer (`same_person`; `null` when the relay cannot know it, for example
+because the proposal was removed with the admin key alone). The two-person rule therefore binds only people
 without the keys.
 
 **Release proposals carry no files.** A publisher names the channel, app, platform, version, notes,
@@ -180,6 +193,41 @@ proposal, and compare them with the run's `SHA256SUMS`
 compared it with the run's SHA256SUMS."); then Tether Manage signs, uploads and publishes as in
 [Releases](#releases). The relays refuse a release proposal that names no files, and Tether Manage
 signs nothing for one: ask for a new proposal, or press **Stop reviewing** to publish without it.
+
+## In a browser (Tether Manage as a service)
+
+From 0.8.0 the same pages can also run on a small Linux server for several people, each with their own
+sign-in and policy draft. That service has no keys: people read, handle diagnostics tickets and
+propose there; a key holder opens the program on their PC to sign ("Open Tether Manage on your PC to
+sign this."). So the page has no Keys, Download page and Custom apps, no publish, halt or clean-up
+button and no approval of device keys, and it never asks for the vault's passphrase or a key file.
+The relay list is shown, not edited.
+
+- **Setting up an account:** the one-time link opens a page that asks for a password (at least 14
+  characters) and shows a QR code, and the same secret as text, for an authenticator app. Then it shows
+  the **fingerprint** to read to a key holder, by phone or in person, and the public key for the Team
+  page. Until a key holder has published the entry with its roles, the sign-in only shows the
+  fingerprint again.
+- **The session ends** after 15 minutes without keyboard or pointer, after 10 hours, on **Sign
+  out**, and within a minute when a key holder removes the entry. About two minutes before the first
+  two a line at the top says so. The page stays as it is, says why, and asks for the sign-in on top: what was typed is still there, and a
+  request that was refused is sent again after it. If somebody else signs in, the page starts anew
+  and nothing of it is sent.
+- **Sign out** first saves the policy draft and asks when that did not work, or when changes to the team
+  document are not proposed yet: those live only in the page, so signing out, closing or reloading the tab
+  loses them.
+- **Two tabs:** only the tab that loaded the policy draft last saves it. The other says "Changed in
+  another tab" and keeps its text until you press **Load it again**.
+- **Team activity** also lists **This service**: the server's own log of sign-ins and changes, with the
+  address of the browser.
+- **Files:** exports and support files are downloads. A release proposal's files are hashed in the
+  browser and not uploaded.
+
+For development: `npm run build:service` in `apps/manage` writes `dist-service`, which the server
+program contains, with the licence notices the page links to (needs `cargo`). The browser tests and the
+layout audit write the same folder without the notices: run `build:service` again before building the
+program, whose release build refuses a folder without them.
+`node e2e/service-mock.mjs` serves it with sample data.
 
 ## Data folder
 
@@ -430,11 +478,12 @@ made with `TETHER_SERVER` uses that relay for a folder from before 0.7.2 that ne
 
 **Proxy.** Requests to the relays, to Cloudflare and for the staff sign-in go through the system
 proxy of Windows (a set proxy with its exceptions, automatic detection or a PAC script), or
-`HTTPS_PROXY`/`ALL_PROXY`. Hosts in `NO_PROXY` are always reached directly. A proxy that is gone, refuses
-the relay or wants a sign-in is left out and Manage connects directly; a change is noticed within a
+`HTTPS_PROXY`/`ALL_PROXY`. Hosts in `NO_PROXY` are always reached directly. Of several proxies the first
+that lets this PC through is used; where one wants a Windows sign-in (Negotiate, NTLM), Windows signs in
+with your account ([corporate-networks.md](corporate-networks.md#proxies-that-want-a-sign-in)). If none
+lets it through, Manage connects directly; a change is noticed within a
 minute or two. A name and password work only in the variable (`http://user:password@proxy:3128`). Not
-supported: SOCKS proxies, and proxies that want a Windows sign-in (NTLM, Kerberos); let this PC reach
-the relays without a sign-in there.
+supported: SOCKS proxies.
 
 Each relay row shows its health from `GET /api/admin/status` ("Admin key accepted" or the error),
 relay API version, the policy serial it serves (**Live** or **Behind**), device count, free disk
@@ -498,10 +547,18 @@ state or field from a newer Tether Manage is skipped without a log line. An unpa
 2. Set the group's overrides.
 3. **Devices**: pick the group in the device's *Group* column. Only groups of the device's profile
    are offered. Devices are identified by their install uuid (shown under the ID), so an
-   assignment survives ID changes but not a fresh install.
+   assignment survives ID changes but not a fresh install. For many devices: filter the list, then
+   choose the group under **Group of all … devices shown** and press **Assign**. That is one change of
+   the draft; devices of the other profile are left out and counted.
 4. Publish. Devices pick up assignments only from a published policy.
 
-Deleting a group also removes its assignments.
+Deleting a group also removes its assignments. Assignments of devices that no relay lists
+any more (180 days without a check-in) stay in the policy; when every relay answers, the Devices page
+counts them, and **Remove from the draft…** lists them before it takes them out. When that would be more
+than half of all assignments, it is not offered: a relay may have lost its device list.
+
+Relays and apps take a signed policy of at most 256 KiB, room for about 4,000 assigned devices. A draft
+that is larger is named as "Not publishable" in the top bar and cannot be published.
 
 ### Editor
 
@@ -532,7 +589,8 @@ through. The machine policy layer is not part of the preview.
 
 ### Publish
 
-**Publish…** (top bar) opens the review sheet: the list of changes, the relays with a reachability
+**Publish…** (top bar) opens the review sheet: the list of changes (devices
+that make the same move are one line, **Show the … devices** lists them), the relays with a reachability
 check, and a warning if the policy names a relay that is not in the relay list. **Publish** then:
 
 1. reads the live policy of every relay again and refuses when it is not the one the changes were
@@ -771,7 +829,9 @@ data). The records stay on the relays; "this PC keeps only each relay's last cha
 
 Filters: **Last 24 hours / 7 days / 30 days / 90 days**, Person ("Name, user name, oid or key id"),
 Device ("Tether ID or uuid"), Customer, Event ("e.g. sign-in, report, search, policy-publish").
-Columns: Time, Relay, Person, Event, Device, Detail, Result; records an app reported about itself
+Columns: Time, Relay, Person, Event, Device, Detail, Result; "admin (signer not named)" under Person is a
+request signed with the admin key alone, which names nobody ([Team](#team), "Who signed"). On events that technicians' apps
+cause too (device list, removal, session audit, export) it stays "admin", because an entry may have that name; records an app reported about itself
 carry a badge ("Reported by the person's app, not seen by the relay"). **Export CSV…** saves the
 rows shown (cells a spreadsheet would run as a formula are quoted) and is itself recorded on the
 relays, as is the Sessions export.
@@ -793,7 +853,7 @@ head, the chain back from the newest record read. Records of the period that are
 counted: "<relay>: N records of this period are not shown: they do not chain to the point this PC
 checked, so they may have been changed, removed or inserted." With more matching records than the
 limit (2000) the newest are shown. A long period reads more pages: if the record after the stored
-head is not among them, use **Read further back**. What the warnings mean:
+head is not among them, use **Read further back**. What the warnings mean (in the browser they say "this service" instead of "this PC"):
 
 | Warning | Meaning | What to do |
 | --- | --- | --- |
@@ -801,7 +861,8 @@ head is not among them, use **Read further back**. What the warnings mean:
 | "<relay>: too many records since the last read to find where the log continues from the point this PC last checked (<head>…); that point is kept. Read further back, or accept the relay's current state." | More records since the last read than one check reads (10 pages of 5 000) | **Read further back** (100 pages); accept only with another reason to trust the relay |
 | "<relay>: the log continues as far as read, but more records since the last check remain; read again to check the rest." | Checked part of the way; the stored head moved as far as checked | Read again |
 | "<relay>: the log shows a line does not follow the one before it (changed, removed or inserted) (<day> at byte <n>)." and the like | The relay's own check of its files found a break, an unreadable or cut line, or newest lines that are not the ones it wrote last | As for a rewritten log; a cut line can also come from a crash of the relay |
-| "<relay>: records were dropped (…)." | The relay could not write some records (queue full, log at its size cap, write error) and says how many | Check the relay's disk and `TEAM_AUDIT_MAX_MB`; the requests themselves were served |
+| "<relay>: records were dropped (…)." | The relay could not write some records (queue full, log at its size cap, write error) and says how many | Check the relay's disk and `TEAM_AUDIT_MAX_MB`; the requests themselves were served. For **This service**: its disk and `AUDIT_MB`; changes were refused meanwhile |
+| "This service: the lines last checked here are older than the log is kept (AUDIT_DAYS) (…)." | Nobody read the log for longer than it is kept. Only for the service's own log, whose age limit is known here; a relay that removed old days still gives the first warning | Nothing. The check starts again from the lines there are |
 | "<relay>: the relay found a gap in its chain at start (…)." | At start its files no longer reached the head it had written | As for a rewritten log |
 
 The chain shows a change only to someone who kept an earlier head: whoever controls a relay can
@@ -843,7 +904,38 @@ document with the same serial is named, and the review lists the changes against
   Customers, Service. **Add key entry**: paste the public key the app shows under Team, with a
   name, and compare the fingerprint with the one the person reads out from their app (on the
   phone, not through the channel the key came by). A new entry gets `sbom` and every customer
-  (`*`), nothing else.
+  (`*`), nothing else; with Tether Manage roles it gets only these.
+
+### Tether Manage roles of a key entry
+
+From 0.8.0 a key entry can have one or more [Tether Manage roles](#sign-in-and-roles), for a person who
+works in Tether Manage with an own key, a local account of the [service](manage-service.md#accounts), instead of signing in with the organisation's
+account. Such an entry reads, operates and proposes on the relays exactly as a signed-in person with these roles; it
+never signs or publishes. It has no team permission (the switches and customers of its row are off), so a technician needs
+another entry. It has no end date: it works until a document without it is published, so give Operator and Key holder
+sparingly. With **Sign-in only** it works only as a service entry.
+
+Set the roles in **Add key entry**, or later with **Manage roles…** under the name. The review marks them as security-relevant;
+Key holder needs the tick for the KeyHolder mapping. To take the person's access away, remove the entry: one without any role
+is a technician entry, which sees the device list and the shared tags and can create invitations, so the dialog does not save
+an entry whose last role was taken away.
+
+**Update first, then publish the first such entry.** Versions before 0.8.0 do not know the field and refuse the whole document:
+
+1. Update **every relay** to 0.8.0. An older one answers 400 and keeps its old document, so removed people would still have
+   access there. The review names the relays that are too old.
+2. Update **every copy of Tether Manage**, on every key holder's and policy editor's PC. In an older one the Team page no longer
+   opens once every relay has the new document; an update makes it work again. Tether Manage cannot see
+   which copies exist, so the review of the first such document waits for your tick.
+3. Then publish the entry, and publish again until **every relay** has it. While one relay still serves the old document
+   (it was offline, or it refused the new one), an older Tether Manage opens that one and can publish it with a higher serial. That
+   undoes the new document on every relay it reaches: the entry, but also people removed or denied in it.
+   The apps (Tether, TetherQS) need no update.
+
+To go back to an older version, first publish a document without such entries
+([updates.md](updates.md#mixed-versions-and-the-order-of-updates)).
+
+### Permissions, plain roster and who signed
 
 | Permission | Allows (relay-enforced unless marked) |
 | --- | --- |
@@ -863,7 +955,11 @@ document it refuses plain rosters (`409`), also after a restart. A relay without
 (`GET /api/team/config` answers `404 not found`) refuses the signed document: update the relays first ([sign-in.md](sign-in.md#release-order)).
 
 The review before publishing lists the changes in words, security-relevant ones first, and needs a
-tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals](#proposals)). The
+tick for a change of the sign-in settings or of a KeyHolder mapping ([Proposals](#proposals)). It shows every added,
+replaced or removed key with its fingerprint, in the same form as the table. A name that gets another
+key, a new one or one of another entry, reads "<name>: key replaced, <old fingerprint> → <new fingerprint>" and is
+security-relevant. A document with an added or replaced key needs a second tick: that you compared the fingerprint with
+the person. A change of roles or permissions alone does not need it. The
 review, and the policy review, shows values without format characters (direction marks and
 overrides, zero-width) and line separators; names, the sign-in settings and policy text values
 that contain them are refused anyway (by Tether Manage and the relays), so a value cannot read as
@@ -885,8 +981,8 @@ so it must be trusted.
 download page, custom apps) is signed with the vault's admin key, so its record names the admin
 key (`admin`), never a person. When a key holder is signed in, Tether Manage then removes the
 proposal it published with the person's own session key: that `proposal-delete` record names the
-key holder, the proposal (`kind`, `id`, `serial`), its author (`author_oid`) and `same_person`
-(true: the key holder published their own proposal, with no second person checking it). A
+key holder, the proposal (`kind`, `id`, `serial`), its author (`author`, `author_key`, `author_oid`) and
+`same_person` (true: the key holder published their own proposal, with no second person checking it; null: not known, as when either of them used the admin key alone). A
 **break-glass** publish (nobody signed in to Tether Manage, the keys alone) is recorded under the
 admin key only, with no person named: who did it is known only from who holds the vault and its
 passphrase.
@@ -1053,7 +1149,9 @@ free.
 ramp controls (**Everyone now** asks "Offer … to everyone now?"). A control acts on the channel
 of the table it is in, also when the channel field was changed since. When the new index did not
 reach every relay, a sheet "… not on every relay" lists each relay's result: devices that ask a
-relay marked failed still get its old release index, so do it again once that relay answers.
+relay marked failed still get its old release index, so do it again once that relay answers. Under the
+ramp stands how many of the devices that checked in during the last 24 hours run the version or a newer
+one, and how many report a failed update; **Devices** filters by the update state.
 While a relay that may hold a newer index does not answer, or every relay serves an older one than
 this PC published, Resume and Everyone now are refused;
 Halt always goes out to the relays that answer (see "A relay that may hold a newer index").

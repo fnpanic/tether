@@ -23,7 +23,6 @@ pub(crate) const PERMS: &[(&str, &str)] = &[
     ("file", "permission.file-transfer"),
     ("audio", "permission.audio"),
     ("restart", "permission.restart"),
-    ("block_input", "permission.block-input"),
 ];
 
 #[derive(Serialize)]
@@ -63,6 +62,8 @@ pub struct State {
     id: String,
     /// The ID was replaced, because a server knows the old one as another device.
     moved: bool,
+    /// Why the proxy keeps this computer offline: "" | "sign-in" | "pac" | "wpad" (`proxy::notice`).
+    proxy: String,
     password: String,
     /// -1 offline, 0 connecting, 1 ready
     status: i32,
@@ -76,6 +77,8 @@ pub struct State {
     invite: Option<crate::invite::Shown>,
     /// A code can be typed: the policy did not switch invitations off.
     invite_code: bool,
+    /// TetherQS can open again after a restart (after_restart.rs), if the customer wants it.
+    after_restart: bool,
     /// macOS only: what the Mac allows TetherQS (None elsewhere).
     mac: Option<MacPerms>,
 }
@@ -155,7 +158,9 @@ fn state() -> State {
         lang: if crate::lang::german() { "de" } else { "en" },
         id: if s.id.is_empty() { api::get_id() } else { s.id },
         moved: api::id_notice() == "moved",
-        password: api::temporary_password(),
+        proxy: hbb_common::config::Config::get_option(crate::netpolicy::PROXY_NOTICE),
+        // This process hosts: without the second the core's status poll is behind.
+        password: hbb_common::password_security::temporary_password(),
         // Not ready while the relay has not confirmed this device's key.
         status: if s.key_confirmed { s.status_num } else { s.status_num.min(0) },
         version: update::VERSION,
@@ -166,8 +171,26 @@ fn state() -> State {
         clients: sink::clients(),
         invite: crate::invite::shown().filter(|_| crate::invite::allowed()),
         invite_code: crate::invite::allowed(),
+        after_restart: can_open_again(),
         mac: mac_perms(),
     }
+}
+
+fn can_open_again() -> bool {
+    #[cfg(windows)]
+    return crate::after_restart::possible();
+    #[cfg(not(windows))]
+    false
+}
+
+/// The customer's answer for one connection: open TetherQS again, once, after a restart that this
+/// technician starts. Ends with the session.
+#[tauri::command]
+fn after_restart(id: i32, on: bool) {
+    let on = on && can_open_again();
+    #[cfg(windows)]
+    crate::after_restart::agree(id, on);
+    sink::set_field(id, "after_restart", on);
 }
 
 /// The code of an invitation link, typed.
@@ -347,6 +370,7 @@ pub(crate) struct Diagnostics {
     fingerprint: String,
     servers: Vec<String>,
     pub(crate) proxy: Both,
+    proxy_notice: String,
     elevated: bool,
     policy_serial: u64,
     policy_group: Option<String>,
@@ -361,7 +385,8 @@ pub(crate) fn diagnostics() -> Diagnostics {
         id: api::get_id(),
         fingerprint: api::get_fingerprint(),
         servers: policy::base_urls(),
-        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(p)).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
+        proxy: hbb_common::config::DEFAULT_SETTINGS.read().unwrap().get("proxy-url").map(|p| without_credentials(&crate::proxy::real(p))).unwrap_or_else(|| both!("none (direct)", "keiner (direkt)")),
+        proxy_notice: hbb_common::config::Config::get_option(crate::netpolicy::PROXY_NOTICE),
         elevated: elevated(),
         policy_serial: e.serial,
         policy_group: e.group,
@@ -430,6 +455,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cm_close,
         cm_chat,
         cm_permission,
+        after_restart,
         cm_record_consent,
         elevate,
         health_agent_consent_pending,

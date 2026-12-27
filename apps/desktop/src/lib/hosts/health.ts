@@ -1,5 +1,5 @@
 // Device health from the team summary (`team_status`, one answer per relay): pure helpers.
-import { t } from "../lang";
+import { fromCore, t } from "../lang";
 import type { CheckState, HealthState, Host, ReportCheck, StatusHostReply, StatusSummary, Text2 } from "./model";
 
 type RelayAnswer = { relay: string; hosts?: Omit<StatusSummary, "relay">[]; error?: string };
@@ -25,7 +25,7 @@ export function mergeStatus(perRelay: RelayAnswer[]): StatusSummary[] {
   });
 }
 
-const reason = (e: string) => (e.startsWith("unsupported: ") ? "this relay does not report health" : e.replace(/^[a-z-]+: /, ""));
+const reason = (e: string) => (e.startsWith("unsupported: ") ? t("health.unsupported") : fromCore(e.replace(/^[a-z-]+: /, "")));
 
 /** The footer's health note for relays that failed (also the whole call failing: one entry with `error`). */
 export function statusNote(perRelay: RelayAnswer[]): string | undefined {
@@ -73,8 +73,6 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** A report text in `lang`, else English, else German. */
 export const pick = (x: Text2 | undefined, lang: "de" | "en"): string => str(x?.[lang]) || str(x?.en) || str(x?.de);
-
-export const uiLang = (): "de" | "en" => (navigator.language.toLowerCase().startsWith("de") ? "de" : "en");
 
 /** Device text cut for display (title 120, hint 600, value 80). */
 export const clip = (s: string | undefined, n: number): string => (!s ? "" : s.length > n ? s.slice(0, n - 1) + "…" : s);

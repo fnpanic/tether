@@ -5,7 +5,7 @@ import type { Lang } from "./lang";
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export interface Perm {
-  name: "keyboard" | "clipboard" | "file" | "audio" | "restart" | "block_input";
+  name: "keyboard" | "clipboard" | "file" | "audio" | "restart";
   allowed: boolean;
   locked: boolean;
 }
@@ -22,6 +22,8 @@ export interface Client {
   port_forward: string;
   /** The user allowed recording (the core also keeps it over a reconnect). */
   recording?: boolean;
+  /** The user wants TetherQS back after a restart by this technician. */
+  after_restart?: boolean;
   [perm: string]: unknown;
 }
 
@@ -31,6 +33,8 @@ export interface State {
   id: string;
   /** The ID was replaced, because a server knows the old one as another device. */
   moved: boolean;
+  /** What stands in the way at the proxy: a key of PROXY (App.tsx), or "". */
+  proxy: string;
   password: string;
   /** 1 registered at a relay, 0 connecting, below 0 offline. */
   status: number;
@@ -65,6 +69,8 @@ export interface State {
   invite: { tone: "ok" | "wait" | "error"; text: string } | null;
   /** An invitation code can be typed (policy connect.invitations is not switched off). */
   invite_code: boolean;
+  /** TetherQS can open again after a restart (Windows). */
+  after_restart: boolean;
 }
 
 export interface Diagnostics {
@@ -76,6 +82,7 @@ export interface Diagnostics {
   fingerprint: string;
   servers: string[];
   proxy: string;
+  proxy_notice: string;
   elevated: boolean;
   policy_serial: number;
   policy_group: string | null;
@@ -96,6 +103,7 @@ export const api = {
   close: (id: number) => invoke("cm_close", { id }),
   chat: (id: number, text: string) => invoke("cm_chat", { id, text }),
   permission: (id: number, name: string, enabled: boolean) => invoke("cm_permission", { id, name, enabled }),
+  afterRestart: (id: number, on: boolean) => invoke("after_restart", { id, on }),
   recordConsent: (connId: number, allow: boolean) => invoke("cm_record_consent", { connId, allow }),
   elevate: () => invoke("elevate"),
   macFix: (which: "screen" | "accessibility") => invoke("mac_fix", { which }),

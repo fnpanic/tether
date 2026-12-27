@@ -8,6 +8,7 @@ client ──wss──► LB / ingress (TLS) ──► proxy (Caddy, Deployment 
                                          /ws/id/<n>    → Service <rel>-hbbs-<n>  → pod hbbs-<n>
                                          /ws/id        → hbbs-0 (single-server clients)
                                          /ws/relay/<n> → Service <rel>-hbbr-<n>  → pod hbbr-<n>
+                                         /readyz/relay/<n> → health port of pod hbbr-<n>
                                          /api, /q, /download, / → api pod's Caddy :8081
                                            → tether-api 127.0.0.1:21120 (optional, PVC)
 hbbs-<n> -r "<publicUrl>/ws/relay/<i>|http://<rel>-hbbr-<i>:21121/readyz", for every i
@@ -65,21 +66,25 @@ Use the production key pair (the same as on the VMs) or clients will not trust t
 | `proxy.service.externalTrafficPolicy` | `""` (cluster default, `Cluster`) | `Local` (LoadBalancer/NodePort) keeps the client IP for the per-IP limits and the audit log; with `Cluster` the proxy sees a node's address. With `Local` the load balancer must health-check the nodes. **With `Cluster`** (and no `proxy.trustedProxies`) every per-IP limit becomes one limit for all clients behind a node: anyone sending 60 bad device requests a minute (failed signatures, unknown uuids) gets every device's health reports, enrolment and software lists `429` for the rest of that minute, 60 failed member signatures lock out every technician, and the session-audit posts (120 a minute) and new-device heartbeats (30 a minute) are capped for the whole cluster. Use `Local` with a LoadBalancer/NodePort service, or a load balancer that reports the client in `X-Forwarded-For` with `trustedProxies`. |
 | `proxy.trustedProxies` | `[]` | Address ranges of a load balancer or ingress in front that hides the client IP and reports it in `X-Forwarded-For`, e.g. `["10.0.0.0/8"]`. Rendered as Caddy `trusted_proxies static …` with `trusted_proxies_strict`: the client is the last address a trusted proxy added, not the first in the header. Empty: the connecting peer is the client. Never list ranges clients can connect from: they could then name any address as theirs. |
 | `api.enabled` | false | tether-api + file server sidecar on a PVC (`api.persistence.size` 5Gi; uploads need 2 GiB free). |
-| `api.env` | `{}` | More settings of tether-api: `HBBS_PEER_URL`, `TETHER_SIG_V1`, `STATUS*`, `TEAM_*`, `AUDIT_*` ([api.md](api.md#storage-limits-and-settings)). Quote every value, numbers too (`TETHER_SIG_V1: "off"`; with `--set` use `--set-string`): YAML reads a bare `off` as false, so the chart refuses unquoted ones. `ADMIN_PUB_KEY` and `RELAY_HOST` come from `api.adminPubKey` and `publicUrl`. |
+| `api.env` | `{}` | More settings of tether-api: `TETHER_SIG_V1`, `STATUS*`, `TEAM_*`, `AUDIT_*` ([api.md](api.md#storage-limits-and-settings)). Quote every value, numbers too (`TETHER_SIG_V1: "off"`; with `--set` use `--set-string`): YAML reads a bare `off` as false, so the chart refuses unquoted ones. `ADMIN_PUB_KEY` and `RELAY_HOST` come from `api.adminPubKey` and `publicUrl`. |
 | `podDisruptionBudget.maxUnavailable` | 1 | For hbbs and hbbr (node drains evict one pod at a time). |
 | `*.resources` | 50m/32Mi requests, 1 CPU/256Mi limits | Sized for small nodes; for 10 000 devices / 3 000 sessions use `examples/scale-10k.yaml` (hbbs 768Mi, proxy 3Gi, 4 hbbr; [scaling.md](scaling.md)). |
 
 Pods run as non-root (65532) with a read-only root filesystem, all capabilities dropped (Caddy
 keeps `NET_BIND_SERVICE`, which its binary needs to start) and RuntimeDefault seccomp.
+Relays outside the cluster (an hbbs on a VM, a monitoring probe) check one hbbr pod at
+`<publicUrl as https>/readyz/relay/<n>`: list it there as
+`wss://relay.example.com/ws/relay/0|https://relay.example.com/readyz/relay/0`. It answers `200 ready
+sessions=N`, 503 while the pod drains, 502 when it is down; every other `/readyz` path is 404.
 Probes: `/readyz` (readiness, every 2 s) and `/healthz` (liveness) on the health ports
 21121/21122. Pods prefer to spread over nodes (soft anti-affinity).
 hbbs answers `/peer-pk/<id>` (the key it holds for an ID, read by tether-api for a Tether proof
 enrolment) only to loopback and to `PEER_LOOKUP_FROM` (comma-separated CIDRs, unset in the chart):
 tether-api runs in its own pod here, so set `hbbs.env.PEER_LOOKUP_FROM` to the api pods' range for that
 enrolment, and keep it narrow, since anyone inside it can look up any ID's key. tether-api asks
-`HBBS_PEER_URL` (default `http://127.0.0.1:21122`, which reaches no hbbs here): set
-`api.env.HBBS_PEER_URL` to the hbbs pods' health port (`http://<rel>-hbbs-0:21122`), several comma separated ([api.md](api.md#storage-limits-and-settings)); the first
-answer with a key wins. It is plain HTTP: keep that path on loopback or a trusted private network,
+`HBBS_PEER_URL`: the chart sets it to the health port of every hbbs pod (`http://<rel>-hbbs-0:21122`,
+`…-1`, …), `api.env.HBBS_PEER_URL` replaces that ([api.md](api.md#storage-limits-and-settings)); the first
+answer with a key wins. So `hbbs.env.PEER_LOOKUP_FROM` is the only setting this enrolment needs. It is plain HTTP: keep that path on loopback or a trusted private network,
 since whoever can answer on it decides which ID a device is linked to. hbbs answers `404` to a relay
 outside `PEER_LOOKUP_FROM`, so a range that misses the api pods shows as `409 tether id unknown to
 this relay` on every such enrolment. The health port listens on IPv4 only, so an IPv6 range in

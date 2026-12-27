@@ -68,7 +68,7 @@ function Get-State {
   $s.windows = @("sign-in by itself: $($w.AutoAdminLogon) $($w.DefaultUserName)") + @($values | ForEach-Object { "$($_.n) = $((Get-ItemProperty $_.k).($_.n))" }) + ((Invoke-Tool auditpol /get "/subcategory:$audit" /r) -split '\r?\n' | Where-Object { $_ -match '0CCE922B' })
   # Windows' own tasks for a removed user stay until the next start.
   $sids = @(Get-LocalUser | ForEach-Object { $_.SID.Value })
-  $s.tasks = @(Get-ScheduledTask | Where-Object { $_.TaskPath -notmatch '^\\Microsoft\\' -and ($_.TaskPath -notmatch 'S-1-5-21-[\d-]+' -or $Matches[0] -in $sids) } | ForEach-Object { "$($_.TaskPath)$($_.TaskName) | $($_.State -ne 'Disabled')" })
+  $s.tasks = @(Get-ScheduledTask | Where-Object { $_.TaskPath -notmatch '^\\(Microsoft|SoftLanding)\\' -and ($_.TaskPath -notmatch 'S-1-5-21-[\d-]+' -or $Matches[0] -in $sids) } | ForEach-Object { "$($_.TaskPath)$($_.TaskName) | $($_.State -ne 'Disabled')" })
   $s.credentials = @((cmdkey /list) -match 'Target:' | ForEach-Object { "$env:USERNAME $($_.Trim())" })
   $s | ConvertTo-Json -Compress -Depth 3
 }

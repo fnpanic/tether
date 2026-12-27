@@ -1,5 +1,6 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { t } from "./lang";
 import { mock } from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -25,7 +26,7 @@ export interface Evt<T = any> {
 
 /** Events the core sent to this window only: a plain `listen` (target Any) also receives every
  *  other session window's events in the same process. */
-export async function listen(event: "session" | "cm", cb: (e: Evt) => void): Promise<UnlistenFn> {
+export async function listen(event: "session" | "cm" | "password", cb: (e: Evt) => void): Promise<UnlistenFn> {
   if (!inTauri) return mock.listen(event, cb);
   const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
   const label = getCurrentWebviewWindow().label;
@@ -35,7 +36,7 @@ export async function listen(event: "session" | "cm", cb: (e: Evt) => void): Pro
 /** `listen` for effects: `off` is synchronous and also works before the listener is registered
  *  (React StrictMode runs cleanup right away), so no listener leaks and no event arrives twice.
  *  `ready` resolves once events are delivered; it rejects when `off` came first. */
-export function subscribe(event: "session" | "cm", cb: (e: Evt) => void): { off: () => void; ready: Promise<void> } {
+export function subscribe(event: "session" | "cm" | "password", cb: (e: Evt) => void): { off: () => void; ready: Promise<void> } {
   let un: UnlistenFn | null = null;
   let dead = false;
   const ready = listen(event, (e) => !dead && cb(e)).then((u) => {
@@ -70,12 +71,28 @@ export interface Status {
   key_confirmed: boolean;
   /** "" | "held <code>" | "held-partly <code>" | "moved": what the servers say about this ID. */
   id_notice: string;
+  /** "" | "sign-in" | "pac" | "wpad": see [proxyText]. */
+  proxy_notice: string;
   installed: boolean;
   /** Windows asks for an administrator before protected settings change. */
   needs_admin: boolean;
   version: string;
   /** Where the source code of this build is. */
   source: string;
+}
+
+/** What the hosting process says about the network's proxy, for the user ("": nothing to do). */
+export function proxyText(notice: string | undefined): string {
+  switch (notice) {
+    case "sign-in":
+      return t("proxy.signin");
+    case "pac":
+      return t("proxy.pac");
+    case "wpad":
+      return t("proxy.wpad");
+    default:
+      return "";
+  }
 }
 
 export interface Peer {

@@ -9,6 +9,8 @@
 		# or a line over 8 KiB itself (431).
 		max_header_size 32KB
 	}
+	# TLS on port 80 too (install.sh TLS_PORT_80=on: port80.global, port80.site). None by default.
+	import /etc/tether/caddy.d/*.global
 }
 
 # Metrics for Prometheus, localhost only (docs/monitoring.md). The admin API (which would serve
@@ -18,7 +20,7 @@ http://:21125 {
 	metrics /metrics
 }
 
-{$RELAY_HOST} {
+(relay) {
 	tls {
 		issuer acme {
 			# Certificate via TLS-ALPN-01 on 443 only: no port 80 needed.
@@ -152,3 +154,11 @@ http://:21125 {
 		Strict-Transport-Security "max-age=31536000"
 	}
 }
+
+{$RELAY_HOST} {
+	import relay
+}
+import /etc/tether/caddy.d/*.site
+# Other programs on this server under names of their own, e.g. Tether Manage as a service
+# (server/manage/install.sh). None by default.
+import /etc/tether/sites.d/*.caddy

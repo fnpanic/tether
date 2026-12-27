@@ -32,7 +32,7 @@ pub struct Keys {
 
 /// On-disk (and backup) format.
 #[derive(Serialize, Deserialize)]
-struct Sealed {
+pub struct Sealed {
     v: u32,
     kdf: String,
     m_kib: u32,
@@ -70,6 +70,39 @@ fn derive(pass: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<[u8; 32
         .hash_password_into(pass.as_bytes(), salt, &mut out)
         .map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// `plain` (wiped here) sealed with `pass`, as the JSON of [`Sealed`]. `aad` says what it is: a vault,
+/// or an account of the service (accounts.rs); neither opens as the other.
+pub fn seal(v: u32, aad: &[u8], mut plain: Vec<u8>, pass: &str) -> Result<Vec<u8>, String> {
+    let (m_kib, t, p) = (64 * 1024, 3, 1);
+    let mut salt = [0u8; 16];
+    OsRng.fill_bytes(&mut salt);
+    let mut key = derive(pass, &salt, m_kib, t, p)?;
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let ct = XChaCha20Poly1305::new((&key).into())
+        .encrypt(&nonce, Payload { msg: &plain, aad })
+        .map_err(|_| "encryption failed".to_owned());
+    plain.zeroize();
+    key.zeroize();
+    let sealed = Sealed { v, kdf: "argon2id".into(), m_kib, t, p, salt: B64.encode(salt), nonce: B64.encode(nonce), ct: B64.encode(ct?) };
+    serde_json::to_vec_pretty(&sealed).map_err(|e| e.to_string())
+}
+
+/// What [`seal`] sealed with `aad`; `None`: another passphrase.
+pub fn unseal(s: &Sealed, aad: &[u8], pass: &str) -> Result<Option<Vec<u8>>, String> {
+    // Bound attacker-controlled KDF cost so a crafted backup cannot exhaust memory.
+    if s.m_kib > 1024 * 1024 || s.t > 20 || s.p > 16 {
+        return Err("The key file has unsupported parameters.".into());
+    }
+    let nonce = d64(&s.nonce)?;
+    if nonce.len() != 24 {
+        return Err("the key file is damaged".into());
+    }
+    let mut key = derive(pass, &d64(&s.salt)?, s.m_kib, s.t, s.p)?;
+    let plain = XChaCha20Poly1305::new((&key).into()).decrypt(XNonce::from_slice(&nonce), Payload { msg: &d64(&s.ct)?, aad });
+    key.zeroize();
+    Ok(plain.ok())
 }
 
 fn d64(s: &str) -> Result<Vec<u8>, String> {
@@ -126,12 +159,7 @@ impl Keys {
         if pass.chars().count() < 8 {
             return Err("Use a passphrase of at least 8 characters.".into());
         }
-        let (m_kib, t, p) = (64 * 1024, 3, 1);
-        let mut salt = [0u8; 16];
-        OsRng.fill_bytes(&mut salt);
-        let mut key = derive(pass, &salt, m_kib, t, p)?;
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let mut plain = serde_json::to_vec(&Plain {
+        let plain = serde_json::to_vec(&Plain {
             admin: B64.encode(self.admin.to_bytes()),
             updater: B64.encode(self.updater.to_bytes()),
             server: self.server.iter().map(|k| B64.encode(k.to_bytes())).collect(),
@@ -139,24 +167,9 @@ impl Keys {
             extra: self.extra.clone(),
         })
         .map_err(|e| e.to_string())?;
-        let ct = XChaCha20Poly1305::new((&key).into())
-            .encrypt(&nonce, Payload { msg: &plain, aad: AAD })
-            .map_err(|_| "encryption failed".to_owned());
-        plain.zeroize();
-        key.zeroize();
         // 1 while an older Tether Manage loses nothing by opening it.
         let v = if self.server.is_empty() && self.cdn.is_none() && self.extra.is_empty() && self.format < 2 { 1 } else { FORMAT };
-        let sealed = Sealed {
-            v,
-            kdf: "argon2id".into(),
-            m_kib,
-            t,
-            p,
-            salt: B64.encode(salt),
-            nonce: B64.encode(nonce),
-            ct: B64.encode(ct?),
-        };
-        serde_json::to_vec_pretty(&sealed).map_err(|e| e.to_string())
+        seal(v, AAD, plain, pass)
     }
 
     pub fn open(data: &[u8], pass: &str) -> Result<Self, String> {
@@ -165,20 +178,7 @@ impl Keys {
         if s.v == 0 || s.kdf != "argon2id" {
             return Err("This key file was written by a newer version of Tether Manage.".into());
         }
-        // Bound attacker-controlled KDF cost so a crafted backup cannot exhaust memory.
-        if s.m_kib > 1024 * 1024 || s.t > 20 || s.p > 16 {
-            return Err("The key file has unsupported parameters.".into());
-        }
-        let nonce = d64(&s.nonce)?;
-        if nonce.len() != 24 {
-            return Err("the key file is damaged".into());
-        }
-        let mut key = derive(pass, &d64(&s.salt)?, s.m_kib, s.t, s.p)?;
-        let plain = XChaCha20Poly1305::new((&key).into())
-            .decrypt(XNonce::from_slice(&nonce), Payload { msg: &d64(&s.ct)?, aad: AAD })
-            .map_err(|_| if s.v > FORMAT { "Wrong passphrase, or a key file of a newer version of Tether Manage.".to_owned() } else { "Wrong passphrase.".to_owned() });
-        key.zeroize();
-        let mut plain = plain?;
+        let mut plain = unseal(&s, AAD, pass)?.ok_or_else(|| if s.v > FORMAT { "Wrong passphrase, or a key file of a newer version of Tether Manage.".to_owned() } else { "Wrong passphrase.".to_owned() })?;
         let parsed: Result<Plain, _> = serde_json::from_slice(&plain);
         plain.zeroize();
         let mut p = parsed.map_err(|_| "the key file is damaged".to_owned())?;

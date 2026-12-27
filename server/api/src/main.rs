@@ -88,7 +88,7 @@ const QCACHE_FRESH: Duration = Duration::from_secs(3600);
 /// Requests served at once; more get 503. Each holds at most one in-memory body (LIMIT_PAGE).
 const MAX_WORKERS: usize = 32;
 /// Longest wait for one read or write on a client connection, the next request on a kept-alive
-/// one included (the patched tiny_http starts every connection with the same read timeout).
+/// one included (the patched tiny_http starts every connection with the same timeouts).
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Large uploads read at once, per kind (release, diagnostics); more get 503 with Retry-After, so
 /// slow uploads never hold more than 2 * MAX_UPLOADS + 1 of the MAX_WORKERS (heartbeats keep the
@@ -1063,10 +1063,10 @@ fn stored_meta(raw: &[u8]) -> Option<BundleMeta> {
     serde_json::from_slice(&envelope::open(&doc, &[key]).ok()?).ok()
 }
 
-/// A signed-in person's request for an admin route their Tether Manage roles do not allow.
+/// A signed-in person's or key entry's request for an admin route their Tether Manage roles do not allow.
 const SESSION_REFUSED: &str = "your Tether Manage role does not allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked";
 
-/// Whether a session with Tether Manage `roles` may use admin route `method rest` (design 12.4):
+/// Whether a session or key entry with Tether Manage `roles` may use admin route `method rest` (design 12.4):
 /// every role reads status, devices, host keys, session and team audit, policy history and releases; Operator
 /// also diagnostics tickets, device removal and revocations; PolicyEditor policy and team
 /// proposals (and reads the team document), Publisher release proposals, KeyHolder reads and
@@ -1355,7 +1355,7 @@ impl App {
         if !ts.is_some_and(|ts| now().abs_diff(ts) <= reqauth::MAX_SKEW_SECS) {
             return Err(text(401, "request timestamp outside allowed clock skew"));
         }
-        // A sign-in session's upload is verified with its key, then refused and recorded (`admin`),
+        // A sign-in session's or Tether Manage key entry's upload is verified with its key, then refused and recorded (`admin`),
         // like every other admin route a session may not use, also if the session ends meanwhile.
         Ok(match self.release_session(rq) {
             Some((k, c)) => (vec![k], Some((k, c))),
@@ -1720,7 +1720,7 @@ impl App {
             _ => return Err(not_found()),
         };
         let body = body.bytes(limit)?;
-        // A person signed in at this relay (a session key named by `kid`) with a Tether Manage role,
+        // A person signed in at this relay or a key entry (named by `kid`) with a Tether Manage role,
         // for the routes their role allows; every other admin route needs the admin signature.
         let session = match self.manage_session(rq, method, url, body) {
             Some(c) => {
@@ -1792,6 +1792,8 @@ impl App {
             }
             ("GET", "status") => Ok(json(&serde_json::json!({
                 "version": metrics::BUILD,
+                // Reads team documents whose key entries have `manage`; `version` need not name a release.
+                "manage_entries": true,
                 "disk_free": disk_free(&self.data),
                 "devices": self.devices.len(),
                 "policy_serial": self.policy_serial,

@@ -2,14 +2,14 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { api, host, invoke, midnight, type Change, type Device, type RelayResult } from "../lib/ipc";
+import { api, host, invoke, midnight, SERVICE, SIGN_ON_PC, type Change, type Device, type RelayResult } from "../lib/ipc";
 import { liveCount, liveLine, noRelay, unchecked } from "../lib/live";
 import { ChangeList, PublishSheet, RelayResults, useLiveChanged } from "./publish";
 import { ProposeSheet, removeProposal, StaleTick } from "./proposals";
 import { Badge, Button, IconButton, Modal, StatusDot } from "./ui";
 
 export function PolicyBar() {
-  const { live, liveError, changes, split, comparedWith, dirty, invalid, publish, go, reloadLive, can, draft, draftBase, draftStale, draftReady, draftError, saveError } = useApp();
+  const { live, liveError, changes, split, comparedWith, dirty, invalid, publish, go, reloadLive, can, draft, draftBase, draftStale, draftReady, draftError, saveError, draftElsewhere, loadDraft, access } = useApp();
   const [synced, setSynced] = useState<RelayResult[] | null>(null);
   const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,11 +31,20 @@ export function PolicyBar() {
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline bg-parchment/60 px-8 py-2.5 text-caption" role="status" aria-label="Policy state">
-      {saveError && (
-        <p role="alert" className="w-full text-danger">
-          Could not save the draft: {saveError}. Your changes are lost when Tether Manage closes. The next change tries again.
+      {draftElsewhere && (
+        <p role="alert" className="flex w-full flex-wrap items-center gap-3 text-danger">
+          <span className="min-w-0 flex-1">{saveError} What you changed here since then is not saved. It stays on screen until you load the draft again.</span>
+          <Button size="sm" onClick={loadDraft}>
+            Load it again
+          </Button>
         </p>
       )}
+      {saveError && !draftElsewhere && (
+        <p role="alert" className="w-full text-danger">
+          Could not save the draft: {saveError}. Your changes are lost when {SERVICE ? "you close this page" : "Tether Manage closes"}. The next change tries again.
+        </p>
+      )}
+      {draftReady && invalid && <p role="alert" className="w-full text-danger">Not publishable: {invalid}</p>}
       <span className="flex items-center gap-2">
         <StatusDot tone={!draftReady ? (draftError && !noRelay(draftError) ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
         <span className="font-semibold">{!draftReady ? (noRelay(draftError) ? "No policy draft yet" : draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>
@@ -50,7 +59,7 @@ export function PolicyBar() {
         </span>
       </span>
       {live?.unconfigured.map((h) => (
-        <button key={h} onClick={() => go("home")} title="The policy sends devices to this relay, but Tether Manage does not publish to it. Add it on Status and relays.">
+        <button key={h} onClick={() => go("home")} title={`The policy sends devices to this relay, but Tether Manage does not publish to it.${SERVICE ? "" : " Add it on Status and relays."}`}>
           <Badge tone="warn">{h} not in the relay list</Badge>
         </button>
       ))}
@@ -84,6 +93,8 @@ export function PolicyBar() {
         <Button size="sm" variant="primary" disabled={!dirty || !!invalid} onClick={() => setProposing(true)} title={invalid ?? "Stored for a key holder to sign and publish"}>
           Propose…
         </Button>
+      ) : SERVICE && access.roles.includes("key-holder") ? (
+        <span className="text-muted">{SIGN_ON_PC}</span>
       ) : (
         <span className="text-muted" title="Your Tether Manage role reads the policy. A policy editor proposes changes; a key holder publishes them.">
           Read only
@@ -111,7 +122,7 @@ export function PolicyBar() {
 }
 
 export function PolicyPublish({ onClose }: { onClose: () => void }) {
-  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
+  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing, toast } = useApp();
   const [serial, setSerial] = useState<number | null>(null);
   const missing = live?.unconfigured ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
@@ -147,7 +158,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
     setSerial(r.serial);
     // A reviewed proposal is published now: it leaves the relays' list.
     if (reviewing?.kind === "policy" && r.relays.some((x) => x.ok)) {
-      removeProposal(reviewing).catch(() => {});
+      removeProposal(reviewing).catch((e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
       setReviewing(null);
     }
     setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) }, r.hash);

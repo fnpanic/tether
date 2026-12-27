@@ -26,8 +26,8 @@ because each relay's `latest.json` names that relay.
 
 | Relay | Disk | `download/` | Rest of `/var/lib/tether-api` |
 | --- | --- | --- | --- |
-| Hetzner 46.224.17.114 | 38 GB, 6.5 GB used (18 %) | 2.26 GB | 0.5 MB (audit 455 KB) |
-| Oracle tether-desk2 | 30 GB, 11 GB used (37 %) | 2.26 GB | < 10 KB |
+| Relay 1 | 38 GB, 6.5 GB used (18 %) | 2.26 GB | 0.5 MB (audit 455 KB) |
+| Relay 2 | 30 GB, 11 GB used (37 %) | 2.26 GB | < 10 KB |
 
 What is protected today:
 
@@ -40,13 +40,13 @@ What is protected today:
 The rule in §2 (keep the published version and one before it) keeps 0.5.23 + 0.5.24 per group
 and frees **2.05 GB per relay (190 of 217 files, 91 %)**; 204 MB stay.
 
-Devices seen in the last 180 days (Hetzner 49, Oracle 3) run 0.3.0 … 0.5.24. That does not
+Devices seen in the last 180 days (relay 1: 49, relay 2: 3) run 0.3.0 … 0.5.24. That does not
 matter for retention: an old device updates to the version the index or `latest.json` offers,
 never to its own version or one in between (§2.2).
 
 Disk is not tight (the `DiskAlmostFull` alert fires at 85 %, uploads are refused below 2 GiB
 free). The cost is mostly clutter in Manage and in backups. At about 100 MB per round of four
-builds, 30 GB would last a long time, but the Oracle disk is already at 37 % for other reasons.
+builds, 30 GB would last a long time, but relay 2's disk is already at 37 % for other reasons.
 
 ### 1.2 Code
 
@@ -255,7 +255,7 @@ button **Clean up old releases…** opens a sheet (same component family as the 
   ("published", "in the release index, rollout 10 %", "on the CDN", "download page", "newer
   than published", "uploaded in the last 24 h"); versions to delete with a checkbox (ticked),
   version, files, size. A "select all / none" per group and for the whole sheet.
-- Per relay column when the relays differ ("only on Hetzner").
+- Per relay column when the relays differ ("only on relay1").
 - **Delete 78 versions** (destructive button, one confirmation). Results per relay, as the
   publish sheet shows them; the list refreshes.
 - Settings (Releases, above "Releases on the first relay", `settings.prune {keep, auto}`): "Keep

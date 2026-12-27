@@ -11,8 +11,8 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `permission.file-transfer` | permissions | Allow file transfer | `Y` | technician, customer | `enable-file-transfer` |
 | `permission.audio` | permissions | Share audio | `N` | technician, customer | `enable-audio` |
 | `permission.restart` | permissions | Allow remote restart | `Y` | technician, customer | `enable-remote-restart` |
-| `permission.tunnel` | permissions | Allow TCP tunnels | `N` | technician, customer | `enable-tunnel` |
-| `permission.block-input` | permissions | Allow blocking local input | `Y` | technician, customer | `enable-block-input` |
+| `permission.tunnel` | permissions | Allow TCP tunnels (only Tether before 0.8.0) | `N` | technician, customer | – |
+| `permission.block-input` | permissions | Let technicians block the mouse and keyboard of this PC (Windows, installed) | `N` | technician | `enable-block-input` |
 | `security.approve-mode` | security | How incoming sessions are approved (both, click, password) | `both` | technician, customer | `approve-mode` |
 | `security.verification-method` | security | Accepted passwords (both, use-temporary-password, use-permanent-password) | `both` | technician, customer | `verification-method` |
 | `security.temporary-password-length` | security | One-time password length (6, 8, 10) | `10` | technician, customer | `temporary-password-length` |
@@ -69,6 +69,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 - **A permission locked off is taken from running sessions too**, and from sessions that resume, in both apps (technician app: in the connection window's process, `sink::enforce_permission_locks` and `revoke_locked`). A running file-transfer connection is closed when file transfer is locked off, and also when the person at the computer switches **Transfer files** off (on its own card or on the session it belongs to). The switch in the window can then only be turned off.
 - **`recording.mode` = `always` always asks**: the person at the computer allows each recording, so unattended sessions are not recorded ([recording.md](recording.md#consent)).
 - **`recording.upload-token` is not a secret**: it is part of the policy bundle, and `GET /api/policy` needs no authentication, so anyone who can reach the relay can read it. Give it write-only rights ([recording.md](recording.md#storage-upload-and-retention)).
+- **Every relay is asked at each check** (from 0.8.0, for the policy and the server key list, in both apps and in the Windows service): at start and every `policy.refresh-minutes`. The highest validly signed serial wins, so a relay that is down, answers with an error or still has an older policy hides nothing. A relay sends the document only when it has another serial than the device (`If-None-Match`). When no relay gave a usable answer, the check is repeated after about 5 s, then after twice as long each time (up to half of it more at random), up to the normal interval; until then the stored policy applies.
 - TetherQS keeps the highest policy serial it accepted in `policy-serial` beside its cache, like the technician app: an older signed policy is refused also when `policy.json` is missing or was replaced.
 
 ## Invitation links (`connect.invitations`)

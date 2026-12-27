@@ -4,12 +4,16 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { PlatformIcon } from "../ui";
 import { formatId } from "../../lib/ipc";
+import { locale, t } from "../../lib/lang";
 import { label, osFamily, type Host, type Store } from "../../lib/hosts/model";
 import { healthRank, healthText } from "../../lib/hosts/health";
-import { ago, HealthDot, OnlineDot, TagChip } from "./bits";
+import { ago, HealthDot, OnlineDot, osName, TagChip } from "./bits";
 
 export const ROW = 36;
 const OVERSCAN = 8;
+
+/** The row's element, which the search box names as its active one while the arrow keys move there. */
+export const rowId = (id: string) => `host-${id}`;
 
 export type SortKey = "smart" | "name" | "id" | "os" | "version" | "last" | "health" | "products" | "agent" | "customer";
 export interface Sort {
@@ -98,6 +102,7 @@ const Row = memo(function Row({
   return (
     <div
       role="row"
+      id={rowId(h.id)}
       aria-rowindex={index + 2}
       aria-selected={selected}
       data-id={h.id}
@@ -113,7 +118,7 @@ const Row = memo(function Row({
         <input
           type="checkbox"
           tabIndex={-1}
-          aria-label={`Select ${label(h)}`}
+          aria-label={t("table.select", { name: label(h) })}
           checked={selected}
           onChange={() => onToggle(h.id)}
           onMouseDown={(e) => e.stopPropagation()}
@@ -133,7 +138,7 @@ const Row = memo(function Row({
         {h.name && h.hostname && h.name !== h.hostname && <span className="truncate text-footnote text-muted" title={h.hostname}>
             {h.hostname}
           </span>}
-        {h.pinned && <Pin size={12} className="shrink-0 text-muted" aria-label="Pinned" />}
+        {h.pinned && <Pin size={12} className="shrink-0 text-muted" aria-label={t("hosts.pinned")} />}
       </span>
       <span role="gridcell" className="truncate font-mono text-footnote tabular-nums text-ink-80">
         {formatId(h.id)}
@@ -164,12 +169,12 @@ const Row = memo(function Row({
         </>
       )}
       <span role="gridcell" className={`truncate text-footnote text-muted ${hv ? HWIDE : WIDE}`} title={h.os}>
-        {h.os ? `${osFamily(h.os)} ${/\d[\d.]*/.exec(h.os)?.[0] ?? ""}`.trim() : "—"}
+        {h.os ? `${osName(h.os)} ${/\d[\d.]*/.exec(h.os)?.[0] ?? ""}`.trim() : "—"}
       </span>
       <span role="gridcell" className={`truncate font-mono text-footnote text-muted ${hv ? HWIDE : WIDE}`}>
         {h.version || "—"}
       </span>
-      <span role="gridcell" className={`truncate text-footnote text-muted ${hv ? HWIDE : WIDE}`} title={h.seen ? `Last heartbeat ${new Date(h.seen * 1000).toLocaleString()}` : undefined}>
+      <span role="gridcell" className={`truncate text-footnote text-muted ${hv ? HWIDE : WIDE}`} title={h.seen ? t("table.heartbeat", { time: new Date(h.seen * 1000).toLocaleString(locale) }) : undefined}>
         {ago(Math.max(h.last, h.seen), now)}
       </span>
     </div>
@@ -252,26 +257,26 @@ export function HostTable({
   );
 
   return (
-    <div role="grid" aria-label="Hosts" aria-rowcount={rows.length + 1} aria-multiselectable className="@container flex min-h-0 flex-1 flex-col">
+    <div role="grid" id="host-list" aria-label={t("hosts")} aria-rowcount={rows.length + 1} aria-multiselectable className="@container flex min-h-0 flex-1 flex-col">
       <div role="row" aria-rowindex={1} className={`grid h-8 shrink-0 ${hv ? HCOLS : COLS} items-center gap-3 border-b border-hairline px-4`}>
         <span className="grid place-items-center">
-          <input type="checkbox" aria-label="Select all shown" checked={all} onChange={onToggleAll} tabIndex={-1} className="h-3.5 w-3.5 accent-[var(--accent)]" />
+          <input type="checkbox" aria-label={t("hosts.selectall")} checked={all} onChange={onToggleAll} tabIndex={-1} className="h-3.5 w-3.5 accent-[var(--accent)]" />
         </span>
         <span />
-        {head("name", "Name")}
+        {head("name", t("software.name"))}
         {head("id", "ID")}
-        <span className="hidden text-footnote font-semibold text-muted @min-[600px]:block">Tags</span>
+        <span className="hidden text-footnote font-semibold text-muted @min-[600px]:block">{t("tags")}</span>
         {hv && (
           <>
-            {head("health", "Health", "hidden @min-[600px]:flex")}
-            {head("products", "Products", "hidden @min-[1300px]:flex")}
-            {head("agent", "Agent", "hidden @min-[1300px]:flex")}
-            {head("customer", "Customer", "hidden @min-[1300px]:flex")}
+            {head("health", t("health"), "hidden @min-[600px]:flex")}
+            {head("products", t("table.products"), "hidden @min-[1300px]:flex")}
+            {head("agent", t("table.agent"), "hidden @min-[1300px]:flex")}
+            {head("customer", t("table.customer"), "hidden @min-[1300px]:flex")}
           </>
         )}
-        {head("os", "OS", wide)}
-        {head("version", "Version", wide)}
-        {head("last", "Last active", wide)}
+        {head("os", t("detail.os"), wide)}
+        {head("version", t("software.version"), wide)}
+        {head("last", t("table.last"), wide)}
       </div>
       <div ref={ref} data-testid="host-scroll" onScroll={(e) => setTop(e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 overflow-y-auto px-2 py-1">
         <div style={{ height: rows.length * ROW }} className="relative">

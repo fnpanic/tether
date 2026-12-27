@@ -3,7 +3,7 @@
 // 3. show the result per relay.
 import { type ReactNode, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
-import { api, host, invoke, target, type Change, type RelayResult } from "../lib/ipc";
+import { ago, api, host, invoke, target, type Change, type Device, type RelayResult } from "../lib/ipc";
 import { Badge, Button, ErrorText, Modal, StatusDot } from "./ui";
 import { visible } from "../lib/activity";
 
@@ -47,6 +47,33 @@ export function resultSummary(results: RelayResult[]) {
   return "Published on every relay.";
 }
 
+/** The devices of one change: read from the relays when opened, for their ID and version. */
+function ChangedDevices({ uuids }: { uuids: string[] }) {
+  const [open, setOpen] = useState(false);
+  const [known, setKnown] = useState<Map<string, Device> | null>(null);
+  useEffect(() => {
+    if (open && !known) api.devices().then((r) => setKnown(new Map(r.devices.map((d) => [d.uuid, d]))), () => {});
+  }, [open]);
+  return (
+    <details className="w-full" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-accent">Show the {uuids.length} devices</summary>
+      {open && (
+        <ul className="mt-1 max-h-60 select-text overflow-y-auto font-mono text-footnote text-muted">
+          {uuids.map((u) => {
+            const d = known?.get(u);
+            return (
+              <li key={u}>
+                {u}
+                {d && ` · ${d.id || "no ID"} · ${d.version} · ${d.os} · ${ago(d.last_seen)}`}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 /** "Technician profile · Allow clipboard sync   off → on" */
 export function ChangeList({ changes, empty = "No changes." }: { changes: Change[]; empty?: string }) {
   if (!changes.length) return <p className="text-caption text-muted">{empty}</p>;
@@ -66,6 +93,7 @@ export function ChangeList({ changes, empty = "No changes." }: { changes: Change
           ) : (
             <span className="min-w-0 flex-1">{visible(c.text).replace(`${c.scope} `, "").replace(/^./, (x) => x.toUpperCase())}</span>
           )}
+          {!!c.devices?.length && <ChangedDevices uuids={c.devices} />}
           {/[\u200c\u200d]/.test(`${c.from}${c.to}${c.text}`) && <span className="text-muted">(contains invisible joiners)</span>}
         </li>
       ))}
@@ -108,6 +136,7 @@ export function PublishSheet({
   cdn: withCdn,
   blocked,
   cancel,
+  relayWarning,
   summary = resultSummary,
 }: {
   title: string;
@@ -126,6 +155,8 @@ export function PublishSheet({
   blocked?: boolean;
   /** Stops the publish in progress (release uploads); without it the sheet cannot be left while busy. */
   cancel?: () => void;
+  /** A warning about a relay that answered the check (e.g. its version). */
+  relayWarning?: (r: RelayResult) => string | null;
   /** The result screen's summary line (default [resultSummary]). */
   summary?: (results: RelayResult[]) => string;
 }) {
@@ -201,12 +232,13 @@ export function PublishSheet({
             ) : (
               <ul className="flex flex-col gap-1.5">
                 {check.map((r) => (
-                  <li key={r.server} className="flex items-center gap-2 text-caption">
+                  <li key={r.server} className="flex flex-wrap items-center gap-2 text-caption">
                     <StatusDot tone={r.ok ? "ok" : "danger"} />
                     <span className="font-semibold">{host(r.server)}</span>
                     <span className={`min-w-0 flex-1 truncate ${r.ok ? "text-muted" : "text-danger"}`} title={r.error}>
                       {r.ok ? `Reachable · API ${r.detail?.version ?? "?"} · policy serial ${r.detail?.policy_serial ?? "none"}` : r.error}
                     </span>
+                    {r.ok && relayWarning?.(r) && <span className="w-full text-warn">{relayWarning(r)}</span>}
                   </li>
                 ))}
                 {toCdn && (

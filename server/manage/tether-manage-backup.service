@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Tether Manage (the service) to /var/backups/tether-manage
+
+[Service]
+Type=oneshot
+# Root: it reads the private files of the service (docs/manage-service.md).
+ExecStart=/usr/local/bin/tether-manage-backup backup
+Nice=19
+IOSchedulingClass=idle
+ProtectHome=true
+PrivateTmp=true

@@ -49,9 +49,10 @@ export function usePolicy() {
   return usePolicyStore((s) => s.eff);
 }
 
-/** Backend errors look like `locked:<feature>: <text>` or `locked: <text>`; show only the text. */
+/** Backend errors look like `locked:<feature>: <text>`, `locked: <text>` or `<state>: <text>`; show only the text.
+ *  `none:` and `too-large:` stay: Software.tsx has its own words for them. */
 export function errorText(e: unknown): string {
   const s = String(e);
   if (s.startsWith("offline: ")) return t("offline", { error: s.slice(9) });
-  return fromCore(/^locked:(?:[^ :][^:]*:)? (.*)$/s.exec(s)?.[1] ?? s);
+  return fromCore(/^(?:locked:(?:[^ :][^:]*:)?|(?:busy|expired|not-member|unsupported|off):) (.*)$/s.exec(s)?.[1] ?? s);
 }

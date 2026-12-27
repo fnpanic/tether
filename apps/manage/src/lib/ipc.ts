@@ -2,11 +2,17 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { mockInvoke } from "./mock";
 import type { SignIn } from "./roles";
 
-export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** The build for the service on a server, used in a browser: without keys, so without everything that needs them. */
+export const SERVICE = import.meta.env.MODE === "service";
+/** What a key holder reads there in place of a button that signs. */
+export const SIGN_ON_PC = "Open Tether Manage on your PC to sign this.";
+
+/** The commands are real, not the preview's: Tauri's, or the service's (lib/web-shell.ts). */
+export const inTauri = SERVICE || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
 
 export function invoke<T = void>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (inTauri ? tauriInvoke<T>(cmd, args) : mockInvoke<T>(cmd, args)).catch((e) => {
-    throw new Error(typeof e === "string" ? e : e?.message ?? String(e));
+    throw e instanceof Error ? e : new Error(typeof e === "string" ? e : e?.message ?? String(e));
   });
 }
 
@@ -61,6 +67,10 @@ export interface Device {
   server_keys_serial?: number;
   ip: string;
   last_seen: number;
+  /** docs/api.md "Heartbeat"; "" or absent: the app or its relay is older. */
+  update_state?: string;
+  /** The version `update_state` is about. */
+  update_version?: string;
 }
 /** What one relay says about devices that ask for a known ID with another key (host_keys_all). */
 export interface HostKeyRelay {
@@ -157,6 +167,8 @@ export interface Change {
   risk?: boolean;
   /** Where devices connect, or the minimum version: an explicit tick before publishing. */
   confirm?: boolean;
+  /** Uuids of the devices, when the change is about several. */
+  devices?: string[];
 }
 
 export const PROFILES = ["technician", "customer"] as const;

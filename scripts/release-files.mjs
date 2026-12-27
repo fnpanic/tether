@@ -34,6 +34,8 @@ export function collect(from, to, v) {
     [`tether-macos-universal/Tether_${v}_universal.dmg`]: `macos/Tether_${v}_universal.dmg`,
     [`tether-macos-universal/Tether_${v}_universal.app.tar.gz`]: `macos/Tether_${v}_universal.app.tar.gz`,
     [`tether-macos-universal/TetherQS-${v}-universal.zip`]: `macos/TetherQS-${v}-universal.zip`,
+    "tether-relay/tether-server.tar.gz": `relay/tether-server-${v}-linux-x86_64.tar.gz`,
+    "tether-manage-service/tether-manage-server.tar.gz": `manage/tether-manage-server-${v}-linux-x86_64.tar.gz`,
   };
   let sums = "";
   for (const [src, dst] of Object.entries(files)) {

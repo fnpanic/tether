@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { Activity, FileCode2, History, KeyRound, ListChecks, Lock, LogOut, Monitor, Package, Palette, ShieldCheck, Stethoscope, Unlock, Users } from "lucide-react";
-import { api, emptyBundle, invoke, type AppState, type Bundle, type Change, type Live } from "./lib/ipc";
+import { api, emptyBundle, invoke, SERVICE, type AppState, type Bundle, type Change, type Live } from "./lib/ipc";
 import { incomplete } from "./lib/live";
 import { toRenew, type GrantsInfo } from "./lib/grants";
 import type { TeamDoc } from "./lib/teamdoc";
-import { access, can, pageAllowed, ROLE_TEXT, type Access, type Action } from "./lib/roles";
-import { SELECTED, useToast } from "./components/ui";
+import { access, can, pageAllowed, ROLE_TEXT, type Access, type Action, type SignIn } from "./lib/roles";
+import { Button, ErrorText, SELECTED, useToast } from "./components/ui";
 import { PolicyBar, PolicyPublish } from "./components/policy-publish";
 import { Gate } from "./pages/Gate";
 import { Home } from "./pages/Home";
@@ -36,6 +37,10 @@ interface Ctx {
   draftError: string | null;
   /** The last change is only in this window: it could not be saved. */
   saveError: string | null;
+  /** The service: another tab loaded the draft since, so this one cannot save it (then with `saveError`). */
+  draftElsewhere: boolean;
+  /** Loads the saved draft again. */
+  loadDraft: () => void;
   /** Start over from the live policy, or (`empty`) with nothing. */
   resetDraft: (empty?: boolean) => void;
   /** What the relays serve now; null while loading or when unreachable. */
@@ -59,6 +64,8 @@ interface Ctx {
   /** Unpublished changes to the team document: kept while another page is open (Team page). */
   teamDraft: TeamDraft | null;
   setTeamDraft: React.Dispatch<React.SetStateAction<TeamDraft | null>>;
+  /** `teamDraft` differs from what the relays served, as far as the Team page knows. */
+  teamEdited: React.RefObject<boolean>;
   /** The keys on this PC and the sign-in's Tether Manage roles. */
   access: Access;
   can: (x: Action) => boolean;
@@ -71,6 +78,8 @@ interface Ctx {
 interface TeamDraft {
   doc: TeamDoc;
   base: string;
+  /** `doc` as it was last proposed. */
+  proposed?: TeamDoc;
 }
 
 /** A proposal as proposals_list merges it over the relays. */
@@ -87,6 +96,8 @@ export interface Proposal {
   relays: string[];
   /** Relays that serve something else now than what it was based on. */
   stale: string[];
+  /** The relay cannot read its file: it can only be removed (useProposals fills in the rest). */
+  unreadable?: boolean;
 }
 const AppCtx = createContext<Ctx>(null!);
 export const useApp = () => useContext(AppCtx);
@@ -99,34 +110,37 @@ const PAGES = [
   { id: "activity", label: "Team activity", icon: ListChecks, el: TeamActivity },
   { id: "team", label: "Team", icon: Users, el: Team },
   { id: "releases", label: "Releases", icon: Package, el: Releases },
-  { id: "page", label: "Download page", icon: FileCode2, el: DownloadPage },
-  { id: "custom", label: "Custom apps", icon: Palette, el: CustomApps },
+  ...(SERVICE ? [] : ([{ id: "page", label: "Download page", icon: FileCode2, el: DownloadPage }, { id: "custom", label: "Custom apps", icon: Palette, el: CustomApps }] as const)),
   { id: "diag", label: "Diagnostics", icon: Stethoscope, el: Diagnostics },
-  { id: "keys", label: "Keys", icon: KeyRound, el: Keys },
+  ...(SERVICE ? [] : ([{ id: "keys", label: "Keys", icon: KeyRound, el: Keys }] as const)),
 ] as const;
 export type PageId = (typeof PAGES)[number]["id"];
 
-export function App() {
-  const [state, setState] = useState<AppState | null>(null);
+/** `signin`: who is signed in at the service (pages/Service.tsx); the exe's own state says it otherwise. */
+export function App({ signin }: { signin?: SignIn }) {
+  const [own, setState] = useState<AppState | null>(null);
+  const [stateError, setStateError] = useState<string | null>(null);
+  const state = own && signin ? { ...own, signin } : own;
   const [page, setPage] = useState<PageId>("home");
   const [draft, setDraftState] = useState<Bundle>(emptyBundle());
   const [draftBase, setDraftBase] = useState("");
   const [draftReady, setDraftReady] = useState(false);
   // An object: a retry that fails the same way arms the next one.
   const [draftError, setDraftError] = useState<{ message: string } | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; code?: string } | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [{ changes, split, comparedWith }, setCompared] = useState<Pick<Ctx, "changes" | "split" | "comparedWith">>({ changes: [], split: [], comparedWith: [] });
   const [invalid, setInvalid] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [teamDraft, setTeamDraft] = useState<TeamDraft | null>(null);
+  const teamEdited = useRef(false);
   const [reviewing, setReviewing] = useState<Proposal | null>(null);
   // A signed-in key holder unlocks the keys from here.
   const [unlocking, setUnlocking] = useState(false);
   const { show, node } = useToast();
 
-  const reload = useCallback(async () => setState(await api.state()), []);
+  const reload = useCallback(() => api.state().then((s) => (setState(s), setStateError(null)), (e) => setStateError(e.message)), []);
   const acc = access(!!state?.unlocked, state?.signin);
   const usable = acc.vault || (acc.session && acc.roles.length > 0);
   useEffect(() => void reload(), [reload]);
@@ -154,6 +168,7 @@ export function App() {
         setDraftBase(base);
         setDraftReady(true);
         setDraftError(null);
+        if (!fromLive) setSaveError(null);
         if (fromLive) saveDraft(b, base);
         // Grants are renewed while the keys are unlocked (docs/management.md).
         if (can(acc, "sign")) invoke<GrantsInfo>("grants_info", { bundle: b }).then((g) => {
@@ -217,7 +232,7 @@ export function App() {
     const n = ++saveSeq.current;
     invoke("policy_save_draft", { bundle: b, base }).then(
       () => void (n === saveSeq.current && setSaveError(null)),
-      (e) => void (n === saveSeq.current && setSaveError(e.message)),
+      (e) => void (n === saveSeq.current && setSaveError(e)),
     );
   };
 
@@ -231,9 +246,15 @@ export function App() {
     saveDraft(emptyBundle(), "");
   };
 
-  if (!state) return null;
+  if (!state)
+    return stateError ? (
+      <div className="flex flex-col items-start gap-4 p-8">
+        <ErrorText error={stateError} />
+        <Button onClick={reload}>Try again</Button>
+      </div>
+    ) : null;
   if (!usable || unlocking)
-    return (
+    return SERVICE ? null : (
       <Gate
         state={state}
         onDone={() => {
@@ -247,6 +268,11 @@ export function App() {
   const pages = PAGES.filter((p) => pageAllowed(p.id, acc));
   const Page = (pages.find((p) => p.id === page) ?? pages[0]).el;
   const signOut = async () => {
+    if (SERVICE) {
+      // It is kept only in this page (the policy draft: lib/web-shell.ts asks).
+      if (teamDraft && teamEdited.current && !(await ask("Your changes to the team document are not proposed. Sign out anyway? They are lost then.", { title: "Sign out", kind: "warning" }))) return;
+      return invoke("signin_out").catch((e) => show(`Not signed out: ${e.message}`));
+    }
     await invoke("signin_out");
     setReviewing(null);
     await reload();
@@ -260,7 +286,9 @@ export function App() {
     draftStale: draftReady && changes.length > 0 && !!live?.hash && live.hash !== draftBase,
     draftReady,
     draftError: draftError?.message ?? null,
-    saveError,
+    saveError: saveError?.message ?? null,
+    draftElsewhere: saveError?.code === "tab",
+    loadDraft: () => loadDraft(),
     resetDraft,
     live,
     liveError,
@@ -276,6 +304,7 @@ export function App() {
     go: setPage,
     teamDraft,
     setTeamDraft,
+    teamEdited,
     access: acc,
     can: (x) => can(acc, x),
     reviewing,
@@ -360,7 +389,7 @@ export function App() {
           </div>
         </main>
       </div>
-      {publishing && <PolicyPublish onClose={() => setPublishing(false)} />}
+      {!SERVICE && publishing && <PolicyPublish onClose={() => setPublishing(false)} />}
       {node}
     </AppCtx.Provider>
   );

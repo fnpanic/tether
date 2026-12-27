@@ -1,17 +1,13 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { ago, api, midnight, type Device } from "../lib/ipc";
+import { ago, api, midnight, SERVICE, type Device } from "../lib/ipc";
+import { assignAll, family, gone } from "../lib/devices";
 import { paginate } from "../lib/paging";
 import { compareVersion } from "../lib/releases";
 import { DeviceKeys } from "../components/host-keys";
-import { Badge, ErrorText, IconButton, PageHeader, Pager, Segmented, Select, Sub, Table, TextField } from "../components/ui";
+import { Badge, Button, ErrorText, IconButton, Modal, PageHeader, Pager, Segmented, Select, Sub, Table, TextField } from "../components/ui";
 
-/** "windows 10.0.26300" → "windows"; "macos 15.1" / "darwin 24.1" → "macos". */
-const family = (os: string) => {
-  const f = os.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
-  return f === "darwin" || f === "mac" ? "macos" : f || "unknown";
-};
 const FAMILY: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const familyName = (f: string) => FAMILY[f] ?? f;
 
@@ -19,7 +15,7 @@ const familyName = (f: string) => FAMILY[f] ?? f;
 const byVersion = (a: string, b: string) => compareVersion(b, a);
 
 export function Devices() {
-  const { draft, setDraft, draftReady, live } = useApp();
+  const { draft, setDraft, draftReady, live, toast } = useApp();
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [failed, setFailed] = useState<string[]>([]);
   const [q, setQ] = useState("");
@@ -28,6 +24,10 @@ export function Devices() {
   const [version, setVersion] = useState("");
   const [profile, setProfile] = useState("");
   const [group, setGroup] = useState("");
+  const [updates, setUpdates] = useState("");
+  /** Where the shown devices go: a group, "-" for none. */
+  const [into, setInto] = useState("");
+  const [dropping, setDropping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -57,11 +57,12 @@ export function Devices() {
     .filter((d) => !version || d.version === version)
     .filter((d) => !profile || d.profile === profile)
     .filter((d) => !group || (group === "-" ? !draft.assignments[d.uuid] : draft.assignments[d.uuid] === group))
+    .filter((d) => !updates || (updates === "-" ? !d.update_state : d.update_state === updates))
     .filter((d) => !text || [d.id, d.uuid, d.profile, d.version, d.os, d.ip, draft.assignments[d.uuid] ?? ""].some((v) => String(v).toLowerCase().includes(text)))
     .sort((a, b) => b.last_seen - a.last_seen);
-  const filtered = when !== "all" || os || version || profile || group || text;
+  const filtered = when !== "all" || os || version || profile || group || updates || text;
   // Back to page 1 whenever the filters change; paginate() clamps if the list shrinks otherwise.
-  useEffect(() => setPage(0), [when, os, version, profile, group, text]);
+  useEffect(() => setPage(0), [when, os, version, profile, group, updates, text]);
   const pg = paginate(rows, page);
 
   const assign = (uuid: string, g: string) => {
@@ -69,6 +70,22 @@ export function Devices() {
     if (g) assignments[uuid] = g;
     else delete assignments[uuid];
     setDraft({ ...draft, assignments });
+  };
+
+  const target = into && into !== "-" && draft.groups[into] ? { name: into, profile: draft.groups[into].profile } : null;
+  const step = target || into === "-" ? assignAll(draft.assignments, rows, target) : null;
+  const assignShown = () => {
+    if (!step) return;
+    setDraft({ ...draft, assignments: step.assignments });
+    toast(`${step.changed} device${step.changed === 1 ? "" : "s"} ${target ? `put into ${target.name}` : "taken out of their groups"} in the draft. Publish it from the bar above.`);
+    setInto("");
+  };
+  // With a relay missing, its devices would look gone.
+  const lost = devices && !failed.length && live && !live.unconfigured.length && draftReady ? gone(draft.assignments, all) : { uuids: [], doubtful: false };
+  const dropLost = () => {
+    const drop = new Set(lost.uuids);
+    setDraft({ ...draft, assignments: Object.fromEntries(Object.entries(draft.assignments).filter(([u]) => !drop.has(u))) });
+    setDropping(false);
   };
 
   const liveSerial = live?.serial ?? null;
@@ -81,7 +98,7 @@ export function Devices() {
         </IconButton>
       </PageHeader>
 
-      <DeviceKeys devices={all} refresh={refresh} />
+      {!SERVICE && <DeviceKeys devices={all} refresh={refresh} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <TextField className="max-w-56 rounded-full" placeholder="Search ID, uuid, IP…" aria-label="Search devices" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -122,6 +139,14 @@ export function Devices() {
             <option key={g}>{g}</option>
           ))}
         </Select>
+        <Select className={`max-w-44 ${updates ? "border-accent! font-semibold" : ""}`} aria-label="Update state" value={updates} onChange={(e) => setUpdates(e.target.value)}>
+          <option value="">Any update state</option>
+          {[...new Set(all.map((d) => d.update_state || "-"))].sort().map((s) => (
+            <option key={s} value={s}>
+              {s === "-" ? "Not reported" : s} ({all.filter((d) => (d.update_state || "-") === s).length})
+            </option>
+          ))}
+        </Select>
       </div>
       <p className="mb-4 text-caption text-muted">
         {devices ? (
@@ -138,6 +163,7 @@ export function Devices() {
                   setVersion("");
                   setProfile("");
                   setGroup("");
+                  setUpdates("");
                 }}
               >
                 Clear filters
@@ -148,6 +174,63 @@ export function Devices() {
           "Reading devices from every relay…"
         )}
       </p>
+      {!!rows.length && draftReady && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-caption">
+          <span>Group of all {rows.length} devices shown:</span>
+          <Select className="max-w-60" aria-label="Group for all devices shown" value={into} onChange={(e) => setInto(e.target.value)}>
+            <option value="">Choose a group…</option>
+            <option value="-">No group</option>
+            {Object.entries(draft.groups).map(([g, x]) => (
+              <option key={g} value={g}>
+                {g} ({x.profile})
+              </option>
+            ))}
+          </Select>
+          {step && (
+            <>
+              <Button size="sm" disabled={!step.changed} onClick={assignShown}>
+                {target ? `Assign ${step.changed} device${step.changed === 1 ? "" : "s"}` : `Take ${step.changed} out of their groups`}
+              </Button>
+              {step.skipped > 0 && <span className="text-muted">{step.skipped} left out: {target?.name} is for {target?.profile} devices.</span>}
+            </>
+          )}
+        </div>
+      )}
+      {lost.uuids.length > 0 && (
+        <p className="mb-4 text-caption text-muted">
+          {lost.uuids.length} of {Object.keys(draft.assignments).length} group assignments {lost.uuids.length === 1 ? "is for a device" : "are for devices"} no relay lists.{" "}
+          {lost.doubtful ? (
+            "With so many missing, a relay may have lost its device list. The devices come back as they check in."
+          ) : (
+            <button className="text-accent" onClick={() => setDropping(true)}>
+              Remove from the draft…
+            </button>
+          )}
+        </p>
+      )}
+      {dropping && !lost.doubtful && lost.uuids.length > 0 && (
+        <Modal onClose={() => setDropping(false)} width={520}>
+          <h2 className="text-headline font-semibold">
+            Remove {lost.uuids.length} group assignment{lost.uuids.length === 1 ? "" : "s"}?
+          </h2>
+          <p className="mt-2 text-callout text-muted">
+            No relay lists these devices. Relays forget a device 180 days after it last checked in, or sooner when their list is full. One that is still in use loses the rules of its group, restrictions included, once you publish the draft.
+          </p>
+          <ul className="mt-4 max-h-60 select-text overflow-y-auto font-mono text-footnote text-muted" tabIndex={0} aria-label="Devices no relay lists">
+            {lost.uuids.map((u) => (
+              <li key={u}>
+                {u} · {draft.assignments[u]}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button onClick={() => setDropping(false)}>Cancel</Button>
+            <Button variant="danger" onClick={dropLost}>
+              Remove from the draft
+            </Button>
+          </div>
+        </Modal>
+      )}
       <div className="mb-4 flex flex-col gap-1">
         <ErrorText error={error} />
         {failed.map((f) => (
@@ -169,6 +252,7 @@ export function Devices() {
                 <Sub>
                   {d.version} · {d.os}
                 </Sub>
+                {d.update_state === "failed" && <Badge tone="warn">Update{d.update_version ? ` to ${d.update_version}` : ""} failed</Badge>}
               </td>
               <td>
                 <span className="flex items-center gap-1.5">

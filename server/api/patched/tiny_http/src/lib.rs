@@ -297,8 +297,9 @@ impl Server {
                         // Tether: upstream read the request head and a body of up to 1024 bytes
                         // on this connection's own thread with no timeout, so a client that
                         // stopped sending kept the thread for good (threads are not capped).
+                        // The same for a write: a client that stops reading its answer.
                         // tether-api sets its own timeouts once it has the request.
-                        sock.set_read_timeout(Some(std::time::Duration::from_secs(30))).ok();
+                        sock.set_timeouts(Some(std::time::Duration::from_secs(30))).ok();
                         let halves = match ssl {
                             None => RefinedTcpStream::new(sock),
                             #[cfg(any(feature = "ssl-openssl", feature = "ssl-rustls"))]

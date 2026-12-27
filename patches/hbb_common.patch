@@ -611,6 +611,110 @@ index 5039545..d1a797f 100644
      #[test]
      fn test_ipv4() {
          assert!(is_ipv4_str("1.2.3.4"));
+diff --git a/src/password_security.rs b/src/password_security.rs
+index 3f5f324..3112882 100644
+--- a/src/password_security.rs
++++ b/src/password_security.rs
+@@ -4,6 +4,8 @@ use std::sync::{Arc, RwLock};
+ 
+ lazy_static::lazy_static! {
+     pub static ref TEMPORARY_PASSWORD:Arc<RwLock<String>> = Arc::new(RwLock::new(get_auto_password()));
++    /// Tether: tells the open windows of this device about a new one-time password.
++    pub static ref TEMPORARY_PASSWORD_CHANGED: tokio::sync::watch::Sender<()> = tokio::sync::watch::channel(()).0;
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -32,6 +34,7 @@ fn get_auto_password() -> String {
+ // Should only be called in server
+ pub fn update_temporary_password() {
+     *TEMPORARY_PASSWORD.write().unwrap() = get_auto_password();
++    TEMPORARY_PASSWORD_CHANGED.send_replace(());
+ }
+ 
+ // Should only be called in server
+diff --git a/src/proxy.rs b/src/proxy.rs
+index a31ea6f..e182ba2 100644
+--- a/src/proxy.rs
++++ b/src/proxy.rs
+@@ -38,6 +38,8 @@ pub enum ProxyError {
+     UrlParseScheme(#[from] url::ParseError),
+     #[error("No HTTP code was found in the response")]
+     NoHttpCode,
++    #[error("The proxy requires a sign-in (HTTP 407)")]
++    SignInRequired,
+     #[error("The HTTP code is not equal 200: {0}")]
+     HttpCode200(u16),
+     #[error("The proxy address resolution failed: {0}")]
+@@ -64,7 +66,8 @@ impl IntoUrl for Url {
+         if self.has_host() {
+             Ok(self)
+         } else {
+-            Err(ProxyError::UrlBadScheme(self.to_string()))
++            // Not the URL itself, which can carry a password.
++            Err(ProxyError::UrlBadScheme(self.scheme().to_string()))
+         }
+     }
+ 
+@@ -214,9 +217,13 @@ impl ProxyScheme {
+             e => return Err(ProxyError::UrlBadScheme(e.to_string())),
+         };
+ 
+-        if let Some(pwd) = url.password() {
+-            let username = url.username();
+-            scheme.set_basic_auth(username, pwd);
++        if !url.username().is_empty() || url.password().is_some() {
++            // The URL holds both percent-encoded, the proxy wants them as they are.
++            let plain = |s| percent_encoding::percent_decode_str(s).decode_utf8_lossy();
++            scheme.set_basic_auth(
++                plain(url.username()),
++                plain(url.password().unwrap_or_default()),
++            );
+         }
+ 
+         Ok(scheme)
+@@ -591,7 +598,7 @@ impl Proxy {
+                         origin_danger_accept_invalid_cert,
+                     )
+                     .await?
+-                } else if !is_tls_type_cached {
++                } else if !is_tls_type_cached || matches!(e, ProxyError::IoError(_)) {
+                     log::warn!("Falling back to native-tls for HTTPS proxy server.");
+                     self.https_connect_nativetls_wrap_danger(
+                         &url,
+@@ -718,6 +725,8 @@ where
+         Some(code) => {
+             if code == 200 {
+                 Ok(())
++            } else if code == 407 {
++                Err(ProxyError::SignInRequired)
+             } else {
+                 Err(ProxyError::HttpCode200(code))
+             }
+@@ -728,7 +737,23 @@ where
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::ProxyScheme;
++    use super::{IntoProxyScheme, ProxyScheme};
++
++    #[test]
++    fn credentials_of_the_url_are_decoded() {
++        for (url, header) in [
++            ("http://DOM%5Cu:p%40s@h:1", "DOM\\u:p@s"),
++            ("socks5://u%3A:%2F%23@127.0.0.1:1", "u::/#"),
++            ("http://u@h:1", "u:"),
++        ] {
++            let scheme = url.into_proxy_scheme().unwrap();
++            let auth = scheme.maybe_auth().unwrap();
++            assert_eq!(format!("{}:{}", auth.username(), auth.password()), header);
++        }
++        assert!("http://h:1".into_proxy_scheme().unwrap().maybe_auth().is_none());
++        let error = "user:secret@proxy:8080".into_proxy_scheme().err().unwrap();
++        assert!(!error.to_string().contains("secret"), "{}", error);
++    }
+ 
+     #[test]
+     fn http_url_parses_hosts_and_ports() {
 diff --git a/src/stream.rs b/src/stream.rs
 index 126d08a..cc10310 100644
 --- a/src/stream.rs
@@ -1073,7 +1177,7 @@ index f33f914..1703bbd 100644
      // session's final close (here via `Stream`'s Drop) is issued. Both land on the serialized
      // closer thread, so the first runs to completion and the second is a benign no-op — the pc
 diff --git a/src/websocket.rs b/src/websocket.rs
-index 3a98a84..838514a 100644
+index 3a98a84..44c8de4 100644
 --- a/src/websocket.rs
 +++ b/src/websocket.rs
 @@ -19,7 +19,10 @@ use std::{
@@ -1312,7 +1416,17 @@ index 3a98a84..838514a 100644
                  }
              }
              Err(e) => match (tls_type, is_tls_type_cached, danger_accept_invalid_cert) {
-@@ -303,15 +399,18 @@ impl WsFramedStream {
+@@ -241,7 +337,8 @@ impl WsFramedStream {
+                     )
+                     .await
+                 }
+-                (TlsType::Rustls, false, Some(_)) => {
++                // A type that worked before does not have to now: another network, another proxy.
++                (TlsType::Rustls, cached, Some(_)) if !cached || tls_failed(&e) => {
+                     log::warn!(
+                         "WebSocket connection with rustls-tls failed, try native-tls: {}, {:?}",
+                         url,
+@@ -303,15 +400,18 @@ impl WsFramedStream {
          local_addr: Option<SocketAddr>,
          ms_timeout: u64,
      ) -> ResultType<Self> {
@@ -1333,7 +1447,7 @@ index 3a98a84..838514a 100644
          };
  
          Ok(ws)
-@@ -397,9 +496,27 @@ impl WsFramedStream {
+@@ -397,9 +497,27 @@ impl WsFramedStream {
          Ok(())
      }
  
@@ -1361,10 +1475,18 @@ index 3a98a84..838514a 100644
              let msg = match msg {
                  Ok(msg) => msg,
                  Err(e) => {
-@@ -452,6 +569,37 @@ impl WsFramedStream {
+@@ -452,6 +570,45 @@ impl WsFramedStream {
      }
  }
  
++/// Whether the other TLS stack may do better: not where nothing listens or the server answered.
++fn tls_failed(e: &tungstenite::Error) -> bool {
++    match e {
++        tungstenite::Error::Io(e) => e.kind() != ErrorKind::ConnectionRefused,
++        e => matches!(e, tungstenite::Error::Tls(_)),
++    }
++}
++
 +/// Tether turns this on (`require_tls`): every rendezvous and relay WebSocket is `wss://`.
 +static REQUIRE_TLS: AtomicBool = AtomicBool::new(false);
 +
@@ -1399,7 +1521,7 @@ index 3a98a84..838514a 100644
  pub fn is_ws_endpoint(endpoint: &str) -> bool {
      endpoint.starts_with("ws://") || endpoint.starts_with("wss://")
  }
-@@ -494,7 +642,9 @@ pub fn check_ws(endpoint: &str) -> String {
+@@ -494,7 +651,9 @@ pub fn check_ws(endpoint: &str) -> String {
          .map(|(_, p)| p)
          .unwrap_or(RELAY_PORT);
  
@@ -1410,7 +1532,7 @@ index 3a98a84..838514a 100644
          // rendezvous
          (false, endpoint_port + 2)
      } else if endpoint_port == rendezvous_port - 1 {
-@@ -533,6 +683,144 @@ pub fn check_ws(endpoint: &str) -> String {
+@@ -533,6 +692,144 @@ pub fn check_ws(endpoint: &str) -> String {
      format!("{}://{}", protocol, address)
  }
  
@@ -1555,7 +1677,7 @@ index 3a98a84..838514a 100644
  /// Port of the reverse proxy serving `/ws/id` and `/ws/relay` on this client's own servers, for
  /// when it cannot listen on the scheme's default port. Any other host, such as a peer's server or
  /// a relay on another machine, keeps the default port. IP endpoints never get here.
-@@ -583,15 +871,21 @@ mod tests {
+@@ -583,15 +880,21 @@ mod tests {
      use tungstenite::protocol::Role;
  
      async fn ws_from_tcp(stream: TcpStream, addr: SocketAddr) -> WsFramedStream {
@@ -1580,7 +1702,7 @@ index 3a98a84..838514a 100644
          }
      }
  
-@@ -622,6 +916,39 @@ mod tests {
+@@ -622,6 +925,47 @@ mod tests {
          server.await.unwrap();
      }
  
@@ -1604,6 +1726,14 @@ index 3a98a84..838514a 100644
 +    }
 +
 +    #[test]
++    fn the_other_tls_stack_is_tried_only_after_a_tls_failure() {
++        let io = |k: ErrorKind| tungstenite::Error::Io(k.into());
++        assert!(tls_failed(&io(ErrorKind::InvalidData)), "how rustls reports an unknown issuer");
++        assert!(!tls_failed(&io(ErrorKind::ConnectionRefused)));
++        assert!(!tls_failed(&tungstenite::Error::ConnectionClosed));
++    }
++
++    #[test]
 +    fn test_check_tls() {
 +        assert!(check_tls("ws://1.2.3.4:21118", false).is_ok());
 +        assert!(check_tls("ws://1.2.3.4:21118", true).is_err());
@@ -1620,7 +1750,7 @@ index 3a98a84..838514a 100644
      #[test]
      fn test_check_ws() {
          let options = Config::get_options();
-@@ -902,3 +1229,45 @@ mod tests {
+@@ -902,3 +1246,45 @@ mod tests {
          }
      }
  }

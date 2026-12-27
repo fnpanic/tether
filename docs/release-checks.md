@@ -15,7 +15,7 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | Script | What it proves |
 | --- | --- |
 | (first lines of the list) | Both programs load the libraries they link from System32 only |
-| `vm-pw-e2e` | Connect with the one-time password; it changes afterwards |
+| `vm-pw-e2e` | Connect with the one-time password; it changes with the login and again after the session |
 | `vm-ft-e2e` | Connect by Accept, chat, remote actions, files both ways, **Transfer files** off, Disconnect |
 | `vm-drop-e2e` | Network cable pulled in the session: back by itself, no password, no Accept |
 | `vm-noremote-e2e` | The technician cannot operate Tether's own windows |
@@ -24,6 +24,8 @@ VM_IP=<address> node e2e/release-check.mjs <folder>/tether.exe <folder>/TetherQS
 | `vm-e2e`, `vm-fileclip-e2e` | Only with `--windows`, because they open a window on this PC: recording, files by copy and paste |
 | `vm-console-e2e` | **Type clipboard text** into consoles, Windows Terminal and a text field, German and English keyboard |
 | `vm-secure-e2e` | The same into a web page, the password field of an administrator prompt and the lock screen, with mouse clicks there; the VM restarts afterwards |
+| `vm-restart-e2e` | **Open TetherQS again after the restart**: agreed (back once, same ID, new password), not agreed, a restart that never came; no start entry is left. Restarts the VM twice |
+| `vm-block-e2e` (on its own, see its header) | **Block remote mouse and keyboard** on an installed host: refused until the host allows it, what the menu shows is what the host does (the PC's own mouse and keyboard and other programs' input, while the technician's mouse still works), free again after unblock, reconnect, a second technician and the end of the session |
 | `vm-service-e2e` (about 30 minutes; part of the run, as the last one, when `OLD_SETUP`, `NEW_SETUP`, `OLD_TECH` and `RDP` are set, see its header; turns the VM off at the end) | The Windows service with real administrator prompts: update from the last version with password and 2FA set; what a standard user can and cannot change, in Settings and directly at the service; no secret of the service in the users' profiles; service stopped, removed and installed again; the connection window; uninstall with and without the application data; one prompt for an administrator; a technician with password and two-factor code: right, wrong and cancelled, also for files. With `--no-checkpoint` the start state is recorded, put back and compared at the end; while anything differs, the copies stay in the VM and the next run refuses to start (`tools/vm/vm-service.ps1 -Action restore`, header); not undone: event logs, Windows' caches and the registrations at the relays |
 | `vm-two-users-e2e` (on its own, see its header) | Two Windows users of one PC run TetherQS at the same time, each with its own ID; a session to one does not reach the other |
 | `qs-update-e2e` (on its own, on this PC, no VM) | A TetherQS update that does not start: the previous version comes back and says so, also when the window is closed or Windows signs out |
@@ -114,6 +116,15 @@ three bytes in it. Compare it with the same file of the last version.
 | – | Tether_0.7.2_x64-setup.exe (`df0fb357673e01e7`), 2026-12-27, sign-in deleted by Tether itself instead of `cmdkey` | Microsoft clean on VirusTotal, but `Trojan:Win32/Bearfoos.B!ml` in the VM; Sophos `Generic ML PUA` | not published |
 | – | Tether_0.7.2_x64-setup.exe (`7a64042d9f246a4d`), 2026-12-27, the next build | Sophos `Generic ML PUA` (VirusTotal); Microsoft clean there, in the VM (up to half an hour after the first start) and on the build PC | test build, not published |
 | – | TetherQS-0.7.2.exe (`5cd5a365d30118da` and `3131569e568cc895`), 2026-12-27, the same source as `8795a51079d51ea1`, which Microsoft passes | Microsoft `Trojan:Win32/Wacatac.C!ml`, Trapmine `malicious.moderate.ml.score` (VirusTotal); the VM and the build PC are clean | not published |
+| – | Tether_0.8.0_x64-setup.exe (`b08510590ad727c1`) and TetherQS-0.8.0.exe (`b80f4bb8a9135417`), 2026-12-27 | Microsoft `Trojan:Win32/Wacatac.C!ml` (VirusTotal), on TetherQS also Trapmine `malicious.moderate.ml.score`; Defender on the build PC, and in the VM with cloud protection after that scan (installed and started there), is clean | the same files scanned again the same day: Microsoft clean on both (setup 11:44, TetherQS 14:02), only Trapmine left on TetherQS as for earlier versions; no report needed |
+
+Real sessions with the 0.8.0 files, 2026-12-27 (build `f4fe31c`): `release-check.mjs` passed, 11 of 11, in the test VM;
+two Windows users at the same time passed; `vm-block-e2e.mjs` passed, also with a technician's program that hangs; the
+test of the Windows service (update from 0.7.2) passed, 66 of 66. The relay tests and those of Tether Manage as a service
+passed (build `c193954`, the same server code), and both relays run 0.8.0. VirusTotal: see the table for the setup and TetherQS;
+Trapmine `suspicious.low.ml.score` on `Tether Manage 0.8.0.exe`; the three Mac files are clean. Known failure: one core
+test about folder permissions (`protected_directory_enforces_creator_permissions`), as before. Not checked: the finished Mac apps were
+not started on a Mac.
 
 Real sessions with the 0.7.2 files, 2026-12-27 (build `0105362`): `release-check.mjs` passed, 10 of 10, in the test
 VM; two Windows users at the same time and TetherQS next to Tether on one PC passed; the test of the Windows service

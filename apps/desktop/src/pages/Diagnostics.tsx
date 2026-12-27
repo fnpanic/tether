@@ -1,6 +1,7 @@
 // Settings → Diagnostics: what support needs to know about this install and its network path.
 import { useEffect, useState } from "react";
-import { invoke } from "../lib/ipc";
+import { invoke, proxyText } from "../lib/ipc";
+import { locale, t } from "../lib/lang";
 import { errorText, isOn, usePolicy } from "../lib/policy";
 import { Button, StatusDot, TextField, Toggle } from "../components/ui";
 import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCard";
@@ -21,6 +22,7 @@ interface Info {
   policy: { serial: number; group: string | null; sources: string[] };
   relay: string;
   proxy: string | null;
+  proxyNotice: string;
   dns: { host: string; addrs?: string[]; error?: string; ms: number };
   routes: Route[];
   errors: string[];
@@ -38,14 +40,14 @@ function Line({ k, children }: { k: string; children: React.ReactNode }) {
 }
 
 function Routes({ routes }: { routes: Route[] }) {
-  if (!routes.length) return <div className="py-2 text-caption text-muted">No connection attempts yet.</div>;
+  if (!routes.length) return <div className="py-2 text-caption text-muted">{t("diag.none")}</div>;
   return (
     <table className="w-full text-left text-footnote">
       <thead className="text-muted">
         <tr>
-          <th className="py-1.5 font-normal">Route</th>
-          <th className="py-1.5 font-normal">Via</th>
-          <th className="py-1.5 text-right font-normal">Time</th>
+          <th className="py-1.5 font-normal">{t("diag.route")}</th>
+          <th className="py-1.5 font-normal">{t("diag.via")}</th>
+          <th className="py-1.5 text-right font-normal">{t("diag.time")}</th>
         </tr>
       </thead>
       <tbody>
@@ -58,7 +60,7 @@ function Routes({ routes }: { routes: Route[] }) {
               </span>
               {r.error && <div className="mt-0.5 pl-3.5 text-danger">{r.error}</div>}
             </td>
-            <td className="py-1.5 pr-3">{r.via_proxy ? "Proxy" : "Direct"}</td>
+            <td className="py-1.5 pr-3">{r.via_proxy ? "Proxy" : t("diag.direct")}</td>
             <td className="py-1.5 text-right tabular-nums">{r.ms} ms</td>
           </tr>
         ))}
@@ -98,23 +100,26 @@ export function Diagnostics() {
   return (
     <div className="space-y-6">
       <section>
-        <Line k="Version">{info?.version ?? "…"}</Line>
+        <Line k={t("software.version")}>{info?.version ?? "…"}</Line>
         <Line k="Updates">
-          <span className={up?.stale ? "text-warn" : ""}>{up ? `${updateLine(up)}${up.serial ? ` Release index ${up.serial}.` : ""}${up.phase && up.phase !== "idle" ? ` (${up.phase})` : ""}` : "…"}</span>
+          <span className={up?.stale ? "text-warn" : ""}>{up ? `${updateLine(up)}${up.serial ? t("diag.index", { n: up.serial }) : ""}${up.phase && up.phase !== "idle" ? ` (${up.phase})` : ""}` : "…"}</span>
         </Line>
         <Line k="ID">{info?.id}</Line>
-        <Line k="System">{info?.os}</Line>
-        <Line k="Policy">
-          {info ? `serial ${info.policy.serial}${info.policy.group ? `, group ${info.policy.group}` : ""} (${info.policy.sources.join(", ")})` : ""}
+        <Line k={t("diag.system")}>{info?.os}</Line>
+        <Line k={t("policy")}>
+          {info ? `${t("policy.serial", { n: info.policy.serial })}${info.policy.group ? t("policy.group", { name: info.policy.group }) : ""} (${info.policy.sources.join(", ")})` : ""}
         </Line>
         <Line k="Server">{info?.relay}</Line>
-        <Line k="Proxy">{info ? info.proxy ?? "none, direct connection" : ""}</Line>
-        <Line k="DNS">{info ? (info.dns.error ? `failed: ${info.dns.error}` : `${info.dns.addrs?.join(", ")} (${info.dns.ms} ms)`) : ""}</Line>
+        <Line k="Proxy">
+          {info ? info.proxy ?? t("diag.noproxy") : ""}
+          {proxyText(info?.proxyNotice) && <div className="mt-1 font-sans text-warn">{proxyText(info?.proxyNotice)}</div>}
+        </Line>
+        <Line k="DNS">{info ? (info.dns.error ? t("diag.failed", { error: info.dns.error }) : `${info.dns.addrs?.join(", ")} (${info.dns.ms} ms)`) : ""}</Line>
       </section>
 
       <section>
         <div className="flex items-center justify-between">
-          <h3 className="text-callout font-semibold">Connection routes</h3>
+          <h3 className="text-callout font-semibold">{t("diag.routes")}</h3>
           <Button
             size="sm"
             disabled={testing}
@@ -125,10 +130,10 @@ export function Diagnostics() {
               load();
             }}
           >
-            {testing ? "Testing…" : "Test connection"}
+            {testing ? t("diag.testing") : t("diag.test")}
           </Button>
         </div>
-        <p className="mt-1 text-caption text-muted">{test ? "Every route to the server, connected just now:" : "Recent attempts by this window:"}</p>
+        <p className="mt-1 text-caption text-muted">{test ? t("diag.tested") : t("diag.recent")}</p>
         <div className="mt-2">
           <Routes routes={test?.routes ?? info?.routes ?? []} />
         </div>
@@ -136,7 +141,7 @@ export function Diagnostics() {
 
       {!!info?.errors.length && (
         <section>
-          <h3 className="text-callout font-semibold">Recent errors and warnings</h3>
+          <h3 className="text-callout font-semibold">{t("diag.errors")}</h3>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-parchment p-3 font-mono text-footnote leading-5">{info.errors.join("\n")}</pre>
         </section>
       )}
@@ -145,20 +150,21 @@ export function Diagnostics() {
         {isOn(eff, "diagnostics.verbose-logging") && (
           <div className="flex items-center gap-6 border-b border-hairline py-4">
             <div className="flex-1">
-              <div className="text-callout">Verbose logging (1 hour)</div>
+              <div className="text-callout">{t("diag.verbose.h")}</div>
               <div className="mt-0.5 text-caption text-muted">
-                {verbose ? `On until ${new Date(info!.verboseUntil * 1000).toLocaleTimeString()}. ` : ""}Takes effect when Tether next starts.
+                {verbose ? t("diag.verbose.until", { time: new Date(info!.verboseUntil * 1000).toLocaleTimeString(locale) }) : ""}
+                {t("diag.verbose.hint")}
               </div>
             </div>
-            <Toggle label="Verbose logging" checked={verbose} onChange={(on) => invoke<number>("diag_verbose", { on }).then(() => load()).catch((e) => setMsg({ ok: false, text: errorText(e) }))} />
+            <Toggle label={t("diag.verbose")} checked={verbose} onChange={(on) => invoke<number>("diag_verbose", { on }).then(() => load()).catch((e) => setMsg({ ok: false, text: errorText(e) }))} />
           </div>
         )}
         <div className="flex flex-wrap gap-2 pt-4">
           <Button size="sm" variant="ghost" onClick={() => invoke("diag_open_logs").catch((e) => setMsg({ ok: false, text: errorText(e) }))}>
-            Open log folder
+            {t("diag.logs")}
           </Button>
-          <Button size="sm" disabled={busy} onClick={() => run(async () => `Saved to ${await invoke<string>("diag_export")}`)}>
-            Export diagnostics
+          <Button size="sm" disabled={busy} onClick={() => run(async () => t("diag.saved", { path: await invoke<string>("diag_export") }))}>
+            {t("diag.export")}
           </Button>
         </div>
         {isOn(eff, "diagnostics.upload") && (
@@ -169,20 +175,20 @@ export function Diagnostics() {
               run(async () => {
                 await invoke("diag_upload", { ticket });
                 setTicket("");
-                return "Sent. Your support contact can now see the diagnostics.";
+                return t("diag.sent");
               });
             }}
           >
             <TextField
               value={ticket}
               onChange={(e) => setTicket(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8))}
-              placeholder="Ticket code"
-              aria-label="Support ticket code"
+              placeholder={t("diag.ticket")}
+              aria-label={t("diag.ticket.label")}
               spellCheck={false}
               className="!h-9 !w-40 shrink-0 font-mono tracking-[0.15em]"
             />
             <Button size="sm" variant="primary" type="submit" disabled={busy || ticket.length !== 8} className="shrink-0 whitespace-nowrap">
-              Send to support
+              {t("diag.send")}
             </Button>
           </form>
         )}

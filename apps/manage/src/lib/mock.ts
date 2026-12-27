@@ -27,8 +27,8 @@ const FEATURES: Feature[] = [
   f("customer.elevate", "customer", "Admin access for UAC prompts (Elevate button, technician requests)", "bool", "Y", ["customer"]),
 ];
 
-const R1 = "https://tether-desk.duckdns.org";
-const R2 = "https://tether-desk2.duckdns.org";
+const R1 = "https://relay1.example.com";
+const R2 = "https://relay2.example.com";
 // `?norelay`: a new vault without a relay. `?previouskey`: what is live was signed with a previous admin key.
 const param = (name: string) => typeof location !== "undefined" && new URLSearchParams(location.search).has(name);
 let servers = param("norelay") ? [] : [R1, R2];
@@ -39,7 +39,7 @@ let unlocked = false;
 let liveBundle: Bundle = {
   serial: 4, issued_at: 1793700000,
   profiles: {
-    technician: { "permission.clipboard": { state: "off" }, "video.quality": { state: "on", value: "best" }, "servers.list": { state: "locked", value: "tether-desk.duckdns.org, tether-desk2.duckdns.org, tether-desk3.duckdns.org" } },
+    technician: { "permission.clipboard": { state: "off" }, "video.quality": { state: "on", value: "best" }, "servers.list": { state: "locked", value: "relay1.example.com, relay2.example.com, relay4.example.com" } },
   },
   groups: { "front-desk": { profile: "technician", overrides: { "permission.file-transfer": { state: "hidden" } } } },
   assignments: { "a1b2c3d4-0001": "front-desk" },
@@ -60,7 +60,7 @@ const today = (() => {
 })();
 const devices = [
   { uuid: "a1b2c3d4-0001", id: "482 019 337", profile: "technician", version: "0.4.0", os: "windows 10.0.26300", serial: 4, ip: "84.12.9.20", last_seen: now - 120 },
-  { uuid: "a1b2c3d4-0002", id: "771 204 118", profile: "technician", version: "0.3.1", os: "windows 10.0.22631", serial: 3, ip: "84.12.9.21", last_seen: Math.max(today + 60, now - 7200) },
+  { uuid: "a1b2c3d4-0002", id: "771 204 118", profile: "technician", version: "0.3.1", os: "windows 10.0.22631", serial: 3, ip: "84.12.9.21", last_seen: Math.max(today + 60, now - 7200), update_state: "failed", update_version: "0.5.24" },
   { uuid: "a1b2c3d4-0003", id: "120 554 902", profile: "technician", version: "0.4.0", os: "macos 15.1", serial: 4, ip: "84.12.9.40", last_seen: now - 900 },
   { uuid: "c9f0e1aa-7731", id: "305 662 901", profile: "customer", version: "0.4.0", os: "windows 10.0.19045", serial: 4, ip: "91.4.77.3", last_seen: now - 400 },
   { uuid: "c9f0e1aa-7732", id: "305 662 950", profile: "customer", version: "0.3.0", os: "windows 10.0.19045", serial: 2, ip: "91.4.77.9", last_seen: today - 86400 * 3 },
@@ -170,7 +170,7 @@ const words = (id: string, r?: Rule) => {
 };
 /** Same idea as live::changes in Rust, enough for previews. */
 function diff(from: Bundle | null, to: Bundle) {
-  const out: { scope: string; label: string | null; from: string | null; to: string | null; text: string }[] = [];
+  const out: { scope: string; label: string | null; from: string | null; to: string | null; text: string; devices?: string[] }[] = [];
   const layer = (scope: string, a: Layer = {}, b: Layer = {}) => {
     for (const id of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       if (JSON.stringify(a[id]) === JSON.stringify(b[id])) continue;
@@ -184,14 +184,17 @@ function diff(from: Bundle | null, to: Bundle) {
     if (!to.groups[g]) out.push({ scope: `Group ${g}`, label: null, from: null, to: null, text: `Group ${g} deleted` });
     else layer(`Group ${g}`, from?.groups[g]?.overrides, to.groups[g].overrides);
   }
+  const moves = new Map<string, string[]>();
   for (const d of new Set([...Object.keys(from?.assignments ?? {}), ...Object.keys(to.assignments)])) {
     const [a, b] = [from?.assignments[d], to.assignments[d]];
-    if (a !== b) out.push({ scope: "Devices", label: null, from: a ?? null, to: b ?? null, text: b ? `Device ${d.slice(0, 8)} ${a ? `moved from group ${a} to ${b}` : `added to group ${b}`}` : `Device ${d.slice(0, 8)} removed from group ${a}` });
+    const what = b ? (a ? `moved from group ${a} to ${b}` : `added to group ${b}`) : `removed from group ${a}`;
+    if (a !== b) moves.set(what, [...(moves.get(what) ?? []), d]);
   }
+  for (const [what, devices] of moves) out.push({ scope: "Devices", label: null, from: null, to: null, text: devices.length > 1 ? `${devices.length} devices ${what}` : `Device ${devices[0].slice(0, 8)} ${what}`, ...(devices.length > 1 ? { devices } : {}) });
   return out;
 }
 
-const status = (sv: string) => ({ version: "0.4.0", disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400 });
+const status = (sv: string) => ({ version: "0.4.0", manage_entries: sv === R2, disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400 });
 const ok = (server: string, detail: unknown = null) => ({ server, ok: true, detail });
 
 const logo = (() => {
@@ -217,10 +220,10 @@ let customSynced = false;
 
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
-const TEAM_B = { name: "Ben Kraus", key: "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=", write: false, audit: false };
+const TEAM_B = { name: "Ben Kraus", key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=", write: false, audit: false };
 
 // Server key rotation: relay 2 still serves the previous list.
-const SK_OLD = "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=";
+const SK_OLD = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=";
 let skRotation: Record<string, unknown> = {};
 let skList: { serial: number; keys: { key: string; expires?: number }[] } = { serial: 1, keys: [{ key: SK_OLD }] };
 // hbbs signs with the new key on R1 once its list was announced; R2 stays on the old key.
@@ -230,8 +233,8 @@ const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified:
 // Staff sign-in (`?signin=auditor|operator|policy-editor|publisher|key-holder`): offered by the relays;
 // with the parameter the person is signed in with that Tether Manage role.
 const asRole = typeof location !== "undefined" ? new URLSearchParams(location.search).get("signin") : null;
-let signin: Record<string, unknown> = { offered: true, problem: null, busy: false, signed_in: !!asRole, note: null, alarm: null, relays: [], manage: asRole ? [asRole] : [], ...(asRole ? { name: "Erika Editor", upn: "erika@example.com", roles: [`Tether.Manage.${asRole}`], exp: now + 3600 } : {}) };
-const signedIn = (role: string) => ({ ...signin, busy: false, signed_in: true, name: "Erika Editor", upn: "erika@example.com", roles: [`Tether.Manage.${role}`], manage: [role], exp: now + 3600, note: null });
+let signin: Record<string, unknown> = { offered: true, problem: null, busy: false, signed_in: !!asRole, note: null, alarm: null, relays: [], manage: asRole ? [asRole] : [], ...(asRole ? { name: "Erika Editor", oid: "o-9", upn: "erika@example.com", roles: [`Tether.Manage.${asRole}`], exp: now + 3600 } : {}) };
+const signedIn = (role: string) => ({ ...signin, busy: false, signed_in: true, name: "Erika Editor", oid: "o-9", upn: "erika@example.com", roles: [`Tether.Manage.${role}`], manage: [role], exp: now + 3600, note: null });
 
 // The signed team document (team_load / team_publish); relay 2 still has the plain roster.
 let teamDoc: any = { serial: 0, oidc: null, roles: {}, deny: [], oidc_only: false, members: [TEAM_A, TEAM_B].map((m) => ({ ...m, sbom: true, agent: true, customers: ["*"], service: false })) };
@@ -328,7 +331,10 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       draftBase = a.base;
       return (draft = a.bundle);
     },
-    policy_check: () => null,
+    policy_check: () => {
+      const [size, n] = [Math.ceil((JSON.stringify(a.bundle).length * 4) / 3), Object.keys(a.bundle.assignments).length];
+      if (size > 256 << 10) throw new Error(`The policy is too large: ${Math.ceil(size / 1024)} KiB. Relays and apps take at most 256 KiB. Its ${n} device assignments make up most of it.`);
+    },
     policy_minimum_check: () => [],
     grant_create: () => `mockgrant${Date.now()}`,
     grant_revoke: () => servers.map((s) => ok(s, { note: "Grant revoked" })),
@@ -352,7 +358,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
         relays: servers.map((s) => ({ server: s, reachable: true, error: null, serial: relaySerial[s] ?? null, issued_at: liveBundle.issued_at - (relaySerial[s] === liveBundle.serial ? 0 : 86400), verified: true, note: null })),
         serial: liveBundle.serial, issued_at: liveBundle.issued_at,
         effective: { technician: eff("technician"), customer: eff("customer") },
-        unconfigured: ["tether-desk3.duckdns.org"].filter((h) => !servers.includes(`https://${h}`)),
+        unconfigured: ["relay4.example.com"].filter((h) => !servers.includes(`https://${h}`)),
         bundle: liveBundle,
         hash: policyHash(),
         split: [],
@@ -476,7 +482,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       custom = custom.filter((c) => c.id !== a.id);
       return servers.map((s) => ok(s));
     },
-    team_load: () => ({ doc: teamDoc, base: `team-${teamDoc.serial}`, signed: teamSigned || param("previouskey"), previous_key: param("previouskey") && !teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
+    team_load: () => ({ doc: teamDoc, base: `team-${teamDoc.serial}`, signed: teamSigned || param("signed") || param("previouskey"), previous_key: param("previouskey") && !teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
     team_publish: () => {
       teamDoc = { ...a.doc, serial: teamDoc.serial + 1 };
       teamSigned = true;

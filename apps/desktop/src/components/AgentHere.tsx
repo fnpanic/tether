@@ -5,6 +5,7 @@
 // come from Tether's own backend (agent_elevated.rs), shown as plain text.
 import { useEffect, useState } from "react";
 import { inTauri, invoke } from "../lib/ipc";
+import { fromCore, t } from "../lib/lang";
 import { errorText } from "../lib/policy";
 import type { AgentAnswer } from "../lib/agent";
 import { Button, Modal } from "./ui";
@@ -67,7 +68,7 @@ export function AgentConsentDialog({ onNotice }: { onNotice: (m: string) => void
   const answer = (yes: boolean) => {
     setD(null);
     invoke<boolean>("health_agent_consent_answer", { id: d.id, yes }).then(
-      (ok) => !ok && onNotice("That question is no longer open."),
+      (ok) => !ok && onNotice(t("agent.question.closed")),
       (e) => onNotice(errorText(e)),
     );
   };
@@ -78,11 +79,11 @@ export function AgentConsentDialog({ onNotice }: { onNotice: (m: string) => void
   );
 }
 
-export const CARD_TEXT = "Your organisation asks to install its health monitoring program on this computer.";
+export const CARD_TEXT = t("agent.card");
 
 export function AgentCardBody({ busy, result, onInstall, onLater }: { busy: boolean; result: string; onInstall: () => void; onLater: () => void }) {
   return (
-    <section aria-label="Health monitoring program" className="mb-6 flex shrink-0 items-center gap-4 rounded-2xl border border-hairline bg-tile px-6 py-4">
+    <section aria-label={t("agent")} className="mb-6 flex shrink-0 items-center gap-4 rounded-2xl border border-hairline bg-tile px-6 py-4">
       <div className="min-w-0 flex-1">
         <p className="text-callout">{CARD_TEXT}</p>
         {result && (
@@ -92,10 +93,10 @@ export function AgentCardBody({ busy, result, onInstall, onLater }: { busy: bool
         )}
       </div>
       <Button variant="primary" size="sm" disabled={busy} onClick={onInstall}>
-        {busy ? "Installing…" : "Install…"}
+        {busy ? t("agent.card.busy") : t("agent.offer.install")}
       </Button>
       <Button variant="ghost" size="sm" onClick={onLater}>
-        Not now
+        {t("agent.card.later")}
       </Button>
     </section>
   );
@@ -122,7 +123,7 @@ export function AgentCard() {
           setShown(false);
           return;
         }
-        setResult(typeof a.detail === "string" && a.detail ? a.detail : "The health monitoring program was not installed.");
+        setResult(typeof a.detail === "string" && a.detail ? fromCore(a.detail) : t("agent.card.not"));
       },
       (e) => {
         setBusy(false);

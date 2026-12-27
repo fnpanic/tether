@@ -21,6 +21,9 @@
 //! `team/sessions.json`. A key with a live session is that person on every member route (also a
 //! key that is on the roster: the session wins while it lasts); its permissions are recomputed
 //! from the document in force on every request. `oidc_only`: roster keys only for `service` entries.
+//!
+//! Tether Manage roles reach the admin routes ([`App::manage_session`]) by a sign-in session or by a
+//! key entry with `manage`; the entry is no team member (`GET me` alone answers it).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -82,9 +85,22 @@ struct Session {
     uti: String,
     exp: u64,
     since: u64,
+    /// Signed in for Tether Manage alone: never a team permission. `roles` then holds only roles
+    /// that gave `manage`, so a relay that does not know this field gives none either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manage_only: bool,
 }
 
 impl Session {
+    /// The team permissions through the document's table (`None`: no team member).
+    fn permissions(&self, table: &BTreeMap<String, Grants>) -> Option<Permissions> {
+        oidc::permissions(&self.roles, table).filter(|_| !self.manage_only)
+    }
+
+    fn manage(&self, table: &BTreeMap<String, Grants>) -> Vec<ManageRole> {
+        oidc::manage_roles(&self.roles, table)
+    }
+
     fn actor(&self) -> Actor {
         Actor { key_fingerprint: self.kid.clone(), name: self.name.clone(), oid: Some(self.oid.clone()), upn: Some(self.upn.clone()).filter(|u| !u.is_empty()) }
     }
@@ -96,6 +112,9 @@ struct Bound {
     uti: String,
     kid: String,
     exp: u64,
+    /// Used for a `manage_only` sign-in: it gives no other one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manage_only: bool,
 }
 
 /// What [`persist_sessions`] writes (read back entry by entry, [`Team::load_sessions`]).
@@ -220,6 +239,14 @@ pub(crate) struct Who {
     key: String,
     pub perms: Permissions,
     service: bool,
+    /// Tether Manage roles (then no team permission).
+    manage: Vec<ManageRole>,
+}
+
+impl Who {
+    fn actor(&self, kid: String) -> Actor {
+        Actor { key_fingerprint: kid, name: self.name.clone(), oid: None, upn: None }
+    }
 }
 
 /// The members whose keys are accepted, their keys and key ids (`kid`) in the same order. One
@@ -256,6 +283,7 @@ struct SignInCheck {
     nonce: String,
     cfg: Option<Oidc>,
     token: Result<Claims, Reason>,
+    manage_only: bool,
 }
 
 enum Refused {
@@ -265,7 +293,7 @@ enum Refused {
     Busy,
     /// Not a member's valid signature (`401` with this text, counts as a failure).
     Auth(String),
-    /// A sign-in body that is not `{"access_token","key"}` (`400`).
+    /// A sign-in body that is not `{"access_token","key","manage_only"?}` (`400`).
     Bad(String),
 }
 
@@ -276,18 +304,20 @@ struct Caller {
     key: String,
     perms: Permissions,
     service: bool,
+    /// A key entry's Tether Manage roles (a session's are in its answer).
+    manage: Vec<ManageRole>,
     actor: Actor,
     /// Signed in: the session (its kid); `None`: a roster or document key.
     session: Option<String>,
 }
 
-/// A person signed in at this relay calling an admin route (`App::manage_session`).
+/// Who calls an admin route without the admin key (`App::manage_session`): a person signed in at
+/// this relay, or a key entry with Tether Manage roles.
 #[derive(Clone)]
 pub(crate) struct ManageCaller {
     pub actor: Actor,
-    /// Their Tether Manage roles now (sorted); may be empty.
+    /// Their Tether Manage roles now; may be empty (a session with team roles only).
     pub roles: Vec<ManageRole>,
-    pub oid: String,
 }
 
 enum Authed {
@@ -389,7 +419,7 @@ impl Team {
     }
 
     fn set_roster(&mut self, roster: Roster, keys: Vec<VerifyingKey>) {
-        let members = roster.members.iter().map(|m| Who { name: m.name.clone(), key: m.key.clone(), perms: m.permissions(), service: false }).collect();
+        let members = roster.members.iter().map(|m| Who { name: m.name.clone(), key: m.key.clone(), perms: m.permissions(), service: false, manage: Vec::new() }).collect();
         self.set_members(members, keys);
         self.roster = roster;
     }
@@ -408,7 +438,7 @@ impl Team {
             .iter()
             .zip(keys)
             .filter(|(m, _)| m.service || !d.oidc_only)
-            .map(|(m, k)| (Who { name: m.name.clone(), key: m.key.clone(), perms: m.permissions(), service: m.service }, k))
+            .map(|(m, k)| (Who { name: m.name.clone(), key: m.key.clone(), perms: m.permissions(), service: m.service, manage: m.manage.clone() }, k))
             .unzip();
         self.set_members(members, keys);
         let config = serde_json::from_slice::<Upload>(raw).ok().and_then(|u| u.config).and_then(|c| serde_json::to_vec(&c).ok());
@@ -426,7 +456,7 @@ impl Team {
                 _ if all => Some("document-changed"),
                 None => Some("document-changed"),
                 Some(si) if si.deny.contains(&s.oid) => Some("deny-list"),
-                Some(si) if !oidc::has_role(&s.roles, &si.roles) => Some("no-role"),
+                Some(si) if s.permissions(&si.roles).is_none() && s.manage(&si.roles).is_empty() => Some("no-role"),
                 _ => None,
             };
             if let Some(w) = why.filter(|_| s.exp > t) {
@@ -478,7 +508,7 @@ impl Team {
     /// is on with the same provider, the person not denied and their roles still give team access.
     pub(crate) fn may_invite(&self, o: &Owner) -> bool {
         match (&o.person, &self.signin) {
-            (None, _) => self.members.kids.get(&o.kid).is_some_and(|i| !self.members.who[*i].service),
+            (None, _) => self.members.kids.get(&o.kid).is_some_and(|i| !self.members.who[*i].service && self.members.who[*i].manage.is_empty()),
             (Some(p), Some(si)) => si.oidc.issuer == p.issuer && !si.deny.contains(&p.oid) && oidc::permissions(&p.roles, &si.roles).is_some(),
             (Some(_), None) => false,
         }
@@ -488,6 +518,23 @@ impl Team {
     fn owner(&self, actor: &Actor, session: Option<&String>) -> Owner {
         let person = session.and_then(|k| self.sessions.get(k)).zip(self.signin.as_ref()).map(|(s, si)| Person { issuer: si.oidc.issuer.clone(), oid: s.oid.clone(), roles: s.roles.clone() });
         Owner { kid: actor.key_fingerprint.clone(), person }
+    }
+
+    /// The key `kid` names for the admin routes, who that is, and whether their session is over: a
+    /// live session, else the key's entry with Tether Manage roles, else an expired session (the
+    /// order of the member routes). `None`: neither, so the admin keys are tried.
+    fn manage_caller(&self, kid: &str, t: u64) -> Option<(VerifyingKey, ManageCaller, bool)> {
+        let entry = || {
+            let i = *self.members.kids.get(kid)?;
+            let w = self.members.who.get(i).filter(|w| !w.manage.is_empty())?;
+            Some((self.members.keys[i], ManageCaller { actor: w.actor(kid.to_owned()), roles: w.manage.clone() }, false))
+        };
+        let session = |live: bool| {
+            let s = self.sessions.get(kid).filter(|s| (s.exp > t) == live)?;
+            let roles = self.signin.as_ref().map(|si| s.manage(&si.roles)).unwrap_or_default();
+            Some((tether_trust::key_from_b64(&s.key).ok()?, ManageCaller { actor: s.actor(), roles }, !live))
+        };
+        session(true).or_else(entry).or_else(|| session(false))
     }
 
     /// A signed team document is in force (one that could not be read has no members).
@@ -616,15 +663,16 @@ impl App {
         }
     }
 
-    /// Who signed an admin request with a key that has a sign-in session here (`kid` names it);
-    /// `None` when the header names no such key: the admin signature is checked as before. The
-    /// signature (one key, under the state lock like an admin signature), replay, the session's
-    /// life, and its Tether Manage roles through the document in force (none: every route `403`,
-    /// main.rs `session_may`). Failed signatures count against the source as on member routes.
+    /// Who signed an admin request with a key that has a sign-in session here or is a key entry with
+    /// Tether Manage roles (`kid` names it); `None` when the header names no such key: the admin
+    /// signature is checked as before. The signature (one key, under the state lock like an admin
+    /// signature), replay, the session's life, and the Tether Manage roles through the document in
+    /// force (none: every route `403`, main.rs `session_may`). Failed signatures count against the
+    /// source as on member routes.
     pub(crate) fn manage_session(&mut self, rq: &Request, method: &str, url: &str, body: &[u8]) -> Option<Result<ManageCaller, Resp>> {
         let sig = header(rq, reqauth::HEADER)?;
-        let s = self.team.sessions.get(reqauth::header_kid(&sig)?)?.clone();
         let (t, ip) = (now(), crate::rate_ip(rq));
+        let (key, caller, over) = self.team.manage_caller(reqauth::header_kid(&sig)?, t)?;
         let fail = |a: &mut App, e: &str| {
             rate_ok(&mut a.team.fail_hits, ip.clone(), t, u32::MAX);
             text(401, e)
@@ -633,23 +681,21 @@ impl App {
             if self.team.fail_hits.get(&ip).is_some_and(|h| t < h.0 + 60 && h.1 >= FAIL_PER_MIN) {
                 return Err(text(429, "too many failed requests"));
             }
-            let key = tether_trust::key_from_b64(&s.key).map_err(crate::internal)?;
             let nonce = match verify_key(&key, rq, method, url, body, t) {
                 Ok(n) => n,
                 Err(Refused::Auth(e)) => return Err(fail(self, &e)),
                 Err(_) => return Err(fail(self, "not a team member")),
             };
             // Before its nonce is kept: one key holds at most its share of the nonce map.
-            self.key_limit(s.key.clone(), t)?;
+            self.key_limit(tether_trust::key_to_b64(&key), t)?;
             if self.nonces.contains_key(&nonce) {
                 return Err(fail(self, "replayed request"));
             }
             self.remember_nonce(nonce, t, Some(ip.as_str()))?;
-            if s.exp <= t {
+            if over {
                 return Err(text(401, SESSION_EXPIRED));
             }
-            let roles = self.team.signin.as_ref().map(|si| oidc::manage_roles(&s.roles, &si.roles)).unwrap_or_default();
-            Ok(ManageCaller { actor: s.actor(), roles, oid: s.oid.clone() })
+            Ok(caller)
         })())
     }
 
@@ -661,15 +707,12 @@ impl App {
         }
     }
 
-    /// The session a release upload's `kid` names: its key (the body is verified with it before
-    /// the lock, main.rs `read_request_body`) and who it is, so the refusal is recorded with the
-    /// person. `None`: no such session; the admin keys verify the upload.
+    /// The session or key entry with Tether Manage roles a release upload's `kid` names: its key (the
+    /// body is verified with it before the lock, main.rs `read_request_body`) and who it is, so the
+    /// refusal is recorded with the person. `None`: neither; the admin keys verify the upload.
     pub(crate) fn release_session(&self, rq: &Request) -> Option<(VerifyingKey, ManageCaller)> {
         let sig = header(rq, reqauth::HEADER)?;
-        let s = self.team.sessions.get(reqauth::header_kid(&sig)?)?;
-        let key = tether_trust::key_from_b64(&s.key).ok()?;
-        let roles = self.team.signin.as_ref().map(|si| oidc::manage_roles(&s.roles, &si.roles)).unwrap_or_default();
-        Some((key, ManageCaller { actor: s.actor(), roles, oid: s.oid.clone() }))
+        self.team.manage_caller(reqauth::header_kid(&sig)?, now()).map(|(k, c, _)| (k, c))
     }
 
     /// `GET /api/team/config` (no signature): the `oidc` part of the team document, as the admin
@@ -692,7 +735,7 @@ impl App {
             Authed::SignIn(s) => return self.sign_in(rq, *s),
         };
         let t = now();
-        let Caller { name, perms, service, key, actor, session } = caller;
+        let Caller { name, perms, service, manage, key, actor, session } = caller;
         let m = &perms;
         let ip = crate::client_ip(rq);
         if let ("GET", r @ ("status" | "devices")) = (method, rest) {
@@ -748,7 +791,13 @@ impl App {
                 }
                 // The plain roster's answer stays as it was; with a signed document every permission.
                 ("GET", "me") if self.team.doc.is_none() => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit}))),
-                ("GET", "me") => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service}))),
+                ("GET", "me") => {
+                    let mut v = serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service});
+                    if !manage.is_empty() {
+                        v["manage"] = serde_json::json!(manage);
+                    }
+                    Ok(json(&v))
+                }
                 ("GET", "devices") => {
                     let mut v: Vec<_> = self.devices.values().collect();
                     v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
@@ -872,7 +921,11 @@ impl App {
         let roster = |a: &App, key: &VerifyingKey| {
             let i = a.team.members.keys.iter().position(|k| k == key)?;
             let w = &a.team.members.who[i];
-            Some(Caller { name: w.name.clone(), key: w.key.clone(), perms: w.perms.clone(), service: w.service, actor: Actor { key_fingerprint: team::key_id(key), name: w.name.clone(), oid: None, upn: None }, session: None })
+            // An entry with Tether Manage roles: its own answer only (the relay's admin routes take it).
+            if !w.manage.is_empty() && (method, rest) != ("GET", "me") {
+                return Some(Err(text(403, "this key entry has only Tether Manage roles")));
+            }
+            Some(Ok(Authed::Member(Caller { name: w.name.clone(), key: w.key.clone(), perms: w.perms.clone(), service: w.service, manage: w.manage.clone(), actor: w.actor(team::key_id(key)), session: None })))
         };
         match signer {
             Signer::SignIn(s) => Ok(Authed::SignIn(s)),
@@ -881,23 +934,23 @@ impl App {
                 let key = snap.keys[i];
                 let i = if Arc::ptr_eq(&snap, &self.team.members) { Some(i) } else { self.team.members.keys.iter().position(|k| *k == key) };
                 match i {
-                    Some(_) => roster(self, &key).map(Authed::Member).ok_or_else(|| fail(self, "not a team member")),
+                    Some(_) => roster(self, &key).unwrap_or_else(|| Err(fail(self, "not a team member"))),
                     None => Err(fail(self, "not a team member")),
                 }
             }
             Signer::Session(kid, key, _) => {
                 let s = self.team.sessions.get(&kid).filter(|s| tether_trust::key_from_b64(&s.key).is_ok_and(|k| k == key));
-                let live = s.filter(|s| s.exp > t).and_then(|s| self.team.signin.as_ref().map(|si| (oidc::permissions(&s.roles, &si.roles), !oidc::manage_roles(&s.roles, &si.roles).is_empty())));
-                let none = |s: &Session| Authed::Member(Caller { name: s.name.clone(), key: s.key.clone(), perms: no_permissions(), service: false, actor: s.actor(), session: Some(kid.clone()) });
+                let live = s.filter(|s| s.exp > t).and_then(|s| self.team.signin.as_ref().map(|si| (s.permissions(&si.roles), !s.manage(&si.roles).is_empty())));
+                let none = |s: &Session| Authed::Member(Caller { name: s.name.clone(), key: s.key.clone(), perms: no_permissions(), service: false, manage: Vec::new(), actor: s.actor(), session: Some(kid.clone()) });
                 match (s, live) {
-                    (Some(s), Some((Some(perms), _))) => Ok(Authed::Member(Caller { name: s.name.clone(), key: s.key.clone(), perms, service: false, actor: s.actor(), session: Some(kid) })),
+                    (Some(s), Some((Some(perms), _))) => Ok(Authed::Member(Caller { name: s.name.clone(), key: s.key.clone(), perms, service: false, manage: Vec::new(), actor: s.actor(), session: Some(kid) })),
                     (Some(s), _) if sign_out => Ok(none(s)),
                     // A Tether Manage sign-in: its own answer and sign-out, no team route (the relay's
                     // admin routes take it, `manage_session`).
                     (Some(s), Some((None, true))) if (method, rest) == ("GET", "me") => Ok(none(s)),
                     (Some(_), Some((None, true))) => Err(text(403, "this sign-in has only Tether Manage roles")),
                     (s, _) => match roster(self, &key) {
-                        Some(c) => Ok(Authed::Member(c)),
+                        Some(r) => r,
                         None if s.is_some() => Err(text(401, SESSION_EXPIRED)),
                         None => Err(fail(self, "not a team member")),
                     },
@@ -976,11 +1029,11 @@ impl App {
         if si.deny.contains(&c.oid) {
             return no(Reason::Denied);
         }
-        let roles: Vec<String> = c.roles.iter().filter(|r| si.roles.contains_key(*r)).cloned().collect();
+        let roles: Vec<String> = c.roles.iter().filter(|r| si.roles.get(*r).is_some_and(|g| !s.manage_only || g.manage.is_some())).cloned().collect();
         if !oidc::has_role(&roles, &si.roles) {
             return no(Reason::NoRole);
         }
-        if self.team.tokens.get(&c.uti).is_some_and(|b| b.kid != s.kid) {
+        if self.team.tokens.get(&c.uti).is_some_and(|b| b.kid != s.kid || (b.manage_only && !s.manage_only)) {
             return no(Reason::TokenUsed);
         }
         let exp = c.exp.min(t + session_max_secs());
@@ -1008,8 +1061,8 @@ impl App {
                 }
             }
         }
-        tokens.insert(c.uti.clone(), Bound { uti: c.uti.clone(), kid: s.kid.clone(), exp: c.exp });
-        Ok(Session { kid: s.kid.clone(), key, oid: c.oid, name: c.name, upn: c.upn, roles, uti: c.uti, exp, since: t })
+        tokens.insert(c.uti.clone(), Bound { uti: c.uti.clone(), kid: s.kid.clone(), exp: c.exp, manage_only: s.manage_only });
+        Ok(Session { kid: s.kid.clone(), key, oid: c.oid, name: c.name, upn: c.upn, roles, uti: c.uti, exp, since: t, manage_only: s.manage_only })
     }
 
     /// The team audit record a member request leaves, before its handler runs (a removed device's
@@ -1153,7 +1206,7 @@ fn verify_key(key: &VerifyingKey, rq: &Request, method: &str, url: &str, body: &
 }
 
 /// `POST /api/team/session` before the lock: a signature, a body `{"access_token","key"}` with
-/// `key` the key that signed it and `kid` naming that key, then the token against `cfg` (the
+/// `key` the key that signed it and `kid` naming that key (and `manage_only`), then the token against `cfg` (the
 /// provider of the document in force; this may fetch its keys, oidc.rs).
 fn sign_in_verify(rq: &Request, method: &str, url: &str, body: &[u8], t: u64, cfg: Option<Oidc>) -> Result<SignInCheck, Refused> {
     #[derive(Deserialize)]
@@ -1161,6 +1214,9 @@ fn sign_in_verify(rq: &Request, method: &str, url: &str, body: &[u8], t: u64, cf
     struct SignInBody {
         access_token: String,
         key: String,
+        /// No team permission from this sign-in, whatever the person's roles.
+        #[serde(default)]
+        manage_only: bool,
     }
     let sig = header(rq, reqauth::HEADER).ok_or_else(|| Refused::Auth("missing signature".into()))?;
     let b: SignInBody = serde_json::from_slice(body).map_err(|e| Refused::Bad(format!("expected {{\"access_token\",\"key\"}}: {e}")))?;
@@ -1174,7 +1230,7 @@ fn sign_in_verify(rq: &Request, method: &str, url: &str, body: &[u8], t: u64, cf
         Some(c) => oidc::verify(&b.access_token, c, t),
         None => Err(Reason::NotConfigured),
     };
-    Ok(SignInCheck { kid, key, nonce, cfg, token })
+    Ok(SignInCheck { kid, key, nonce, cfg, token, manage_only: b.manage_only })
 }
 
 /// No team permission (a sign-in with only Tether Manage roles; a sign-out of an ended session).
@@ -1185,9 +1241,9 @@ fn no_permissions() -> Permissions {
 /// A session as `POST /api/team/session` and `GET /api/team/me` answer it; `manage`: its Tether
 /// Manage roles (none: the field is left out, as before).
 fn session_answer(s: &Session, si: &SignIn) -> Value {
-    let m = oidc::permissions(&s.roles, &si.roles).unwrap_or_else(no_permissions);
+    let m = s.permissions(&si.roles).unwrap_or_else(no_permissions);
     let mut v = serde_json::json!({"name": s.name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": false, "oid": s.oid, "upn": s.upn, "exp": s.exp, "roles": s.roles});
-    let manage = oidc::manage_roles(&s.roles, &si.roles);
+    let manage = s.manage(&si.roles);
     if !manage.is_empty() {
         v["manage"] = serde_json::json!(manage);
     }

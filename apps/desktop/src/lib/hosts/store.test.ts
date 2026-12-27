@@ -242,3 +242,9 @@ describe("stored host IDs from before the health view", () => {
     expect(useHosts.getState().store.hosts[id]).toEqual({ name: "lab printer", tags: ["site:lab"] });
   });
 });
+
+it("a relay without health reports: the footer's own words, not an error", async () => {
+  backend.on = { team_me: () => ({}), team_status: () => { throw "unsupported: The server does not offer team access yet."; } };
+  await actions.teamRefresh();
+  expect(useHosts.getState().statusError).toBe("this relay does not report health");
+});

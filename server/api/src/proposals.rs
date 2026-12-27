@@ -11,14 +11,14 @@
 //! stale by a later publish is recognised; `doc` the unsigned payload (policy: a `Bundle`; team: a
 //! `TeamDoc`, both validated as a publish would be; release: a JSON object of at most
 //! [`RELEASE_DOC_MAX`] whose `files` names at least one build file with its SHA-256). Stored with
-//! its author (the session's person, or `admin` for an admin signature), time, base, serial (the
-//! doc's). At most [`PER_KIND`] per kind. `GET` answers `{"live","proposals":[…oldest first]}`
+//! its author (the session's person, the key entry, or `admin` for an admin signature), time, base,
+//! serial (the doc's). At most [`PER_KIND`] per kind, [`PER_AUTHOR`] of one author. `GET` answers `{"live","proposals":[…oldest first]}`
 //! (`live`: the hash of the policy or team document served now; `null` for releases or none), each
 //! `doc` as stored (not parsed), a file that cannot be read as `{"id","unreadable":true}`; one
 //! list read at a time relay-wide (`429`, `Retry-After: 1`).
 //! `DELETE /api/admin/proposals/<kind>/<id>`: its author, a KeyHolder, or the admin signature (an
-//! unreadable one: a KeyHolder or the admin signature); the record names the author's oid and
-//! `same_person` (the remover proposed it).
+//! unreadable one: a KeyHolder or the admin signature); the record names the author (name, key id,
+//! oid) and `same_person`: whether the remover proposed it, `null` when that is not known.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ use crate::{empty, internal, json, not_found, random_bytes, text, App, Resp};
 pub const KINDS: [&str; 3] = ["policy", "team", "release"];
 /// Proposals kept per kind: a new one beyond is refused until one is deleted.
 pub const PER_KIND: usize = 10;
+/// Of these, one author's at most: nobody fills the list alone.
+pub const PER_AUTHOR: usize = 3;
 /// `PUT /api/admin/proposals/<kind>`: a team document (256 KiB) with room for the note and base.
 pub const LIMIT_PROPOSAL: u64 = 400 << 10;
 const NOTE_MAX: usize = 500;
@@ -125,6 +127,20 @@ fn file_ok(f: &Value) -> bool {
     f["name"].is_string() && f["sha256"].as_str().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Whether `a` and `b` are one author: the same `oid`, or without a sign-in the same key (the admin
+/// key is one author, whoever holds a copy of it).
+fn same_author(a: &Actor, b: &Actor) -> bool {
+    a.oid == b.oid && (a.oid.is_some() || a.key_fingerprint == b.key_fingerprint)
+}
+
+/// Whether `a` and `b` are one person. `None`: not known, as the admin key names nobody and a
+/// signed-in person may have a key entry too.
+fn same_person(a: &Actor, b: &Actor) -> Option<bool> {
+    // `admin`: an admin signature (team.rs refuses the name for an entry with `manage`).
+    let unnamed = |x: &Actor| x.oid.is_none() && x.name == "admin";
+    (a.oid.is_some() == b.oid.is_some() && !unnamed(a) && !unnamed(b)).then(|| same_author(a, b))
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -154,8 +170,18 @@ impl App {
                     return Err(text(400, "note: at most 500 characters, no control characters but line breaks"));
                 }
                 let serial = check(kind, &p.doc).map_err(|e| text(400, &format!("not a valid {kind}: {e}")))?;
-                if ids(&d).len() >= PER_KIND {
+                let waiting = ids(&d);
+                if waiting.len() >= PER_KIND {
                     return Err(text(409, &format!("{PER_KIND} {kind} proposals are waiting: delete one first")));
+                }
+                // At most PER_KIND files, read under the state lock.
+                #[derive(Deserialize)]
+                struct Author {
+                    author: Actor,
+                }
+                let mine = waiting.iter().filter_map(|i| serde_json::from_slice::<Author>(&fs::read(d.join(format!("{i}.json"))).ok()?).ok()).filter(|s| same_author(&s.author, actor)).count();
+                if mine >= PER_AUTHOR {
+                    return Err(text(409, &format!("{PER_AUTHOR} {kind} proposals of yours are waiting: delete one first")));
                 }
                 self.check_space(body.len() as u64)?;
                 let mut b = [0u8; 8];
@@ -198,7 +224,7 @@ impl App {
                 let s: Option<Stored> = serde_json::from_slice(&raw).ok();
                 // A proposer removes their own; a key holder (after publishing or rejecting) and the admin any.
                 if let Some(w) = who {
-                    if !w.roles.contains(&ManageRole::KeyHolder) && s.as_ref().and_then(|s| s.author.oid.as_deref()) != Some(w.oid.as_str()) {
+                    if !w.roles.contains(&ManageRole::KeyHolder) && !s.as_ref().is_some_and(|s| same_author(&s.author, &w.actor)) {
                         return Err(text(403, "only its author or a key holder may delete a proposal"));
                     }
                 }
@@ -212,13 +238,8 @@ impl App {
                 fs::remove_file(&f).map_err(internal)?;
                 // Who proposed it and whether the remover (a key holder after publishing) is that
                 // person: publishing one's own proposal shows in the log.
-                let same_person = match (&s.author.oid, &actor.oid) {
-                    (Some(a), Some(b)) => a == b,
-                    (None, None) => s.author.key_fingerprint == actor.key_fingerprint,
-                    _ => false,
-                };
                 if let Some(r) = self.audit_pending.as_mut() {
-                    r.detail = json!({"kind": kind, "id": id, "serial": s.serial, "author_oid": s.author.oid, "same_person": same_person});
+                    r.detail = json!({"kind": kind, "id": id, "serial": s.serial, "author": s.author.name, "author_key": s.author.key_fingerprint, "author_oid": s.author.oid, "same_person": same_person(&s.author, actor)});
                 }
                 Ok(empty(204))
             }

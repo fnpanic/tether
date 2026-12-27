@@ -1,11 +1,12 @@
 {
   "name": "tether-desktop",
   "private": true,
-  "version": "0.7.2",
+  "version": "0.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "licenses": "node ../../scripts/third-party.mjs dist/third-party.html src-tauri/Cargo.toml --npm . --vcpkg",
     "test": "vitest run",
     "tauri": "tauri",
     "test:ui": "node e2e/viewer-mock.e2e.mjs && node e2e/cm-two-clients.e2e.mjs && node e2e/hosts-mock.e2e.mjs && node e2e/invites-mock.e2e.mjs && node e2e/invite-page.e2e.mjs"

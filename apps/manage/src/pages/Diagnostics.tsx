@@ -29,6 +29,7 @@ interface Upload {
 }
 interface Opened {
   ticket: string;
+  relay: string;
   size: number;
   files: { name: string; size: number }[];
   diagnostics: string | null;
@@ -99,7 +100,7 @@ export function Diagnostics() {
   const openTicket = async (ticket: string, relay: string) => {
     setError(null);
     try {
-      setOpened({ ticket, ...(await invoke<Omit<Opened, "ticket">>("diag_open", { ticket, relay })) });
+      setOpened({ ticket, relay, ...(await invoke<Omit<Opened, "ticket" | "relay">>("diag_open", { ticket, relay })) });
     } catch (e: any) {
       setError(e.message);
     }
@@ -109,7 +110,7 @@ export function Diagnostics() {
     const p = await save({ defaultPath: `tether-diagnostics-${opened!.ticket}.zip`, filters: [{ name: "Zip archive", extensions: ["zip"] }] });
     if (!p) return;
     try {
-      await invoke("diag_save", { path: p });
+      await invoke("diag_save", { path: p, ticket: opened!.ticket, relay: opened!.relay });
       toast("Saved");
     } catch (e: any) {
       setError(e.message);

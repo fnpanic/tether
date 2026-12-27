@@ -66,7 +66,7 @@ footer{margin-top:80px;padding-top:24px;padding-bottom:48px;border-top:1px solid
 <h2>Why teams choose Tether</h2>
 <div class="grid">
   <div class="card"><h3>Private</h3><p>Sessions are end-to-end encrypted between the two devices. Your relay forwards ciphertext, and no vendor cloud sits in the middle. <a href="https://github.com/fnpanic/tether/blob/main/SECURITY.md">Security model</a></p></div>
-  <div class="card"><h3>Fast</h3><p>24–30 ms glass-to-glass at 2560×1440 and 57 fps on a GPU host, with hardware encoding and decoding. <a href="https://github.com/fnpanic/tether/blob/main/docs/benchmarks.md">How it was measured</a></p></div>
+  <div class="card"><h3>Fast</h3><p>24–30 ms glass-to-glass at 2560×1440 and 57 fps on a GPU host, with hardware encoding and decoding (host and viewer on one PC; a network adds its own delay). <a href="https://github.com/fnpanic/tether/blob/main/docs/benchmarks.md">How it was measured</a></p></div>
   <div class="card"><h3>Gets through corporate networks</h3><p>Only outgoing TCP 443, through system proxies and TLS inspection. The customer opens no ports. <a href="https://github.com/fnpanic/tether/blob/main/docs/corporate-networks.md">Details for IT</a></p></div>
   <div class="card"><h3>Quick support, nothing to install</h3><p>TetherQS is one portable file for the customer: no installer, no admin rights, and you can brand it. <a href="https://github.com/fnpanic/tether/blob/main/docs/quick-support.md">TetherQS</a></p></div>
   <div class="card"><h3>Hundreds of hosts</h3><p>Tags, saved searches, bulk actions and a command palette for large inventories. <a href="https://github.com/fnpanic/tether/blob/main/docs/advanced.md">Advanced mode</a></p></div>
@@ -82,8 +82,9 @@ footer{margin-top:80px;padding-top:24px;padding-bottom:48px;border-top:1px solid
 <h2>Get started</h2>
 <p class="note">There is no public Tether server and no generic download. Each deployment builds its own apps for its own relay. The <a href="https://github.com/fnpanic/tether/blob/main/docs/getting-started.md">step-by-step guide</a> takes you from an empty server to the first session. To look first, open the <a href="demo/">browser demo</a>: the real interface with sample data, connected to nothing.</p>
 <ol class="steps">
-  <li><a href="https://github.com/fnpanic/tether#deploy-the-relay">Put a relay on a Linux server</a> with Docker or systemd.</li>
-  <li><a href="https://github.com/fnpanic/tether#build">Build the apps</a> for Windows and macOS with your relay's address and keys.</li>
+  <li><a href="https://github.com/fnpanic/tether/blob/main/docs/getting-started.md#2-build-tether-manage-and-create-your-keys">Start Tether Manage</a> and create your keys.</li>
+  <li><a href="https://github.com/fnpanic/tether/blob/main/docs/getting-started.md#3-install-the-relay">Install the relay</a> on a Linux server.</li>
+  <li><a href="https://github.com/fnpanic/tether/blob/main/docs/getting-started.md#4-build-the-apps">Build the apps</a> for Windows and macOS with your relay's address and keys.</li>
   <li><a href="https://github.com/fnpanic/tether/blob/main/docs/updates.md">Publish them</a> to your users with Tether Manage.</li>
 </ol>
 
@@ -92,7 +93,7 @@ footer{margin-top:80px;padding-top:24px;padding-bottom:48px;border-top:1px solid
 <details><summary>How is it different from RustDesk?</summary><p>Tether uses the RustDesk core for capture, codecs, input and encryption, with its own apps, its own low-latency streaming profile, a transport that needs only TCP 443, and signed central management. RustDesk supports more platforms (Linux, Android, iOS, web) and has ready-made downloads; Tether has Windows and macOS apps that you build yourself.</p></details>
 <details><summary>Can the relay operator watch sessions?</summary><p>Not by watching the traffic: the relay forwards ciphertext and never has the session keys. It knows device IDs, IP addresses and connection times, which is why you run it yourself.</p></details>
 <details><summary>My antivirus warns about a Tether file. Why?</summary><p>Remote control tools are a category that scanners watch closely, and new, rarely downloaded files get machine-learning verdicts. The maintainer's release files are checked with Microsoft Defender and about 70 engines on VirusTotal. The results, including the detections that were found, are published in <a href="https://github.com/fnpanic/tether/blob/main/docs/release-checks.md">the release checks</a>. Signing your builds reduces such warnings.</p></details>
-<details><summary>Which platforms are supported?</summary><p>The apps run on Windows and macOS. The relay runs on Linux.</p></details>
+<details><summary>Which platforms are supported?</summary><p>The apps run on Windows 10 or Server 2016 and newer (x64; ARM64 through emulation, untested) and on macOS 11 and newer. TetherQS needs WebView2, which Windows Server and LTSC may not have. The relay runs on Linux.</p></details>
 <details><summary>Where can I ask something?</summary><p>In the <a href="https://github.com/fnpanic/tether/discussions">discussions on GitHub</a>. Bugs go to <a href="https://github.com/fnpanic/tether/issues">issues</a>.</p></details>
 </main>
 <footer>Tether is open source under <a href="https://github.com/fnpanic/tether/blob/main/LICENSE">AGPL-3.0</a> and built on the <a href="https://github.com/rustdesk/rustdesk">RustDesk</a> core. It is not affiliated with RustDesk, TeamViewer or AnyDesk.</footer>

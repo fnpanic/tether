@@ -1,5 +1,6 @@
 # blackbox_exporter modules for the probes in prometheus.yml (docs/monitoring.md).
-# @PEER_HOST@: the public name of the node this node probes (install.sh PEER_HOST / REMOTE_HOST).
+# @PEER_HOST@: the public name of the node this node probes (install.sh PEER_HOST / REMOTE_HOST;
+# with one relay its own).
 modules:
   http_2xx:
     prober: http

@@ -7,8 +7,7 @@ Re-verified the same day **without any workaround** on the `svcfix` build (0.5.2
 [Bugs fixed](#bugs-fixed)), release-like (production keys and relays), in the Hyper-V test VM `tether-bench`
 (Windows 11 LTSC, local admin `bench`, corporate mode: all outbound traffic blocked except the TLS-inspecting
 proxy 172.30.240.1:8080, whose CA the machine trusts). Technician: the same build on the host, on a hidden
-desktop, driven through its devtools (`apps/desktop/e2e/unattended-drive.mjs`). Relays: production
-(tether-desk / tether-desk2).
+desktop, driven through its devtools (`apps/desktop/e2e/unattended-drive.mjs`). Relays: production.
 
 ## Result (svcfix build, no workarounds)
 
@@ -307,6 +306,8 @@ In the test VM `tools/vm/vm-update.ps1` runs all of this, with a third installer
 
 ## Set up by a script
 
+On many computers: [mass-deployment.md](mass-deployment.md).
+
 As administrator or SYSTEM (Group Policy startup script, Intune, SCCM; on a Mac an MDM script as root):
 
 ```powershell
@@ -414,7 +415,9 @@ the window as its child process. The agent's launchd file therefore has `Abandon
 without it launchd closes the window whenever the agent restarts.
 
 - **Permissions** (Screen Recording, Accessibility) belong to the app's signature, so the agent
-  uses what Tether was given; nothing new to allow.
+  uses what Tether was given; nothing new to allow at the installation. macOS 15 and newer ask again
+  from time to time whether the app may go on recording the screen
+  ([mass-deployment.md](mass-deployment.md#macos)).
 - **No menu bar icon** from the background host, as on Windows; the connection window appears
   when someone connects. Started by the agent it has its own Dock icon (it cannot borrow the main
   window's, [macos.md](macos.md#windows-and-the-dock)).

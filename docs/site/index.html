@@ -212,7 +212,7 @@ footer{margin-top:80px;padding-top:24px;border-top:1px solid var(--hairline);fon
     <text class="ta" x="300" y="184">end-to-end encrypted: the relay cannot see the session</text>
   </svg>
   </div>
-  <figcaption>Both sides connect out to the relay on TCP 443 (port 80 as a fallback). Nothing has to be opened on the customer's firewall. When the network allows it, the session itself can take a direct path instead (same network, IPv6 or NAT hole punching); behind a proxy only the 443 connection leaves the network.</figcaption>
+  <figcaption>Both sides connect out to the relay on TCP 443 (or port 80, where the relay offers it). Nothing has to be opened on the customer's firewall. When the network allows it, the session itself can take a direct path instead (same network, IPv6 or NAT hole punching); behind a proxy only the 443 connection leaves the network.</figcaption>
 </figure>
 
 <!-- ============================ TECHNICIANS ============================ -->
@@ -377,7 +377,7 @@ Get-Secret -Name 'host-123456789' -AsPlainText | &amp; "C:\Program Files\Tether\
 <h2 id="qs-start">Start TetherQS (customers)</h2>
 <p>Your support technician sends you a link or points you to the download page. TetherQS does not install anything, needs no administrator rights and leaves no service behind: when you close the window, support ends.</p>
 <ol class="steps">
-  <li><strong>Windows:</strong> download <code>TetherQS.exe</code> (or the branded file your support company gave you, such as <code>ACME-Support.exe</code>) and double-click it. Windows 10 21H2 and later and Windows 11 already contain the WebView2 component it needs; if it is missing, a message tells you where to get it.</li>
+  <li><strong>Windows:</strong> download <code>TetherQS.exe</code> (or the branded file your support company gave you, such as <code>ACME-Support.exe</code>) and double-click it. Windows 10 21H2 and later and Windows 11 already contain the WebView2 component it needs; Windows Server and LTSC editions may not. If it is missing, a message tells you where to get it.</li>
   <li><strong>Mac</strong> (macOS 11 or newer, Apple silicon and Intel): download <code>TetherQS-&lt;version&gt;-universal.zip</code> (or the branded zip from your support company), unzip it, move <strong>TetherQS</strong> out of Downloads (for example to the Desktop) and open it with Control-click → <strong>Open</strong> (macOS 15 and later: try once, then <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>). Allow Screen Recording and Accessibility when asked.</li>
   <li>The status pill shows <span class="pill"><span class="dot"></span>Connecting</span> and then <span class="pill"><span class="dot ok"></span>Ready</span>. <span class="pill"><span class="dot warn"></span>Offline</span> means it cannot reach the server; see <a href="#trouble">Troubleshooting</a>.</li>
 </ol>
@@ -546,9 +546,9 @@ Get-Secret -Name 'host-123456789' -AsPlainText | &amp; "C:\Program Files\Tether\
 <!-- ============================ HELP ============================ -->
 <h2 id="faq">FAQ</h2>
 <h4>Does the customer have to open ports or change the firewall?</h4>
-<p>No. Tether connects out with TLS on TCP 443 to your relay names (port 80 as a fallback). IT only needs to allow <code>relay.example.com</code> and <code>relay2.example.com</code> with WebSocket upgrades and long-lived connections. Without a proxy, Tether also tries faster direct paths (UDP to the relay's port 21116 for NAT traversal, and the local network); if they are blocked, the session stays on 443 and loses at most a fraction of a second. Behind a proxy nothing but the 443 connection leaves the network.</p>
+<p>No. Tether connects out with TLS on TCP 443 to your relay names (or port 80, where the relay offers it). IT only needs to allow <code>relay.example.com</code> and <code>relay2.example.com</code> with WebSocket upgrades and long-lived connections. Without a proxy, Tether also tries faster direct paths (UDP to the relay's port 21116 for NAT traversal, and the local network); if they are blocked, the session stays on 443 and loses at most a fraction of a second. Behind a proxy nothing but the 443 connection leaves the network.</p>
 <h4>Does it work behind a corporate proxy or Zscaler-style TLS inspection?</h4>
-<p>Yes. Tether finds the system proxy (environment variables, WinINet, PAC files, WPAD; macOS system settings) and checks it again every minute. If the proxy re-signs TLS with a company certificate that Windows trusts, Tether accepts it. The proxy then sees device IDs and connection requests, but the session itself stays end-to-end encrypted.</p>
+<p>Yes. Tether finds the system proxy (environment variables, WinINet, PAC files, WPAD; macOS system settings and PAC files) and checks it again every minute. A proxy that asks for a Windows sign-in gets the one of the signed-in Windows account; Tether never asks for that password. If the proxy re-signs TLS with a company certificate that Windows trusts, Tether accepts it. The proxy then sees device IDs and connection requests, but the session itself stays end-to-end encrypted.</p>
 <h4>Can the relay operator watch sessions?</h4>
 <p>Not by watching the traffic: the relay forwards ciphertext and never has the session keys. It knows device IDs, IP addresses and connection times, which is why you run the relay yourself. The relay's private server key vouches for which device is which, so someone who controls the ID server and holds that key could impersonate a device; keep the relays and the key secured. Details: <code>docs/encryption.md</code> in the repository.</p>
 <h4>Can a technician connect without the customer noticing?</h4>
@@ -571,13 +571,14 @@ Get-Secret -Name 'host-123456789' -AsPlainText | &amp; "C:\Program Files\Tether\
 <tr><td>All fail with a timeout or <code>connection refused</code>, DNS OK</td><td>A firewall or proxy blocks the relay host</td></tr>
 <tr><td>DNS failed</td><td>The relay name cannot be resolved; nothing else can work</td></tr>
 <tr><td>Port 80 OK, 443 fails</td><td>Port 443 is blocked; Tether keeps working over 80</td></tr>
+<tr><td>Port 80 fails, 443 OK</td><td>Normal: a relay answers on port 80 only when its administrator switched that on</td></tr>
 </tbody></table></div>
 <h3 id="trouble-common">Common problems</h3>
 <div class="tw"><table>
 <thead><tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr></thead>
 <tbody>
 <tr><td><em>Offline</em>, proxy “none”, all direct routes time out</td><td>The network only allows a proxy Tether did not find (e.g. a service account without proxy settings)</td><td>Configure the system proxy (WinINet/PAC/WPAD) or set <code>HTTPS_PROXY</code>. Tether re-detects every 60 s.</td></tr>
-<tr><td>Offline, proxy routes fail with <code>407</code></td><td>The proxy requires authentication</td><td>Exempt the relay host from proxy authentication</td></tr>
+<tr><td>Offline, proxy routes fail with <code>407</code></td><td>The proxy requires authentication</td><td>Exempt the relay host from proxy authentication. On Windows, Tether signs in with the Windows account by itself where the proxy offers it (Negotiate, NTLM)</td></tr>
 <tr><td>Every route fails with a certificate error</td><td>TLS inspection with a root certificate not in the Windows store</td><td>Deploy the root certificate to <code>LocalMachine\Root</code> (GPO) or exempt the relay host. Tether never accepts unknown certificates.</td></tr>
 <tr><td>Works for minutes, then drops and reconnects</td><td>Proxy or firewall closes long-lived WebSockets</td><td>Allow long-lived connections; hosts send a heartbeat every 20 s</td></tr>
 <tr><td>“Reconnecting… (attempt n)” repeatedly, then Retry</td><td>The remote device lost its network, slept or restarted (“could not be end-to-end encrypted” right after a restart)</td><td>Wait until it is online again, then <strong>Retry</strong>. Check the remote Diagnostics page.</td></tr>

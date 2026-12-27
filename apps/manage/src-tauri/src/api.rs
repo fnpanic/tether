@@ -2,8 +2,6 @@
 //! path (with query) and body bytes that go on the wire.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,7 +24,10 @@ pub fn route(address: &str) -> Option<String> {
     let find = {
         let origin = origin.clone();
         move || {
-            let p = crate::proxy::detect_proxy(&format!("{origin}/"), false, true).filter(|p| proxy_works(p, &url));
+            // One that is gone or refuses the address must not cut Manage off where the direct way works.
+            let p = crate::proxy::detect_proxy(&format!("{origin}/"), false, true)
+                .filter(|f| f.answer == crate::proxy::Answer::Open && f.url.starts_with("http")) // this client speaks no SOCKS
+                .map(|f| f.url);
             ROUTES.lock().unwrap().insert(origin, (Instant::now(), p.clone()));
             p
         }
@@ -43,31 +44,10 @@ pub fn route(address: &str) -> Option<String> {
     }
 }
 
-/// Whether `proxy` lets this PC through to `target`: one that is gone or refuses the address must
-/// not cut Manage off where the direct way works. A slow answer counts as yes, and so does a wish for
-/// a password when the proxy's address has one (this client signs in no other way).
-fn proxy_works(proxy: &str, target: &reqwest::Url) -> bool {
-    let Ok(p) = reqwest::Url::parse(proxy) else { return false };
-    match p.scheme() {
-        "http" => {}
-        "https" => return true,
-        _ => return false, // this client speaks no SOCKS
-    }
-    let (Ok(addrs), Some(host)) = (p.socket_addrs(|| Some(80)), target.host_str()) else { return false };
-    let Some(mut s) = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(3)).ok()) else { return false };
-    let to = format!("{host}:{}", target.port_or_known_default().unwrap_or(443));
-    let mut head = [0; 12];
-    let answer = s.set_read_timeout(Some(Duration::from_secs(5))).and_then(|_| write!(s, "CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n\r\n")).and_then(|_| s.read_exact(&mut head));
-    match answer {
-        Ok(()) => head[9] == b'2' || (&head[9..] == b"407" && !p.username().is_empty()),
-        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
-    }
-}
-
 /// The client for requests to `server`, with the way there found out ([`route`]).
 pub async fn client(server: &str) -> &'static reqwest::Client {
     let server = server.to_owned();
-    let _ = tauri::async_runtime::spawn_blocking(move || route(&server)).await;
+    let _ = crate::shell::async_runtime::spawn_blocking(move || route(&server)).await;
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
@@ -107,6 +87,7 @@ fn explain(status: u16, body: &str) -> String {
         401 if reason.contains("unsupported signature version") => "This relay runs an older tether-api that does not know this app's request signatures. Update the relay first.",
         401 if reason.contains("RELAY_HOST") => "The relay does not know its own host name. Set RELAY_HOST on the relay to the name entered under Status and relays.",
         401 if reason.contains("signed for another relay") => "The relay knows itself under another host name. Enter the relay's own name (its RELAY_HOST) under Status and relays.",
+        401 if cfg!(feature = "service") => "The relay did not accept this account's signature. A key holder may have removed the account, or the clock of this page's server is wrong.",
         401 => "The server did not accept this app's admin signature. Check that the server's ADMIN_PUB_KEY contains this app's admin public key and that the PC clock is correct.",
         400 if reason.contains("unknown feature") => "This relay runs an older tether-api that does not know a feature of this policy. Update the relay first, then publish again.",
         404 => "Not found on the server.",
@@ -118,6 +99,8 @@ fn explain(status: u16, body: &str) -> String {
         500..=599 => "The server failed to handle the request.",
         _ => "The server refused the request.",
     };
+    // The pages of the service cannot change that list.
+    let hint = if cfg!(feature = "service") { hint.replace("under Status and relays", "in RELAYS on the server of this page (ask its administrator)") } else { hint.to_owned() };
     format!("{hint} (HTTP {status}: {reason})")
 }
 
@@ -221,14 +204,13 @@ async fn started(req: reqwest::RequestBuilder) -> Result<reqwest::Response, Stri
     }
 }
 
-/// Signed `GET` that gives up after [`QUICK`].
+/// Signed `GET` that gives up after [`QUICK`]. Asked again a few times when the relay is busy (429):
+/// it reads one audit log and one list of proposals at a time, whoever asks.
 pub async fn admin_quick(server: &str, key: &SigningKey, path: &str) -> Result<Vec<u8>, String> {
-    let sig = sig(key, server, "GET", path, b"", now());
-    finish(client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await).await
+    admin_quick_flag(server, key, path, "").await.map(|r| r.0)
 }
 
-/// [`admin_quick`], and whether the answer carries the response header `flag`. Asked again a few
-/// times when the relay is busy (429): it reads one audit log at a time.
+/// [`admin_quick`], and whether the answer carries the response header `flag`.
 pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
     for _ in 0..3 {
         match quick_flag(server, key, path, flag).await {
@@ -339,6 +321,10 @@ async fn finish(res: reqwest::Result<reqwest::Response>) -> Result<Vec<u8>, Stri
 
 async fn read_body(res: reqwest::Response) -> Result<Vec<u8>, String> {
     let (status, bytes) = read_all(res).await?;
+    #[cfg(feature = "service")]
+    if status == 401 {
+        crate::worker::REFUSED.store(true, Ordering::SeqCst);
+    }
     if (200..300).contains(&status) {
         Ok(bytes)
     } else {
@@ -468,14 +454,8 @@ pub(crate) mod tests {
             });
             url
         };
-        let target = reqwest::Url::parse("https://relay.invalid/").unwrap();
-        let wants_password = proxy("407");
-        assert!(proxy_works(&proxy("200"), &target) && proxy_works(&wants_password.replace("//", "//user:pw@"), &target));
-        assert!(!proxy_works(&wants_password, &target) && !proxy_works(&proxy("403"), &target) && !proxy_works("http://127.0.0.1:9", &target) && !proxy_works("socks5://127.0.0.1:9", &target));
-        seen.lock().unwrap().clear();
-
         ROUTES.lock().unwrap().insert("https://relay.invalid".into(), (Instant::now(), Some(proxy("200"))));
-        assert!(tauri::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
+        assert!(crate::shell::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
         assert_eq!(seen.lock().unwrap().first().map(String::as_str), Some("CONNECT relay.invalid:443 HTTP/1.1"));
         assert_eq!(route("http://127.0.0.1:1/"), None, "plain addresses (tests) go directly");
 
@@ -494,7 +474,7 @@ pub(crate) mod tests {
     fn signed_request_is_accepted_by_verify_request() {
         let key = tether_trust::generate_key();
         let (server, handle) = one_shot(key.verifying_key());
-        let out = tauri::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket?x=1", br#"{"note":"hi"}"#.to_vec(), "application/json"));
+        let out = crate::shell::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket?x=1", br#"{"note":"hi"}"#.to_vec(), "application/json"));
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, p, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), p.as_str(), b.as_slice()), ("POST", "/api/admin/diag-ticket?x=1", &br#"{"note":"hi"}"#[..]));
@@ -508,7 +488,7 @@ pub(crate) mod tests {
             n => (left.store(n - 1, Ordering::SeqCst), (429, b"busy".to_vec())).1,
         });
         let key = tether_trust::generate_key();
-        assert_eq!(tauri::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
+        assert_eq!(crate::shell::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/proposals/policy")).unwrap(), b"[]");
         let sigs: std::collections::BTreeSet<String> = seen.lock().unwrap().iter().map(|s| s.2.clone()).collect();
         assert_eq!(sigs.len(), 3, "each one signed anew");
     }
@@ -523,7 +503,7 @@ pub(crate) mod tests {
         let data: Vec<u8> = (0..600_000u32).map(|i| i as u8).collect();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let s2 = seen.clone();
-        let out = tauri::async_runtime::block_on(admin_upload(&server, &key, "/api/admin/release/stable/x/a.exe", data.clone(), "application/octet-stream", move |n| s2.lock().unwrap().push(n)));
+        let out = crate::shell::async_runtime::block_on(admin_upload(&server, &key, "/api/admin/release/stable/x/a.exe", data.clone(), "application/octet-stream", move |n| s2.lock().unwrap().push(n)));
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, _, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), b == data), ("PUT", true));
@@ -543,7 +523,7 @@ pub(crate) mod tests {
         });
         let key = tether_trust::generate_key();
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(admin_download(&server, &key, "/api/admin/diag/AAAAAAAA", Duration::from_secs(600)));
+        let r = crate::shell::async_runtime::block_on(admin_download(&server, &key, "/api/admin/diag/AAAAAAAA", Duration::from_secs(600)));
         assert_eq!(r.unwrap_err(), NO_ANSWER);
         assert!(t.elapsed() < QUICK + Duration::from_secs(2), "{:?}", t.elapsed());
         hold.join().unwrap();
@@ -555,7 +535,7 @@ pub(crate) mod tests {
             drop(s);
         });
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket", b"{}".to_vec(), "application/json"));
+        let r = crate::shell::async_runtime::block_on(admin(&server, &key, "POST", "/api/admin/diag-ticket", b"{}".to_vec(), "application/json"));
         assert_eq!(r.unwrap_err(), NO_ANSWER);
         assert!(t.elapsed() < QUICK + Duration::from_secs(2), "{:?}", t.elapsed());
         hold.join().unwrap();
@@ -587,7 +567,7 @@ pub(crate) mod tests {
     fn put(server: &str, body: Vec<u8>) -> (Result<Vec<u8>, String>, Duration) {
         let key = tether_trust::generate_key();
         let t = Instant::now();
-        let r = tauri::async_runtime::block_on(admin_upload(server, &key, "/api/admin/release/stable/x/a.exe", body, "application/octet-stream", |_| {}));
+        let r = crate::shell::async_runtime::block_on(admin_upload(server, &key, "/api/admin/release/stable/x/a.exe", body, "application/octet-stream", |_| {}));
         (r, t.elapsed())
     }
 
@@ -655,7 +635,7 @@ pub(crate) mod tests {
             std::thread::sleep(STALL + Duration::from_secs(3));
         });
         let t = Instant::now();
-        let r = tauri::async_runtime::block_on(file(&server, "/download/stable/x/a.exe"));
+        let r = crate::shell::async_runtime::block_on(file(&server, "/download/stable/x/a.exe"));
         assert!(r.unwrap_err().contains("stopped sending"));
         assert!(t.elapsed() < STALL + Duration::from_secs(2), "{:?}", t.elapsed());
         h.join().unwrap();
@@ -676,7 +656,7 @@ pub(crate) mod tests {
             write!(s, "HTTP/1.1 307 X\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let key = tether_trust::generate_key();
-        let e = tauri::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/status")).unwrap_err();
+        let e = crate::shell::async_runtime::block_on(admin_quick(&server, &key, "/api/admin/status")).unwrap_err();
         assert!(e.contains("HTTP 307") && e.contains("redirects"), "{e}");
         h.join().unwrap();
         assert!(target.accept().is_err(), "the redirect target was contacted");
@@ -685,7 +665,9 @@ pub(crate) mod tests {
     #[test]
     fn errors_are_explained() {
         let e = explain(401, "signature does not match");
-        assert!(e.contains("ADMIN_PUB_KEY") && e.contains("HTTP 401: signature does not match"));
+        // The service signs with a person's key, and its pages cannot change the list of relays.
+        assert!(e.contains(if cfg!(feature = "service") { "this account's signature" } else { "ADMIN_PUB_KEY" }) && e.contains("HTTP 401: signature does not match"));
+        assert_eq!(explain(401, "request signed for another relay").contains("Status and relays"), cfg!(feature = "desktop"));
         assert!(explain(409, "published release: stable/x 1.0 is in latest.json").starts_with("The relay keeps the published release."));
         assert!(explain(409, "serial must be greater").contains("newer version"));
         // v2 signatures: each reason names what to do, not the admin key or the clock.

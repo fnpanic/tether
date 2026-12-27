@@ -79,7 +79,7 @@ function Check({ c, lang, hint = true }: { c: ReportCheck; lang: Lang; hint?: bo
 type Ask = "link" | "unlink" | "remove";
 
 /** Who this agent is linked to, and the team actions on it: confirm a claim (link), unlink, remove.
- *  The actions show only in the host list (a session window has no `team.me`), so their texts are English.
+ *  The actions show only in the host list (a session window has no `team.me`).
  *  Nothing links by itself: a member with write decides, after one explicit confirmation. */
 function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: StatusHostReply | null; nameOf?: (id: string) => string | undefined; holderOf?: (id: string) => StatusSummary | "conflict" | undefined; ask: Ask | null; setAsk: (a: Ask | null) => void }) {
   const write = useHosts((s) => !!s.team.me?.write);
@@ -103,22 +103,22 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
   };
   const what: Record<Ask, { title: string; text: string; warn?: string; button: string; go: () => void }> = {
     link: {
-      title: `Link this agent to ${clip(st.claim ?? "", 32)}?`,
-      text: `Health reports from ${agentHost} (enrolled ${day(rep?.enrolled) || "at an unknown time"}) will show on ${claimName || clip(st.claim ?? "", 32)}. The agent's claim is not proof: confirm only if this is that computer.`,
-      warn: differs ? `The agent calls its computer “${agentHost}”, but this host is “${claimName}”. Check that they are the same computer.` : undefined,
-      button: "Link",
+      title: t("link.ask", { id: clip(st.claim ?? "", 32) }),
+      text: t("link.text", { host: agentHost, day: day(rep?.enrolled) || t("link.unknown"), name: claimName || clip(st.claim ?? "", 32) }),
+      warn: differs ? t("link.differs", { host: agentHost, name: claimName }) : undefined,
+      button: t("link.do"),
       go: () => run("team_status_link", { uuid: s.uuid, tetherId: st.claim }),
     },
     unlink: {
-      title: `Unlink health from ${clip(label(h), 64)}?`,
-      text: "The link and the agent's claim are removed. The agent keeps reporting, as a host of its own, and cannot claim a Tether ID again until a team member allows a new claim.",
-      button: "Unlink",
+      title: t("unlink.ask", { name: clip(label(h), 64) }),
+      text: t("unlink.text"),
+      button: t("unlink.do"),
       go: () => run("team_status_unlink", { uuid: s.uuid }),
     },
     remove: {
-      title: `Remove ${clip(label(h), 64)} from health monitoring?`,
-      text: "Its enrolment, link and stored reports are deleted on every server. If the agent on that computer still holds a valid enrolment token it enrols again by itself, and comes back as an agent that is not linked to any host. Uninstall the agent there, or ask an admin to revoke the token. Tether on that computer enrols it again while its policy says install; to remove the agent, use the session menu or change the policy.",
-      button: "Remove",
+      title: t("health.remove.ask", { name: clip(label(h), 64) }),
+      text: t("health.remove.text"),
+      button: t("agent.ask.remove.do"),
       go: () => run("team_status_remove", { uuid: s.uuid }),
     },
   };
@@ -127,39 +127,38 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
       {st.claim && (
         <div data-testid="health-claim" className="mt-2 rounded-xl bg-parchment px-3 py-2 text-footnote">
           <div className="break-words text-ink">
-            Claims to be <span className="font-mono">{clip(st.claim, 32)}</span>
-            {claimName && ` (${claimName})`}. Confirm only if this is that computer.
+            {t("claim.1")} <span className="font-mono">{clip(st.claim, 32)}</span>
+            {claimName && ` (${claimName})`}{t("claim.2")}
           </div>
           <div className="mt-0.5 break-words text-muted">
-            Agent's host name {agentHost}
-            {rep?.enrolled ? ` · enrolled ${day(rep.enrolled)}` : ""}
+            {t("claim.host", { host: agentHost })}
+            {rep?.enrolled ? t("claim.enrolled", { day: day(rep.enrolled) }) : ""}
           </div>
           <Button size="sm" variant="secondary" className="mt-2" disabled={st.link !== "on"} onClick={() => setAsk("link")}>
-            <Link2 size={14} /> Link to this host
+            <Link2 size={14} /> {t("claim.link")}
           </Button>
-          {st.link === "disabled" && <div className="mt-1 text-muted">Only team members who may edit shared tags can link an agent.</div>}
+          {st.link === "disabled" && <div className="mt-1 text-muted">{t("claim.role")}</div>}
           {st.blocked && "conflict" in st.blocked && (
-            <div className="mt-1 text-muted">This host is in a link conflict: two agents are linked to it on different relays. Resolve that first (unlink or remove the one that is not this computer).</div>
+            <div className="mt-1 text-muted">{t("claim.conflict")}</div>
           )}
           {st.blocked && !("conflict" in st.blocked) && (
             <div className="mt-1 text-muted">
-              This host already has a linked health agent ({clip(st.blocked.host, 64)}
-              {st.blocked.at ? `, linked ${day(st.blocked.at)}` : ""}). Unlink that one first if this is its replacement.
+              {t("claim.taken", { host: clip(st.blocked.host, 64) + (st.blocked.at ? t("claim.linked", { day: day(st.blocked.at) }) : "") })}
             </div>
           )}
         </div>
       )}
       {st.conflict && st.linked && (
         <div data-testid="health-conflict" role="alert" className="mt-2 rounded-xl bg-parchment px-3 py-2 text-footnote text-danger">
-          Link conflict: this agent and another device are both linked to {clip(h.status?.tether_id ?? "", 32)} on different relays, so neither is shown on that host. Unlink or remove the one that is not that computer.
+          {t("claim.both", { id: clip(h.status?.tether_id ?? "", 32) })}
         </div>
       )}
       {st.dismissed && (
         <div data-testid="health-dismissed" className="mt-2 rounded-xl bg-parchment px-3 py-2 text-footnote text-muted">
-          <div>Link dismissed: this agent claims no host until a team member allows it again.</div>
+          <div>{t("claim.dismissed")}</div>
           {st.allow && (
             <Button size="sm" variant="secondary" className="mt-2" onClick={() => run("team_status_allow_claim", { uuid: s.uuid })}>
-              <RotateCcw size={14} /> Allow a new claim
+              <RotateCcw size={14} /> {t("claim.allow")}
             </Button>
           )}
         </div>
@@ -174,7 +173,7 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
           <span className="min-w-0 break-words">{linkedText(h, rep, st, day)}</span>
           {st.unlink && (
             <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setAsk("unlink")}>
-              <Unlink size={14} /> Unlink
+              <Unlink size={14} /> {t("unlink.do")}
             </Button>
           )}
         </div>
@@ -195,7 +194,7 @@ function LinkPart({ h, rep, nameOf, holderOf, ask, setAsk }: { h: Host; rep: Sta
           )}
           <div className="mt-6 flex justify-end gap-2">
             <Button variant="pearl" disabled={busy} onClick={close}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button variant={ask === "link" ? "primary" : "danger"} disabled={busy} onClick={what[ask].go}>
               {what[ask].button}
@@ -392,7 +391,7 @@ export function HealthSection({ h, reply, lang, nameOf, holderOf }: { h: Host; r
       )}
       {linkState(h, rep, write).remove && (
         <Button size="sm" variant="danger" className="mt-3" onClick={() => setAsk("remove")}>
-          <Trash2 size={14} /> Remove from health monitoring…
+          <Trash2 size={14} /> {t("health.remove")}
         </Button>
       )}
     </section>

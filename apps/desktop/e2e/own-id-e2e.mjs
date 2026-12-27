@@ -11,7 +11,7 @@ const TECH = process.env.TECH_EXE || "C:\\cargo-target\\watchdog\\debug\\tether.
 const HIDDEN = resolve(import.meta.dirname, "hidden-run.ps1");
 const CDP_PORT = 9251;
 const MSG = "That is this device's own ID: it cannot connect to itself.";
-const env = { ...process.env, TETHER_PROFILE: "watchdog-ownid", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };
+const env = { ...process.env, TETHER_LANG: "en", TETHER_PROFILE: "watchdog-ownid", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pages = (b) => b.contexts().flatMap((c) => c.pages());
 async function until(what, fn, timeout = 30000, every = 100) {

@@ -4,9 +4,11 @@ The contract between the technician app (`apps/desktop`), the customer module (`
 management app (`apps/manage`) and the relay service (`server/api`). Shared types and crypto live
 in `crates/tether-trust`; do not reimplement them.
 
-Base URL: `https://<relay>` (production `https://tether-desk.duckdns.org`). With several servers
+Base URL: `https://<relay>`. With several servers
 (compiled-in `TETHER_SERVER` list plus policy `servers.list`) clients use the first one that answers,
-the last one that answered first; every server must serve the same API and releases. Caddy routes:
+the last one that answered first; every server must serve the same API and releases. The policy, the
+server key list (from 0.8.0) and the release index are asked for on **every** server, and the highest
+validly signed serial wins, so a server with an old document hides nothing. Caddy routes:
 - `/api/*` → `tether-api` on `127.0.0.1:21120`
 - `/download/*` → static files in `/var/lib/tether-api/download/` (served by Caddy `file_server`;
   `latest.json` with `Cache-Control: no-cache`)
@@ -45,7 +47,7 @@ Response header `ETag: "<serial>"`; clients send `If-None-Match` and get `304` w
 The signed server key list (`404` if none was published), served and cached like the policy:
 `ETag: "<serial>"`, `If-None-Match` → `304`. Clients verify it with the admin keys
 (`serverkeys::KeyList::open`), reject a serial lower than the cached one or the stored floor
-(`serverkeys::accept`, `server-keys.serial`), fetch it before every policy check and cache it as
+(`serverkeys::accept`, `server-keys.serial`), fetch it with every policy check and cache it as
 `server-keys.json`. Clients stop reading after 16 KiB + 1 byte (`tether_trust::read_limited`); the
 policy is read the same way with its own limit. See
 [key-rotation.md](key-rotation.md).
@@ -262,17 +264,17 @@ leaves its nonce only when it succeeds.
 | `PUT /api/admin/download-page` | HTML (≤ 512 KiB) | `204`, stored as `download/index.html` |
 | `GET /api/admin/audit?since=<unix>&limit=<n>&device=<id or uuid>` | – | Session audit records (above), newest first. All optional: `since` (default 0), `limit` 1–5000 (default 1000), `device` matches `id` or `uuid` exactly (URL-encoded). Unknown parameter or bad value: `400`. One answer holds at most about 8 MiB of records; when older ones were left out for that, it carries the header `X-Audit-Truncated: 1` (the Sessions page of Tether Manage then names the relay). One read at a time for the whole relay (also of `GET /api/team/audit`): another waits up to 5 s, then gets `429 busy` with `Retry-After: 2`. |
 | `GET /api/admin/team-audit?since&until&actor&device&customer&event&limit&cursor` | – | The team audit log, oldest first, with the current chain head and the chain problems found: see [Team audit log](#team-audit-log). One read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 2`. |
-| `GET /api/admin/status` | – | `{version, disk_free, devices, policy_serial, server_keys_serial, release_generation, release_indexes: {<channel>: {serial, expires}}, uptime, last_prune: {time, files, bytes} \| null}` |
+| `GET /api/admin/status` | – | `{version, manage_entries, disk_free, devices, policy_serial, server_keys_serial, release_generation, release_indexes: {<channel>: {serial, expires}}, uptime, last_prune: {time, files, bytes} \| null}`; `manage_entries` `true` from 0.8.0: the relay reads team documents with [Tether Manage roles of key entries](#team-technician-endpoints) (`version` need not name a release) |
 | `DELETE /api/admin/status/<uuid>` | – | `204`: the device's pin (with its link or claim), last report and history are removed (journal line `status: pin of <uuid> removed by an admin`). `404` for an invalid or unknown uuid. `503` while `STATUS=off` or the status store is locked. See [Device status](#device-status-health-reports). |
 | `POST /api/admin/status/revoke` | `{"id":"<token id>","exp":<the token's exp>}` | `204`, also when the id is revoked already (the later `exp` is kept). `400 exp has passed` when `exp` is not in the future (an expired token is refused anyway; nothing is stored). The relay refuses that token from then on (`401 token revoked`); devices that enrolled with it stay enrolled. Kept in `status/revoked.json` until `exp`. `400` for a bad id or body, `507 too many revoked tokens` with 10 000 kept (expired ones leave within a minute), `503` as above. |
 | `GET /api/admin/status/revoked` | – | `{"<token id>":<exp>,…}`, the revocations that have not expired. |
 | `GET /api/admin/status/devices[?token=<id>][&after=<uuid>]` | – | The pins, sorted by uuid: `{"devices":[{"uuid","token","label","tether_id","claimed_id","linked_by","linked_at","linked_token","no_claim","customer","host","enrolled","last_seen"}],"next":"<uuid>" \| null}`; `customer` is `null` when none. Each request looks at no more than 1000 pins: `token` keeps only the pins enrolled with that token among them, so a page can be short or empty while `next` is set. `next`: pass it as `after` for the next page; `null` when no pin follows. `host` (the last full report's) and `last_seen` are `null` before the first post; `token` is `null` for pins from before token ids. `400` for an unknown parameter or a bad value. |
 | `PUT /api/admin/team` | a signed team document upload (≤ 360 KiB) or a plain team roster (≤ 64 KiB, below) | `204`. A signed upload: verified against `ADMIN_PUB_KEY` (`401` when not signed by one of its keys or the signature does not match), validated (`400`), serial above the stored one (`409 serial must be greater than the current team document's`); stored atomically as `team/team.json` (0600) exactly as received, and `team/roster.json` is deleted. A plain roster: validated (`tether_trust::team::Roster::validate`), stored atomically as `team/roster.json` (0600); `{"members":[]}` turns team access off; refused with `409` once a signed document was accepted (below). |
 | `GET /api/admin/team` | – | the plain roster (`{"members":[]}` when none), or the signed upload exactly as published |
-| `PUT /api/admin/proposals/<kind>` | `{"base":"<sha256 hex or empty>","note":"…","doc":<payload>}` (≤ 400 KiB) | A proposal ([below](#tether-manage-sessions-on-admin-routes)): `200 {"id":"<16 hex>"}`. `<kind>` `policy`, `team` or `release` (else `404`). `400` for a bad body, a `base` that is not 64 lower-case hex digits or empty, a `note` over 500 characters or with control characters other than line breaks, or a `doc` that would not pass a publish (`not a valid <kind>: …`; a release `doc` over 64 KiB as stored, or without a `files` list of names and SHA-256); `409 10 <kind> proposals are waiting: delete one first`. |
+| `PUT /api/admin/proposals/<kind>` | `{"base":"<sha256 hex or empty>","note":"…","doc":<payload>}` (≤ 400 KiB) | A proposal ([below](#tether-manage-sessions-on-admin-routes)): `200 {"id":"<16 hex>"}`. `<kind>` `policy`, `team` or `release` (else `404`). `400` for a bad body, a `base` that is not 64 lower-case hex digits or empty, a `note` over 500 characters or with control characters other than line breaks, or a `doc` that would not pass a publish (`not a valid <kind>: …`; a release `doc` over 64 KiB as stored, or without a `files` list of names and SHA-256); `409 10 <kind> proposals are waiting: delete one first`, `409 3 <kind> proposals of yours are waiting: delete one first` (from 0.8.0: at most 3 per author and kind). |
 | `GET /api/admin/proposals/<kind>` | – | `{"live":"<sha256 hex of what the relay serves now>" \| null,"proposals":[…oldest first]}`; each `{"id","kind","author":{"key_fingerprint","name","oid"?,"upn"?},"created","base","note","serial"?,"doc"}` (`doc` as stored, not parsed again), a file that cannot be read `{"id","unreadable":true}` (first). One list read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 1`. |
 | `DELETE /api/admin/proposals/<kind>/<id>` | – | `204`; `404` unknown; `403 only its author or a key holder may delete a proposal` (an unreadable one: a key holder or the admin signature) |
-| `POST /api/admin/audit-event` | `{"event":"export","what":"team-activity"\|"sessions"\|"devices","rows":<≤ 10 000 000>}` | `204`: Tether Manage's own export, written to the team audit log marked `self_reported`; `400` for anything else |
+| `POST /api/admin/audit-event` | `{"event":"export","what":"team-activity"\|"sessions"\|"devices","rows":<≤ 10 000 000>}`; from 0.8.0 also `{"event":"service-log","key":"<16 hex>","head":"<64 hex>","sig":"<std base64 of 64 bytes>"}` | `204`: Tether Manage's own export, or the head of the log a Tether Manage service keeps itself (`key`: the id of its log key as in `kid`, `head`: the hash of its newest line, `sig`: that key's signature over `tether-manage-log-v1\n<head>`; the relay checks only the form); written to the team audit log marked `self_reported`; `400` for anything else |
 
 The server refuses uploads that would leave less than 2 GiB free on the disk (`507`).
 
@@ -286,6 +288,11 @@ session: the signature with that one key, the nonce, the session's life (`401 se
 in again`), 120 requests a minute per key, failures counted against the address as on member
 routes, and the person's Tether Manage roles from the document in force. Any other request is
 checked against the admin keys as before.
+
+From 0.8.0 a **key entry** of the team document with `manage` (a local account, without an identity
+provider) reaches the same routes in the same way, its requests signed with the entry's own key and
+its `kid`. It has no session: it works until a key holder removes the entry, and with `oidc_only`
+only as a `service` entry. What follows about a session's request holds for it too.
 
 | Admin route | Auditor | Operator | PolicyEditor | Publisher | KeyHolder |
 | --- | --- | --- | --- | --- | --- |
@@ -310,15 +317,19 @@ a team document (a `TeamDoc`), both validated as a publish would be, or a releas
 of at most 64 KiB whose `files` lists at least one file, each with its `name` and its `sha256` as 64 hex
 digits; Tether Manage puts `{channel, app, platform, version, notes, where, files:[{name, sha256}]}`, never
 the files). Stored unsigned in `proposals/<kind>/<id>.json` (`0600`) with the author (the session's
-person, or `admin` for an admin signature, which is accepted too), the time, `base` and the
-document's `serial`; at most 10 per kind. A proposal is never served as live and never applied.
+person, the key entry, or `admin` for an admin signature, which is accepted too), the time, `base` and the
+document's `serial`; at most 10 per kind, 3 of them by one author (the admin key counts as one). A proposal is never served as live and never applied.
 `base` is the SHA-256 of the live document the proposer's draft was started from (`GET /api/policy`,
 `GET /api/admin/team`; empty: nothing, or not known; stated by the proposer, not checked); `live` in the `GET` answer is the same hash now, so a
-proposal whose `base` differs is stale. `DELETE`: its author (by `oid`), a KeyHolder session or the
+proposal whose `base` differs is stale. `DELETE`: its author (by `oid`, a key entry by its key), a KeyHolder or the
 admin signature. A file that cannot be read still counts toward the 10; the list names it by id
 and a key holder or the admin signature can delete it. Records: `proposal-put`
-(`{"kind","id","serial"}`), `proposal-delete` (`{"kind","id","serial","author_oid","same_person"}`:
-whether the remover proposed it; `{"kind","id","unreadable":true}` for an unreadable file).
+(`{"kind","id","serial"}`), `proposal-delete` (`{"kind","id","serial","author","author_key","author_oid","same_person"}`:
+the author's name, key id and `oid` (`null` without a sign-in), and whether the remover proposed it: `true` for
+the same `oid` or, for key entries, the same key, `false` for another person's, `null` when it is not known, because one
+or both signed with the admin key alone or only one of them signed in; `{"kind","id","unreadable":true}` for an
+unreadable file). Before 0.8.0 `same_person` was `false` where it is `null` now, and `author` and `author_key` were
+missing.
 
 ## Team (technician) endpoints
 
@@ -385,7 +396,12 @@ optional. `config` is there exactly when `oidc` is, signed by an admin key too, 
 characters. Every member entry must name `sbom`, `agent` and `customers` (`400 member <name>:
 <field> is required in a signed team document`): the plain roster's compatible defaults (`sbom` and
 `agent` true, `customers` `["*"]`) would give everything to an entry that forgot one, so they apply only
-to plain roster entries. `write`, `audit` and `service` default to false. Which parser answers is
+to plain roster entries. `write`, `audit` and `service` default to false. From 0.8.0 an entry may have
+`"manage":["operator","policy-editor"]`, one or more Tether Manage roles, each once: its key then reaches the
+[admin routes of these roles](#tether-manage-sessions-on-admin-routes) and is no team member, so
+`write`, `audit`, `sbom` and `agent` must be false and `customers` empty, and its name not `admin`
+(`400`). Leave the field out when there are none: versions before 0.8.0 refuse a document that has it
+([updates.md](updates.md#mixed-versions-and-the-order-of-updates)). Which parser answers is
 decided by the body's top level: a JSON object with a `team` field is a signed upload (and gets the
 signed upload's errors), anything else a plain roster. Customer patterns: `*` (every device, also those without a customer reference), a
 customer reference (1–32 of `A-Za-z0-9._-`, matched exactly, case-sensitive), or a customer reference
@@ -425,7 +441,8 @@ is checked by the viewer's desktop, not the relay: without it the session menu i
 monitoring agent…** is disabled and the desktop refuses the request; the host decides by its own
 policy ([health.md](health.md#in-a-session-technician)). A sign-in session with only Tether Manage
 roles gets `403 this sign-in has only Tether Manage roles` on every team route but `GET
-/api/team/me` and sign-out.
+/api/team/me` and sign-out, a key entry with `manage` `403 this key entry has only Tether Manage
+roles` on every team route but `GET /api/team/me`.
 
 **What the signature on the team document protects.** The document is signed with an admin key, not
 trusted because of the request that carries it: another relay, or a desktop or Manage reading
@@ -438,9 +455,9 @@ trust another admin key). The relay is trusted to enforce the permissions it ser
 | Method & path | Body | Result |
 | --- | --- | --- |
 | `GET /api/team/config` | no signature | The `config` envelope of the signed document as published (`{"payload","sig","key"}`, payload `{"serial","oidc"}`); verify it with the admin key, not the relay. `ETag: "<serial>"`, `304` on `If-None-Match`. `404 no sign-in configured` without a document with `oidc`. |
-| `POST /api/team/session` | `{"access_token":"<JWT>","key":"<std base64 of the member key>"}` (≤ 32 KiB), signed with that key, the header naming its `kid` | Staff sign-in ([below](#staff-sign-in-sessions-postdelete-apiteamsession)): `200` the session as `me` answers it; a refusal `{"reason","message"}` |
+| `POST /api/team/session` | `{"access_token":"<JWT>","key":"<std base64 of the member key>","manage_only"?:true}` (≤ 32 KiB), signed with that key, the header naming its `kid` | Staff sign-in ([below](#staff-sign-in-sessions-postdelete-apiteamsession)): `200` the session as `me` answers it; a refusal `{"reason","message"}` |
 | `DELETE /api/team/session` | – | Sign-out: the signing key's session ends (an expired one too), `204`; a roster key without a session: `204`, nothing changes |
-| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
+| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`, and for a key entry with Tether Manage roles `"manage":[…]`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
 | `GET /api/team/devices` | – | `[{uuid,id,profile,version,os,last_seen}]` newest first, from the heartbeats (no IP, no serials) |
 | `GET /api/team/tags` | – | `{"rev":<u64>,"doc":<JSON or null>,"updated_by":"<name>","updated_at":<unix>}`; `rev` 0, `doc` null, `updated_by` "" and `updated_at` 0 when none was stored |
 | `PUT /api/team/tags` | a JSON object (≤ 512 KiB), header `If-Match: <rev>` (decimal, quotes tolerated) | `200 {"rev":<new>}`. Member without `write`: `403`. Missing or bad `If-Match`, body not a JSON object: `400`. `rev` is not the current one: `409` with the current `{"rev","doc","updated_by","updated_at"}`. Too large: `413`. Stored atomically as `team/tags.json` (0600) with `rev + 1`, `updated_by` = the member's roster name. The relay does not look inside the document. |
@@ -466,7 +483,8 @@ token**: the token is the authorisation, the request signature the proof that th
 the key the session is bound to. The relay checks:
 
 - the request: a `Tether-Sig` with `kid` (required here), made by the key in the body, whose key
-  id `kid` names (`401`); the body exactly `{"access_token","key"}` (`400`);
+  id `kid` names (`401`); the body exactly `{"access_token","key"}`, from 0.8.0 with an optional
+  `"manage_only":true` (`400`);
 - the token: at most 16 KiB, three parts in strict base64url (no padding); header `alg` exactly
   `RS256` (the relay's choice; `none`, `HS256` or anything else refused) and a `kid` (a token
   without one matches no key); no `crit`; the signature over the exact signing input with the
@@ -481,6 +499,11 @@ the key the session is bound to. The relay checks:
   through `roles`: a role not in the table gives nothing, the permissions are the union of the
   mapped roles, `customers` the union of theirs and `*` when none names any; no mapped role:
   `403`; a token (`uti`) binds one key until it expires: another key presenting it gets `409`.
+
+With `manage_only` the session is for Tether Manage alone, whatever else the person may do: it keeps
+only the roles that give a Tether Manage role, gets `403` on every technician route, a person without such a role is
+refused (`403 no-role`), and the token gives no other session afterwards (`409 token-used`). A relay before
+0.8.0 answers `400`. The desktop does not send it.
 
 The session lasts until min(token `exp`, `TEAM_SESSION_MAX_MINUTES`, default 60, 1 to 1440); the
 desktop posts a fresh token before then. Its permissions are recomputed from the document in force
@@ -623,8 +646,8 @@ exports go to `POST /api/admin/audit-event` (`export` with `what` `team-activity
 `devices`).
 
 **Admin and Tether Manage records.** Every admin change is recorded with what changed (serials,
-ids, paths), never the documents, with the admin key (`"name":"admin"`) or the signed-in person as
-`actor`, refused ones too:
+ids, paths), never the documents, with the admin key (`"name":"admin"`), the signed-in person or the
+key entry as `actor`, refused ones too:
 
 | Event | Route | `detail` |
 |---|---|---|
@@ -637,8 +660,9 @@ ids, paths), never the documents, with the admin key (`"name":"admin"`) or the s
 | `custom-app-publish`, `custom-app-delete` | `PUT`, `DELETE /api/admin/custom/<id>` | `{"id","channel","expires"}` (never the link token); `{"id"}` |
 | `release-upload`, `release-index-publish`, `release-delete` | `PUT`, `DELETE /api/admin/release/<path>` | `{"path"}`; an index `{"channel","file","serial","expires"}` (rollouts and halts are in the index); `{"path"}` |
 | `proposal-put`, `proposal-delete` | `PUT /api/admin/proposals/<kind>`, `DELETE …/<kind>/<id>` | [above](#tether-manage-sessions-on-admin-routes) |
-| `admin-refused` | a route a session's roles do not allow and that has no event of its own | `{"route"}` |
+| `admin-refused` | a route the roles of a session or key entry do not allow and that has no event of its own | `{"route"}` |
 | `export` | `POST /api/admin/audit-event` (`self_reported`) | `{"what","rows"}` |
+| `service-log` | the same (`self_reported`) | `{"key","head","sig"}`: the head of a Tether Manage service's own log, as sent |
 
 Sign-in records (`sign-in`, `sign-in-refused`, `sign-out`, `session-ended`):
 [above](#staff-sign-in-sessions-postdelete-apiteamsession).
@@ -1237,7 +1261,7 @@ Payload (≤ 64 KiB):
    "signature":"<base64 of the .sig, as in latest.json>",
    "urls":["https://{relay}/download/stable/customer/windows-x86_64/TetherQS-0.5.24.exe"],
    "packed":{"encoding":"gzip","size":14600000,"sha256":"<64 hex>","urls":[
-     "https://tether-dl.thomas-schend.workers.dev/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz",
+     "https://cdn.example.workers.dev/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz",
      "https://{relay}/download/stable/customer/windows-x86_64/TetherQS-0.5.24.exe.gz"]},
    "notes":"…","mandatory":false,"minimumVersion":"","forced":false,"security":false,
    "rollout":{"start":1762527600,"steps":[[0,1],[3600,10],[21600,50],[86400,100]]},"halted":false}}}
@@ -1402,7 +1426,7 @@ the body is not read. `/metrics` reads no body.
 The patched `tiny_http` keeps accepting connections after an error, such as running out of file
 descriptors (upstream stopped for good); should its accept thread end all the same, `tether-api` exits
 and systemd starts it again. It (`server/api/patched/tiny_http`) gives every accepted connection a 30 s
-read timeout: a client that stalls in the request head or in a small body, and an idle kept-alive
+read and write timeout: a client that does not read its answer, stalls in the request head or in a small body, and an idle kept-alive
 connection, are dropped after 30 s (the proxy reconnects). It also starts a thread for every
 connection of a burst at once and really sends `Connection: close` (upstream dropped that header).
 It bounds the request head, which upstream let grow without end before any worker limit applied:

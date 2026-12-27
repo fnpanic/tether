@@ -3,7 +3,7 @@ import type { Evt } from "./ipc";
 import { lang } from "./lang";
 
 type Cb = (e: Evt) => void;
-const listeners: Record<string, Cb[]> = { session: [], cm: [] };
+const listeners: Record<string, Cb[]> = { session: [], cm: [], password: [] };
 
 /** A device key's fingerprint as the core formats it (pk_to_fingerprint). */
 const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0";
@@ -87,6 +87,9 @@ export const invites = {
   on: () => (q("invites") ? q("invites") === "locked" : state.options.invitations === "Y"),
 };
 
+/** The session window's saved switches. */
+const toggles: Record<string, boolean> = { "enable-file-copy-paste": true };
+
 let removed: [number, (typeof state.peers)[number]?] = [-1];
 
 export const mock = {
@@ -96,13 +99,19 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), installed: !!q("admin"), needs_admin: !!q("admin"), version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), proxy_notice: q("proxy") ?? "", installed: !!q("admin"), needs_admin: !!q("admin"), version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
       case "device_fingerprint":
         return FINGERPRINT as T;
       // Kept over a reload, as the core keeps it per computer.
       case "session_quality":
         sessionStorage.setItem("tether.mock.quality", String(a.quality));
         return undefined as T;
+      case "session_get_toggle":
+        return !!toggles[String(a.name)] as T;
+      case "session_toggle":
+        // The host answers a block with an event of its own; the test sends it.
+        if (/block-input$/.test(String(a.name))) return false as T;
+        return (toggles[String(a.name)] = !toggles[String(a.name)]) as T;
       case "session_quality_get":
         return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
       case "take_new_id":
@@ -174,7 +183,7 @@ export const mock = {
         }
         const who = state.peers.find((p) => p.id === a.peer) ?? (a.peer ? (await fleet()).peers.find((p) => p.id === a.peer) : undefined) ?? { hostname: String(a.peer ?? ""), username: "", platform: "Windows" };
         // `?main=1`: the host's main monitor is its second one.
-        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
+        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], can_block_input: true, current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
         setTimeout(() => emit("session", "fingerprint", { fingerprint: FINGERPRINT }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.
@@ -202,6 +211,11 @@ export const mock = {
         if (q("invites")) return { profile: "technician", serial: 1, group: null, values: { "connect.invitations": invites.on() ? "Y" : "N" }, locked: ["connect.invitations"], hidden: [], sources: ["profile"] } as T;
         return (ui ? { profile: "technician", serial: 1, group: null, values: { "ui.advanced": ui }, locked: ["ui.advanced"], hidden: [], sources: ["profile"] } : undefined) as T;
       }
+      case "language":
+        return (state.options["tether-language"] ?? "") as T;
+      case "set_language":
+        state.options["tether-language"] = String(a.language);
+        return (a.language === "de") as T;
       case "invites_enabled":
         return invites.on() as T;
       case "invites_switch":
@@ -372,6 +386,7 @@ export const mock = {
           policy: { serial: 12, group: "Reception desks Hamburg", sources: ["relay", "cache"] },
           relay: "relay-eu-west-1.support.example-company-name.com",
           proxy: "http://proxy.corp.example-company-name.internal:3128",
+          proxyNotice: q("proxy") ?? "",
           dns: { host: "relay-eu-west-1.support.example-company-name.com", addrs: ["203.0.113.10", "2001:db8::10"], ms: 4 },
           routes: [
             { url: "wss://relay-eu-west-1.support.example-company-name.com/ws/id", via_proxy: true, ok: true, error: "", ms: 229, at: t - 60 },

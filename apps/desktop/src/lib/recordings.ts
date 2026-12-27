@@ -1,5 +1,6 @@
 // Session recordings on this computer (src-tauri/src/recording.rs, docs/recording.md).
 import { formatId, inTauri, invoke } from "./ipc";
+import { decimal, t } from "./lang";
 
 export interface Recording {
   /** File name inside the recordings folder; the commands below take it. */
@@ -75,7 +76,7 @@ export function formatSize(bytes: number): string {
     v /= 1024;
     i++;
   }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+  return `${v < 10 ? decimal(v.toFixed(1)) : Math.round(v)} ${units[i]}`;
 }
 
 /** `0:42`, `12:05`, `1:02:09`; empty when unknown. */
@@ -90,14 +91,13 @@ export const peerLabel = (r: Recording) => r.peer_name || formatId(r.peer_id);
 
 /** Policy `recording.upload` + target, in words. */
 export function uploadText(mode: string, target: string, keepLocal: boolean): string {
-  if (mode !== "unc" && mode !== "https-put") return "Recordings stay on this computer.";
-  const where = target || "(no target set)";
-  const verb = mode === "unc" ? "Copied to" : "Uploaded to";
-  return `${verb} ${where} after each session.${keepLocal ? "" : " The local copy is deleted once uploaded."}`;
+  if (mode !== "unc" && mode !== "https-put") return t("recordings.local");
+  const where = target || t("recordings.notarget");
+  return t(mode === "unc" ? "recordings.copied" : "recordings.uploaded", { where }) + (keepLocal ? "" : t("recordings.uploaded.delete"));
 }
 
 /** Policy `recording.max-days` in words. */
 export function retentionText(days: string): string {
   const n = parseInt(days, 10);
-  return n > 0 ? `Deleted automatically after ${n} day${n === 1 ? "" : "s"}.` : "Kept until you delete them.";
+  return n > 0 ? t(n === 1 ? "recordings.days.1" : "recordings.days.n", { n }) : t("recordings.kept");
 }

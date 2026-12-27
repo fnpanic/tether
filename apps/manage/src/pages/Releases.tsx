@@ -3,10 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronRight, RefreshCw, Trash2, X } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { api, bytes, host, inTauri, invoke, target, visible, when, type RelayResult } from "../lib/ipc";
+import { api, bytes, host, inTauri, invoke, SERVICE, target, visible, when, type Device, type RelayResult } from "../lib/ipc";
+import { adoption } from "../lib/devices";
 import { idle, percent, track, type Progress } from "../lib/progress";
 import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
+import { isMe } from "../lib/roles";
 import { PublishSheet, RelayResults } from "../components/publish";
 import { CleanupSheet } from "../components/cleanup";
 import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, haltNote, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
@@ -219,7 +221,7 @@ function Overview() {
       </div>
       <ErrorText error={error} />
       {data?.errors.map((e) => <ErrorText key={e} error={e} />)}
-      <Table head={["Release", "Latest", ...servers.map(host), ""]} empty={data && !data.rows.length ? "No releases yet." : false}>
+      <Table head={["Release", "Latest", ...servers.map(host), ...(SERVICE ? [] : [""])]} empty={data && !data.rows.length ? "No releases yet." : false}>
         {data?.rows.map((row) => {
           const missing = row.relays.filter((r) => r.published !== row.latest);
           const source = row.relays.some((r) => r.published === row.latest);
@@ -234,16 +236,18 @@ function Overview() {
                   <Published r={r} latest={row.latest} />
                 </td>
               ))}
-              <td className="text-right">
-                {missing.length > 0 &&
-                  (source ? (
-                    <Button size="sm" variant="secondary" title="Publish to missing relays" aria-label="Publish to missing relays" onClick={() => setSync(row)}>
-                      Publish to missing
-                    </Button>
-                  ) : (
-                    <span className="block min-w-28 text-footnote text-muted">Not published anywhere: use Sign and publish</span>
-                  ))}
-              </td>
+              {!SERVICE && (
+                <td className="text-right">
+                  {missing.length > 0 &&
+                    (source ? (
+                      <Button size="sm" variant="secondary" title="Publish to missing relays" aria-label="Publish to missing relays" onClick={() => setSync(row)}>
+                        Publish to missing
+                      </Button>
+                    ) : (
+                      <span className="block min-w-28 text-footnote text-muted">Not published anywhere: use Sign and publish</span>
+                    ))}
+                </td>
+              )}
             </tr>
           );
         })}
@@ -737,10 +741,10 @@ export function Releases() {
 
   const target = fileName(kind, platform, version || "<version>");
 
-  if (!can("sign"))
+  if (SERVICE || !can("sign"))
     return (
       <>
-        <PageHeader title="Releases" sub="What each relay publishes. Signing and publishing new installers needs a key holder's keys." />
+        <PageHeader title="Releases" sub={`What each relay publishes. ${SERVICE ? "A key holder signs and publishes new installers, and stops a rollout, in Tether Manage on their PC." : "Signing and publishing new installers needs a key holder's keys."}`} />
         <ReleaseProposals />
         <Overview key={round} />
         <Rollouts key={`r${round}`} />
@@ -759,7 +763,7 @@ export function Releases() {
       {fromProposal && (
         <p className="mb-3 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the release proposal of {fromProposal.author.name}
-          {state.signin.upn && fromProposal.author.upn === state.signin.upn && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
+          {isMe(state.signin, fromProposal.author) && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
 . The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({visible(expect?.map((f) => f.name).join(", ") || "none")}).{" "}
           <span className="text-warn">
             {(fromProposal.doc as ReleaseDoc).where ? `Not verified: the proposer says the files are at “${visible((fromProposal.doc as ReleaseDoc).where)}”, and the SHA-256 values are the proposer's too.` : "Not verified: the SHA-256 values are the proposer's."} Take the files from the build run itself and compare them with its SHA256SUMS.
@@ -861,7 +865,7 @@ export function Releases() {
             setFile("");
             // A reviewed proposal is published now: it leaves the relays' list (as the person, when signed in).
             if (fromProposal && r.some((x) => x.ok)) {
-              removeProposal(fromProposal).catch(() => {});
+              removeProposal(fromProposal).catch((e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
               setFromProposal(null);
             }
             return r;
@@ -993,7 +997,9 @@ function Rollouts() {
   const [busy, setBusy] = useState("");
   const [results, setResults] = useState<{ title: string; note: string; results: RelayResult[] } | null>(null);
   const load = (ch = channel) => invoke<IndexView>("release_index", { channel: ch.trim() }).then(setView, (e) => setError(e.message));
-  useEffect(() => void load(), []);
+  const [devices, setDevices] = useState<{ list: Device[]; failed: number } | null>(null);
+  const loadDevices = () => api.devices().then((r) => setDevices({ list: r.devices, failed: r.failed.length }), () => setDevices(null));
+  useEffect(() => (void load(), void loadDevices()), []);
   const control = async (key: string, action: string, preset?: string) => {
     if (!view) return;
     // The channel of the table the button is in: the field may hold another one by now.
@@ -1028,20 +1034,21 @@ function Rollouts() {
             {view?.relays.map((r) => ` · ${host(r.server)}: ${r.error ? "error" : (r.serial ?? "none")}`).join("")}
           </p>
           {view?.relays.filter((r) => r.error).map((r) => <ErrorText key={r.server} error={`${host(r.server)}: ${r.error}`} />)}
-          {view?.stale && <ErrorText error="The release index has expired: devices show 'update information is out of date'. Unlock the keys to re-sign it." />}
-          {view?.days_left !== undefined && view.days_left < 7 && !view.stale && <p className="text-caption text-warn">The release index expires in {view.days_left} days; it is re-signed when you unlock the keys.</p>}
+          {view?.stale && <ErrorText error={`The release index has expired: devices show 'update information is out of date'. ${SERVICE ? "A key holder re-signs it by unlocking the keys on their PC." : "Unlock the keys to re-sign it."}`} />}
+          {view?.days_left !== undefined && view.days_left < 7 && !view.stale && <p className="text-caption text-warn">The release index expires in {view.days_left} days; it is re-signed when {SERVICE ? "a key holder unlocks the keys on their PC" : "you unlock the keys"}.</p>}
         </div>
         <div className="flex items-center gap-2">
           <TextField className="w-28" value={channel} onChange={(e) => setChannel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} aria-label="Channel" />
-          <IconButton label="Refresh" onClick={() => load()}>
+          <IconButton label="Refresh" onClick={() => (load(), loadDevices())}>
             <RefreshCw size={16} />
           </IconButton>
         </div>
       </div>
       <ErrorText error={error} />
-      <Table head={["Release", "Version", "Rollout", "Ramp", ""]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
+      <Table head={["Release", "Version", "Rollout", "Ramp and devices", ...(SERVICE ? [] : [""])]} empty={view && !view.entries.length ? "No signed release index on this channel yet: the next publish creates it." : false}>
         {view?.entries.map((e) => {
           const [kind, platform] = e.key.split("/") as [Kind, Platform];
+          const n = devices && adoption(devices.list, e.key, e.version, Date.now() / 1000);
           return (
             <tr key={e.key}>
               <td>
@@ -1052,25 +1059,39 @@ function Rollouts() {
                 <Badge tone={e.halted ? "danger" : e.percent >= 100 || e.security ? "ok" : "warn"}>{rolloutState(e)}</Badge>
                 {e.cdn && <span className="ml-2 text-footnote text-muted">CDN</span>}
               </td>
-              <td className="text-footnote text-muted">{e.security ? "–" : `${describeRamp(e.steps)} from ${when(e.start)}`}</td>
-              <td>
-                <div className="flex flex-col items-end gap-1">
-                  {e.halted ? (
-                    <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "resume")}>
-                      Resume
-                    </Button>
-                  ) : (
-                    <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "halt")}>
-                      Halt
-                    </Button>
-                  )}
-                  {!e.security && e.percent < 100 && (
-                    <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => control(e.key, "ramp", "now")}>
-                      Everyone now
-                    </Button>
-                  )}
-                </div>
+              <td className="text-footnote text-muted">
+                {e.security ? "–" : `${describeRamp(e.steps)} from ${when(e.start)}`}
+                {n && (
+                  <>
+                    <p title="Devices of every channel that checked in during the last 24 hours">
+                      {n.on} of {n.of} devices on it or newer (24 h){n.staged > 0 && ` · ${n.staged} staged`}
+                      {n.silent > 0 && ` · ${n.silent} too old to report`}
+                    </p>
+                    {n.failed > 0 && <Badge tone="warn">{n.failed} failed</Badge>}
+                    {devices.failed > 0 && <p className="text-warn">Without the devices of {devices.failed} relay{devices.failed === 1 ? "" : "s"}</p>}
+                  </>
+                )}
               </td>
+              {!SERVICE && (
+                <td>
+                  <div className="flex flex-col items-end gap-1">
+                    {e.halted ? (
+                      <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "resume")}>
+                        Resume
+                      </Button>
+                    ) : (
+                      <Button size="sm" disabled={!!busy} onClick={() => control(e.key, "halt")}>
+                        Halt
+                      </Button>
+                    )}
+                    {!e.security && e.percent < 100 && (
+                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => control(e.key, "ramp", "now")}>
+                        Everyone now
+                      </Button>
+                    )}
+                  </div>
+                </td>
+              )}
             </tr>
           );
         })}
@@ -1087,7 +1108,7 @@ function Rollouts() {
           </div>
         </Modal>
       )}
-      <CdnSettings />
+      {!SERVICE && <CdnSettings />}
     </section>
   );
 }
