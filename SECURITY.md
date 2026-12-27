@@ -32,7 +32,7 @@ is left.
 2. **Endpoint ↔ relay node** (Caddy/nginx, hbbs, hbbr, TURN, tether-api): TLS on 443. The relay
    sees metadata, not content. hbbs is trusted to vouch for host keys (it signs them with the
    server key), which is the one place a relay node is trusted with more than availability.
-3. **Admin PC ↔ everything**: the admin key signs policies, server key lists, team documents and
+3. **Admin PC ↔ everything**: the admin key signs policies, server key lists, team documents, access lists and
    custom apps; the updater key signs code. Clients verify both against compiled-in public keys.
 4. **Browser ↔ Tether Manage as a service ↔ relays** (optional): HTTPS from the office network or VPN only. The service acts at the
    relays for the people signed in, with their roles; the relays refuse it every signing route
@@ -49,7 +49,7 @@ is left.
 | Malicious customer (host side) | Show fake content; record their own screen; keep what the technician sends (files, clipboard); put content into the technician's clipboard while clipboard sync is on; read files the technician copies while file copy is on | Inject keyboard or mouse input into the technician's PC (input messages flow from viewer to host only); read files the technician does not send | The host is the trusted endpoint for what it shows; treat files and clipboard from a host as untrusted |
 | Compromised relay host **without** the server key (hbbr only, Caddy, TURN) | See IPs, timing, sizes, host IDs; drop or delay traffic; serve stale downloads | Decrypt or alter session content (session keys are sealed to the host's ephemeral key; [docs/encryption.md §8](docs/encryption.md#8-who-can-decrypt-who-can-attack)); forge policies, key lists or updates (admin/updater signatures) | Denial of service; metadata; legacy TCP tunnels (W2) and version-0 sessions with non-Tether peers (W1) are readable |
 | Compromised tether-api (or the relay's data folder) | Withhold or falsify what it serves: policy, release and monitor indexes it can only withhold or replay within their signed validity; refuse or accept enrolments, link or unlink devices in its own store and show false health; with control of its hbbs lookup answer, make any Tether proof pass there, so an attacker's agent shows on a host row that has no agent yet; admit anyone as a team member on itself; replay a staff sign-in token it received at another relay of the deployment within the token's lifetime ([Team access](#team-access)) | Give anyone team rights at another relay (the team document is admin-signed); make a client install or run anything not in an admin-signed index and signed with the updater key; start an agent install where the signed policy does not ask for it; forge or replay the session message (it is end to end in the session) | False health on its own rows; denial of service ([Device status](#device-status-health-reports)) |
-| Compromised hbbs **with** the server key | Everything above, plus sign any key for any ID | Decrypt past or running sessions (forward secrecy) | **Undetected man-in-the-middle of new sessions** by impersonating hosts: no host-key pinning and no viewer authentication ([docs/encryption.md](docs/encryption.md#active-attacks-with-the-server-key)). Mitigated only by keeping the key secret, hardening and monitoring the relays, and rotating the key on suspicion ([key rotation](docs/key-rotation.md)) |
+| Compromised hbbs **with** the server key | Everything above, plus sign any key for any ID | Decrypt past or running sessions (forward secrecy) | **Undetected man-in-the-middle of new sessions** by impersonating hosts: no host-key pinning, and a viewer proves who it is only with an [access list](#access-list-10) ([docs/encryption.md](docs/encryption.md#active-attacks-with-the-server-key)). Mitigated only by keeping the key secret, hardening and monitoring the relays, and rotating the key on suspicion ([key rotation](docs/key-rotation.md)) |
 | Network attacker (Wi-Fi, ISP, LAN) | See IPs, timing, TLS record sizes, SNI; block traffic | Read rendezvous or session data (TLS with verified certificates, no unverified fallback, then end-to-end encryption); answer as a LAN host without its signed key | Denial of service |
 | TLS-inspecting corporate proxy | Read the rendezvous signalling (IDs, machine uuids, device public keys, connect requests) and the clear handshake at the start of each relay stream | Decrypt session content (except W1, W2) or swap the host key without the server key | With a stolen server key, the MITM above. Clients behind one proxy share an IP as hbbs sees it, which matters for the `RegisterPk` key replacement in [docs/encryption.md](docs/encryption.md#related-replacing-a-hosts-key-at-hbbs-without-the-server-key) |
 | Local malware on the host | Read the screen and input like any program; read the config (device key, permanent password hash, which is password-equivalent); use Tether's IPC as the user; sign Tether proofs for this user's own Tether ID (it can read the key); without Tether's service, swap the staged agent before the elevation prompt or break the install over the pipe | – (endpoint security is out of scope). It cannot get an elevated program started without someone approving the Windows prompt, which then shows the swapped file's (other or missing) publisher, and the genuine agent installs only its own verified copy | Full compromise of that host's sessions |
@@ -91,7 +91,8 @@ compromise that reaches content.
 | Windows session | A Windows host with several signed-in users asks the viewer which session to show. Until a valid answer it sends no picture, sound or clipboard and drops input and every other request that would start something; a session it cannot switch to closes the connection. Every login names the session it runs in, and the viewer shows nothing until that is the chosen session with the same user, or the technician accepts the other one; after a choice the viewer's core also holds back clipboard, copied files and sound, both ways, from the start of every later connection until the window has compared. A 0.6.3 host names only the user and does not wait: two sessions of the same user cannot be told apart when it does not ask. | core `server/connection.rs` (`wait_windows_session`, `is_allowed_before_windows_session`), `client/io_loop.rs` (`windows_held`), `src/lib/winsession.ts` |
 | Other ways in | Bearer secrets, not identities. Resume ticket: a connection with the session's key and `companion_secret` skips password and Accept, **not 2FA**. It is valid while the session's connection runs (that connection is closed when the new one is authorised, so a session never runs on two) and for 120 s after it dropped; not after either side ended the session on purpose (Disconnect on the host, closing the host's connection window or ending its process, closing the viewer). The resumed connection keeps the permissions the host user last set. A file-transfer companion of a running session whose file permission is on skips password and Accept the same way. Switching **Transfer files** off ends the running file transfers of that connection (its companions, or the file-transfer connection itself) in both apps, and the host refuses file actions and incoming file data on a file-transfer connection whose file permission is off and stops the files it was sending, so a transfer started before the switch does not finish after it. With that permission off (also while the session may still resume), a file transfer with the session's key needs Accept, whatever password or secret it brings; a host that takes passwords only refuses it. The host checks this again after the 2FA code, because the permission can be switched off while the code is awaited. A client that uses another session key is a new connection and needs a password valid at that moment. A trusted-device token skips 2FA; upstream's recent-session rule accepts the session's one-time password until 30 s after the session's last traffic, not after the host's connection window was closed. A server-key MITM learns `companion_secret`. | core `server/connection.rs` (`resume_of_authed_session`, `resume_register`, `resume_forget`, `cm_lost`, `RESUME_WINDOW`, `is_file_transfer_of_authed_session`, `is_file_transfer_of_session_with_files_off`, `is_recent_session`, `send_logon_response_and_keep_alive`), [docs/encryption.md §6](docs/encryption.md#6-password-authentication) |
 | Brute-force protection | Failed logins are counted per IP and per IPv6 /64, /56 and /48 prefix: more than 6 in a minute are throttled, more than 30 (IPv6 prefixes: 60/80/100) blocked. Counters live in memory and reset on host restart. For relayed sessions the IP is the one hbbs reports. The one-time password rotates after 10 consecutive failures. | core `server/connection.rs` (`LOGIN_FAILURES`, `check_failure`) |
-| Identity verification | Viewers see whether the session is end-to-end encrypted and which path it uses, and can hover the shield for the host key's fingerprint. A device shows its own fingerprint in the same form (Tether: Settings › Security; TetherQS: Help), so the two can be compared over the phone; the comparison is up to the people, and the viewer does not remember host keys between sessions. The host cannot verify the viewer: its ID and name are self-reported. | `Session.tsx`, `client/io_loop.rs` |
+| Identity verification | Viewers see whether the session is end-to-end encrypted and which path it uses, and can hover the shield for the host key's fingerprint. A device shows its own fingerprint in the same form (Tether: Settings › Security; TetherQS: Help), so the two can be compared over the phone; the comparison is up to the people, and the viewer does not remember host keys between sessions. Without an access list the host cannot verify the viewer: its ID and name are self-reported. | `Session.tsx`, `client/io_loop.rs` |
+| Access list (1.0) | None: off until a key holder publishes one. Then the host checks which technician key connects, by its own admin-signed copy ([below](#access-list-10)). | core `src/tauri_ui/access.rs`, `tether_trust::access` |
 
 ## Central management (0.3)
 
@@ -288,6 +289,39 @@ refused tokens a minute per key; requests without `kid` (desktops before 0.7.0) 
 every key entry outside the state lock, at most two at a time (`429 busy` beyond); at most 2 000
 entries and 256 KiB per document (a plain roster 500 and 64 KiB), 5 000 sessions; body limit 512 KiB
 (tags); `team/team.json`, `team/sessions.json` and `team/tags.json` are `0600`.
+
+### Access list (1.0)
+
+The admin-signed access list (`tether_trust::access`) says which technician keys may connect to which policy groups, and how
+strict each kind of computer is: `off`, `accept` or `required`
+([management.md](docs/management.md#who-may-connect-to-which-computer)). The proof is described in
+[encryption.md](docs/encryption.md#7-what-each-side-knows-about-the-other).
+
+- **The host decides alone.** Relays, hbbs and Tether Manage as a service cannot admit anybody. All ways in (relay, WebRTC,
+  LAN; password, one-time password, Accept, resume, file transfer) pass one check directly before a session starts. An app
+  build that forgot to set the check refuses every session.
+- **An additional condition**, never instead of the password, 2FA or Accept. A stolen key file alone opens nothing.
+- **Removal** reaches a host at its next policy check (15 minutes by default) or with the login of a colleague who has the
+  newer list, and ends running sessions that no longer pass. If **all** relays hold it back and no such colleague
+  connects, it does not arrive; there is no expiry date, so that nobody is locked out by a date.
+- **No way back:** a host refuses a list with a lower serial than it had. If its copy is damaged or signed by a key it
+  no longer trusts, the last strictness stays, with nobody listed. The local machine policy cannot change the list.
+- **What the card says:** "Verified: name, organisation" comes only from the list. For a listed person the name and picture
+  the app sent are not shown. Everybody else gets the warning that the name is not verified.
+
+What it does not do:
+
+- Hosts before 1.0 check nothing.
+- With `accept` a user can still be talked into a click.
+- On Windows without the service, on macOS and in TetherQS the person at the computer can weaken their own computer
+  (delete the stored list, run another program), not others.
+- The key file of the technician's app is not in the operating system's credential store. Malware on that PC can
+  use or copy it; the entry must then be removed and the app get a new key.
+- An administrator of a host can have left other ways in.
+- What hosts report about the list (Tether Manage, **Devices**) comes through the relays and is not evidence.
+- The list is public. It shows the organisation's name, the number of entries, group patterns and strictness. Keys are hashed
+  and names encrypted with a key derived from the person's public key, so only who has that public key can read the
+  name: a computer the person connects to, or an administrator.
 
 ### Tether Manage as a service (0.8.0)
 
@@ -976,11 +1010,11 @@ Update the status here and there together.
 | W3 | The trusted server key and custom server are local options (UI only with `settings.server`; a machine admin always) | fixed in 0.5.23 |
 | W4 | Rendezvous/relay endpoints given as IP addresses used plain `ws://` | fixed in 0.5.23 |
 | W5 | hbbs/hbbr WebSocket ports 21118/21119 bound all interfaces; reached directly (no host firewall) they took client-sent IP headers and had no TLS | fixed, deployed 2026-11-07 |
-| W6 | Host authenticity rests on hbbs and the server key (no pinning, no viewer key); fingerprints can be compared by hand | open — by design today |
+| W6 | Host authenticity rests on hbbs and the server key (no pinning); fingerprints can be compared by hand | open — by design today; from 1.0 a host with an access list set to `required` does not let such a man in the middle in |
 | W7 | Connecting by IP address skipped the handshake and the refusal | fixed in 0.5.23: refused |
 | W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule); with the replaced key a Tether proof for that ID passes too ([Device status](#device-status-health-reports)) | over UDP a registered key is never changed; over TCP/WebSocket closed by `HOST_KEYS=enforce` (0.7.2: a changed key needs an approval signed with the admin key); open while a relay runs the default `count`, which accepts and reports it |
 | W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in 0.5.24 (trusted-comment check, signed release index with serial floor); 0.5.25 accepts nothing else |
-| W10 | macOS direct listener is not limited to the local subnet | open |
+| W10 | macOS direct listener is not limited to the local subnet | open; from 1.0 the access list is checked there too |
 | W11 | Traffic analysis: frame sizes and keystroke timing visible to relay and proxy | open |
 | W12 | A captured challenge response allows offline password guessing | open |
 | W13 | Audit records are unauthenticated and can be forged | open — by design today |
@@ -1000,7 +1034,7 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
   Endpoint security is out of scope.
 - The ID ↔ IP registry on the relay is metadata visible to the relay operator. Self-host the relay
   to keep it in-house.
-- Host authenticity rests on hbbs and the server key: no host-key pinning, no viewer identity key
+- Host authenticity rests on hbbs and the server key: no host-key pinning
   ([docs/encryption.md](docs/encryption.md#active-attacks-with-the-server-key)).
 - hbbs lets a registration over TCP/WebSocket with an ID's uuid from the same IP replace that
   ID's key (upstream rule; over UDP no longer); the uuid is not secret

@@ -19,6 +19,7 @@ the change, signs and publishes. Have at least two key holders: every publish, a
 | | Tether Manage on the PC (default) | Service |
 | --- | --- | --- |
 | Keys, signing, publishing, stopping a rollout, key rotation, custom apps, download page, CDN, cleaning up releases | Yes | No |
+| [Who may connect to which computer](management.md#who-may-connect-to-which-computer) (1.0) | Yes | Shown only |
 | Reading, diagnostics tickets, proposals for policy, team and releases ([Proposals](management.md#proposals)) | Yes | Yes, by role |
 | People | One at a time | Several at once, at most 20 |
 | Sign-in | Passphrase, or Microsoft Entra ID | A local account: password and a code from an authenticator app. Not Entra yet |

@@ -11,8 +11,22 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 Update the relays first, then Tether Manage, then the apps.
 
-- Relay: stores and serves the signed access list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the
-  hosting process of a computer reports about it (`access` in the device list). Without a list nothing changes.
+#### Who may connect to which computer
+- An access list, signed in Tether Manage, says which technicians may connect to which groups of computers. The computer
+  checks it itself, also in the local network; the relays cannot let anybody in. It comes on top of the password or
+  Accept. Off until a list is published: without one nothing changes.
+- Three settings, for Tether, TetherQS and single groups: everybody as before; listed staff, others only after Accept; only
+  listed staff. Computers before 1.0 check nothing.
+- Tether Manage > Team: areas per technician, what a stricter setting means before it is signed, how many computers
+  report the list. "Only listed staff" needs the present list on every relay and two keys for everything.
+- **Remove technician** takes a person out of the team and the access list in one step. Computers refuse them, or ask for
+  Accept, after their next policy check, and end a running session.
+- The Accept card and the connection window say "Verified: name, organisation" for listed technicians, and when a
+  computer is not in the person's area. For everybody else the warning stays.
+- Tether: Settings > Security shows which computers you may connect to. A refusal names the fingerprint to give to your
+  administrator.
+- Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
+  computer reports about it (`access` in the device list).
 
 ### 0.8.0 (in work)
 

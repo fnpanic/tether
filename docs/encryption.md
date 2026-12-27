@@ -301,13 +301,30 @@ or from a direct-IP session to a non-Tether host
 ([W12](#w12-offline-guessing-from-a-captured-challenge-response)).
 
 None of this stops a relayed man-in-the-middle (section 8): the challenge response, the 2FA code
-and the Accept click are all things a MITM can pass through, and it learns the `companion_secret`.
+and the Accept click are all things a MITM can pass through, and it learns the `companion_secret`. The proof of an
+[access list](#7-what-each-side-knows-about-the-other) (from 1.0) cannot be passed through: a host set to "Only listed staff"
+refuses the MITM. The viewer is not protected by it: a MITM can still pretend to be the host towards the technician.
 
 ## 7. What each side knows about the other
 
 - The viewer verifies the host (sections 3 and 5) but only as far as hbbs vouches for the host's
   key.
-- The host does **not** cryptographically verify the viewer. The viewer's ID and name in
+- **From 1.0, with an [access list](management.md#who-may-connect-to-which-computer), the host verifies the technician's
+  key.** Without a list nothing in this point happens.
+  - Both ends compute the same 32 bytes that name this one encrypted connection
+    (`access::binding`, `src/tauri_ui/access.rs`):
+    `SHA-256(SHA-256(SignedId.id) ‖ SHA-256(asymmetric_value ‖ symmetric_value ‖ kx_version))`. `SignedId` holds the
+    host's ID, its ephemeral key and, on WebRTC, its DTLS fingerprint; the rest is the viewer's answer to it.
+  - The host says in `Hash.tether_staff` that it understands proofs. The technician's app answers in
+    `LoginRequest.tether_staff` with its public key and an Ed25519 signature over `"tether-connect-v1\n" ‖ binding`,
+    only on an encrypted connection and only if it holds an access list, which it hands over as well (up to 96 KiB).
+  - The host's key is new for each connection, so the proof is worth nothing on another one. A man in the middle with a
+    copied host key has to use an ephemeral key of its own: its proof fails at the real host.
+  - The host judges by its own copy of the admin-signed list, at login, again directly before the only line that lets a connection
+    in, and in open sessions whenever the list or its policy group changes. Resume ticket and file-transfer companion
+    also need the same key as the session. The proof never replaces the password, 2FA or Accept.
+  - Without a valid list from a known admin key, a host that had one keeps the last mode with nobody listed.
+- Without that proof the host does **not** cryptographically verify the viewer. The viewer's ID and name in
   `LoginRequest.my_id` / `my_name` are self-reported (`connection.rs:1496-1498` says so for the ID
   whitelist). The ID whitelist, the name in the Accept prompt and the audit log entries show what
   the viewer claims, not a proven identity. Access is granted by the password, 2FA and/or the
@@ -519,10 +536,10 @@ Status: fixed and deployed on both relays (2026-11-07, relay 0.5.23): hbbs/hbbr 
 
 ### W6. Host authenticity rests on hbbs and the server key
 
-No host-key pinning, no viewer identity key; comparing fingerprints is manual (section 7). Whoever holds the server
+No host-key pinning; comparing fingerprints is manual (section 7). Whoever holds the server
 key and can answer rendezvous requests can impersonate hosts and run a MITM. Section 8.
 
-Status: open — by design today.
+Status: open — by design today. From 1.0 a host with an access list set to "Only listed staff" does not let the MITM in; the technician can still be shown a false host.
 
 ### W7. Connecting by IP address
 
@@ -574,7 +591,7 @@ Windows limits the direct listener to the local subnet by firewall rule (`hooks.
 macOS listens whenever the application firewall is off (`netpolicy.rs:86-112`, `may_listen`), on every
 network the Mac is on. The key exchange and login checks still apply.
 
-Status: open.
+Status: open. From 1.0 the access list is checked there too: with "Only listed staff" nobody else gets as far as a password.
 
 ### W11. Traffic analysis
 

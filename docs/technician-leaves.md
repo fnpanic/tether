@@ -1,28 +1,54 @@
 # A technician leaves
 
-Do these steps on the day a technician leaves. They need Tether Manage (steps 1 and 2) and access to
-the unattended hosts (step 3).
+Do these steps on the day a technician leaves. They need a key holder with Tether Manage (steps 1 and 2)
+and, for some computers, access to the unattended hosts (step 3).
 
-**Why the team alone is not enough:** the team roster decides who sees the device list, the shared
-tags and the session history. It does not decide who may connect. Anyone with a Tether app built for
-your relay can connect to a computer when they know its ID and password, or when somebody there
-clicks Accept. So the passwords must change too.
+**What each step does.** The team decides who sees the device list, the shared tags and the session history. The
+[access list](management.md#who-may-connect-to-which-computer) (from 1.0) decides whose app a computer lets in.
+Step 1 removes the technician from both. Where the access list does not decide, a password the technician knows still
+opens the computer, and somebody there can still click Accept. This is so
 
-## 1. Remove the technician from the team
+- without an access list,
+- on computers with a version before 1.0, which check nothing,
+- where **Who gets in** is **Everybody, as before**.
+
+These computers need steps 2 and 3 as well.
+
+## 1. Remove the technician
 
 1. Tether Manage → **Team**.
 2. Click the bin at the end of the technician's row (**Remove …**).
-3. Click **Publish…**, read the change and click **Publish**.
-4. Check the result of every relay. A relay that did not get the new roster still lets the
-   technician in: publish again when it answers.
+3. Under **Entries to remove** tick the person's other devices too. Every app has its own entry: one that is
+   forgotten keeps its access. Compare the fingerprints, because a similar name can be somebody else.
+4. Click **Remove and publish**. This takes the entries out of the team and the access list and publishes both.
+5. Check the result of every relay. A relay that did not get it still lets the technician into the
+   team: publish again when it answers.
+6. Read **Still to do by hand** in the same window. It lists the computers where a known password is still
+   enough: use it for step 3.
+7. If the person signs in with the organisation's account: disable the account there, and add its object id to
+   the **Deny list** ([sign-in.md](sign-in.md)). Disabling the account alone does not close the computers.
+
+A computer gets the new list at its next policy check, normally within 15 minutes, or earlier when a listed colleague
+connects to it. It then
+
+| Who gets in (setting of the computer) | does this with the removed technician |
+| --- | --- |
+| **Only listed staff** | refuses them, whatever password they know. A running session ends |
+| **Listed staff; others after Accept** | treats them like a stranger: the password is not enough, somebody has to click Accept. A running session ends unless somebody there had clicked Accept for it |
+| **Everybody, as before** | lets them in with the password, without "Verified" on the card |
+
+**Devices** shows the list each computer reports. A computer that is switched off gets it when it
+is back.
 
 If you ever restore a relay from a backup, open **Team** again afterwards: the backup can still hold
-the old roster. If the technician is listed again, remove them first. Then click **Publish…**, also
-when only the line "has a different roster" is shown.
+the old documents. If the technician is listed again, remove them first. Then publish again, also when only a
+line says that a relay serves another document. Computers keep the newer access list they have.
 
 ## 2. Attended computers: allow Accept only
 
-On computers where somebody is in front of the screen, that person should click Accept for every
+Not needed where the access list says **Listed staff; others after Accept** or **Only listed staff**.
+
+On other computers where somebody is in front of the screen, that person should click Accept for every
 session. Then a known password is of no use.
 
 1. Tether Manage → **Policy** → **Draft editor**.
@@ -45,6 +71,10 @@ serial each computer has.
 
 ## 3. Unattended hosts: change every password the technician knew
 
+Needed on the computers that step 1 lists under **Still to do by hand**. On computers that report
+**Only listed staff** a known password alone opens nothing; change it there when you next have the chance, because it
+would count again if the setting were ever relaxed.
+
 There is no central way to change these passwords. Do this on each host, for example in a Tether
 session:
 
@@ -59,10 +89,13 @@ session:
 
 A new password does not end a session that is already running. End open sessions on the host.
 
+Somebody who was administrator on a computer can have left other ways in there, outside Tether too. Set up a
+computer again if you no longer trust it.
+
 ## 4. Also check
 
 - **Tether Manage:** did the technician have the key backup and its passphrase, or a PC with Tether
-  Manage? Then they can still sign policies and updates. Changing the passphrase does not help
+  Manage? Then they can still sign policies, access lists and updates. Changing the passphrase does not help
   against a copy: you need new keys, see [Keys](management.md#keys).
 - **Computers and Windows accounts:** take back the technician's PC and change the Windows, admin and
   VPN passwords they knew. This is outside Tether.

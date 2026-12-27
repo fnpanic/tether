@@ -12,6 +12,8 @@ What goes to those relay servers:
 | Screen, input, clipboard, files and audio of a session | The remote session itself; encrypted between the two devices, the relay only forwards it | not stored |
 | Session audit record: time, device, technician name, IP address, duration, names of transferred files, security alarms | Accountability of remote access (shown in Tether Manage) | daily files, kept for the retention the organization sets |
 | Invitation links (optional, off by default): the name and key of the technician who created one; of the computer that used it: its name, operating system, Tether ID, TetherQS version and key fingerprint; the times, and how often the link was opened or tried again later | Showing the technician which computer is ready ([docs/invitations.md](docs/invitations.md)) | up to 12 hours after its use, one hour after its end when unused; its creation, use, withdrawal and first refusal also in the staff access record below (with the ID and IP address of the computer) |
+| Access list (optional, from version 1.0): which of the organization's technicians may connect to which groups of computers. Anybody who reaches the relay can read the organization's name, the number of entries, the names of the groups and how strict each kind of computer is. The technicians' keys are hashed and their names encrypted: a name can be read only by somebody who has that person's public key, such as a computer they connect to | A computer checks by itself who connects, and shows "Verified: name, organization" | until the organization replaces it; each computer and app keeps a copy |
+| With an access list: the number of the list a computer uses and how strict it is | Showing the organization which computers have a change | with the device's entry, up to 180 days after its last contact |
 | Update checks: app, channel, version | Offering signed updates | access logs of the relay |
 | Health report, only on machines where the organization installed a monitoring agent: machine name, names and versions of installed products, the state, title, value and hint of each check, agent version, time of the last report | Showing the health of supported machines to technicians | the last full report and 90 days of state changes; removed when the device is removed or after 180 days without a report |
 | Customer reference, only on machines where the organization installed a monitoring agent and its administrator put one in the enrolment token: a short label such as a customer number (set by the administrator, never by the machine) | Grouping supported machines by customer in Tether | with the device's enrolment: removed when the device is removed or after 180 days without a report |
@@ -69,6 +71,10 @@ and the staff it gives a Tether Manage role, not by technicians. If a relay cann
 full, overload), it still serves the accesses; the records it missed are counted and the operator can
 see that. A customer can ask the support organization which of its staff accessed its machines. Details:
 [docs/api.md](docs/api.md#team-audit-log), [docs/sign-in.md](docs/sign-in.md).
+
+With an access list, a technician's app proves its key to a computer that asks for it. That computer learns the technician's
+key and the name in the list; the key is the same for every computer. The session audit record still holds the name the
+technician's app sent, not the result of this check.
 
 Session recordings are made only when recording is switched on and are saved on the technician's
 computer. They are uploaded only if the organization's signed policy sets an upload target

@@ -86,7 +86,7 @@ at most 50 000 devices (oldest `last_seen` evicted; ~30 MB of memory, [scaling.m
 Clients send it after each policy check.
 
 **Report of the hosting process (1.0).** The process that lets sessions in (the Windows service, the
-`--server` role) sends its own heartbeat, with the access list it really applies. It has the same body
+`--server` role, TetherQS, or the window itself where no other process hosts) sends its own heartbeat, with the access list it really applies. It has the same body
 without the update fields, plus
 ```json
 "access":{"serial":7,"mode":"off|accept|required"}
@@ -94,7 +94,8 @@ without the update fields, plus
 Both are required; `serial` 0: no usable list; an unknown mode counts as `required`. The relay stores it
 beside the window's fields, as `access` with its own `last_seen`, and changes none of them; the
 window's heartbeat keeps it. The two processes share the uuid and the key, each has its own 60 s
-interval; a program that is both (TetherQS) sends both. Only while no window has sent a heartbeat for the uuid does the report fill in the other
+interval; a program that is both sends both, the report first. Tether and TetherQS report only once
+the computer has, or had, an access list, and to the first relay that answers. Only while no window has sent a heartbeat for the uuid does the report fill in the other
 fields too; `last_seen` is then 0 in the admin list. How long a device and its key are kept counts from
 the newer of the two. Relays before 1.0 answer `400` (unknown field) and store
 nothing: do not send it again without `access`, that would be a window's heartbeat.

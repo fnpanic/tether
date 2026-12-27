@@ -35,7 +35,7 @@ a feature of this policy. Update the relay first, then publish again."
 | Devices | Every app that sent a heartbeat to any relay in the last 180 days; filters; group assignment |
 | Sessions | The session audit log the hosts reported |
 | Team activity | What staff did on every relay: the team audit log, with chain checks |
-| Team | The signed team document: staff sign-in, directory roles, deny list, key entries |
+| Team | The signed team document: staff sign-in, directory roles, deny list, key entries. The signed access list: who may connect to which computer |
 | Releases | What each relay publishes vs the latest upload; sign and publish installers and `TetherQS.exe` |
 | Download page | Generate and publish the page at `https://<relay>/` |
 | Custom apps | Branded TetherQS downloads (name, logo, colour, settings) behind private, expiring links |
@@ -751,7 +751,7 @@ today, and devices not yet on the live policy.
 | Profile | `technician` or `customer` |
 | Version | App version |
 | OS | Operating system and build |
-| Policy | Policy serial the device applied: **Current** = the live serial, **Stale** = older |
+| Policy | Policy serial the device applied: **Current** = the live serial, **Stale** = older. From 1.0 also the [access list](#who-may-connect-to-which-computer) the computer reports, and how strict it is |
 | Last seen | Time of the last heartbeat |
 | IP | Address the server saw (behind a proxy: the proxy's public address) |
 | Group | Assignment in the draft (publish it from the top bar) |
@@ -1002,8 +1002,60 @@ above both the relays' and this PC's newest. Another PC sees only the restored d
 from the one that published last, or compare the members and deny list with what they should be. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
 plain roster back, and plain rosters are accepted again until the next signed document.
 
-Removing a technician here does not change who can connect to a computer: that needs new passwords
-too. All steps: [A technician leaves](technician-leaves.md).
+The bin in a technician's row removes them from the team document and the access list in one step. Where no access list
+decides, a known password still opens a computer. All steps: [A technician leaves](technician-leaves.md).
+
+### Who may connect to which computer
+
+From 1.0 a second signed document, the **access list**, says which technicians may connect to which computers. Its card
+is on the same page. Without a list nothing changes: whoever knows a password, or is accepted, gets in.
+
+The computer decides, from its own copy of the list, on every way in: through a relay, directly or in the local network.
+The technician's app proves its key for each connection ([encryption.md](encryption.md#7-what-each-side-knows-about-the-other)).
+The proof comes on top of the password or Accept and never replaces them. Only a key holder in Tether Manage on the PC can
+sign the list; the [service](manage-service.md) shows it.
+
+- **Organisation**: the name on the Accept card, "Verified: Anna Berg, Example IT".
+- **May connect to**, per key entry: **No computer**, **Everything**, or **Chosen groups**, which are the groups of the
+  policy. `acme*` means every group whose name begins with "acme", so also "acmex"; the dialog shows what it covers now.
+  A computer without a group belongs only to people with **Everything**, also a reinstalled one until you assign it.
+  Someone who only signs in with the organisation's account needs a key entry too: add one with every right off.
+- **Who gets in**, for computers with Tether and with TetherQS, with an own line for groups. The first line that fits counts:
+
+| Setting | Listed, computer in their area | Everybody else |
+| --- | --- | --- |
+| **Everybody, as before** (`off`) | Password or Accept; the card says "Verified" | Password or Accept |
+| **Listed staff; others after Accept** (`accept`) | Password or Accept | Somebody at the computer has to click Accept, also with the right password. Where only passwords are allowed (`security.approve-mode` = `password`) they are refused |
+| **Only listed staff** (`required`) | Password or Accept | Refused before any password or question |
+
+For computers without a user take **Only listed staff**. Where somebody sits in front of the screen, **Listed staff;
+others after Accept** is enough, but that person can be talked into a click.
+
+**Set it up in this order:**
+
+1. Update every relay, then every copy of Tether Manage, then the technicians' apps, then the computers.
+2. Publish the list with names and areas and **Everybody, as before**. Nobody is refused; the cards show who is verified.
+3. Wait until the computers report it (the card and **Devices**), and look for people who still connect without "Verified".
+4. Make one test group stricter, then the others. When a stricter list arrives, sessions that no longer meet it end.
+
+**Before "Only listed staff" can be published** Tether Manage insists that the present list is on every relay and
+that at least two keys may connect to everything. Keep the second one on a spare PC that is locked away: if the only
+technician with such a key loses the laptop, no computer lets anybody in until a new list is published. The card says when such a key was last used at
+a relay, and warns after 90 days.
+
+**What it cannot do:**
+
+- Computers before 1.0 check nothing. The card says how many there are. Technicians whose app is older than 1.0 cannot prove
+  who they are, so **Only listed staff** refuses them.
+- A change arrives at the next policy check, normally within 15 minutes (`policy.fast-apply`: one minute). Relays can hold it
+  back but not forge it: a computer asks every relay, and technicians' apps bring the newest list along when they
+  connect (up to 96 KiB; the card warns above that).
+- What the computers report comes through the relays: a relay could invent it.
+- The policy bundle is limited to 256 KiB. By calculation, about 3,700 computers can be assigned to groups.
+
+**If everybody is locked out**, publish a list with **Everybody, as before**. Computers fetch it over HTTPS, nobody has to
+connect to them. A policy set on the computer itself (Group Policy) cannot change the list. If the admin key is lost
+without a second one built into the apps, no new list can be signed; people who are listed keep their access.
 
 ## Releases
 

@@ -24,7 +24,9 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    key, in the form the technician sees it under Statistics in the session toolbar.
 3. When the technician connects, an incoming-request card appears: who is connecting and which
    permissions they get (toggles; locked ones are greyed out by policy; audio is off by default).
-   The card names the ID, says that the name is chosen by the other side and is not verified, and
+   The card names the ID, says that the name is chosen by the other side and is not verified (from 1.0, for
+   somebody on the [access list](management.md#who-may-connect-to-which-computer): "Verified: name, organisation",
+   and whether this computer is outside their area), and
    says what is asked for (see and control this screen, transfer files, the camera, a command
    line, or the network through this computer). **Accept** or **Decline**; Accept is never
    pre-selected, so a key typed as the card appears accepts nothing. A request that arrives during

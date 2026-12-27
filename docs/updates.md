@@ -482,8 +482,8 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
    [service](manage-service.md#updating), if you run one.
 3. **The apps**, with a staged rollout.
 4. **Last, what only new versions understand:** the first signed team document, the first key entry with Tether
-   Manage roles (0.8.0), policy features of the new version, stricter relay settings (`TETHER_SIG_V1=off`,
-   `HOST_KEYS=enforce`).
+   Manage roles (0.8.0), policy features of the new version, the [access list](management.md#who-may-connect-to-which-computer) (1.0) and later
+   its stricter settings, stricter relay settings (`TETHER_SIG_V1=off`, `HOST_KEYS=enforce`).
 
 | Together | What happens |
 | --- | --- |
@@ -499,6 +499,9 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
 | Relay before 0.8.0, team document with [Tether Manage roles of a key entry](management.md#tether-manage-roles-of-a-key-entry) | It refuses the document, and a proposal of one, with 400 (``unknown field `manage` ``) and keeps the one it has |
 | Tether Manage before 0.8.0, such a document live | On every relay: its Team page does not open and cannot publish the team document; everything else works. **While one relay still serves the old document** it opens that one and can publish it over the new one: update every copy first, and publish until every relay has the new one |
 | [Tether Manage as a service](manage-service.md) (0.8.0), relay before 0.8.0 | Local accounts cannot get a role, because that relay refuses the document (above) |
+| Relay before 1.0, access list | It does not know the list (404) and cannot store it; computers get it from the other relays. They do not send their report to it again after its 400 |
+| Computer before 1.0, access list live | It checks nothing: a known password still opens it |
+| Technician's app before 1.0, computer with an access list | "Everybody, as before": works. "Listed staff; others after Accept": the technician waits for Accept, also with the right password. "Only listed staff": refused with a text |
 | Apps (Tether, TetherQS) of any version, such a document live | No difference: they read only the sign-in settings, which are signed apart |
 | Relays of different versions | Devices keep the newest policy they saw. Sign-in is refused while one relay offers it and another does not |
 | Relay of 0.7.2 or newer, app before 0.7.2 | Works with `HOST_KEYS=count`. With `enforce` a refused older app takes a new ID ([deployment.md](deployment.md#changed-device-keys-host_keys)) |
