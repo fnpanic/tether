@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { accessChanges, alike, area, draftOf, matches, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
+import type { Device } from "./ipc";
+
+const members = [{ name: "Anna Berg", key: "a" }, { name: "Ben Kraus", key: "b" }];
+const list = (): AccessView => ({ serial: 3, issued_at: 1, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "ka", key: "a", name: "Anna Berg", scope: ["acme*"] }, { k: "kx", key: null, name: null, scope: ["*"] }] });
+const show = (from: AccessView | null, to = draftOf(from), who = members) => accessChanges(from, to, who, (k) => `FP-${k}`).map((c) => [c.text, c.risk, !!c.newKey]);
+
+test("groups are matched as the computers do it", () => {
+  assert.ok(matches("*", null) && matches("acme*", "acmex") && matches("acme", "acme") && matches("acme*", "acme"));
+  assert.ok(!matches("acme", "acmex") && !matches("acme*", null) && !matches("acme*", "ACME"));
+  const g = { profile: "technician", overrides: {} };
+  const b = { groups: { acme: g, acmex: g, beta: g, empty: g }, assignments: { 1: "acme", 2: "acme", 3: "acmex", 4: "beta" } };
+  assert.deepEqual(area(["acme*", "empty", "gone"], b), { groups: [{ name: "acme", computers: 2 }, { name: "acmex", computers: 1 }, { name: "empty", computers: 0 }], computers: 3, empty: ["empty", "gone"] });
+  assert.match(patternProblem("a*", ["a*"])!, /Rename the group/);
+  assert.equal(patternProblem("a*", ["ab"]), null);
+  assert.ok(patternProblem("", []) && patternProblem("a\u200bb", []));
+});
+
+test("the review names added and gained areas as security-relevant, with the fingerprint of an added key", () => {
+  assert.deepEqual(show(list()), [["Unknown key `kx` (Everything) is dropped: no key entry of the team has it", false, false]]);
+  const from = { ...list(), staff: [list().staff[0]] };
+  assert.deepEqual(show(from), []);
+  const to = draftOf(from);
+  to.staff = { a: ["acme*", "beta"], b: ["*"] };
+  assert.deepEqual(show(from, to), [
+    ["Anna Berg may connect to: acme* → acme*, beta (gains beta)", true, false],
+    ["Ben Kraus, key `FP-b`, may connect to: Everything", true, true],
+  ]);
+  to.staff = { a: ["*"] };
+  assert.match(String(show(from, to)[0][0]), /\(gains everything\)$/);
+  assert.deepEqual(show({ ...from, staff: [{ ...from.staff[0], scope: ["*"] }] }, { ...to, staff: { a: ["beta"] } }), [["Anna Berg may connect to: Everything → beta", false, false]], "less is no risk");
+  // Taken off the team: off the list too, whatever the draft still says.
+  assert.deepEqual(show(from, draftOf(from), []), [["Anna Berg, key `FP-a`, may no longer connect with this key", false, false]]);
+  assert.deepEqual(toPublish(draftOf(from), []).staff, []);
+});
+
+test("another key under the same name, a new name for a key, the organisation and the rules are flagged", () => {
+  const from = { ...list(), staff: [list().staff[0]] };
+  const swapped = show(from, { ...draftOf(from), staff: { c: ["acme*"] } }, [{ name: "Anna Berg", key: "c" }]);
+  assert.deepEqual(swapped.map((c) => c[1]), [true, false]);
+  assert.ok(String(swapped[0][0]).includes("FP-c") && swapped[0][2] && String(swapped[1][0]).includes("FP-a"));
+  assert.deepEqual(show(from, draftOf(from), [{ name: "Anna B.", key: "a" }]), [["Anna Berg → Anna B.: the name on the Accept card, key `FP-a`", true, false]]);
+  const to = { ...draftOf(from), org: " Other ", rules: [{ profile: "technician", groups: ["servers*"], mode: "required" as const }, ...from.rules] };
+  assert.deepEqual(show(from, to), [
+    ["Organisation on the Accept card: `Example IT` → `Other`", true, false],
+    ["Who gets in: Tether computers, all others: listed staff; others after accept → Tether computers, group servers*: only listed staff; Tether computers, all others: listed staff; others after accept", true, false],
+  ]);
+  assert.equal(show(null, { org: "X", rules: [], staff: {} })[0][1], true);
+});
+
+test("what the computers report: old ones enforce nothing, a higher serial than the relays' shows", () => {
+  const d = (version: string, serial?: number) => ({ version, ...(serial != null && { access: { serial, mode: "accept", last_seen: 1 } }) }) as Device;
+  const r = reported([d("0.8.0"), d("1.0.0", 3), d("1.0.1", 4), d("1.0.0", 2), d("1.0.0")], 3);
+  assert.deepEqual([r.of, r.done, r.old.length, r.behind, r.highest], [5, 2, 1, 2, 4]);
+});
+
+test("other entries of the same person", () => {
+  const all = [{ name: "Anna Berg", key: "1" }, { name: "anna berg (laptop)", key: "2" }, { name: "Ben Berg", key: "3" }, { name: "Cem Ö", key: "4" }];
+  assert.deepEqual(alike(all[0], all).map((m) => m.key), ["2", "3"]);
+});
+
+test("a removal publishes both documents, each relay's row names what it lacks", async () => {
+  const row = (server: string, ok = true) => ({ server, ok, detail: null, ...(!ok && { error: "down" }) });
+  const team = { name: "Team document", send: async () => ({ serial: 9, relays: [row("r1"), row("r2")] }) };
+  const { rows, took } = await publishAll(["r1", "r2"], [{ name: "Access list", send: async () => ({ serial: 4, relays: [row("r1"), row("r2", false)] }) }, team]);
+  assert.deepEqual(took, ["Access list", "Team document"]);
+  assert.deepEqual(rows, [
+    { server: "r1", ok: true, detail: { published: ["Access list: serial 4", "Team document: serial 9"] } },
+    { server: "r2", ok: false, error: "Access list: down", detail: { published: ["Team document: serial 9"] } },
+  ]);
+  const fails = { name: "Access list", send: () => Promise.reject(new Error("changed meanwhile")) };
+  const half = await publishAll(["r1"], [fails, team]);
+  assert.deepEqual([half.took, half.rows[0].ok, half.rows[0].error], [["Team document"], false, "Access list: changed meanwhile"]);
+  await assert.rejects(publishAll(["r1"], [fails, { ...fails, name: "Team document" }]), /Access list: changed meanwhile Team document: changed meanwhile/);
+  await assert.rejects(publishAll(["r1"], [fails]), /^Error: changed meanwhile$/);
+});

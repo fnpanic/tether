@@ -209,12 +209,30 @@ pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> 
     let mut by: BTreeMap<String, Value> = BTreeMap::new();
     for d in lists.into_iter().flatten() {
         let Some(uuid) = d["uuid"].as_str().map(str::to_owned) else { continue };
-        let rank = |d: &Value| d["last_seen"].as_u64().unwrap_or(0) + if d["key"].as_str().is_some_and(|k| !k.is_empty()) { 7 * 86_400 } else { 0 };
-        if by.get(&uuid).map_or(true, |o| rank(o) < rank(&d)) {
+        let rank = |d: &Value, seen: &Value| seen.as_u64().unwrap_or(0) + if d["key"].as_str().is_some_and(|k| !k.is_empty()) { 7 * 86_400 } else { 0 };
+        let Some(o) = by.get_mut(&uuid) else {
             by.insert(uuid, d);
+            continue;
+        };
+        // The process that lets sessions in reports its access list by itself, maybe to another relay.
+        let (newer, report) = (rank(o, &o["last_seen"]) < rank(&d, &d["last_seen"]), rank(o, &o["access"]["last_seen"]) < rank(&d, &d["access"]["last_seen"]));
+        let access = if o["access"].is_null() || (report && !d["access"].is_null()) { d["access"].clone() } else { o["access"].clone() };
+        if newer {
+            *o = d;
+        }
+        if !access.is_null() {
+            o["access"] = access;
         }
     }
-    by.into_values().collect()
+    // 0: so far only that process was heard, the app itself not.
+    by.into_values()
+        .map(|mut d| {
+            if let Some(t) = d["access"]["last_seen"].as_u64().filter(|t| *t > d["last_seen"].as_u64().unwrap_or(0)) {
+                d["last_seen"] = t.into();
+            }
+            d
+        })
+        .collect()
 }
 
 /// Where the bundle sets a minimum version: `(scope, profile, minimum, update channel)` as a device
@@ -352,5 +370,13 @@ mod tests {
         let made_up = |at: u64| vec![json!({"uuid":"u1","last_seen":at,"id":"other"})];
         assert_eq!(merge_devices([signed(), made_up(99)])[0]["id"], "real");
         assert_eq!(merge_devices([signed(), made_up(10 + 8 * 86_400)])[0]["id"], "other");
+        // The window and the hosting process report to different relays, in either order.
+        let window = || vec![json!({"uuid":"u1","last_seen":100,"version":"1.0.0","access":{"serial":2,"mode":"off","last_seen":5}})];
+        let host = || vec![json!({"uuid":"u1","last_seen":0,"version":"1.0.0","access":{"serial":3,"mode":"accept","last_seen":90}})];
+        for m in [merge_devices([window(), host()]), merge_devices([host(), window()])] {
+            assert_eq!((m[0]["last_seen"].as_u64(), m[0]["access"]["serial"].as_u64()), (Some(100), Some(3)));
+        }
+        assert_eq!(merge_devices([host()])[0]["last_seen"], 90);
+        assert!(merge_devices([signed(), signed()])[0].get("access").is_none());
     }
 }

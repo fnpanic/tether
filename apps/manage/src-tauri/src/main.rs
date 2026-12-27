@@ -2,6 +2,7 @@
 // The service build never calls what signs, publishes or saves to a path (service::COMMANDS): dead there.
 #![cfg_attr(feature = "service", allow(dead_code))]
 
+mod access;
 mod activity;
 mod api;
 mod cdn;
@@ -3945,6 +3946,10 @@ fn main() {
             team_load,
             team_check,
             team_publish,
+            access::access_load,
+            access::access_check,
+            access::access_publish,
+            access::access_key_use,
             proposals::proposal_put,
             proposals::proposals_list,
             proposals::proposal_delete,
