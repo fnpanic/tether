@@ -424,7 +424,16 @@ fn heartbeat() -> Result<(), String> {
         }
     }
     let client = http();
-    let send = |b: &serde_json::Value| client.api(&format!("{base}/api/heartbeat"), |c, u| c.post(u).json(b));
+    // Signed, so that the relay lets nobody else change this device's row in the device list.
+    let send = |b: &serde_json::Value| {
+        let raw = b.to_string();
+        client.api(&format!("{base}/api/heartbeat"), |c, u| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let signed = tether_trust::reqauth::heartbeat_headers(&hbb_common::get_uuid(), &device_uuid(), u, raw.as_bytes(), now);
+            let rq = c.post(u).header("Content-Type", "application/json");
+            signed.into_iter().fold(rq, |rq, (k, v)| rq.header(k, v)).body(raw.clone())
+        })
+    };
     let mut resp = send(&body)?;
     if new_relay && resp.status().as_u16() == 400 {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);

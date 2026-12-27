@@ -1,6 +1,6 @@
 [package]
 name = "tether-manage"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Tether Manage: keys, policy, releases and diagnostics for a Tether relay"
@@ -43,7 +43,7 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 
 # Already in the tree (0.61 via tauri); the private server key file gets a user-only DACL.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # What tauri-plugin-updater 2.x verifies with.

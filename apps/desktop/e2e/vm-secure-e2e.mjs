@@ -99,8 +99,14 @@ try {
   };
   await prompt();
   await shot("uac");
-  await click(0.555, 0.785); // "No"
-  const no = await state("the prompt closed", /consent=False admincmd=False/).catch(() => false);
+  // "No": Windows opens the prompt at one of two heights; the click for the lower one misses the higher one.
+  const clickNo = async () => {
+    for (const y of [0.785, 0.7235]) {
+      await click(0.555, y);
+      if (await state("the prompt closed", /consent=False admincmd=False/, 10000).catch(() => false)) return y;
+    }
+  };
+  const no = await clickNo();
   record("administrator prompt: No clicked with the mouse", !!no);
   if (no) await prompt();
   await type(PW);

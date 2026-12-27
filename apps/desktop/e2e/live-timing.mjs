@@ -66,8 +66,10 @@ async function run(seed) {
     await until(() => p.evaluate(() => !!document.querySelector("input[type=password]")), 30000);
     if (seed) {
       await p.evaluate((pw) => window.__TAURI_INTERNALS__.invoke("keys_unlock", { passphrase: pw }), PASS);
-      const bundle = await p.evaluate(() => window.__TAURI_INTERNALS__.invoke("policy_draft"));
-      const r = await p.evaluate((bd) => window.__TAURI_INTERNALS__.invoke("policy_publish", { bundle: bd }), bundle);
+      const [bundle] = await p.evaluate(() => window.__TAURI_INTERNALS__.invoke("policy_draft"));
+      const now = await p.evaluate(() => window.__TAURI_INTERNALS__.invoke("policy_live"));
+      const reviewed = now.bundle ? [now.bundle, ...now.split.map((s) => s.doc)] : [];
+      const r = await p.evaluate((a) => window.__TAURI_INTERNALS__.invoke("policy_publish", a), { bundle, reviewed });
       console.log("seeded policy serial", r.serial);
       return;
     }

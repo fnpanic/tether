@@ -2,14 +2,14 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { api, host, invoke, midnight, type Device, type RelayResult } from "../lib/ipc";
-import { liveCount, liveLine } from "../lib/live";
+import { api, host, invoke, midnight, type Change, type Device, type RelayResult } from "../lib/ipc";
+import { liveCount, liveLine, noRelay, unchecked } from "../lib/live";
 import { ChangeList, PublishSheet, RelayResults, useLiveChanged } from "./publish";
-import { ProposeSheet, removeProposal } from "./proposals";
+import { ProposeSheet, removeProposal, StaleTick } from "./proposals";
 import { Badge, Button, IconButton, Modal, StatusDot } from "./ui";
 
 export function PolicyBar() {
-  const { live, liveError, changes, split, dirty, invalid, publish, go, reloadLive, can, draft, draftReady, draftError, saveError } = useApp();
+  const { live, liveError, changes, split, comparedWith, dirty, invalid, publish, go, reloadLive, can, draft, draftBase, draftStale, draftReady, draftError, saveError } = useApp();
   const [synced, setSynced] = useState<RelayResult[] | null>(null);
   const [proposing, setProposing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,8 +37,8 @@ export function PolicyBar() {
         </p>
       )}
       <span className="flex items-center gap-2">
-        <StatusDot tone={!draftReady ? (draftError ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
-        <span className="font-semibold">{!draftReady ? (draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>
+        <StatusDot tone={!draftReady ? (draftError && !noRelay(draftError) ? "danger" : "muted") : invalid ? "danger" : dirty ? "warn" : "ok"} />
+        <span className="font-semibold">{!draftReady ? (noRelay(draftError) ? "No policy draft yet" : draftError ? "No draft: it could not be loaded" : "Loading the draft…") : invalid ? "Draft is not publishable" : dirty ? `Draft has ${changes.length} change${changes.length === 1 ? "" : "s"}` : "Draft matches the live policy"}</span>
       </span>
       <span className="h-4 w-px bg-hairline" aria-hidden />
       <span className="flex items-center gap-2">
@@ -59,6 +59,11 @@ export function PolicyBar() {
           <Badge tone="warn">{host(s.server)} serves another policy with the same serial</Badge>
         </span>
       ))}
+      {live?.previous_key && (
+        <span title="Apps built with the present key refuse it. Review and publish it again.">
+          <Badge tone="warn">Signed with a previous admin key</Badge>
+        </span>
+      )}
       <span className="ml-auto" />
       {behind && !split.length && can("sign") && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={sync}>
@@ -72,7 +77,7 @@ export function PolicyBar() {
         Review
       </Button>
       {can("sign") ? (
-        <Button size="sm" variant="primary" disabled={(!dirty && !split.length) || !!invalid} onClick={publish} title={invalid ?? undefined}>
+        <Button size="sm" variant="primary" disabled={(!dirty && !split.length && !live?.previous_key) || !!invalid} onClick={publish} title={invalid ?? undefined}>
           Publish…
         </Button>
       ) : can("propose-policy") ? (
@@ -84,7 +89,7 @@ export function PolicyBar() {
           Read only
         </span>
       )}
-      {proposing && <ProposeSheet kind="policy" doc={draft} changes={changes.map((c) => c.text)} onClose={() => setProposing(false)} />}
+      {proposing && <ProposeSheet kind="policy" doc={draft} base={draftBase} stale={draftStale} check={reloadLive} pending={(comparedWith[0] ?? null) !== (live?.bundle ?? null)} unread={liveError ?? unchecked(live)} changes={changes.map((c) => c.text)} onClose={() => setProposing(false)} />}
       {synced && (
         <Modal
           onClose={() => setSynced(null)}
@@ -106,11 +111,20 @@ export function PolicyBar() {
 }
 
 export function PolicyPublish({ onClose }: { onClose: () => void }) {
-  const { draft, setDraft, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
+  const { draft, setDraft, draftStale, changes, split, comparedWith, live, state, reloadLive, go, reviewing, setReviewing } = useApp();
   const [serial, setSerial] = useState<number | null>(null);
   const missing = live?.unconfigured ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
   const [ticked, setTicked] = useState(false);
+  const [staleOk, setStaleOk] = useState(false);
+  // Signed with a previous admin key: whoever still has that key could have written it, so every rule is listed.
+  const previous = !!live?.previous_key;
+  const [all, setAll] = useState<Change[] | null>(null);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    setChecked(false);
+    if (previous) invoke<Change[]>("policy_diff", { from: null, to: draft }).then(setAll, () => setAll(null));
+  }, [previous, draft]);
   // null: the check is still running.
   const [minimum, setMinimum] = useState<string[] | null>(null);
   const compared = JSON.stringify(comparedWith);
@@ -118,7 +132,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
   // Another key holder may have published since the last check.
   useEffect(() => void reloadLive(), []);
   // A tick covers only the changes it was set for.
-  useEffect(() => setTicked(false), [compared]);
+  useEffect(() => (setTicked(false), setStaleOk(false)), [compared]);
   useEffect(() => {
     invoke<string[]>("policy_minimum_check", { bundle: draft }).then(setMinimum, (e) => setMinimum([`Could not check the minimum version: ${e.message}`]));
   }, [draft]);
@@ -126,6 +140,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
   const run = async (skip: string[]) => {
     const r = await api.publish(draft, skip, comparedWith).catch(async (e) => {
       setTicked(false);
+      setStaleOk(false);
       await reloadLive();
       throw e;
     });
@@ -135,7 +150,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
       removeProposal(reviewing).catch(() => {});
       setReviewing(null);
     }
-    setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) });
+    setDraft({ ...draft, serial: r.serial, issued_at: Math.floor(Date.now() / 1000) }, r.hash);
     reloadLive();
     return r.relays;
   };
@@ -144,7 +159,7 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
     <PublishSheet
       title="Publish policy"
       action="Publish"
-      blocked={(mustTick && !ticked) || !!notice || !minimum}
+      blocked={(mustTick && !ticked) || (draftStale && !staleOk) || (previous && (!all || !checked)) || !!notice || !minimum}
       run={run}
       onClose={onClose}
       after={() => serial != null && <Adoption serial={serial} />}
@@ -190,6 +205,17 @@ export function PolicyPublish({ onClose }: { onClose: () => void }) {
           <ChangeList changes={s.changes} />
         </div>
       ))}
+      {previous && (
+        <div className="mt-4">
+          <p className="mb-2 text-caption text-warn">The live policy was signed with a previous admin key. This publishes it with the present key. Everything it contains:</p>
+          <ChangeList changes={all ?? []} empty={all ? "No rules." : "Reading the policy…"} />
+          <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+            <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            I checked every rule above: anyone who has the previous key could have changed them.
+          </label>
+        </div>
+      )}
+      {draftStale && <StaleTick what={reviewing?.kind === "policy" ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
       {mustTick && (
         <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
           <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />

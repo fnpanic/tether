@@ -8,6 +8,10 @@ Type=simple
 User=tether
 Group=tether
 WorkingDirectory=/var/lib/tether
+# ADMIN_PUB_KEY (as for tether-api): the key that allows a device to take a known ID (Tether Manage,
+# Devices, Device keys). HOST_KEYS=count (default) counts key changes, enforce refuses those that
+# nobody allowed (server.env; docs/deployment.md).
+EnvironmentFile=-/etc/tether/api.env
 EnvironmentFile=-/etc/tether/server.env
 # KEYS_ACCEPT: more server public keys accepted during a key rotation (docs/key-rotation.md).
 EnvironmentFile=-/etc/tether/keys.env

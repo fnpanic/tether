@@ -495,7 +495,14 @@ pub trait Machine {
 
 /// The name the agent accepts (`tether-agent-` and 32 lowercase hex digits).
 pub fn valid_pipe_name(n: &str) -> bool {
-    n.strip_prefix("tether-agent-").is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    is_pipe_name(n, AGENT_PIPE)
+}
+
+/// Prefixes of [`win::pipe_name`].
+pub const AGENT_PIPE: &str = "tether-agent-";
+
+pub fn is_pipe_name(n: &str, prefix: &str) -> bool {
+    n.strip_prefix(prefix).is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// `\\?\C:\x` and `C:\x` are the same path; case does not count.
@@ -979,7 +986,7 @@ pub mod win {
     use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetExitCodeProcess, GetProcessId, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    pub use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE as NO_WINDOW;
 
     /// `HKLM\<key>` `RemovedAt`: written by the practice's `uninstall` (admin only), deleted by an install.
     const REMOVED_KEY: &str = r"SOFTWARE\Tether Monitor";
@@ -1188,12 +1195,12 @@ pub mod win {
         Ok(())
     }
 
-    pub fn pipe_name() -> Result<String, String> {
+    pub fn pipe_name(prefix: &str) -> Result<String, String> {
         let r = hbb_common::sodiumoxide::randombytes::randombytes(16);
         if r.len() != 16 {
             return Err("no random bytes".into());
         }
-        Ok(format!("tether-agent-{}", r.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+        Ok(format!("{prefix}{}", r.iter().map(|b| format!("{b:02x}")).collect::<String>()))
     }
 
     /// This process's user as a SID string.
@@ -1284,7 +1291,7 @@ pub mod win {
             let ok = unsafe { ConnectNamedPipe(self.h.0, &mut ov) } != 0;
             // The client may have connected between the launch and this call.
             if !ok && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
-                self.wait_io(&mut ov, false, within, &mut || child.wait(Duration::ZERO).is_some()).map_err(|e| format!("the agent did not connect: {e}"))?;
+                self.wait_io(&mut ov, false, within, &mut || child.wait(Duration::ZERO).is_some()).map_err(|e| format!("the elevated program did not connect: {e}"))?;
             }
             let mut pid = 0u32;
             if unsafe { GetNamedPipeClientProcessId(self.h.0, &mut pid) } == 0 {
@@ -1298,10 +1305,10 @@ pub mod win {
             loop {
                 if let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
                     let line: Vec<u8> = self.buf.drain(..=i).collect();
-                    return String::from_utf8(line).map(|s| s.trim_end().to_owned()).map_err(|_| "the agent's line is not text".into());
+                    return String::from_utf8(line).map(|s| s.trim_end().to_owned()).map_err(|_| "the elevated program's line is not text".into());
                 }
                 if self.buf.len() > max {
-                    return Err("the agent's line is too long".into());
+                    return Err("the elevated program's line is too long".into());
                 }
                 let mut chunk = [0u8; 1024];
                 let mut ov = self.ov();
@@ -1310,7 +1317,7 @@ pub mod win {
                 let left = end.saturating_duration_since(std::time::Instant::now());
                 let n = if ok { n } else { self.wait_io(&mut ov, false, left, &mut || false)? };
                 if n == 0 {
-                    return Err("the agent closed the pipe".into());
+                    return Err("the elevated program closed the pipe".into());
                 }
                 self.buf.extend_from_slice(&chunk[..n as usize]);
             }
@@ -1404,9 +1411,10 @@ pub mod win {
         }
     }
 
-    /// `ShellExecuteExW` verb `runas` on `exe` with `args` (no spaces in any of them), no window,
-    /// the prompt owned by window `owner` (0: none); blocks while the prompt is open.
-    pub fn launch(exe: &Path, args: &[&str], owner: usize) -> Result<Box<dyn Child>, Launch> {
+    /// `ShellExecuteExW` verb `runas` on `exe` with `args` (no spaces in any of them), the prompt
+    /// owned by window `owner` (0: none); blocks while the prompt is open. `show`: `NO_WINDOW` for no
+    /// window at all, which may also hide the first message box of the program.
+    pub fn launch(exe: &Path, args: &[&str], owner: usize, show: i32) -> Result<Box<dyn Child>, Launch> {
         if args.iter().any(|a| a.is_empty() || a.contains([' ', '"', '\t'])) {
             return Err(Launch::Failed("an argument with a space".into()));
         }
@@ -1420,13 +1428,13 @@ pub mod win {
         info.lpFile = file.as_ptr();
         info.lpParameters = params.as_ptr();
         info.lpDirectory = dir.as_ref().map_or(null(), |d| d.as_ptr());
-        info.nShow = SW_HIDE;
+        info.nShow = show;
         if unsafe { ShellExecuteExW(&mut info) } == 0 {
             let e = unsafe { GetLastError() };
-            return Err(if e == ERROR_CANCELLED { Launch::Declined } else { Launch::Failed(format!("Windows could not start the agent with administrator rights: {}", std::io::Error::from_raw_os_error(e as i32))) });
+            return Err(if e == ERROR_CANCELLED { Launch::Declined } else { Launch::Failed(format!("Windows could not start the program with administrator rights: {}", std::io::Error::from_raw_os_error(e as i32))) });
         }
         if info.hProcess.is_null() {
-            return Err(Launch::Failed("Windows started the agent without a process handle".into()));
+            return Err(Launch::Failed("Windows started the program without a process handle".into()));
         }
         let pid = unsafe { GetProcessId(info.hProcess) };
         Ok(Box::new(Elevated { h: Handle(info.hProcess), pid }))
@@ -2264,8 +2272,8 @@ mod tests {
         }
         #[cfg(windows)]
         {
-            let a = win::pipe_name().unwrap();
-            assert!(valid_pipe_name(&a) && a != win::pipe_name().unwrap());
+            let a = win::pipe_name(AGENT_PIPE).unwrap();
+            assert!(valid_pipe_name(&a) && a != win::pipe_name(AGENT_PIPE).unwrap());
         }
     }
 
@@ -2275,7 +2283,7 @@ mod tests {
     #[test]
     fn the_real_pipe_takes_one_connection_and_refuses_a_second() {
         use std::io::{BufRead, Write};
-        let name = win::pipe_name().unwrap();
+        let name = win::pipe_name(AGENT_PIPE).unwrap();
         let mut server = win::create_pipe(&name).unwrap();
         assert!(win::create_pipe(&name).is_err(), "a second instance");
         assert!(win::pipe_sddl().unwrap().starts_with("D:P(A;;GA;;;S-1-5-"));

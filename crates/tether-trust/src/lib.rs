@@ -6,6 +6,7 @@
 //! - [`reqauth`]: signed admin requests (management app → relay API).
 //! - [`policy`]: policy bundle, feature registry, resolution into effective settings.
 //! - [`version`]: version ordering for update enforcement.
+//! - [`hostkey`]: signed reset of a host's key at hbbs (a reinstalled device gets its ID back).
 //! - [`invite`]: invitation links: the code, its hash, the claim TetherQS signs.
 //! - [`custom`]: signed custom TetherQS apps (trailer appended to the exe, distribution tokens).
 //! - [`release`]: signed release index, rollout, artifact binding (docs/update-design.md).
@@ -15,6 +16,7 @@
 
 pub mod custom;
 pub mod envelope;
+pub mod hostkey;
 pub mod invite;
 pub mod policy;
 pub mod release;

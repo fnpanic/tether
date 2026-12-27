@@ -30,19 +30,28 @@ const Notify = createContext<(m: string) => void>(() => {});
 
 function useOption(key: string, def = "") {
   const [v, setV] = useState(def);
+  // Windows may be asking for an administrator.
+  const [busy, setBusy] = useState(false);
   const notify = useContext(Notify);
   useEffect(() => {
     api.getOption(key).then((x) => setV(x || def)).catch(() => {});
   }, [key, def]);
   const set = (nv: string) => {
+    if (nv === v) return;
     setV(nv);
-    // Refused (policy, disk): say why and show the value that is still in force.
+    setBusy(true);
+    // Refused (policy, disk) or not confirmed: say why and show the value that is in force.
     api.setOption(key, nv === def ? "" : nv).catch((e) => {
       notify(errorText(e));
-      api.getOption(key).then((x) => setV(x || def)).catch(() => {});
-    });
+      return api.getOption(key).then((x) => setV(x || def)).catch(() => {});
+    }).finally(() => setBusy(false));
   };
-  return [v, set] as const;
+  return [v, set, busy] as const;
+}
+
+/** Only where Windows will ask: the service protects these settings from standard users. */
+function AdminHint({ status }: { status: Status | null }) {
+  return status?.needs_admin ? <div data-testid="admin-hint" className="mt-1">Windows asks for an administrator when you change these settings.</div> : null;
 }
 
 function Managed() {
@@ -54,7 +63,7 @@ function Managed() {
 }
 
 /** Policy feature gate: hidden features are not rendered, locked ones are disabled with a badge. */
-function Row({ title, desc, feature, children }: { title: string; desc?: string; feature?: string; children: React.ReactNode }) {
+function Row({ title, desc, feature, busy, children }: { title: string; desc?: string; feature?: string; busy?: boolean; children: React.ReactNode }) {
   const eff = usePolicy();
   if (feature && isHidden(eff, feature)) return null;
   const locked = !!feature && isLocked(eff, feature);
@@ -65,7 +74,7 @@ function Row({ title, desc, feature, children }: { title: string; desc?: string;
         {desc && <div className="mt-0.5 text-caption leading-relaxed text-muted">{desc}</div>}
         {locked && <Managed />}
       </div>
-      <fieldset disabled={locked} className={`min-w-0 ${locked ? "opacity-60" : ""}`}>
+      <fieldset disabled={locked || busy} aria-busy={busy} className={`min-w-0 ${locked || busy ? "opacity-60" : ""}`}>
         {children}
       </fieldset>
     </div>
@@ -74,16 +83,16 @@ function Row({ title, desc, feature, children }: { title: string; desc?: string;
 
 function BoolOption({ k, f, title, desc }: { k: string; f: string; title: string; desc?: string }) {
   // Core options use "N" to disable and empty for the default (enabled).
-  const [v, set] = useOption(k, "Y");
+  const [v, set, busy] = useOption(k, "Y");
   return (
-    <Row title={title} desc={desc} feature={f}>
+    <Row title={title} desc={desc} feature={f} busy={busy}>
       <Toggle label={title} checked={v !== "N"} onChange={(on) => set(on ? "Y" : "N")} />
     </Row>
   );
 }
 
-function Security() {
-  const [approve, setApprove] = useOption("approve-mode", "both");
+function Security({ status }: { status: Status | null }) {
+  const [approve, setApprove, approveBusy] = useOption("approve-mode", "both");
   return (
     <>
       <div className="flex items-start gap-3 rounded-2xl bg-parchment p-4">
@@ -91,9 +100,10 @@ function Security() {
         <div className="text-caption text-muted">
           <span className="font-semibold text-ink">End-to-end encryption is always on.</span> Every session is encrypted between the two devices. Connections
           that cannot be encrypted are refused, and the relay server cannot see your screen, keystrokes or files.
+          <AdminHint status={status} />
         </div>
       </div>
-      <Row title="How others get in" desc="Choose whether incoming sessions need you to click Accept, a password, or either." feature="security.approve-mode">
+      <Row title="How others get in" desc="Choose whether incoming sessions need you to click Accept, a password, or either." feature="security.approve-mode" busy={approveBusy}>
         <Segmented
           value={approve as "both" | "click" | "password"}
           onChange={setApprove}
@@ -168,7 +178,8 @@ function Access({ status }: { status: Status | null }) {
   const [pw2, setPw2] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [svcErr, setSvcErr] = useState<string | null>(null);
-  const [verify, setVerify] = useOption("verification-method", "both");
+  const [verify, setVerify, verifyBusy] = useOption("verification-method", "both");
+  const [saving, setSaving] = useState(false);
   const eff = usePolicy();
   const st = passwordStrength(pw);
   const match = pw === pw2;
@@ -177,13 +188,16 @@ function Access({ status }: { status: Status | null }) {
       <div className="rounded-2xl bg-parchment p-4 text-caption text-muted">
         Unattended access lets you reach this device any time with a permanent password, without anyone in front of it.
         {status && !status.installed && " Installing Tether as a service also lets you reach the sign-in screen and administrator prompts."}
+        <AdminHint status={status} />
       </div>
       {isOn(eff, "security.permanent-password") ? (
-      <Row title="Permanent password" desc={st.hint} feature="security.permanent-password">
+      <Row title="Permanent password" desc={st.hint} feature="security.permanent-password" busy={saving}>
         <form
           className="flex w-[280px] flex-col gap-2"
           onSubmit={async (e) => {
             e.preventDefault();
+            setSaving(true);
+            setMsg(null);
             try {
               await api.setPermanentPassword(pw);
               setMsg({ ok: true, text: "Password saved." });
@@ -192,6 +206,7 @@ function Access({ status }: { status: Status | null }) {
             } catch (err) {
               setMsg({ ok: false, text: errorText(err) });
             }
+            setSaving(false);
           }}
         >
           <TextField type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="New password" aria-label="New password" className="!h-9" />
@@ -218,7 +233,7 @@ function Access({ status }: { status: Status | null }) {
           </Row>
         )
       )}
-      <Row title="Accepted passwords" feature="security.verification-method">
+      <Row title="Accepted passwords" feature="security.verification-method" busy={verifyBusy}>
         <Segmented
           value={verify as "both" | "use-temporary-password" | "use-permanent-password"}
           onChange={setVerify}
@@ -262,12 +277,18 @@ function TwoFactor() {
   const [code, setCode] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.tfaEnabled().then(setEnabled).catch(() => setEnabled(false));
   useEffect(() => {
-    api.tfaEnabled().then(setEnabled).catch(() => setEnabled(false));
+    load();
   }, []);
+  const failed = (e: unknown) => {
+    setErr(errorText(e));
+    return load();
+  };
   const secret = uri ? new URLSearchParams(uri.split("?")[1] ?? "").get("secret") : null;
   return (
-    <Row title="Two-factor authentication" desc="Incoming sessions also need a 6-digit code from an authenticator app.">
+    <Row title="Two-factor authentication" desc="Incoming sessions also need a 6-digit code from an authenticator app." busy={busy}>
       {enabled ? (
         <div className="flex flex-col items-end gap-1">
           {ask ? (
@@ -281,7 +302,8 @@ function TwoFactor() {
                 variant="danger"
                 onClick={() => {
                   setAsk(false);
-                  api.tfaDisable().then(() => (setEnabled(false), setErr(null)), (e) => setErr(errorText(e)));
+                  setBusy(true);
+                  api.tfaDisable().then(() => (setEnabled(false), setErr(null)), failed).finally(() => setBusy(false));
                 }}
               >
                 Turn off
@@ -299,14 +321,16 @@ function TwoFactor() {
           className="flex w-[280px] flex-col items-start gap-3"
           onSubmit={async (e) => {
             e.preventDefault();
+            setBusy(true);
             try {
               await api.tfaConfirm(code);
               setEnabled(true);
               setUri(null);
               setErr(null);
             } catch (x) {
-              setErr(errorText(x));
+              await failed(x);
             }
+            setBusy(false);
           }}
         >
           <Qr text={uri} />
@@ -595,7 +619,7 @@ export function Settings({ onClose, status }: { onClose: () => void; status: Sta
             </IconButton>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-7">
-            {sec === "security" && <Security />}
+            {sec === "security" && <Security status={status} />}
             {sec === "access" && <Access status={status} />}
             {sec === "recording" && <RecordingSection />}
             {sec === "appearance" && <Appearance />}

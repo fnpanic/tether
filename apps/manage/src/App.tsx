@@ -24,7 +24,12 @@ interface Ctx {
   state: AppState;
   reload: () => Promise<void>;
   draft: Bundle;
-  setDraft: (b: Bundle) => void;
+  /** `base`: when the content comes from elsewhere, what that was started from ("": not from a live policy). */
+  setDraft: (b: Bundle, base?: string) => void;
+  /** The hash of the live policy the draft was started from; "": not known. */
+  draftBase: string;
+  /** The draft has changes and was not started from what is live now: publishing it can undo a newer change. */
+  draftStale: boolean;
   /** False until the draft is loaded: `draft` is then an empty placeholder nobody may edit or publish. */
   draftReady: boolean;
   /** Why the draft could not be loaded. */
@@ -52,14 +57,20 @@ interface Ctx {
   toast: (m: string) => void;
   go: (p: PageId) => void;
   /** Unpublished changes to the team document: kept while another page is open (Team page). */
-  teamDraft: TeamDoc | null;
-  setTeamDraft: React.Dispatch<React.SetStateAction<TeamDoc | null>>;
+  teamDraft: TeamDraft | null;
+  setTeamDraft: React.Dispatch<React.SetStateAction<TeamDraft | null>>;
   /** The keys on this PC and the sign-in's Tether Manage roles. */
   access: Access;
   can: (x: Action) => boolean;
   /** The proposal a key holder loaded into the policy draft (removed from the relays once published). */
   reviewing: Proposal | null;
   setReviewing: (p: Proposal | null) => void;
+}
+
+/** The team document being edited, and the hash of the live one it was started from. */
+interface TeamDraft {
+  doc: TeamDoc;
+  base: string;
 }
 
 /** A proposal as proposals_list merges it over the relays. */
@@ -69,6 +80,8 @@ export interface Proposal {
   created: number;
   note: string;
   serial?: number;
+  /** The hash of the live document it was started from; "": not known. */
+  base: string;
   doc: any;
   ids: Record<string, string>;
   relays: string[];
@@ -97,6 +110,7 @@ export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [page, setPage] = useState<PageId>("home");
   const [draft, setDraftState] = useState<Bundle>(emptyBundle());
+  const [draftBase, setDraftBase] = useState("");
   const [draftReady, setDraftReady] = useState(false);
   // An object: a retry that fails the same way arms the next one.
   const [draftError, setDraftError] = useState<{ message: string } | null>(null);
@@ -106,7 +120,7 @@ export function App() {
   const [{ changes, split, comparedWith }, setCompared] = useState<Pick<Ctx, "changes" | "split" | "comparedWith">>({ changes: [], split: [], comparedWith: [] });
   const [invalid, setInvalid] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [teamDraft, setTeamDraft] = useState<TeamDoc | null>(null);
+  const [teamDraft, setTeamDraft] = useState<TeamDraft | null>(null);
   const [reviewing, setReviewing] = useState<Proposal | null>(null);
   // A signed-in key holder unlocks the keys from here.
   const [unlocking, setUnlocking] = useState(false);
@@ -133,13 +147,14 @@ export function App() {
   const draftSeq = useRef(0);
   const loadDraft = (fromLive = false) => {
     const n = ++draftSeq.current;
-    invoke<Bundle>("policy_draft", { live: fromLive }).then(
-      (b) => {
+    invoke<[Bundle, string]>("policy_draft", { live: fromLive }).then(
+      ([b, base]) => {
         if (n !== draftSeq.current) return;
         setDraftState(b);
+        setDraftBase(base);
         setDraftReady(true);
         setDraftError(null);
-        if (fromLive) saveDraft(b);
+        if (fromLive) saveDraft(b, base);
         // Grants are renewed while the keys are unlocked (docs/management.md).
         if (can(acc, "sign")) invoke<GrantsInfo>("grants_info", { bundle: b }).then((g) => {
           const due = toRenew(g);
@@ -178,23 +193,29 @@ export function App() {
     let current = true;
     const diff = (from: Bundle | null) => invoke<Change[]>("policy_diff", { from, to: draft });
     Promise.all([base, ...others.map((o) => o.doc)].map(diff)).then(
-      ([changes, ...rest]) => void (current && setCompared({ changes, split: others.map((o, i) => ({ server: o.server, changes: rest[i] })), comparedWith: base ? [base, ...others.map((o) => o.doc)] : [] })),
+      ([changes, ...rest]) => {
+        if (!current) return;
+        setCompared({ changes, split: others.map((o, i) => ({ server: o.server, changes: rest[i] })), comparedWith: base ? [base, ...others.map((o) => o.doc)] : [] });
+        // The draft is the live policy: what is changed from here on starts from it.
+        if (live?.hash && !changes.length) setDraftBase(live.hash);
+      },
       () => void (current && setCompared({ changes: [], split: [], comparedWith: [] })),
     );
     invoke("policy_check", { bundle: draft }).then(() => setInvalid(null), (e) => setInvalid(e.message));
     return () => void (current = false);
   }, [draft, draftReady, live, usable]);
 
-  const setDraft = (b: Bundle) => {
+  const setDraft = (b: Bundle, base = draftBase) => {
     if (!draftReady) return;
     setDraftState(b);
-    saveDraft(b);
+    setDraftBase(base);
+    saveDraft(b, base);
   };
   const saveSeq = useRef(0);
-  const saveDraft = (b: Bundle) => {
+  const saveDraft = (b: Bundle, base: string) => {
     // Only the newest save counts, as for the live check.
     const n = ++saveSeq.current;
-    invoke("policy_save_draft", { bundle: b }).then(
+    invoke("policy_save_draft", { bundle: b, base }).then(
       () => void (n === saveSeq.current && setSaveError(null)),
       (e) => void (n === saveSeq.current && setSaveError(e.message)),
     );
@@ -204,9 +225,10 @@ export function App() {
     if (!empty) return loadDraft(true);
     draftSeq.current++;
     setDraftState(emptyBundle());
+    setDraftBase("");
     setDraftReady(true);
     setDraftError(null);
-    saveDraft(emptyBundle());
+    saveDraft(emptyBundle(), "");
   };
 
   if (!state) return null;
@@ -234,6 +256,8 @@ export function App() {
     reload,
     draft,
     setDraft,
+    draftBase,
+    draftStale: draftReady && changes.length > 0 && !!live?.hash && live.hash !== draftBase,
     draftReady,
     draftError: draftError?.message ?? null,
     saveError,

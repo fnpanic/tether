@@ -4,7 +4,7 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { Check } from "lucide-react";
 import { useApp } from "../App";
 import { api, host, inTauri, invoke, type Device, type RelayResult } from "../lib/ipc";
-import { announceList, confirmed, currentKey, fromProblem, HELM_RETIRE, helmSwitch, isKey, newest, notSwitched, retireList, retireCommands, step, switchCommands, type LiveKeys, type Rotation, type Step } from "../lib/serverkeys";
+import { againList, announceList, confirmed, currentKey, fromProblem, HELM_RETIRE, helmSwitch, isKey, newest, notSwitched, retireList, retireCommands, step, switchCommands, type LiveKeys, type Rotation, type Step } from "../lib/serverkeys";
 import { PublishSheet } from "./publish";
 import { Badge, Button, CopyButton, CopyField, ErrorText, Label, StatusDot, TextField } from "./ui";
 
@@ -96,7 +96,8 @@ export function ServerKey() {
   const [current, setCurrent] = useState("");
   const [pass, setPass] = useState("");
   const [expiry, setExpiry] = useState("");
-  const [sheet, setSheet] = useState<"announce" | "retire" | null>(null);
+  const [sheet, setSheet] = useState<"announce" | "retire" | "again" | null>(null);
+  const [checked, setChecked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The last publish could not compare the list with the relays' signing keys (none told).
   const [unchecked, setUnchecked] = useState(false);
@@ -131,8 +132,9 @@ export function ServerKey() {
   const fromLive = currentKey(relays ?? [], live);
   const fromError = isKey(current || fromLive) || !(current || fromLive) ? fromProblem(current || fromLive, relays ?? []) : null;
   const pending = notSwitched(relays ?? [], rot.to);
+  const again = againList(relays ?? []);
   // The list the sheet shows is the list that is published (expiry included).
-  const list = sheet === "announce" ? announceList(rot, expiry ? Math.floor(new Date(expiry).getTime() / 1000) : undefined) : sheet ? retireList(rot) : [];
+  const list = sheet === "announce" ? announceList(rot, expiry ? Math.floor(new Date(expiry).getTime() / 1000) : undefined) : sheet === "retire" ? retireList(rot) : (again ?? []);
   const cancel = async () => {
     const using = (relays ?? []).filter((r) => rot.to && r.signing === rot.to).map((r) => host(r.server));
     if (using.length && inTauri && !(await ask(`${using.join(", ")} already sign${using.length === 1 ? "s" : ""} with the new key ${short(rot.to)}. Cancelling does not switch ${using.length === 1 ? "it" : "them"} back; the next rotation then starts from that key. Cancel the rotation?`, { title: "Cancel rotation", kind: "warning" }))) return;
@@ -179,6 +181,7 @@ export function ServerKey() {
                     </Badge>
                   ))}
                   {r.serial !== live?.serial && <Badge tone="warn">Behind</Badge>}
+                  {r.previous_key && <Badge tone="warn">Signed with a previous admin key</Badge>}
                 </>
               ) : (
                 <span className={r.reachable && r.serial == null ? "text-muted" : "text-danger"}>{r.note}</span>
@@ -186,6 +189,14 @@ export function ServerKey() {
             </li>
           ))}
         </ul>
+      )}
+      {again && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-caption text-warn">This list was signed with a previous admin key. Apps built with only the present key refuse it: publish it again with the present key.</p>
+          <Button size="sm" variant="primary" onClick={() => (setChecked(false), setSheet("again"))}>
+            Publish this list again…
+          </Button>
+        </div>
       )}
       {relays && !live && <p className="mt-2 text-caption text-muted">No list published: devices trust only the key they were built with.</p>}
 
@@ -336,8 +347,9 @@ export function ServerKey() {
       </div>
       {sheet && (
         <PublishSheet
-          title={sheet === "announce" ? "Publish key list: current + new" : "Publish key list: new key only"}
+          title={sheet === "announce" ? "Publish key list: current + new" : sheet === "retire" ? "Publish key list: new key only" : "Publish the key list again"}
           action="Publish"
+          blocked={sheet === "again" && (!checked || !list.length)}
           onClose={() => setSheet(null)}
           run={(skip) => publish(list, skip)}
           after={(r) =>
@@ -354,11 +366,18 @@ export function ServerKey() {
               <li key={k.key} className="flex flex-wrap items-center gap-2">
                 <Badge tone={i === 0 ? "ink" : "muted"}>{i === 0 ? "presented" : "trusted"}</Badge>
                 <code className="font-mono">{k.key}</code>
-                {k.key === rot.from ? "current" : "new"}
+                {sheet !== "again" && (k.key === rot.from ? "current" : "new")}
+                {sheet === "again" && (relays ?? []).some((r) => r.signing === k.key) && "a relay signs with it"}
                 {!!k.expires && <span className="text-muted">· trusted until {new Date(k.expires * 1000).toLocaleDateString()}</span>}
               </li>
             ))}
           </ul>
+          {sheet === "again" && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+              I checked that every key above is a key of my relays: anyone who has the previous admin key could have changed the list.
+            </label>
+          )}
         </PublishSheet>
       )}
     </section>

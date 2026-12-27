@@ -20,6 +20,7 @@ the scheme `tether-north://` ([below](#tether-links)). Its `--help` text names t
 | `--connect <id> [password]` | Open a session window to `<id>` | – |
 | `tether://connect/<id>` | Same as `--connect <id>`, without a password | – |
 | `--get-id` | Print this device's Tether ID | the ID |
+| `--set-id <id>` | Give this device another ID (6 to 16 digits, or letters, digits, `-` and `_` starting with a letter), with unattended access installed and as administrator. If the server knows the ID as another device (this PC was reinstalled or replaced), Tether shows a code and an administrator allows it in Tether Manage ([management.md](management.md#device-keys)); switch the old PC off first | `Done! …` |
 | `--version` | Print the version | e.g. `0.6.3` |
 | `--check-update` | Check the update channel now | `update 0.6.3 available (installed 0.6.2)` or `0.6.3 is up to date` |
 | `--policy-refresh` | Fetch the organisation policy and the server key list ([key-rotation.md](key-rotation.md)) now and apply them | `policy serial 12 (defaults, profile, group:pilot)` |
@@ -88,6 +89,9 @@ running Tether without it. Right after an install it waits up to about 20 s for 
   again later.
 - Where the policy `security.permanent-password` is off: exit code 5. The host itself refuses too.
 - Exit code 0 means that the host has saved the password.
+- Where the Windows service is installed, a window without administrator rights cannot change the
+  password without a UAC prompt (from 0.7.2, [unattended.md](unattended.md#who-may-change-the-settings-windows));
+  this command needs an elevated prompt as before and does not ask.
 - It replaces an existing password. It does not change which passwords are accepted: with *Accepted
   passwords* (policy `security.verification-method`, default `both`) on `use-temporary-password` the
   computer keeps the password but does not accept it. The same with the policy `security.approve-mode` on

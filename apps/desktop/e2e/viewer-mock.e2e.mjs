@@ -65,6 +65,56 @@ async function monitors(browser, name) {
   await p.close();
 }
 
+/** A host with two-factor authentication asks for the code after the password. */
+async function twoFactor(browser, name) {
+  for (const conn of ["default", "file-transfer"]) {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const ask = (title) => p.evaluate(async (title) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "input-2fa", title, text: "", retry: false }), title);
+    await until(async () => (await calls("session_start")).length > 0);
+    await sleep(1000); // the mock's own login
+    await ask("2FA Required");
+    const field = p.getByLabel("Enter the 6-digit code for this device from the authenticator app");
+    await until(() => field.isVisible(), 3000);
+    await field.fill("12 34x56");
+    // The session may be gone from the core by then.
+    await p.evaluate(async () => {
+      const { mock } = await import("/src/lib/mock.ts");
+      const real = mock.invoke;
+      mock.invoke = async (cmd, args) => {
+        if (cmd !== "session_2fa") return real(cmd, args);
+        mock.invoke = real;
+        throw "Not connected to the remote device.";
+      };
+    });
+    await p.getByRole("button", { name: "Connect" }).click();
+    check(`[${name}] two-factor authentication, ${conn}: a failure is shown and the code stays`, (await until(() => p.getByText("Not connected to the remote device.").isVisible(), 1000)) && (await field.inputValue()) === "123456");
+    await p.getByRole("button", { name: "Connect" }).click();
+    const [sent] = await calls("session_2fa");
+    check(`[${name}] two-factor authentication, ${conn}: the code is asked for and sent`, sent?.code === "123456" && (await until(async () => !(await field.isVisible()), 1000)), JSON.stringify(sent));
+    await ask("Wrong 2FA Code");
+    const again = p.getByLabel("Wrong 6-digit code, try again");
+    check(`[${name}] two-factor authentication, ${conn}: a wrong code is asked for again`, await until(() => again.isVisible(), 1000));
+    // On a fast network the answer is here before the command that sent the code returns.
+    await p.evaluate(async () => {
+      const { mock, emit } = await import("/src/lib/mock.ts");
+      const real = mock.invoke;
+      mock.invoke = async (cmd, args) => {
+        if (cmd === "session_2fa") emit("session", "msgbox", { type: "input-2fa", title: "Wrong 2FA Code", text: "", retry: false });
+        return real(cmd, args);
+      };
+    });
+    await again.fill("654321");
+    await p.getByRole("button", { name: "Connect" }).click();
+    await until(async () => (await again.inputValue().catch(() => "")) === "", 1000);
+    await sleep(300);
+    check(`[${name}] two-factor authentication, ${conn}: an answer before the command returns is not lost`, (await again.isVisible()) && (await again.inputValue()) === "");
+    await p.close();
+  }
+}
+
 /** A host with two Windows sessions (mock `?wts=1`): the viewer asks, for a session and for a file transfer. */
 async function windowsSessions(browser, name) {
   for (const conn of ["default", "file-transfer"]) {
@@ -361,6 +411,38 @@ async function inputAndErrors(browser, name) {
   await p.goto("about:blank");
   await p.goto(`http://localhost:${PORT}/?status=-1#/`);
   check(tag("hosting process gone: said, the network is not blamed"), await until(async () => (await p.getByText(/^Tether's background process does not answer/).isVisible()) && !(await p.getByText(/^No connection to your server/).isVisible()), 10000));
+  // ---- Settings of the installed service, with a standard user: Windows asks for an administrator.
+  for (const [admin, says, after] of [["1", null, "true"], ["no", /^This change needs an administrator/, "false"]]) {
+    await p.goto("about:blank");
+    await p.goto(`http://localhost:${PORT}/?admin=${admin}#/`);
+    await p.getByRole("button", { name: "Settings" }).click();
+    const click = p.getByRole("radio", { name: "Accept only" });
+    await click.click();
+    check(tag(`administrator prompt (${admin}): the control waits for it`), await click.isDisabled());
+    check(tag(`administrator prompt (${admin}): the hint is there`), await p.getByTestId("admin-hint").isVisible());
+    check(
+      tag(`administrator prompt (${admin}): the value in force is shown${says ? ", with the reason" : ""}`),
+      await until(async () => (await click.isEnabled()) && (await click.getAttribute("aria-checked")) === after && (!says || (await p.getByText(says).isVisible())), 3000),
+    );
+  }
+  await p.goto("about:blank");
+  await p.goto(`http://localhost:${PORT}/#/`);
+  await p.getByRole("button", { name: "Settings" }).click();
+  await p.getByRole("radio", { name: "Accept only" }).waitFor();
+  check(tag("no administrator hint without the service"), (await p.getByTestId("admin-hint").count()) === 0);
+  // An ID that a server knows as another device: the code for the administrator, or a new ID.
+  const idNotice = p.getByTestId("id-notice");
+  for (const [q, first] of [["held", /^Your server knows ID 731 204 986/], ["held-partly", /^One of your servers knows ID 731 204 986/]]) {
+    await p.goto("about:blank");
+    await p.goto(`http://localhost:${PORT}/?idnotice=${q}%203FA9%2001C2%2077DE%2040B1#/`);
+    check(tag(`${q}: the pill and the message with the code`), await until(async () => (await p.getByTestId("status").innerText()) === "ID refused" && (await idNotice.getByText(first).isVisible()) && (await idNotice.getByText("3FA9 01C2 77DE 40B1").isVisible()), 10000));
+  }
+  await idNotice.getByRole("button", { name: "Use a new ID" }).click();
+  check(tag("a new ID is asked once more"), !(await calls("take_new_id")).length && (await idNotice.getByText(/^Replace ID 731 204 986\?/).isVisible()));
+  await idNotice.getByRole("button", { name: "Replace ID" }).click();
+  check(tag("then taken, and said"), await until(async () => (await idNotice.getByText(/^This device has a new ID/).isVisible()) && (await p.getByTestId("status").innerText()) === "Ready"));
+  await idNotice.getByRole("button", { name: "Close" }).click();
+  check(tag("that line can be closed"), await until(async () => !(await idNotice.isVisible())));
   await ctx.close();
 }
 
@@ -572,6 +654,7 @@ async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
   await windowsSessions(browser, name);
+  await twoFactor(browser, name);
   await recordingAndTyping(browser, name);
   await inputAndErrors(browser, name);
   await german(browser, name);

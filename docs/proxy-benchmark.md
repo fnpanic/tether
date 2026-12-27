@@ -383,7 +383,7 @@ The nginx.org repository and packages can stay (the packaged `nginx.service` is 
 | No TLS until the first certificate is issued (nginx fails handshakes while `$acme_certificate` is empty) | quiet hour; the other front keeps every device; seconds to a minute |
 | Let's Encrypt duplicate-certificate limit (5 per week per name) when switching back and forth | Caddy keeps its own certificate; nginx keeps its in `/var/lib/tether-https/acme` |
 | nginx mainline instead of stable | the ACME module and security fixes ship for mainline first; nginx recommends mainline; stable (1.30) works with the same config |
-| Download budget returns 503 to the 33rd parallel download | updaters retry; release files belong on object storage (scaling.md) |
+| Download budget returns 503 (since 0.7.2: 32 updaters, 16 people, 6 of each per address) | updaters retry, people have their own budget and see a short page; release files belong on object storage (scaling.md) |
 | Basic-auth hash cost lowered to bcrypt 5 | the passwords are 24 random bytes |
 | `Server: nginx` header visible | no version; Caddy removed the header entirely |
 | `dnf install nginx` on the 1 GB Oracle VM needs ~700 MB for metadata (install.sh disables `dnf-makecache` there for that reason) | run the switch when the VM is idle, or `dnf install` first with Caddy stopped for a minute |

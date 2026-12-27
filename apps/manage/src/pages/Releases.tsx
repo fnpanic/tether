@@ -3,13 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronRight, RefreshCw, Trash2, X } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { api, bytes, host, inTauri, invoke, target, when, type RelayResult } from "../lib/ipc";
+import { api, bytes, host, inTauri, invoke, target, visible, when, type RelayResult } from "../lib/ipc";
 import { idle, percent, track, type Progress } from "../lib/progress";
 import { mockListen } from "../lib/mock";
 import { pageHtml } from "../lib/page-template";
 import { PublishSheet, RelayResults } from "../components/publish";
 import { CleanupSheet } from "../components/cleanup";
-import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
+import { compareVersion, customFields, customRollout, defaultCustom, describeRamp, groupReleases, haltNote, minimumProblem, rampSteps, rolloutProblem, rolloutState, releaseToast, Tally, type CustomRamp, type IndexView, type ReleaseGroup } from "../lib/releases";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Segmented, Select, Sub, Table, TextArea, TextField, Toggle } from "../components/ui";
 import { Proposals, ProposeSheet, removeProposal, useProposals } from "../components/proposals";
 
@@ -611,6 +611,7 @@ function ReleaseProposals({ review }: { review?: (p: Proposal) => void }) {
             <ProposeSheet
               kind="release"
               doc={doc}
+              base=""
               changes={[`${doc.app === "customer" ? "Customer module" : "Technician app"} ${doc.version} for ${doc.platform} on ${doc.channel}`, ...(doc.where ? [`Files at: ${doc.where}`] : []), ...doc.files.map((f) => `${f.name} SHA-256 ${f.sha256}`)]}
               onClose={() => setProposing(false)}
               onDone={proposals.load}
@@ -653,11 +654,13 @@ export function Releases() {
     }, () => {});
   };
   const review = () => {
+    setFromBuild(false);
     setReviewing(true);
     findHigher();
   };
   // A release proposal under review: its fields filled in, its files' SHA-256 checked before signing.
   const [fromProposal, setFromProposal] = useState<Proposal | null>(null);
+  const [fromBuild, setFromBuild] = useState(false);
   // Null: no proposal. An empty list is one without files, which the backend refuses.
   const expect = fromProposal && ((fromProposal.doc as ReleaseDoc).files ?? []);
   const reviewProposal = (p: Proposal) => {
@@ -757,7 +760,10 @@ export function Releases() {
         <p className="mb-3 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the release proposal of {fromProposal.author.name}
           {state.signin.upn && fromProposal.author.upn === state.signin.upn && <span className="text-warn"> (you proposed it yourself: no second person checks it)</span>}
-          {(fromProposal.doc as ReleaseDoc).where ? `; files at ${(fromProposal.doc as ReleaseDoc).where}` : ""}. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({expect?.map((f) => f.name).join(", ") || "none"}).{" "}
+. The proposal carries no files: choose them below. Tether Manage signs a file only if its SHA-256 is one the proposal names ({visible(expect?.map((f) => f.name).join(", ") || "none")}).{" "}
+          <span className="text-warn">
+            {(fromProposal.doc as ReleaseDoc).where ? `Not verified: the proposer says the files are at “${visible((fromProposal.doc as ReleaseDoc).where)}”, and the SHA-256 values are the proposer's too.` : "Not verified: the SHA-256 values are the proposer's."} Take the files from the build run itself and compare them with its SHA256SUMS.
+          </span>{" "}
           <Button size="sm" variant="ghost" onClick={() => setFromProposal(null)}>
             Stop reviewing
           </Button>
@@ -832,7 +838,7 @@ export function Releases() {
           action="Sign and publish"
           progress={<UploadProgress />}
           cdn
-          blocked={!!higher && !allowLower}
+          blocked={(!!higher && !allowLower) || (!!fromProposal && !fromBuild)}
           onClose={() => {
             setReviewing(false);
             setRound((r) => r + 1);
@@ -866,7 +872,7 @@ export function Releases() {
               <>
                 <dt className="text-muted">Proposal</dt>
                 <dd className="text-warn">
-                  of {fromProposal.author.name}: the file is checked against the SHA-256 it names before anything is signed
+                  of {fromProposal.author.name}: the file must have a SHA-256 it names. Those values are the proposer's, not verified
                 </dd>
               </>
             )}
@@ -887,6 +893,12 @@ export function Releases() {
             Signed with the update key, then uploaded to each relay (and the CDN, if set up): files first, then the signed release index, the legacy latest.json last. Online devices on the{" "}
             {channel.trim()} channel hear of it within about a minute.
           </p>
+          {fromProposal && (
+            <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
+              <input type="checkbox" className="mt-0.5" checked={fromBuild} onChange={(e) => setFromBuild(e.target.checked)} />
+              I took the file from the build run and compared it with the run's SHA256SUMS.
+            </label>
+          )}
           {higher && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={allowLower} onChange={(e) => setAllowLower(e.target.checked)} />
@@ -979,7 +991,7 @@ function Rollouts() {
   const [view, setView] = useState<IndexView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
-  const [results, setResults] = useState<{ title: string; results: RelayResult[] } | null>(null);
+  const [results, setResults] = useState<{ title: string; note: string; results: RelayResult[] } | null>(null);
   const load = (ch = channel) => invoke<IndexView>("release_index", { channel: ch.trim() }).then(setView, (e) => setError(e.message));
   useEffect(() => void load(), []);
   const control = async (key: string, action: string, preset?: string) => {
@@ -995,10 +1007,9 @@ function Rollouts() {
     setError(null);
     try {
       const r = await invoke<RelayResult[]>("release_control", { channel: ch, key, action, preset });
-      // The download page is built when it is published: it keeps linking a halted release.
-      const page = action === "halt" && ch === "stable" ? " Publish the download page again so it no longer offers this release." : "";
-      if (r.every((x) => x.ok)) toast(`${what} ${key}: done.${page}`);
-      else setResults({ title: `${what} ${key}: not on every relay`, results: r });
+      const note = action === "halt" ? haltNote(key, ch) : "";
+      if (r.every((x) => x.ok)) toast(`${what} ${key}: done.${note}`);
+      else setResults({ title: `${what} ${key}: not on every relay`, note, results: r });
       await load(ch);
     } catch (e: any) {
       setError(e.message);
@@ -1067,7 +1078,7 @@ function Rollouts() {
       {results && (
         <Modal onClose={() => setResults(null)} width={560}>
           <h2 className="mb-3 text-headline font-semibold">{results.title}</h2>
-          <p className="mb-3 text-caption text-muted">Devices that ask a relay marked failed still get its old release index. Do it again once that relay answers.</p>
+          <p className="mb-3 text-caption text-muted">Devices that ask a relay marked failed still get its old release index. Do it again once that relay answers.{results.note}</p>
           <RelayResults results={results.results} ok={() => "Release index updated"} />
           <div className="mt-6 flex justify-end">
             <Button variant="primary" onClick={() => setResults(null)}>
@@ -1116,10 +1127,10 @@ function CdnSettings() {
       </div>
       <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3">
         <Label text="Address">
-          <TextField value={s.base} onChange={(e) => setS({ ...s, base: e.target.value })} />
+          <TextField value={s.base} placeholder="https://tether-dl.acme.workers.dev" onChange={(e) => setS({ ...s, base: e.target.value })} />
         </Label>
         <Label text="Worker">
-          <TextField value={s.worker} onChange={(e) => setS({ ...s, worker: e.target.value })} />
+          <TextField value={s.worker} placeholder="tether-dl" onChange={(e) => setS({ ...s, worker: e.target.value })} />
         </Label>
         <Label text="Credentials file" hint="cf.env with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; stored sealed with the key passphrase.">
           <div className="flex gap-2">

@@ -30,6 +30,7 @@ import { Button, copyText, IconButton, Logo, Modal, SELECTED, TitleBar, useToast
 import { api, formatId, invoke, type Status } from "../lib/ipc";
 import { useMode } from "../lib/mode";
 import { InviteButton } from "../components/InviteDialog";
+import { IdNotice } from "../components/IdNotice";
 import { Settings } from "./Settings";
 import { Recordings, recordingsHidden, useRecordings } from "./Recordings";
 import { RecordingSaved } from "../components/RecordingSaved";
@@ -502,6 +503,9 @@ export function Hosts() {
           </Button>
         )}
       </TitleBar>
+      <div className="mx-4 shrink-0 empty:hidden">
+        <IdNotice s={status} onToast={toast.show} />
+      </div>
 
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Library" className="flex w-[232px] shrink-0 flex-col overflow-y-auto border-r border-hairline bg-parchment/60 px-3 pb-4">

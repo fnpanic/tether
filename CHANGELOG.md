@@ -7,6 +7,76 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 0.7.2 (2026-12-27)
+
+Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
+after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
+PCs that several people use, and check the group of shared PCs once.
+
+#### Two-factor sign-in
+- Connecting with a password to a computer that has two-factor sign-in on works: the session window and the file
+  transfer window ask for the 6-digit code. Before, the session ended with "2FA Required".
+- A wrong code is asked for again, also on a fast network, and a failure to send it is shown.
+
+#### Tether as a Windows service
+- The password, two-factor sign-in, permissions, approval and server settings belong to the PC. Changing them needs
+  an administrator: Windows asks once per change. Picture quality, codec, microphone and the one-time password stay
+  free. See [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows).
+- Policy `security.user-settings` lets standard users change them as before, for PCs with
+  one user. It works for the whole profile or by machine policy; a group can only turn it off.
+- The service no longer gives its device key, password data or two-factor secret to the windows of signed-in users,
+  and old copies in their profiles are removed.
+- When another administrator's credentials were typed, a question names the change. It opens in front and can be
+  answered with the keyboard.
+- A change is refused with a message when the service does not answer. If the service is installed but stopped,
+  Tether says that the PC is not reachable; Settings starts it again.
+- A PC with the service has one device id in Tether Manage, whoever is signed in. Installing the service again keeps
+  its ID, password, two-factor sign-in and trusted devices.
+- Uninstalling with "Delete the application data" also removes the team sign-in from the Windows credentials.
+- Tether and TetherQS check their own program file before they ask for administrator rights, and the app and its
+  helper check each other. Three upstream fixes for that helper are included.
+
+#### Device keys
+- Relay: when a device registers a known Tether ID with a different key, the relay counts and lists it. With
+  `HOST_KEYS=enforce` it refuses the change until an administrator allows that device; the default `count` accepts it
+  as before.
+- Tether Manage > Devices shows IDs whose key changed. **Allow** lets one device, named by its device code, use the ID
+  on every relay. Relays without an admin key are named.
+- If a relay refuses this computer's ID, Tether says so and shows the device code for the administrator, or takes a
+  new ID on request. TetherQS takes a new ID by itself and says so.
+- `tether --set-id` also accepts the numeric IDs a relay gives out.
+- Heartbeats are signed: the device list no longer changes on unsigned reports about a device that signs its own.
+
+#### Tether Manage
+- After a change of the admin key, the policy, the team document and the server key list can be published again with
+  the new key; what the previous key signed is marked and listed in full. The steps are in
+  [docs/management.md](docs/management.md).
+- The passphrase of the keys can be changed under Keys. The page says what a key backup does not contain.
+- A policy or team draft remembers which live version it was started from. If somebody publishes in between, the
+  proposal is marked stale, the proposer is told, and publishing it needs an extra tick. A draft saved by an earlier
+  version is kept and counts as stale until it equals the live policy.
+- The file address and SHA-256 values of a release proposal are shown as not verified; before signing, the key holder
+  confirms that the file matches the SHA256SUMS of the build run.
+- Uses the system proxy with its exceptions (Windows settings, automatic detection, PAC, `HTTPS_PROXY`, `NO_PROXY`),
+  also for the staff sign-in.
+- A new installation has no relay set and contacts no server until you add one. Settings that cannot be read are
+  reported and not overwritten.
+- Custom apps shows which relay missed a change and brings it up to date with the same link. A revoke that reached no
+  relay is reported as an error.
+- Publishing from a second PC keeps the files on the download CDN that another PC put there.
+- A policy editor without the keys can load older policy versions that were published from another PC.
+
+#### Downloads and relay
+- While a release is halted, private links and the standard download page go back to the newest version that was
+  published and not halted itself, or say that there is none.
+- The download page is not published to a relay that lacks one of its files.
+- A private link opened on a phone says what to do; expired links and errors show a short page in English and German.
+- nginx: updates and people have separate download budgets, also per address, so a rollout does not block customers.
+- Prepared copies of custom apps are removed when nobody needs them any more.
+- Uploads without a valid key proof and large audit log reads have limits of their own. TURN keeps a small share of
+  unauthenticated requests per source address.
+- Monitoring: the signalling dashboard shows changed device keys.
+
 ### 0.7.1 (2026-12-25)
 
 Update the relays first, then the apps. Publish a policy with `connect.invitations` only after that: an older

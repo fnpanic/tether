@@ -1,0 +1,47 @@
+{
+ "data": {
+  "attributes": {
+   "filecondis": {
+    "dhash": "74763e1e1e771d12",
+    "raw_md5": "3726b30266d908304e61962668ca161c"
+   },
+   "first_submission_date": 1798346764,
+   "last_analysis_results": {},
+   "last_analysis_stats": {
+    "confirmed-timeout": 0,
+    "failure": 0,
+    "harmless": 0,
+    "malicious": 0,
+    "suspicious": 0,
+    "timeout": 0,
+    "type-unsupported": 0,
+    "undetected": 0
+   },
+   "last_modification_date": 1798347398,
+   "last_submission_date": 1798346764,
+   "md5": "dafe1169e5b6e795f9fea7d60445c304",
+   "meaningful_name": "tether.exe",
+   "names": [
+    "tether.exe"
+   ],
+   "reputation": 0,
+   "sha1": "f26b6595d4b655ffb077727e83410ab732e1bee9",
+   "sha256": "18e245b3136cd1bdd317ae721e32867724472c23672ef783c14320b131e4511d",
+   "size": 49533440,
+   "tags": [],
+   "times_submitted": 1,
+   "total_votes": {
+    "harmless": 0,
+    "malicious": 0
+   },
+   "type_description": "unknown",
+   "type_tags": [],
+   "unique_sources": 1
+  },
+  "id": "18e245b3136cd1bdd317ae721e32867724472c23672ef783c14320b131e4511d",
+  "links": {
+   "self": "https://www.virustotal.com/api/v3/files/18e245b3136cd1bdd317ae721e32867724472c23672ef783c14320b131e4511d"
+  },
+  "type": "file"
+ }
+}

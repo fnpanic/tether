@@ -116,14 +116,24 @@ check "download 6 MB intact" cmp -s "$W/dl.exe" "$d/TetherQS-9.9.9.exe"
 check "download content type" grep -qi '^content-type: application/octet-stream' <<< "$h"
 h=$("${C[@]}" -D - -o /dev/null https://localhost:28443/download/stable/customer/windows-x86_64/latest.json | tr -d '\r')
 check "latest.json: application/json + no-cache + HSTS" bash -c "grep -qi '^content-type: application/json' <<< \"\$1\" && grep -qi '^cache-control: no-cache' <<< \"\$1\" && grep -qi '^strict-transport-security' <<< \"\$1\"" _ "$h"
-# Download budget: the first MB at full speed, then 512 KB/s; 32 at a time, the 33rd gets 503.
+# Download budget: the first MB at full speed, then 512 KB/s; 32 at a time for the updaters and 16
+# for browsers and /q/ links, 6 of each per address; more get 503 (the /q/ part is below).
 t0=$(date +%s.%N); "${C[@]}" -o /dev/null -r 0-3145727 https://localhost:28443/download/stable/customer/windows-x86_64/TetherQS-9.9.9.exe; t1=$(date +%s.%N)
 check "download rate limit (3 MB in >= 3.5 s)" awk -v a="$t0" -v b="$t1" 'BEGIN { exit !(b - a >= 3.5) }'
+X=https://localhost:28443/download/stable/customer/windows-x86_64/TetherQS-9.9.9.exe
 par=()
-for i in $(seq 33); do "${C[@]}" -o /dev/null -w '%{http_code}' https://localhost:28443/download/stable/customer/windows-x86_64/TetherQS-9.9.9.exe > "$W/par$i" & par+=($!); done
-sleep 2
-check "33rd parallel download: 503, latest.json still served" bash -c "grep -q 503 '$W'/par* && [ \"\$('${C[0]}' ${C[*]:1} -o /dev/null -w '%{http_code}' https://localhost:28443/download/stable/customer/windows-x86_64/latest.json)\" = 200 ]"
-kill "${par[@]}" 2>/dev/null; wait "${par[@]}" 2>/dev/null
+fetch() { "${C[@]}" -o /dev/null -w '%{http_code}' --interface "$1" -A "$2" "$X" > "$W/par$3" & par+=($!); }
+code() { "${C[@]}" --max-time 1 -o /dev/null -w '%{http_code}' "$@"; }
+for i in $(seq 40); do fetch 127.0.0.30 tether "a$i"; done
+sleep 1
+check "one address: 6 downloads at a time" [ "$(cat "$W"/para* | grep -o 503 | wc -l)" = 34 ]
+check "a browser at the address of busy updaters gets the file" [ "$(code --interface 127.0.0.30 -A 'Mozilla/5.0 (Windows NT 10.0)' "$X")" = 200 ]
+check "latest.json still served" [ "$(code --interface 127.0.0.30 "${X%/*}/latest.json")" = 200 ]
+for i in $(seq 40); do fetch "127.0.0.$((40 + i / 5))" tether "b$i"; done
+sleep 1
+check "the updaters' budget is full" [ "$(code --interface 127.0.0.60 -A tether "$X")" = 503 ]
+check "a browser still gets the file" [ "$(code --interface 127.0.0.60 -A 'Mozilla/5.0 (Windows NT 10.0)' "$X")" = 200 ]
+kill "${par[@]}" 2>/dev/null; wait "${par[@]}" 2>/dev/null; par=()
 check "range request (resumed download)" [ "$("${C[@]}" -r 100-199 -o /dev/null -w '%{http_code} %{size_download}' https://localhost:28443/download/stable/customer/windows-x86_64/TetherQS-9.9.9.exe)" = "206 100" ]
 echo secret > "$W/api/devices.json"
 for u in /download/../devices.json /download/%2e%2e/devices.json /download/..%2fdevices.json; do
@@ -160,6 +170,16 @@ echo "$h" | grep -iE '^(HTTP|content-type|content-disposition|content-length|cac
 check "/q/: 200, exe with trailer" bash -c "grep -qE '^HTTP/[0-9.]+ 200' <<< \"\$1\" && cmp -n 6000000 -s '$W/q.exe' '$d/TetherQS-9.9.9.exe' && [ \$(stat -c %s '$W/q.exe') -gt 6000000 ]" _ "$h"
 check "/q/: sent by nginx from qcache (X-Accel-Redirect not leaked)" bash -c "ls '$W/api/qcache/' | grep -q acme-- && ! grep -qi '^x-accel' <<< \"\$1\"" _ "$h"
 check "/q/: content type, disposition, no-store, nosniff, HSTS" bash -c "grep -qi '^content-type: application/vnd.microsoft.portable-executable' <<< \"\$1\" && grep -qi '^content-disposition: attachment' <<< \"\$1\" && grep -qi '^cache-control: no-store' <<< \"\$1\" && grep -qi '^x-content-type-options: nosniff' <<< \"\$1\" && grep -qi '^strict-transport-security' <<< \"\$1\"" _ "$h"
+Q=https://localhost:28443/q/$TOK
+for i in $(seq 7); do fetch 127.0.0.33 tether "c$i"; done
+sleep 1
+check "/q/: works at an address whose 6 updaters are busy" [ "$(cat "$W"/parc* | grep -o 503 | wc -l) $(code --interface 127.0.0.33 "$Q")" = "1 200" ]
+for i in $(seq 8); do "${C[@]}" -o /dev/null -w '%{http_code}' --interface 127.0.0.31 "$Q" > "$W/parq$i" & par+=($!); done
+sleep 1
+busy=$("${C[@]}" -D - --interface 127.0.0.31 "$Q" | tr -d '\r')
+check "/q/: 6 at a time per address, then a short page" bash -c "[ \"\$(cat '$W'/parq* | grep -o 503 | wc -l)\" = 2 ] && grep -qi '^content-type: text/html' <<< \"\$1\" && grep -qi '^retry-after' <<< \"\$1\" && ! grep -qi '^content-disposition' <<< \"\$1\" && grep -q 'wait a minute' <<< \"\$1\"" _ "$busy"
+check "/q/: another address still gets the file" [ "$(code --interface 127.0.0.32 "$Q")" = 200 ]
+kill "${par[@]}" 2>/dev/null; wait "${par[@]}" 2>/dev/null
 check "/q/ bad token 404" [ "$("${C[@]}" -o /dev/null -w '%{http_code}' https://localhost:28443/q/wrongtokenwrongtokenwrongtokenwrongtoken123)" = 404 ]
 # macOS: the zip with the renamed .app, also from qcache, as application/zip; the profile by mac id.
 m="$W/api/download/stable/customer/darwin-universal"; mkdir -p "$m"

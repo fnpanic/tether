@@ -1,7 +1,14 @@
 // node --test src/lib/releases.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compareVersion, minimumProblem, customFields, customRollout, defaultCustom, describeRamp, groupReleases, rampPresets, rampSteps, rolloutProblem, rolloutState, perRelay, releaseToast, Tally } from "./releases.ts";
+import { compareVersion, minimumProblem, customFields, customRollout, defaultCustom, describeRamp, groupReleases, haltNote, rampPresets, rampSteps, rolloutProblem, rolloutState, perRelay, releaseToast, Tally } from "./releases.ts";
+
+test("a Halt speaks of private links only for TetherQS, and of the page only on stable", () => {
+  assert.match(haltNote("customer/windows-x86_64", "beta"), /^ Private links .* 0\.7\.2 or newer; without one [^.]*\.$/);
+  assert.match(haltNote("customer/windows-x86_64", "stable"), /Private links .*download page again/);
+  assert.match(haltNote("technician/windows-x86_64", "stable"), /^ Publish the download page again/);
+  assert.equal(haltNote("technician/windows-x86_64", "beta"), "");
+});
 
 test("one group per release, manifest separate, newest first", () => {
   const f = (path: string, size = 1) => ({ channel: "stable", path, size, modified: size });

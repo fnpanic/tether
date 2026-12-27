@@ -259,7 +259,7 @@ async function main() {
   const m = await startManage();
   // Fast apply: the host checks policy and key list, and heartbeats, every minute.
   const bundle = { serial: 0, issued_at: 0, profiles: { technician: { "policy.fast-apply": { state: "locked" } } }, groups: {}, assignments: {} };
-  const pub = await ipc(m, "policy_publish", { bundle });
+  const pub = await ipc(m, "policy_publish", { bundle, reviewed: [] });
   check("Manage publishes the fast-apply policy to the local tether-api", pub.relays.every((r) => r.ok));
 
   const hostId = String(700000000 + Math.floor(Math.random() * 99999999));

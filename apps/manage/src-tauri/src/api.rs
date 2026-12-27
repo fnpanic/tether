@@ -1,19 +1,77 @@
 //! Relay API client. Every admin request is signed with `tether_trust::reqauth` over the exact
 //! path (with query) and body bytes that go on the wire.
 
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tether_trust::{reqauth, SigningKey};
 
-pub fn shared() -> &'static reqwest::Client {
-    client()
+/// The proxy to each address asked for (origin), and when that was found out.
+static ROUTES: Mutex<BTreeMap<String, (Instant, Option<String>)>> = Mutex::new(BTreeMap::new());
+/// A route older than this is found out again, beside the request that asked (a laptop moves
+/// between networks).
+const ROUTE_FOR: Duration = Duration::from_secs(60);
+
+fn known_route(origin: &str) -> Option<(Instant, Option<String>)> {
+    ROUTES.lock().unwrap().get(origin).cloned()
 }
 
-fn client() -> &'static reqwest::Client {
+/// The system proxy to use for `address`, `None`: directly. Blocks while it is not known yet.
+pub fn route(address: &str) -> Option<String> {
+    let url = reqwest::Url::parse(address).ok().filter(|u| u.scheme() == "https")?;
+    let origin = url.origin().ascii_serialization();
+    let find = {
+        let origin = origin.clone();
+        move || {
+            let p = crate::proxy::detect_proxy(&format!("{origin}/"), false, true).filter(|p| proxy_works(p, &url));
+            ROUTES.lock().unwrap().insert(origin, (Instant::now(), p.clone()));
+            p
+        }
+    };
+    match known_route(&origin) {
+        Some((at, p)) => {
+            if at.elapsed() > ROUTE_FOR {
+                ROUTES.lock().unwrap().insert(origin, (Instant::now(), p.clone()));
+                std::thread::spawn(find);
+            }
+            p
+        }
+        None => find(),
+    }
+}
+
+/// Whether `proxy` lets this PC through to `target`: one that is gone or refuses the address must
+/// not cut Manage off where the direct way works. A slow answer counts as yes, and so does a wish for
+/// a password when the proxy's address has one (this client signs in no other way).
+fn proxy_works(proxy: &str, target: &reqwest::Url) -> bool {
+    let Ok(p) = reqwest::Url::parse(proxy) else { return false };
+    match p.scheme() {
+        "http" => {}
+        "https" => return true,
+        _ => return false, // this client speaks no SOCKS
+    }
+    let (Ok(addrs), Some(host)) = (p.socket_addrs(|| Some(80)), target.host_str()) else { return false };
+    let Some(mut s) = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(3)).ok()) else { return false };
+    let to = format!("{host}:{}", target.port_or_known_default().unwrap_or(443));
+    let mut head = [0; 12];
+    let answer = s.set_read_timeout(Some(Duration::from_secs(5))).and_then(|_| write!(s, "CONNECT {to} HTTP/1.1\r\nHost: {to}\r\n\r\n")).and_then(|_| s.read_exact(&mut head));
+    match answer {
+        Ok(()) => head[9] == b'2' || (&head[9..] == b"407" && !p.username().is_empty()),
+        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+    }
+}
+
+/// The client for requests to `server`, with the way there found out ([`route`]).
+pub async fn client(server: &str) -> &'static reqwest::Client {
+    let server = server.to_owned();
+    let _ = tauri::async_runtime::spawn_blocking(move || route(&server)).await;
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
+            .proxy(reqwest::Proxy::custom(|u| known_route(&u.origin().ascii_serialization())?.1))
             .connect_timeout(Duration::from_secs(15))
             // Release uploads may be up to 200 MiB on a slow uplink; STALL and ANSWER end a
             // transfer to a relay that stops taking part long before this.
@@ -87,6 +145,8 @@ pub const STALL: Duration = if cfg!(test) { Duration::from_secs(2) } else { Dura
 /// After the last byte of an upload the relay checks the signature over the whole file and moves
 /// it into place before it answers (200 MB on a local relay: see docs/management.md).
 pub const ANSWER: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(30) };
+/// Before a busy relay is asked again (its `Retry-After`).
+const BUSY_WAIT: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
 pub const CANCELLED: &str = "Cancelled.";
 
 /// The release publish or copy in progress (its run id) and the run the last Cancel was for.
@@ -130,9 +190,10 @@ pub async fn cancellable<T>(f: impl std::future::Future<Output = Result<T, Strin
 pub async fn admin(server: &str, key: &SigningKey, method: &str, path: &str, body: Vec<u8>, content_type: &str) -> Result<Vec<u8>, String> {
     let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let sig = sig(key, server, method, path, &body, now());
-    let mut req = client().request(m, url(server, path)).header(reqauth::HEADER, sig).timeout(WRITE);
+    let mut req = client(server).await.request(m, url(server, path)).header(reqauth::HEADER, sig).timeout(WRITE);
     if !body.is_empty() {
-        req = req.header("Content-Type", content_type).body(body);
+        // The body's hash lets the relay check the signature before it takes a release upload.
+        req = req.header(reqauth::BODY_HEADER, reqauth::body_digest(&body)).header("Content-Type", content_type).body(body);
     }
     read_body(started(req).await?).await
 }
@@ -140,12 +201,12 @@ pub async fn admin(server: &str, key: &SigningKey, method: &str, path: &str, bod
 /// Signed `GET` of a file: the answer must start within [`QUICK`] and be complete within `total`.
 pub async fn admin_download(server: &str, key: &SigningKey, path: &str, total: Duration) -> Result<Vec<u8>, String> {
     let sig = sig(key, server, "GET", path, b"", now());
-    read_body(started(client().get(url(server, path)).header(reqauth::HEADER, sig).timeout(total)).await?).await
+    read_body(started(client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(total)).await?).await
 }
 
 /// Unauthenticated `GET` of a file with the limits of [`admin_download`]; `Ok(None)` on 404.
 pub async fn public_download(server: &str, path: &str, total: Duration) -> Result<Option<Vec<u8>>, String> {
-    match read_body(started(client().get(url(server, path)).timeout(total)).await?).await {
+    match read_body(started(client(server).await.get(url(server, path)).timeout(total)).await?).await {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.contains("HTTP 404") => Ok(None),
         Err(e) => Err(e),
@@ -163,13 +224,24 @@ async fn started(req: reqwest::RequestBuilder) -> Result<reqwest::Response, Stri
 /// Signed `GET` that gives up after [`QUICK`].
 pub async fn admin_quick(server: &str, key: &SigningKey, path: &str) -> Result<Vec<u8>, String> {
     let sig = sig(key, server, "GET", path, b"", now());
-    finish(client().get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await).await
+    finish(client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await).await
 }
 
-/// [`admin_quick`], and whether the answer carries the response header `flag`.
+/// [`admin_quick`], and whether the answer carries the response header `flag`. Asked again a few
+/// times when the relay is busy (429): it reads one audit log at a time.
 pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
+    for _ in 0..3 {
+        match quick_flag(server, key, path, flag).await {
+            Err(e) if e.contains("HTTP 429") => tokio::time::sleep(BUSY_WAIT).await,
+            r => return r,
+        }
+    }
+    quick_flag(server, key, path, flag).await
+}
+
+async fn quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
     let sig = sig(key, server, "GET", path, b"", now());
-    let res = client().get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await.map_err(unreachable)?;
+    let res = client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await.map_err(unreachable)?;
     let set = res.headers().contains_key(flag);
     Ok((read_body(res).await?, set))
 }
@@ -178,7 +250,7 @@ pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: 
 /// body goes out (256 KiB steps).
 pub async fn admin_upload(server: &str, key: &SigningKey, path: &str, body: Vec<u8>, content_type: &str, sent: impl Fn(u64) + Send + Sync + 'static) -> Result<Vec<u8>, String> {
     let sig = sig(key, server, "PUT", path, &body, now());
-    let req = client().put(url(server, path)).header(reqauth::HEADER, sig).header("Content-Type", content_type);
+    let req = client(server).await.put(url(server, path)).header(reqauth::HEADER, sig).header(reqauth::BODY_HEADER, reqauth::body_digest(&body)).header("Content-Type", content_type);
     let res = upload(req, body, sent).await?;
     cancellable(read_body(res)).await
 }
@@ -224,7 +296,7 @@ pub async fn upload(req: reqwest::RequestBuilder, body: Vec<u8>, sent: impl Fn(u
 
 /// Unauthenticated `HEAD` of a public file: `Ok(false)` on 404. Gives up after [`QUICK`].
 pub async fn exists(server: &str, path: &str) -> Result<bool, String> {
-    match finish(client().head(url(server, path)).timeout(QUICK).send().await).await {
+    match finish(client(server).await.head(url(server, path)).timeout(QUICK).send().await).await {
         Ok(_) => Ok(true),
         Err(e) if e.contains("HTTP 404") => Ok(false),
         Err(e) => Err(e),
@@ -239,7 +311,7 @@ pub async fn file(server: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
 
 /// [`public`] that gives up after [`QUICK`].
 pub async fn public_quick(server: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
-    public_req(client().get(url(server, path)).timeout(QUICK)).await
+    public_req(client(server).await.get(url(server, path)).timeout(QUICK)).await
 }
 
 async fn public_req(req: reqwest::RequestBuilder) -> Result<Option<Vec<u8>>, String> {
@@ -349,7 +421,7 @@ pub(crate) mod tests {
             r.read_line(&mut line).unwrap();
             let mut parts = line.split_whitespace();
             let (method, path) = (parts.next().unwrap().to_owned(), parts.next().unwrap().to_owned());
-            let (mut sig, mut len) = (String::new(), 0usize);
+            let (mut sig, mut hash, mut len) = (String::new(), String::new(), 0usize);
             loop {
                 let mut h = String::new();
                 r.read_line(&mut h).unwrap();
@@ -359,6 +431,7 @@ pub(crate) mod tests {
                 let (k, v) = h.split_once(':').unwrap();
                 match k.to_ascii_lowercase().as_str() {
                     "tether-sig" => sig = v.trim().to_owned(),
+                    "tether-body-sha256" => hash = v.trim().to_owned(),
                     "content-length" => len = v.trim().parse().unwrap(),
                     _ => {}
                 }
@@ -366,12 +439,55 @@ pub(crate) mod tests {
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
             let relay = reqauth::Relay { hosts: &["127.0.0.1".to_owned()], v1: false };
-            let ok = reqauth::verify_request_for(&sig, &pk, relay, &method, &path, &reqauth::body_digest(&body), now(), |_| true);
+            let ok = reqauth::verify_request_for(&sig, &pk, relay, &method, &path, &hash, now(), |_| true);
+            assert_eq!(hash, reqauth::body_digest(&body));
             let (code, text) = if ok.is_ok() { (200, "{\"ok\":true}".to_owned()) } else { (401, ok.unwrap_err()) };
             write!(&s, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
             (method, path, body)
         });
         (server, handle)
+    }
+
+    /// The system proxy carries the requests; one that is gone or refuses the relay does not cut
+    /// Manage off. The address is only asked of the stand-in, never contacted.
+    #[test]
+    fn requests_go_through_a_system_proxy_that_works() {
+        let seen: Arc<Mutex<Vec<String>>> = Default::default();
+        let proxy = |answer: &'static str| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                for s in l.incoming().flatten() {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    let mut head = String::new();
+                    while r.read_line(&mut head).is_ok_and(|n| n > 2) {}
+                    seen.lock().unwrap().push(head.lines().next().unwrap_or_default().to_owned());
+                    let _ = write!(&s, "HTTP/1.1 {answer} x\r\n\r\n");
+                }
+            });
+            url
+        };
+        let target = reqwest::Url::parse("https://relay.invalid/").unwrap();
+        let wants_password = proxy("407");
+        assert!(proxy_works(&proxy("200"), &target) && proxy_works(&wants_password.replace("//", "//user:pw@"), &target));
+        assert!(!proxy_works(&wants_password, &target) && !proxy_works(&proxy("403"), &target) && !proxy_works("http://127.0.0.1:9", &target) && !proxy_works("socks5://127.0.0.1:9", &target));
+        seen.lock().unwrap().clear();
+
+        ROUTES.lock().unwrap().insert("https://relay.invalid".into(), (Instant::now(), Some(proxy("200"))));
+        assert!(tauri::async_runtime::block_on(public_quick("https://relay.invalid", "/api/policy")).is_err(), "no TLS behind it");
+        assert_eq!(seen.lock().unwrap().first().map(String::as_str), Some("CONNECT relay.invalid:443 HTTP/1.1"));
+        assert_eq!(route("http://127.0.0.1:1/"), None, "plain addresses (tests) go directly");
+
+        // NO_PROXY: the proxy is not even asked.
+        let set = proxy("200");
+        std::env::set_var("HTTPS_PROXY", &set);
+        std::env::set_var("NO_PROXY", "direct.invalid");
+        seen.lock().unwrap().clear();
+        let routes = (route("https://relay.direct.invalid"), seen.lock().unwrap().len(), route("https://other.invalid"));
+        std::env::remove_var("HTTPS_PROXY");
+        std::env::remove_var("NO_PROXY");
+        assert_eq!(routes, (None, 0, Some(set)));
     }
 
     #[test]
@@ -382,6 +498,19 @@ pub(crate) mod tests {
         assert_eq!(out.unwrap(), b"{\"ok\":true}");
         let (m, p, b) = handle.join().unwrap();
         assert_eq!((m.as_str(), p.as_str(), b.as_slice()), ("POST", "/api/admin/diag-ticket?x=1", &br#"{"note":"hi"}"#[..]));
+    }
+
+    #[test]
+    fn a_busy_relay_is_asked_again() {
+        let left = std::sync::atomic::AtomicU64::new(2);
+        let (server, seen) = fake_relay(move |_, _, _| match left.load(Ordering::SeqCst) {
+            0 => (200, b"[]".to_vec()),
+            n => (left.store(n - 1, Ordering::SeqCst), (429, b"busy".to_vec())).1,
+        });
+        let key = tether_trust::generate_key();
+        assert_eq!(tauri::async_runtime::block_on(admin_quick_flag(&server, &key, "/api/admin/audit", "X-Audit-Truncated")).unwrap(), (b"[]".to_vec(), false));
+        let sigs: std::collections::BTreeSet<String> = seen.lock().unwrap().iter().map(|s| s.2.clone()).collect();
+        assert_eq!(sigs.len(), 3, "each one signed anew");
     }
 
     /// Streamed with a Content-Length (the test server reads exactly that), signed over the whole

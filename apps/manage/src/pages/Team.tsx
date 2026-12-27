@@ -8,13 +8,15 @@ import { visible } from "../lib/activity";
 import { emptyOidc, grantText, lockedOut, sameDoc, standardRoles, teamChanges, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
-import { Proposals, ProposeSheet, removeProposal, useProposals } from "../components/proposals";
+import { Proposals, ProposeSheet, removeProposal, StaleTick, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
 
 interface Loaded {
   doc: TeamDoc;
   /** The relays serve a signed document (else a plain roster, shown as the first document it becomes). */
   signed: boolean;
+  /** The hash of `doc` as the relays serve it. */
+  base: string;
   /** Relays whose document is not the newest one. */
   differ: string[];
   /** Those of `differ` that serve the newest live serial: the same as `doc`'s (two key holders
@@ -25,6 +27,8 @@ interface Loaded {
   rolled_back?: string | null;
   /** This PC holds a higher serial signed with another admin key, which is not used. */
   ignored?: string | null;
+  /** The document was signed with a previous admin key: publish it again with the present one. */
+  previous_key?: boolean;
 }
 
 /** Fingerprints of the given keys, computed as they appear. */
@@ -151,7 +155,8 @@ export function Team() {
   const { state, can, toast } = useApp();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // In the app's state: unpublished changes are still here after a visit to another page.
-  const { teamDraft: draft, setTeamDraft: setDraft } = useApp();
+  const { teamDraft, setTeamDraft } = useApp();
+  const draft = teamDraft?.doc ?? null;
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -168,7 +173,7 @@ export function Team() {
       (l) => {
         setLoaded(l);
         // A draft without changes follows the relays: another publish must not show as undone by it.
-        setDraft((d) => (discard || !d || (loaded && sameDoc(loaded.doc, d)) ? l.doc : d));
+        setTeamDraft((d) => (discard || !d || (loaded && sameDoc(loaded.doc, d.doc)) || sameDoc(l.doc, d.doc) ? { doc: l.doc, base: l.base } : d));
       },
       (e) => setError(e.message),
     );
@@ -184,27 +189,30 @@ export function Team() {
     if (draft) invoke("team_check", { doc: draft }).then(() => setProblem(null), (e) => setProblem(e.message));
   }, [draft]);
 
-  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed || loaded.rolled_back));
+  const dirty = !!(loaded && draft && (!sameDoc(loaded.doc, draft) || !loaded.signed || loaded.rolled_back || loaded.previous_key));
   const changed = useRef(false);
   changed.current = !!draft && (!loaded || dirty);
-  useEffect(() => () => void (changed.current || setDraft(null)), []);
+  useEffect(() => () => void (changed.current || setTeamDraft(null)), []);
   const reloadAll = async () => {
     if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
     load(true);
   };
-  const edit = (f: (d: TeamDoc) => TeamDoc) => draft && setDraft(f(draft));
+  const edit = (f: (d: TeamDoc) => TeamDoc) => setTeamDraft((t) => t && { ...t, doc: f(t.doc) });
   const setMember = (i: number, m: Partial<DocMember>) => edit((d) => ({ ...d, members: d.members.map((x, j) => (j === i ? { ...x, ...m } : x)) }));
   // From a plain roster: everything in the first signed document is new to review.
-  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...teamChanges(loaded.signed ? loaded.doc : null, draft)] : [];
+  const changes: TeamChange[] = loaded && draft ? [...(!loaded.signed ? [{ text: "First signed team document: the relays then refuse plain rosters", risk: true, confirm: false }] : []), ...(loaded.rolled_back ? [{ text: "This PC's last published team document goes back to the relays, which serve an older one", risk: true, confirm: false }] : []), ...(loaded.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: true }] : []), ...teamChanges(loaded.signed && !loaded.previous_key ? loaded.doc : null, draft)] : [];
   const split = draft ? (loaded?.split ?? []).map((s) => ({ server: s.server, serial: s.doc.serial, changes: teamChanges(s.doc, draft) })) : [];
   const older = loaded?.differ.filter((s) => !split.some((x) => x.server === s)) ?? [];
   const mustTick = [...changes, ...split.flatMap((s) => s.changes)].some((c) => c.confirm);
   const reviewed = loaded ? [loaded.doc, ...loaded.split.map((s) => s.doc)] : [];
   const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
+  // Publishing it can undo a newer change.
+  const stale = !!(loaded && teamDraft && changes.length && loaded.base !== teamDraft.base);
+  const [staleOk, setStaleOk] = useState(false);
   // A tick covers only the changes it was set for.
-  useEffect(() => setTicked(false), [loaded]);
+  useEffect(() => (setTicked(false), setStaleOk(false)), [loaded]);
   const out = draft ? lockedOut(draft) : [];
   const editable = can("sign") || can("propose-team");
 
@@ -235,7 +243,7 @@ export function Team() {
         review={
           can("sign")
             ? (p) => {
-                setDraft(p.doc as TeamDoc);
+                setTeamDraft({ doc: p.doc as TeamDoc, base: p.base });
                 setReviewing(p);
                 toast(`Loaded the proposal of ${p.author.name}: its changes against the live document are listed when you publish.`);
               }
@@ -245,7 +253,7 @@ export function Team() {
       {reviewing && (
         <p className="mb-4 text-caption" role="status">
           <Badge tone="ink">Reviewing</Badge> the proposal of {reviewing.author.name} ({when(reviewing.created)})
-          {reviewing.stale.length > 0 && <span className="text-warn"> · the live document changed since it was made</span>}
+          {reviewing.stale.length > 0 && <span className="text-warn"> · it was not started from what is live now</span>}
           {state.signin.upn && reviewing.author.upn === state.signin.upn && <span className="text-warn"> · you proposed it yourself</span>}
         </p>
       )}
@@ -253,6 +261,7 @@ export function Team() {
         <p className="mb-3 text-caption text-warn">The relays still use a plain roster. Below is the first team document it becomes (every entry keeps today's rights); signing and publishing it switches the relays to signed documents for good.</p>
       )}
       {loaded?.rolled_back && <p className="mb-3 select-text text-caption text-warn">{loaded.rolled_back}</p>}
+      {loaded?.previous_key && <p className="mb-3 text-caption text-warn">This document was signed with a previous admin key. Check every entry, then sign and publish it with the present key.</p>}
       {loaded?.ignored && <p className="mb-3 select-text text-caption text-warn">{loaded.ignored}</p>}
       {older.map((s) => (
         <p key={s} className="text-caption text-warn">
@@ -411,12 +420,12 @@ export function Team() {
           }}
         />
       )}
-      {sheet === "propose" && draft && <ProposeSheet kind="team" doc={draft} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={proposals.load} />}
+      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={proposals.load} />}
       {sheet === "publish" && loaded && draft && (
         <PublishSheet
           title="Sign and publish the team document"
           action="Sign and publish"
-          blocked={(mustTick && !ticked) || !!notice}
+          blocked={(mustTick && !ticked) || (stale && !staleOk) || !!notice}
           run={async (skip) => {
             const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip, reviewed }).catch(async (e) => {
               await load();
@@ -432,6 +441,7 @@ export function Team() {
           onClose={() => {
             setSheet(null);
             setTicked(false);
+            setStaleOk(false);
           }}
           warning={
             <>
@@ -452,10 +462,11 @@ export function Team() {
               <TeamChangeList changes={s.changes} />
             </div>
           ))}
+          {stale && <StaleTick what={reviewing ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
           {mustTick && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-              I checked the sign-in settings and the KeyHolder mapping above: they decide who can sign in and who signs for the organisation.
+              I checked {loaded.previous_key ? "every entry, the sign-in settings" : "the sign-in settings"} and the KeyHolder mapping above: they decide who can sign in and who signs for the organisation.
             </label>
           )}
         </PublishSheet>

@@ -1241,13 +1241,13 @@ pub(crate) mod win {
             open_locked(path)
         }
         fn pipe_name(&self) -> Result<String, String> {
-            crate::agent_elevated::win::pipe_name()
+            crate::agent_elevated::win::pipe_name(crate::agent_elevated::AGENT_PIPE)
         }
         fn create_pipe(&self, name: &str) -> Result<Box<dyn crate::agent_elevated::Pipe>, String> {
             crate::agent_elevated::win::create_pipe(name)
         }
         fn launch(&self, exe: &Path, args: &[&str], owner: usize) -> Result<Box<dyn crate::agent_elevated::Child>, crate::agent_elevated::Launch> {
-            crate::agent_elevated::win::launch(exe, args, owner)
+            crate::agent_elevated::win::launch(exe, args, owner, crate::agent_elevated::win::NO_WINDOW)
         }
         fn consent(&self, d: &crate::agent_elevated::Dialog) -> crate::agent_elevated::Consent {
             crate::agent_elevated::ask_window(d.clone(), crate::app::show_agent_consent, crate::agent_elevated::CONSENT_WAIT)

@@ -64,6 +64,43 @@ Screenshots (host, `C:\vms\svcfix\`):
    not ask: two sessions of the same user look the same then. A one-time password does not survive the switch:
    use the permanent password.
 
+## Who may change the settings (Windows)
+
+From 0.7.2, while the service is installed (running or not), its settings belong to the PC:
+
+| | Standard user, or an administrator's window without elevation | Elevated window, or a script as administrator |
+| --- | --- | --- |
+| See the ID and the one-time password, make a new one, approve sessions | yes | yes |
+| Picture quality, codec, microphone | yes | yes |
+| Permanent password, two-factor sign-in, approval mode, accepted passwords, permissions, server | Windows asks for an administrator, once per change | yes |
+
+- The hint "Windows asks for an administrator when you change these settings" stands in Settings
+  where that is so. *No* in the prompt changes nothing. When the answer does not come back, Settings
+  says that the change was not confirmed and shows the value in force.
+- When the service does not say within a second which settings are in force (it is starting or very
+  busy), nothing is changed and Settings shows the error. Try again.
+- When another account's credentials were typed at the prompt, one more window names the change and
+  asks before it is made. It opens in front of all other windows; **No** is selected. No relay
+  connection is needed.
+- With UAC off, or as the built-in Administrator, the window is elevated and nothing is asked.
+- Policy `security.user-settings` = on brings back the old behaviour for PCs with one user: for the
+  whole profile, or for one PC by machine policy (GPO/MDM). A group can turn it off but not on.
+- The service's key, password, 2FA secret and trusted devices are not kept in users' profiles. A
+  window removes such entries from its own profile once the service has answered. On a PC for which
+  Windows gives no machine ID (rare), saved passwords of other devices must be entered again.
+- After the update set a new permanent password on PCs that several people use.
+
+What happens to them:
+
+| | |
+| --- | --- |
+| Service stopped | The window does not host in its place; the PC is not reachable. *Install as service* in Settings starts it again with its key, password and 2FA unchanged. |
+| Service removed (Settings, `--uninstall-service`, uninstaller) | Nothing is copied to the user. The window hosts with the same ID, its own key, no permanent password and no 2FA; viewers see a changed key. The service's files stay, unless the uninstaller deletes the application data. |
+| Service installed again | The key the relays know: the window's, if a relay accepted it for the same ID while there was no service, otherwise the earlier service's. Password, 2FA, trusted devices and device id of the earlier service on this PC count again. A permanent password set in the window in the meantime replaces the old one, which ends the trusted devices made with it. An import never turns 2FA off. |
+| Uninstall with "Delete the application data" | Also deletes the team sign-in from the Windows credentials of the signed-in user and of the administrator who confirmed. Other users keep theirs. Tether deletes these entries itself: if `tether.exe` is missing or blocked, the uninstaller says so and names the entries to remove by hand. |
+
+macOS: the signed-in user's process hosts, so the user can read and change these settings there.
+
 ## Bugs fixed
 
 ### Bug 1: *Install as service* failed on every NSIS install
@@ -116,8 +153,12 @@ from the Tether install, so a password set after installing Tether was never imp
 service runs always worked (it goes to the service over IPC).
 
 Fix: that condition is dropped; the import still only happens when the user's config is newer than the
-service's. The password (`Tether.toml`) and the options in `Tether2.toml` (accepted passwords, and the 2FA
+service's (from 0.7.2 with the exceptions [above](#who-may-change-the-settings-windows)). The password (`Tether.toml`) and the options in `Tether2.toml` (accepted passwords, and the 2FA
 secret, which was not exercised in the VM) reach the service (steps 2 and 7).
+
+From 0.7.2 a service that was on this PC before keeps its own key pair in an import, except when a relay has
+accepted the window's key for the same ID in the meantime: then the service takes that one, because the relays
+could refuse the old one.
 
 ### Also fixed: no reconnect after *Restart remote computer*
 
@@ -140,11 +181,12 @@ Added after the runs above (not part of them; unit tests in `apps/desktop/src-ta
 - The service has no release state of its own. A mandatory release or a release's minimum version
   is enforced by the app in the user's session and its connection window (which closes the new
   connection), so not at the logon screen.
-- Group policy: the service runs as another account with its own config folder and device id.
-  The app of the signed-in user publishes its device id to the service (core option
-  `tether-install-uuid`, only from the session the service serves); from its next policy check the
-  service resolves the policy with that id, so the group Tether Manage assigned to the device
-  applies. Before a user has opened Tether, only the profile and the machine policy apply.
+- Group policy: a PC with the service has one device id, the service's (core option
+  `tether-install-uuid`). *Install as service* takes the user's over; without one (a silent
+  install) the service makes its own at its first start. From 0.7.2 the windows of all users on the
+  PC report and use that id, so entries that Tether Manage shows for other users of the same PC
+  become stale. An id from before the update stays, and with it the PC's group. The heartbeat, and
+  so a new PC's row in Manage, still needs a user who opens Tether.
 - A policy that locks a permission off takes it from running sessions and from sessions that
   resume, where the connection window runs (`sink::enforce_permission_locks` and `revoke_locked`,
   in the `--cm` process). A running file-transfer connection is closed when file transfer is

@@ -88,6 +88,8 @@ export const TEXTS = {
   "login.connect": { en: "Connect", de: "Verbinden" },
   "login.required": { en: "Password required", de: "Passwort erforderlich" },
   "login.password": { en: "Password", de: "Passwort" },
+  "login.code": { en: "Enter the 6-digit code for this device from the authenticator app", de: "Geben Sie den 6-stelligen Code für dieses Gerät aus der Authenticator-App ein" },
+  "login.code.wrong": { en: "Wrong 6-digit code, try again", de: "Falscher 6-stelliger Code, bitte noch einmal" },
   "login.why.interrupted": {
     en: "The connection was interrupted for too long to continue by itself, or the person there ended the session. A one-time password changes after each login: enter the one shown there now.",
     de: "Die Verbindung war zu lange unterbrochen, oder die Person dort hat die Sitzung beendet. Ein Einmalpasswort ändert sich nach jeder Anmeldung: Geben Sie das ein, das dort jetzt angezeigt wird.",
@@ -670,7 +672,7 @@ export const TEXTS = {
   "core.a.refused": { en: "the agent refused: {why}", de: "Das Programm hat abgelehnt: {why}" },
   "core.a.refused.code": { en: "the agent refused (exit code {code}); nothing was installed as the agent", de: "Das Programm hat abgelehnt (Exitcode {code}); es wurde nichts installiert" },
   "core.a.uninstall": { en: "the agent's uninstall failed (exit code {code})", de: "Die Deinstallation des Programms ist fehlgeschlagen (Exitcode {code})" },
-  "core.a.nostart": { en: "Windows could not start the agent with administrator rights: {e}", de: "Windows konnte das Programm nicht mit Administratorrechten starten: {e}" },
+  "core.a.nostart": { en: "Windows could not start the program with administrator rights: {e}", de: "Windows konnte das Programm nicht mit Administratorrechten starten: {e}" },
   "core.a.noindex": { en: "no relay answered with the agent's index", de: "Kein Server hat das Verzeichnis des Programms geliefert" },
   "core.a.expired": { en: "the agent's index has expired", de: "Das Verzeichnis des Programms ist abgelaufen" },
   "core.a.halted": { en: "the agent {v} is halted", de: "Die Version {v} des Programms ist angehalten" },

@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod admin_settings;
 mod agent;
 mod agent_elevated;
 mod app;
@@ -17,6 +18,7 @@ mod lang;
 mod netpolicy;
 mod oidc;
 mod policy;
+mod proxy;
 mod recording;
 mod security;
 mod sink;
@@ -58,6 +60,11 @@ fn system_dlls_only() {
 fn main() -> ExitCode {
     #[cfg(windows)]
     system_dlls_only();
+    // Before anything writes a log or settings: the uninstaller deletes this account's data next.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(oidc::FORGET_ARG) {
+        return if oidc::forget_all() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
     // Release builds abort on panic (0xc0000409, no message anywhere): log it first.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -78,6 +85,7 @@ fn main() -> ExitCode {
     if !env!("TETHER_INSTANCE").is_empty() {
         hbb_common::config::AUTO_ID_SALT.store(instance_id_salt(APP_NAME), std::sync::atomic::Ordering::Relaxed);
     }
+    hbb_common::config::HOLD_ID.store(true, std::sync::atomic::Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     {
         *hbb_common::config::ORG.write().unwrap() = ORG.to_owned();
@@ -99,6 +107,10 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     if args.first().map(String::as_str) == Some(unattended::APPLY_ARG) {
         return unattended::apply();
+    }
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(admin_settings::win::ARG) {
+        return admin_settings::win::helper(&args[1..]);
     }
     if let Some(code) = cli::run(&args) {
         return code;

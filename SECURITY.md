@@ -93,7 +93,7 @@ compromise that reaches content.
 | Control | Mechanism | Where |
 | --- | --- | --- |
 | Policy integrity | Policies are signed by the **admin key** (Ed25519), which never leaves the admin's PC. Clients verify against compile-time public keys, so a compromised relay cannot push or alter a policy. Lower serials are rejected (no rollback); both apps keep the highest accepted serial beside the cache (`policy-serial`). Layers resolve as defaults < profile < custom app < group < machine, with one exception: a custom app's setting is ignored for every feature the policy profile locks (`off`, `locked` or `hidden`), so a custom app can add restrictions and defaults but never unlock what the policy locks. The relay and Tether Manage validate a bundle strictly and refuse to publish a bad rule. In an app one rule never fails the policy: a rule with an unknown feature or a bad value is skipped and named in the log (`policy rules not applied`), a rule with a state or field from a newer Tether Manage is skipped silently, and the rest applies; TetherQS opens a custom app's attached profile the same way. Still refused as a whole: broken JSON, unknown top-level or group fields, an assignment to a group that does not exist. A policy that locks a permission off also takes it from running sessions and from sessions that resume, in both apps (desktop: in the connection window's process, at its next policy check), and a running file-transfer connection is closed when file transfer is locked off. | `crates/tether-trust` (`policy::resolve_with`, `Bundle::validate`, `Bundle::from_json`, `custom::open_app`), `apps/*/src-tauri/src/policy.rs`, desktop `sink::enforce_permission_locks` / `revoke_locked`, TetherQS `commands::revoke_denied`, `sink::take_denied` |
-| Policy in the background service | The Windows service (`--server`) refuses **new** incoming sessions while policy `connect.incoming` is off or policy `update.minimum-version` is above its version, also at the logon screen: the app writes the refusal text into the core option `tether-refuse-incoming`, and the host sends it as the login error before any password exchange. Running sessions are not ended. The release index's mandatory/minimum state is enforced by the app and the connection window, not at the logon screen. Group policy reaches the service only after the signed-in user has opened Tether (the service adopts that app's device id from option `tether-install-uuid` at its next policy check); before that only profile and machine policy apply. TetherQS (from 0.7.1) refuses in the same way, also while a required update is missing, from its start on with the cached release index. | both apps `policy::apply_incoming`; desktop `incoming_refusal`, `publish_uuid`, `pick_uuid`; core `connection.rs::on_open`; [docs/unattended.md](docs/unattended.md#policy-in-the-service) |
+| Policy in the background service | The Windows service (`--server`) refuses **new** incoming sessions while policy `connect.incoming` is off or policy `update.minimum-version` is above its version, also at the logon screen: the app writes the refusal text into the core option `tether-refuse-incoming`, and the host sends it as the login error before any password exchange. Running sessions are not ended. The release index's mandatory/minimum state is enforced by the app and the connection window, not at the logon screen. The service has its own device id (option `tether-install-uuid`, taken over from the user's app at *Install as service*), and the windows beside it use that one, so a group applies to the PC whoever is signed in. TetherQS (from 0.7.1) refuses in the same way, also while a required update is missing, from its start on with the cached release index. | both apps `policy::apply_incoming`; desktop `incoming_refusal`, `store_service_uuid`, `uuid_known`, `pick_uuid`; core `connection.rs::on_open`; [docs/unattended.md](docs/unattended.md#policy-in-the-service) |
 | Server key list | The admin key also signs which server keys devices trust (`GET /api/server-keys`). Whoever holds the admin key can therefore make devices trust another server key; it still needs a path into the TLS relay connection to use it. New server private keys are sealed in the vault like the other keys. Devices keep the highest accepted serial beside the cache (`server-keys.serial`), so deleting the cache does not reopen a rollback. The private key file exported for the relays is created readable by the current user only, and Manage keeps asking to delete it. Manage refuses to publish a key list that lacks the key a relay reports it signs with (when no relay reports its key, it publishes and says the list could not be checked), starts a new rotation from the relays' signing key, refuses to save key files into a folder that already holds another `id_ed25519` pair, and deletes only a pair whose public key is a server key of the vault. | `tether_trust::serverkeys`, `apps/manage/src-tauri/src/keys.rs`, [docs/key-rotation.md](docs/key-rotation.md) |
 | Security floor | TLS verification, end-to-end encryption, 443-only networking and "no silent recording" are not policy features. The apps apply them on top of any policy. | `tether_trust::policy::FLOOR`, `security.rs`, `netpolicy.rs` |
 | Serials | Tether Manage takes the next policy and key list serial only from documents that verify with its admin key and from its own published copies (never from what a relay reports), with an overflow check. | `apps/manage/src-tauri/src/main.rs` `next_serial` |
@@ -103,8 +103,11 @@ compromise that reaches content.
 | Update integrity | Installers and TetherQS are signed with the updater key (minisign, key id `1AD0C3FBDCA3B4EA`) and verified against the compiled-in `TETHER_UPDATER_PUB_KEY` before installation. Clients below the minimum version cannot start or accept sessions. Release metadata (version, file, size, sha256, mandatory, minimum version, rollout, halt) comes from the release index signed by the **admin key**; a serial floor per channel refuses older indexes, and the unsigned `latest.json` is not read (`REQUIRE_SIGNED_INDEX`). Both apps also check the signed trusted comment (file name and version) of every artifact, so an older signed build cannot be offered under a higher version (W9). A device below a release's or the policy's minimum version is offered the release whatever its place in a staged rollout or `update.rollout = late`, never a halted release (both apps). TetherQS never swaps its exe while a session runs and counts a download as staged only after it verified. | `update.rs` (both apps), `tether_trust::release`, [docs/updates.md](docs/updates.md) |
 | Updates by the service | From 0.7.0 a computer with Tether's service installs updates without a person (Windows: the service as SYSTEM; macOS: the root daemon). It takes only an entry of the admin-signed index that a relay answered with now, not expired, not halted, reached by the rollout and above the running version. The file goes into a folder only SYSTEM/Administrators or root can write (created with that access; a link or another owner is refused), is read back and verified there against the index (size, SHA-256, minisign signature, file name and version) and, on Windows, locked while the setup runs; the setup unpacks its parts into the same folder, not the shared temp folder. macOS also requires the installed app's signing identity. Never during a session or while Tether is open for a user (macOS cannot refuse a session that begins in the moment of the swap: it goes on in the old bundle); on Windows the old program comes back when the new one does not keep hosting. `update.enabled = N` switches it off. Attempts are recorded before they start (1 h, 6 h, 24 h, three installs per version). No setting of a standard user names the file or version. | desktop `unattended.rs`, `update::service_offer`, `agent::win::{secure_dir, open_locked}`; [docs/unattended.md](docs/unattended.md#updates) |
 | Permanent password set by a script | `tether --set-password` (0.7.0) needs administrator rights, reads the password from standard input only and applies the strength rule of Settings. It asks a relay for the policy first and changes nothing when none answers and none is cached. The core's `--password <pw>` command is refused. Where policy `security.permanent-password` is off, the hosting process itself refuses a new password, whichever program asks. | desktop `cli.rs`, `policy::apply_core`; core `ipc.rs`; [docs/cli.md](docs/cli.md#setting-the-permanent-password) |
+| Settings of the Windows service | From 0.7.2, where Tether runs as a service, its settings belong to the PC and not to whoever is signed in. The service answers a window without administrator rights only from an allow-list (`ipc/gate.rs`): status, the ID, the one-time password and the options with their secrets left out. The device key, the password hash, the 2FA secret and a proxy password are never given to it, and it can change picture quality, codec, microphone and the one-time password, nothing else. Everything else needs an elevated process: Settings asks Windows once (UAC) and hands the change to a helper of the same program over a one-shot pipe that only this user and Administrators can open; both ends check the other's program, and the window also checks that the client is the process it started. The helper takes only the options of Settings, a strong password or 2FA, and when another account confirmed the prompt it first asks in its own window, naming the change. No value is on a command line or in a log. Windows without the service, TetherQS and macOS are unchanged: there host and user are the same account. Policy `security.user-settings` lets standard users change (not read) these settings again, for the whole profile or by machine policy; a group can turn it off but not on. | core `ipc/gate.rs`, `ipc/windows.rs`; desktop `admin_settings.rs`, `policy::users_may_change`; [docs/unattended.md](docs/unattended.md#who-may-change-the-settings-windows) |
+| Windows of the host process | From 0.7.2 the host accepts a connection window (`--cm`) only when the pipe is served by the same program in the same Windows session. Otherwise it starts its own window, and without one it refuses the session. | core `ipc/windows.rs` `connect_window` |
+| TetherQS's admin helper | From 0.7.2 the program file is locked (no writing, renaming or deleting) and compared with the file the running process was started from before a helper is started from it; helper and TetherQS check each other's program, and the picture is passed in named memory that only SYSTEM, administrators and that user can open. Between the customer's Yes and the start of the elevated process Windows itself protects the file no further, and without a code signature its prompt names no publisher. | core `platform/windows/own_exe.rs`, `ipc/portable.rs`, `server/portable_service` |
 | Recording consent | Tether's recorder requires an explicit Allow from the other party for every session, regardless of policy. A reconnect of the same session (resume ticket, up to 2 minutes) keeps the answer until the person switches it off. The viewer never assumes the permission. This binds honest viewers only: the host just withholds the permission, so a screen recorder or a modified viewer is not stopped. A viewer that keeps asking is shown at most once per 10 s per connection, and Allow is never pre-selected. | core `client.rs`, `server/connection.rs`, `docs/recording.md` |
-| Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). | `diag.rs`, `server/api` |
+| Diagnostics | Exports redact passwords, salts, key pairs and tokens. A system proxy's user name and password are removed before the proxy URL is logged (`without_credentials`). Uploads are accepted only for tickets an admin opened (8 characters, 24 h, one upload, kept 7 days). Tether Manage reads at most 4 MiB of an upload's `diagnostics.json` and shows at most 8 MiB of text. | `diag.rs`, `server/api` |
 
 ### Invitation links
 
@@ -237,7 +240,13 @@ operate (devices, status, session and team audit, policy history, releases; diag
 device removal and token revocation for an Operator) and stores **proposals** (unsigned, never
 live). Everything that signs or publishes needs the admin key, which stays in the vault on a key
 holder's PC under the passphrase; while someone without KeyHolder is signed in, Tether Manage's
-vault does not sign. The same person may propose and sign (a key holder can publish alone anyway);
+vault does not sign. A proposal is only what its proposer states. A policy or team proposal names
+the live document its draft was started from; when another one is live now, publishing it needs an
+extra tick, because it can undo a newer change (a deny list entry, a minimum version). Somebody can
+state a current one, so the list of changes in the publish sheet is the check that counts. The file
+address and SHA-256 values of a release proposal are shown as not verified: a matching file is the
+proposed one, not necessarily the built one. The key holder confirms with a tick that the file comes
+from the build run and matches its `SHA256SUMS`; Tether Manage cannot check that itself. The same person may propose and sign (a key holder can publish alone anyway);
 the record says so (`same_person`). A publish without a sign-in (break-glass) is recorded under the
 admin key only, naming no person ([docs/management.md](docs/management.md#sign-in-and-roles)).
 
@@ -328,7 +337,7 @@ that runs only the organisation's signed agent and opens no port either.
   member's Unlink (`no_claim`, a dismissed key) holds against it. When no hbbs answers, `503 tether
   proof unavailable`: never linked without the proof. Wrong proofs and unknown IDs count against the
   IP's enrolment limit. **What the proof rests on:** hbbs's record of the ID's key. Whoever can
-  replace that key at hbbs (W8: a registration with the ID's machine uuid from the same IP, the uuid
+  replace that key at hbbs (W8, while its relay runs `HOST_KEYS=count`: a registration with the ID's machine uuid from the same IP, the uuid
   is not secret) can produce a valid proof for that ID on a relay where no agent is linked to it yet,
   and so show a rogue agent's reports on that host's row, until the real host registers its key again;
   no code runs anywhere through it. A compromised hbbs or tether-api, or whoever controls the path
@@ -784,8 +793,11 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   with its key known, or `RegisterPk` passing upstream's UUID/key checks. Naming an ID is not
   enough, and only the current path's heartbeats keep it alive.
 - `RegisterPk` (`rendezvous_server.rs::register_pk`): over UDP, where the sender chooses the
-  source address, a registered key is never replaced; over TCP/WebSocket the upstream rule stands
-  (same uuid from the same IP may change the key, W8). A UDP `RegisterPk` or `RegisterPeer`
+  source address, a registered key is never replaced; over TCP/WebSocket another key is accepted for
+  the device an administrator allowed (a signed approval that hbbs verifies itself), and, unless
+  `HOST_KEYS=enforce` is set, for the same uuid from the same IP, which is counted (W8;
+  [docs/encryption.md](docs/encryption.md), section 8). hbbs confirms a registration only when its
+  record is stored: after a failed database write it answers `SERVER_ERROR` and keeps the old record. A UDP `RegisterPk` or `RegisterPeer`
   never moves the signalling path or stored address of a host whose TCP/WebSocket connection is
   open (all Tether hosts); for a host registered over UDP it still can (W17). The per-IP limiter table is
   pruned every 3 s and holds at most 50 000 source IPs; when it is full a new IP is refused, and
@@ -793,7 +805,9 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
 - TURN on hbbs's UDP port takes only datagrams from the exact address an allocation sent to in
   the last 5 minutes, never a rendezvous message. Requests that are not authenticated (no valid
   MESSAGE-INTEGRITY, or an expired credential from an address other than its own session's) share
-  a budget of 50/s. Send indications and ChannelData are accepted only from client addresses that
+  a budget of 500/s, of which one source address (IPv6: its /64) gets at most 25/s, so one sender
+  cannot use it up; many (or forged) addresses together still can, and new sessions then go through
+  hbbr. Send indications and ChannelData are accepted only from client addresses that
   authenticated (the 10 000 most recent ones: at the limit the address heard of longest ago goes,
   so a new authenticated client always gets in). At most `TURN_MAX_ALLOCATIONS_PER_IP` (default
   16) allocations per client IP, besides the global `TURN_MAX_ALLOCATIONS`. The nonce table is bounded at 200 000 (patched `turn` 0.10.0 crate in
@@ -803,12 +817,14 @@ works; Alt+Tab leaves; a lone Alt and Alt+F4 on TetherQS do not stall it).
   deadline, reading bodies outside its state lock, so a slow or stalled client holds only its own
   request. A body that averages under 16 KiB/s after 30 s is cut off (`408`). The large uploads it
   streams to disk have separate slots, 4 for releases and 4 for diagnostics (more: `503` +
-  `Retry-After`), so heartbeats always keep 24 of the 32 workers, and are refused before their
+  `Retry-After`), so heartbeats always keep 23 of the 32 workers, and are refused before their
   body is read when they cannot succeed: no admin keys, no `Tether-Sig` header or its timestamp
-  outside ±300 s, an invalid path, no open diagnostics ticket. A release slot is granted on the
-  header alone; the signature covers the body and is verified only after it arrived, against the
-  time the upload started, so made-up uploads can occupy the 4 release slots, not the diagnostics
-  ones (W16). A request that is not POST/PUT and announces a body, and any upgrade request, gets
+  outside ±300 s, an invalid path, no open diagnostics ticket. A release upload names the hash of its
+  body, so its signature is verified before it gets a slot; uploads that do not name it (Tether Manage
+  up to 0.7.1) share one slot of their own (W16). The session audit log is read once at a time for
+  the whole relay, so its answers never add up in memory. A device that signs its heartbeats (0.7.2)
+  keeps its row in the device list: heartbeats for its uuid without that signature change nothing
+  until the relay has not heard of the device for 7 days. A request that is not POST/PUT and announces a body, and any upgrade request, gets
   `400 unexpected request body` before anything is read; the `503 busy` answer and `/metrics`
   read no body. A refused body is not read on: the socket's read side is shut and
   the connection closed with `Connection: close` (tiny_http, patched in
@@ -877,7 +893,7 @@ Update the status here and there together.
 | W5 | hbbs/hbbr WebSocket ports 21118/21119 bound all interfaces; reached directly (no host firewall) they took client-sent IP headers and had no TLS | fixed, deployed 2026-11-07 |
 | W6 | Host authenticity rests on hbbs and the server key (no pinning, no viewer key); fingerprints can be compared by hand | open — by design today |
 | W7 | Connecting by IP address skips the handshake and the refusal (plaintext against a stock host) | fixed in the next release |
-| W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule). Over UDP the source IP could be forged. Once the attacker re-registers the new key from its own IP, the real host gets `UUID_MISMATCH` and takes a new ID; the attacker keeps the old one. Side effect of the UDP fix: a stock RustDesk client that registers over UDP again with a new key but the same machine uuid (config wiped, reinstall) gets `UUID_MISMATCH` and takes a new ID; Tether clients register over WebSocket and are not affected. With the replaced key a Tether proof for that ID passes, so a rogue agent's reports can show on that host's row where no agent is linked yet ([Device status](#device-status-health-reports)) | UDP path fixed in the next release (a registered key is never changed over UDP); TCP/WebSocket from the same IP (same NAT or proxy): open |
+| W8 | `RegisterPk` with an ID's uuid from the same IP replaces its key (upstream rule); with the replaced key a Tether proof for that ID passes too ([Device status](#device-status-health-reports)) | over UDP a registered key is never changed; over TCP/WebSocket closed by `HOST_KEYS=enforce` (0.7.2: a changed key needs an approval signed with the admin key); open while a relay runs the default `count`, which accepts and reports it |
 | W9 | Update manifest unsigned (rollback to an older signed build, blocking via `minimum_version`); neither app checked the signed trusted comment, so an older signed build could be offered under a higher version | fixed in the next release (trusted-comment check, signed release index with serial floor) |
 | W10 | macOS direct listener is not limited to the local subnet | open |
 | W11 | Traffic analysis: frame sizes and keystroke timing visible to relay and proxy | open |
@@ -885,7 +901,7 @@ Update the status here and there together.
 | W13 | Audit records are unauthenticated and can be forged | open — by design today |
 | W14 | A v1 `Tether-Sig` names no relay: a captured admin or team request can be replayed at another relay within ±300 s (the replayer needs a view inside TLS: a relay that received it, or an inspecting proxy) | relays accept v2 (host-bound) since 2026-11-10, apps sign it from the next release; open while relays accept v1: set `TETHER_SIG_V1=off` once every app signs v2 |
 | W15 | The recording upload token travels in the public policy bundle (`GET /api/policy` needs no authentication): anyone who reaches the relay can read it | open — by design today: the token must be write-only (PUT/create; no list, read or overwrite) |
-| W16 | A release upload slot is granted on an unverified `Tether-Sig` header (the signature covers the body): made-up uploads can hold the 4 release slots, about 55 min each, and block release uploads; nothing else | open |
+| W16 | A release upload slot was granted on an unverified `Tether-Sig` header (the signature covers the body), so made-up uploads could hold the 4 release slots | fixed in 0.7.2: the signature is checked before the body, over the hash the upload names; uploads of older Tether Manage versions share one separate slot |
 | W17 | A forged UDP `RegisterPk` (an ID's uuid and its unchanged key) or `RegisterPeer` (from the host's IP) moves the address hbbs stores for a host registered over UDP until it registers again. Hosts registered over TCP/WebSocket (all Tether hosts) are not affected while their connection is open | fixed for TCP/WebSocket hosts, deployed 2026-11-10; open for UDP hosts (stock clients) |
 | W18 | Own-window guard: Windows Mouse Keys (a key press becomes a click at the pointer while another window is in front) and the On-Screen Keyboard (clicks on its window type into a focused Tether window) get past it | open |
 
@@ -929,16 +945,24 @@ Report vulnerabilities privately to the maintainers. Do not open a public issue.
 - A custom app's settings apply above the policy profile, except for features the profile locks:
   it can add restrictions and defaults, and its branding (title, accent, welcome text) applies,
   but it cannot unlock what the policy locks.
-- The background service takes its device identity for group policy from a core option
-  (`tether-install-uuid`) that the signed-in user's app sets. Any local process that can write
-  core options over the service's IPC can set it and so choose which signed policy group applies
-  to the service. It cannot create or change a policy, machine policy (GPO/MDM) still wins, and
-  the webview cannot write this option.
+- The device id that selects a PC's policy group (`tether-install-uuid`) is an address, not a
+  proof. From 0.7.2 only the service and administrators set it on a Windows PC with the service;
+  an id from before the update is kept, so check the group of shared PCs in Tether Manage once. A
+  group cannot open `security.user-settings`, and machine policy (GPO/MDM) wins over it.
+- After the update to 0.7.2 set a new permanent password on Windows PCs that several people use:
+  the update keeps the existing one. The device key stays too. To renew it on a PC you do not
+  trust, uninstall Tether with "Delete the application data" and install it again; viewers then see
+  a changed key.
+- On a Mac the signed-in user's process hosts and needs the device key and the password hash, so
+  the rule "the settings belong to the service" cannot hold there: whoever is signed in can read
+  and change them.
+- Windows pipe names belong to the whole PC: another program can take Tether's names first. It is
+  not accepted as Tether, but it can keep sessions from starting.
 - File transfer: a junction inside an allowed folder that points into Tether's configuration is
   followed by a recursive download.
 - Uninstalling with "Delete the application data" removes `%APPDATA%\Tether` of the signed-in user
-  and of the elevating administrator and the service's copy; other users' profiles on the PC keep
-  theirs.
+  and of the elevating administrator and the service's copy, and (Windows, from 0.7.2) the team
+  sign-in in the Windows credentials of both accounts; other users' profiles on the PC keep theirs.
 - macOS builds must be signed and notarized, and Windows builds code-signed, before distribution.
   Unsigned binaries cannot be authenticated by users. Signing keys stay with the machines that build
   the releases: never in the repo, and not in CI, whose workflows use none and pin every action to a commit.

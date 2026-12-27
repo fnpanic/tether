@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ImageOff, Link2, Plus, RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { invoke, when, type Feature, type Layer, type RelayResult } from "../lib/ipc";
+import { host, invoke, when, type Feature, type Layer, type RelayResult } from "../lib/ipc";
 import { withoutHealth } from "../lib/grants";
 import { byArea, FeatureRow } from "../components/features";
 import { PublishSheet, RelayResults } from "../components/publish";
@@ -27,10 +27,23 @@ interface CustomRow {
   downloads?: number;
   last_download?: number | null;
   link: string;
-  status: "active" | "expired" | "not-on-relay";
+  /** `revoked`: here, but a relay still serves the link. */
+  status: "active" | "expired" | "not-on-relay" | "revoked";
+  /** What each relay serves, against this PC's copy. */
+  relays: { server: string; state: keyof typeof RELAY_STATE }[];
+  /** The relays "Bring up to date" writes to. */
+  behind: string[];
   /** Logo, colours and settings: only on the PC that created it. */
   local: CustomProfile | null;
 }
+const RELAY_STATE = {
+  ok: "",
+  missing: "not on this relay",
+  "old-link": "still has another link",
+  differs: "has other details",
+  "still-active": "not revoked yet",
+  unknown: "did not answer",
+};
 interface Form {
   id?: string;
   name: string;
@@ -232,6 +245,17 @@ export function CustomApps() {
     return r.relays;
   };
 
+  const sync = async (r: CustomRow) => {
+    setError(null);
+    setLink(null);
+    try {
+      setResults(await invoke<RelayResult[]>("custom_sync", { id: r.id }));
+    } catch (e: any) {
+      setError(e.message);
+    }
+    load();
+  };
+
   /** Quick actions on a row: same command, no editor. */
   const quick = async (f: Form, done: string) => {
     setError(null);
@@ -284,23 +308,33 @@ export function CustomApps() {
                 <CopyField label={`link of ${r.name}`} value={r.link} />
               </div>
               <div className="w-40 text-caption">
-                {r.status === "active" ? <Badge tone={left <= 7 ? "warn" : "ok"}>{left <= 0 ? "Expires today" : `${left} days left`}</Badge> : r.status === "expired" ? <Badge tone="danger">Expired</Badge> : <Badge tone="warn">Not on the relay</Badge>}
+                {r.status === "active" ? <Badge tone={left <= 7 ? "warn" : "ok"}>{left <= 0 ? "Expires today" : `${left} days left`}</Badge> : r.status === "expired" ? <Badge tone="danger">Expired</Badge> : r.status === "revoked" ? <Badge tone="danger">Revoked</Badge> : <Badge tone="warn">Not on the relay</Badge>}
                 <p className="mt-1 text-footnote text-muted">until {when(r.expires)}</p>
+                {r.relays.filter((x) => x.state !== "ok").map((x) => (
+                  <p key={x.server} className="text-footnote text-warn">
+                    {host(x.server)}: {RELAY_STATE[x.state]}
+                  </p>
+                ))}
               </div>
               <div className="w-28 text-caption">
                 <p className="font-semibold">{r.downloads ?? 0} download{r.downloads === 1 ? "" : "s"}</p>
                 <p className="text-footnote text-muted">{r.last_download ? `last ${when(r.last_download)}` : "none yet"}</p>
               </div>
-              <div className="flex gap-1.5">
-                <Button size="sm" disabled={!r.local} title={r.local ? undefined : "Created on another PC: its settings are not here"} onClick={() => (setForm(fromRow(r)), setRemoved(withoutHealth(r.local!.layer).removed), setStep("edit"))}>
+              <div className="flex flex-wrap gap-1.5">
+                {r.behind.length > 0 && (
+                  <Button size="sm" variant="primary" title={r.status === "revoked" ? "Revokes the app on the relays that still have it" : "Sends this PC's copy, with the same link, to the relays that differ. If you revoked the app on another PC, use Revoke instead."} onClick={() => sync(r)}>
+                    {r.status === "revoked" ? "Finish revoking" : "Bring up to date"}
+                  </Button>
+                )}
+                <Button size="sm" disabled={!r.local || r.status === "revoked"} title={r.local ? undefined : "Created on another PC: its settings are not here"} onClick={() => (setForm(fromRow(r)), setRemoved(withoutHealth(r.local!.layer).removed), setStep("edit"))}>
                   Edit
                 </Button>
-                <Button size="sm" disabled={!r.local} onClick={() => quick(fromRow(r, { days: Math.min(366, Math.max(left, 0) + 30) }), `${r.name}: link valid 30 days longer`)}>
+                <Button size="sm" disabled={!r.local || r.status === "revoked"} onClick={() => quick(fromRow(r, { days: Math.min(366, Math.max(left, 0) + 30) }), `${r.name}: link valid 30 days longer`)}>
                   +30 days
                 </Button>
                 <Button
                   size="sm"
-                  disabled={!r.local}
+                  disabled={!r.local || r.status === "revoked"}
                   onClick={async () => {
                     if (await ask(`Issue a new link for ${r.name}? The current link stops working at once.`, { title: "New link", kind: "warning" })) quick(fromRow(r, { new_link: true }), `${r.name}: new link issued`);
                   }}
@@ -340,12 +374,13 @@ export function CustomApps() {
             setStep(null);
             setLink(null);
           }}
-          after={() =>
+          after={(res) =>
             link && (
               <div className="mt-5">
                 <p className="mb-2 text-caption font-semibold">Private download link</p>
                 <CopyField label="private link" value={link} />
-                <p className="mt-2 text-footnote text-muted">Send it only to {form.name}. It works on every relay until {new Date(Date.now() + form.days * 86400_000).toLocaleDateString()}.</p>
+                <p className="mt-2 text-footnote text-muted">Send it only to {form.name}. It works {res.every((r) => r.ok) ? "on every relay" : `on ${res.filter((r) => r.ok).map((r) => host(r.server)).join(", ")} only`} until {new Date(Date.now() + form.days * 86400_000).toLocaleDateString()}.</p>
+                {!res.every((r) => r.ok) && <p className="mt-1 text-footnote text-warn">Use "Bring up to date" in the list once the other relays answer.</p>}
               </div>
             )
           }

@@ -30,17 +30,10 @@ the list did not have (`update-e2e.mjs:307`, `crates/tether-trust/src/custom.rs:
   relay. Moot today: one primary relay, the others are backups, and hbbs always picks the primary.
   upgrade: once two or more primaries run (docs/scaling.md's 8-node plan) and a burst can reach a
   relay's headroom; then count handed-out sessions locally. KEPT.
-- `server/api/src/main.rs:1667`: a `/q/` cache copy (qcache) whose custom app is deleted while its first
-  download is still being prepared stays on disk, unreachable (no token names it) until an app with
-  that id prepares one. ceiling: one orphan file per such race, about 35 MB. upgrade: when deletes
-  during first downloads become common (`du` of qcache vs. the custom apps), sweep `qcache/` in
-  `maintain()`. KEPT (added 2026-11-08 with the relay hardening).
-- `server/api/src/main.rs:75` (at `MAX_UPLOADS`): a release upload slot is granted on a `Tether-Sig`
-  header that is verified only after the body arrived (the signature covers the body). ceiling: a
-  made-up header with a slow body holds a release slot, up to about 55 min each; that blocks
-  release uploads only (4 slots), not diagnostics uploads or other requests. upgrade: if it is ever
-  abused, sign the body hash in a header and verify it before the body. NEW (2026-11-10,
-  SECURITY.md W16).
+- `server/api/src/main.rs` (at `note_releases`): which versions were halted or never published is each
+  relay's own record (`releases-seen.json`). ceiling: a Halt that never reached a relay before a newer
+  version replaced it is unknown there, so its private links could go back to that version. upgrade:
+  carry the halted versions in the signed index. KEPT (added with 0.7.2).
 - `apps/desktop/src-tauri/windows/hooks.nsh:79`: uninstall with "Delete the application data".
   ceiling: removes `%APPDATA%\Tether` of the signed-in user and of the elevating administrator and
   the service's copy; other users' profiles on the PC keep theirs. upgrade: when shared PCs must be

@@ -279,6 +279,7 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
   }, [ready]);
   // Hidden by default like the technician app (shoulder-surfing, screen sharing).
   const [reveal, setReveal] = useState(false);
+  const [movedSeen, setMovedSeen] = useState(false);
   const icon = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-parchment hover:text-ink";
   return (
     <>
@@ -302,6 +303,14 @@ function Idle({ s, onCopied, onHelp }: { s: State; onCopied: (m: string) => void
           </span>
           {s.id && <CopyButton text={s.id} label={t("id")} onCopied={onCopied} />}
         </div>
+        {s.moved && !movedSeen && (
+          <div role="status" data-testid="qs-id-moved" className="mt-2 flex items-start gap-1 text-caption text-ink-80">
+            <span className="flex-1">{t("id.moved")}</span>
+            <button aria-label={t("close")} title={t("close")} className={icon} onClick={() => setMovedSeen(true)}>
+              <X size={15} />
+            </button>
+          </div>
+        )}
         {!clickOnly && (
           <>
             <div className="my-5 h-px bg-hairline" />

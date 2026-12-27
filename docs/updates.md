@@ -20,7 +20,7 @@ https://<relay>/download/<channel>/technician/darwin-universal/Tether_<version>_
 https://<relay>/download/<channel>/technician/darwin-universal/Tether_<version>_universal.dmg(.sig)
 https://<relay>/download/<channel>/customer/darwin-universal/latest.json
 https://<relay>/download/<channel>/customer/darwin-universal/TetherQS-<version>-universal.zip(.sig, .xz)
-https://tether-dl.thomas-schend.workers.dev/<channel>/<app>/<platform>/<file>        CDN copy (optional)
+https://<worker>.<account>.workers.dev/<channel>/<app>/<platform>/<file>            CDN copy (optional)
 ```
 
 `<channel>` comes from policy `update.channel` (default `stable`; anything that is not 1–32
@@ -226,6 +226,12 @@ relays (a grey note on the CDN line of the publish result); its xz copy goes to 
 fits (mac: 17 and 22 MiB). The CDN is untrusted (see above): if it is blocked or serves something
 else, clients use the relay URL.
 
+A new version replaces every file of the one before, so each publish must know what the CDN holds. The list
+is `cdn-assets.json` on the PC that published; what a colleague's PC deployed is taken over from the relays'
+signed release index before the next deploy (the files are read from the relays). A file no relay has
+any more is left out with a note in the publish result. When a relay cannot be asked, the CDN is left as it is
+and devices get the release from the relays.
+
 ## Two index files (releases.json and releases-v2.json)
 
 The universal macOS apps are two complete binaries (Intel + Apple silicon, the RustDesk core with
@@ -262,18 +268,18 @@ TetherQS; see "End-to-end test").
 
 Set up once:
 
-1. Cloudflare account with the workers.dev subdomain `thomas-schend` (exists). An **account API
+1. A Cloudflare account with a workers.dev subdomain. An **account API
    token** with *Workers Scripts: Edit* (check it: `curl -H "Authorization: Bearer $TOKEN"
    https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/tokens/verify`, not `/user/tokens/verify`).
-   Keep it in `C:\vms\cloudflare\cf.env` (`CLOUDFLARE_API_TOKEN=…`, `CLOUDFLARE_ACCOUNT_ID=…`).
-2. Tether Manage › Releases › Download CDN: address `https://tether-dl.thomas-schend.workers.dev`,
+   Keep it in a file `cf.env` outside the repository (`CLOUDFLARE_API_TOKEN=…`, `CLOUDFLARE_ACCOUNT_ID=…`).
+2. Tether Manage › Releases › Download CDN: address `https://tether-dl.<account>.workers.dev`,
    worker `tether-dl`, **Choose…** `cf.env`, key passphrase, **Save**, then switch it on. The token
    is sealed in the key vault (format 2) and never shown again. The passphrase is checked against
    the vault first: with a wrong one ("Wrong passphrase.") nothing is stored and the credentials do
    not become active.
 3. The next publish creates the Worker (the first upload creates the script `tether-dl`; it runs
    only for paths without an asset and answers 404/405). Check:
-   `curl -I https://tether-dl.thomas-schend.workers.dev/stable/technician/windows-x86_64/Tether_<v>_x64-setup.exe`.
+   `curl -I https://tether-dl.<account>.workers.dev/stable/technician/windows-x86_64/Tether_<v>_x64-setup.exe`.
 
 Manual fallback (same result, from a shell with Node): put the files in a folder as
 `<channel>/<app>/<platform>/<file>` and run `server/cloudflare/worker/deploy.sh <folder>` (reads

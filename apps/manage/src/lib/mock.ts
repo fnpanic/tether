@@ -1,7 +1,7 @@
 // Browser-only stand-in for the Tauri backend so the UI can be previewed with `npm run dev`.
 // Sample data, no crypto, nothing leaves the page. Two relays; the second is one policy serial and
 // one release behind, and the policy names a third relay that is not configured.
-import type { Bundle, Feature, Layer, Rule } from "./ipc";
+import type { Bundle, Feature, HostKeyChange, HostKeyRelay, Layer, Rule } from "./ipc";
 
 const f = (id: string, area: string, en: string, kind: Feature["kind"], def: string, profiles = ["technician", "customer"], choices: string[] = []): Feature => ({
   id, area, en, de: en, kind, default: def, choices, off_value: kind === "bool" ? "N" : choices[0] ?? "", option: null, profiles,
@@ -12,6 +12,7 @@ const FEATURES: Feature[] = [
   f("permission.file-transfer", "permissions", "Allow file transfer", "bool", "Y"),
   f("security.approve-mode", "security", "How incoming sessions are approved", "choice", "both", undefined, ["both", "click", "password"]),
   f("security.unattended", "security", "Allow unattended access (background service)", "bool", "Y", ["technician"]),
+  f("security.user-settings", "security", "Standard users may change the password and security settings (PCs with one user; not through a group alone)", "bool", "N", ["technician"]),
   f("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "number", "10"),
   f("servers.list", "connections", "Additional relay servers (host names or wss:// URLs, comma-separated)", "text", ""),
   f("video.quality", "video", "Default image quality", "choice", "balanced", ["technician"], ["best", "balanced", "low"]),
@@ -28,7 +29,12 @@ const FEATURES: Feature[] = [
 
 const R1 = "https://tether-desk.duckdns.org";
 const R2 = "https://tether-desk2.duckdns.org";
-let servers = [R1, R2];
+// `?norelay`: a new vault without a relay. `?previouskey`: what is live was signed with a previous admin key.
+const param = (name: string) => typeof location !== "undefined" && new URLSearchParams(location.search).has(name);
+let servers = param("norelay") ? [] : [R1, R2];
+let previousKey = param("previouskey");
+// `?stale`: the draft and a waiting proposal of each kind were started before the last publish.
+const stale = param("stale");
 let unlocked = false;
 let liveBundle: Bundle = {
   serial: 4, issued_at: 1793700000,
@@ -39,6 +45,8 @@ let liveBundle: Bundle = {
   assignments: { "a1b2c3d4-0001": "front-desk" },
 };
 let draft: Bundle = JSON.parse(JSON.stringify(liveBundle));
+const policyHash = () => `policy-${liveBundle.serial}`;
+let draftBase = stale ? "older" : policyHash();
 draft.profiles.technician["recording.mode"] = { state: "locked", value: "always" };
 draft.profiles.technician["permission.clipboard"] = { state: "on" };
 draft.profiles.customer = { "security.approve-mode": { state: "locked", value: "click" } };
@@ -58,6 +66,18 @@ const devices = [
   { uuid: "c9f0e1aa-7732", id: "305 662 950", profile: "customer", version: "0.3.0", os: "windows 10.0.19045", serial: 2, ip: "91.4.77.9", last_seen: today - 86400 * 3 },
   { uuid: "d0d0e1aa-0101", id: "611 093 448", profile: "customer", version: "0.4.0", os: "macos 14.6", serial: 3, ip: "77.20.1.5", last_seen: today - 3600 },
 ];
+
+// Device keys (host_keys_all): `?hostkeys` a reinstalled PC, a copy that asks while the device is
+// online, and a second relay that lacks an approval; `&enforce` one relay without an admin key; `&old` the PC runs an older app.
+const code = (c: string) => c.repeat(16);
+const asks = (o: Partial<HostKeyChange>): HostKeyChange => ({ id: "305662901", device: code("3fa9"), held: code("77c0"), result: "refused", client: "tether", same_uuid: false, online: false, ip: "91.4.77.3", first: now - 4000, last: now - 20, count: 130, ...o });
+const mockQuery = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
+  ? [
+      { server: R1, error: null, old: false, mode: mockQuery.has("enforce") ? "enforce" : "count", admin_key: !mockQuery.has("enforce"), changes: [asks({ client: mockQuery.has("old") ? "old" : "tether" }), asks({ id: "482019337", device: code("01c2"), result: "other_machine", online: true, last: now - 7200 })], resets: [{ id: "771204118", device: code("aa11"), at: now - 86400 }] },
+      { server: R2, error: null, old: false, mode: "count", admin_key: true, changes: [asks({ result: "unproven", last: now - 600 })], resets: [] },
+    ]
+  : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
 // Session audit log (audit_all): one remote session with an upload, one file-transfer session
 // still open, both relays logged the first connect (deduplicated by nonce), an IP whitelist alarm.
@@ -193,6 +213,8 @@ let custom: any[] = [
   { id: "p0x7n2", name: "Praxis Weber", token: "UHJheGlzLVdlYmVyLXByZXZpZXctdG9rZW4tMDAwMDAy", expires: now + 86400 * 4, channel: "stable", created: now - 86400 * 26, downloads: 1, last_download: now - 86400 * 20, local: null },
 ];
 
+let customSynced = false;
+
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
 const TEAM_B = { name: "Ben Kraus", key: "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=", write: false, audit: false };
@@ -202,7 +224,8 @@ const SK_OLD = "fe8A7xTX72RJlJypn8aBxG3NZHHxygCLPQqCWxbeev8=";
 let skRotation: Record<string, unknown> = {};
 let skList: { serial: number; keys: { key: string; expires?: number }[] } = { serial: 1, keys: [{ key: SK_OLD }] };
 // hbbs signs with the new key on R1 once its list was announced; R2 stays on the old key.
-const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified: true, signing: s === R1 && skList.keys.length > 1 ? skList.keys[1].key : SK_OLD, ...(s === R2 && skList.serial > 1 ? { serial: skList.serial - 1, keys: [{ key: SK_OLD }] } : skList) }));
+let skAgain = false;
+const skLive = () => servers.map((s) => ({ server: s, reachable: true, verified: true, previous_key: param("previouskey") && !skAgain, signing: s === R1 && skList.keys.length > 1 ? skList.keys[1].key : SK_OLD, ...(s === R2 && skList.serial > 1 ? { serial: skList.serial - 1, keys: [{ key: SK_OLD }] } : skList) }));
 
 // Staff sign-in (`?signin=auditor|operator|policy-editor|publisher|key-holder`): offered by the relays;
 // with the parameter the person is signed in with that Tether Manage role.
@@ -215,9 +238,9 @@ let teamDoc: any = { serial: 0, oidc: null, roles: {}, deny: [], oidc_only: fals
 let teamSigned = false;
 // Proposals per kind; one policy proposal by another editor.
 let proposals: Record<string, any[]> = {
-  policy: [{ kind: "policy", author: { key_fingerprint: "9f3a12b0c4d177e2", name: "Paul Planner", oid: "o-7", upn: "paul@example.com" }, created: now - 5400, note: "Clipboard back on for the front desk", serial: 4, doc: { ...JSON.parse(JSON.stringify(liveBundle)), profiles: { ...liveBundle.profiles, technician: { ...liveBundle.profiles.technician, "permission.clipboard": { state: "on" } } } }, ids: { [R1]: "0123456789abcdef", [R2]: "fedcba9876543210" }, relays: [R1, R2], stale: [] }],
-  team: [],
-  release: [],
+  policy: [{ kind: "policy", author: { key_fingerprint: "9f3a12b0c4d177e2", name: "Paul Planner", oid: "o-7", upn: "paul@example.com" }, created: now - 5400, note: "Clipboard back on for the front desk", serial: 4, doc: { ...JSON.parse(JSON.stringify(liveBundle)), profiles: { ...liveBundle.profiles, technician: { ...liveBundle.profiles.technician, "permission.clipboard": { state: "on" } } } }, ids: { [R1]: "0123456789abcdef", [R2]: "fedcba9876543210" }, relays: [R1, R2], base: stale ? "older" : policyHash(), stale: stale ? [R1, R2] : [] }],
+  team: stale ? [{ kind: "team", author: { key_fingerprint: "9f3a12b0c4d177e2", name: "Paul Planner", oid: "o-7", upn: "paul@example.com" }, created: now - 9000, note: "Ben may write", serial: 0, doc: { ...teamDoc, members: teamDoc.members.map((m: any) => ({ ...m, write: true })) }, ids: { [R1]: "1123456789abcdef", [R2]: "1edcba9876543210" }, relays: [R1, R2], base: "older", stale: [R1, R2] }] : [],
+  release: stale ? [{ kind: "release", author: { key_fingerprint: "77aa00bb11cc22dd", name: "Rita Release", oid: "o-8", upn: "rita@example.com" }, created: now - 3000, note: "0.7.2 for Windows", doc: { channel: "stable", app: "customer", platform: "windows-x86_64", version: "0.7.2", notes: "Fixes", where: "https://builds.example.com/tether/run/18234567890/artifacts/tether-release", files: [{ name: "TetherQS.exe", sha256: "ab".repeat(32) }] }, ids: { [R1]: "2123456789abcdef" }, relays: [R1], base: "", stale: [] }] : [],
 };
 const activity = [
   { ts: now - 60, event: "sign-in", actor: { key_fingerprint: "1a2b3c4d5e6f7a8b", name: "Anna Berger", oid: "o-1", upn: "anna@example.com" }, ip: "84.12.9.20", detail: { roles: ["Tether.Technician"], exp: now + 3540 }, result: 200, relay: R1 },
@@ -249,7 +272,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     proposals_list: () => ({ proposals: proposals[a.kind] ?? [], failed: [] }),
     proposal_put: () => {
       const ids = Object.fromEntries(servers.map((s, i) => [s, `${String(i).repeat(8)}${Date.now().toString(16).slice(-8)}`]));
-      proposals[a.kind] = [...(proposals[a.kind] ?? []), { kind: a.kind, author: { key_fingerprint: "e1e2e3e4e5e6e7e8", name: "Erika Editor", oid: "o-9", upn: "erika@example.com" }, created: Math.floor(Date.now() / 1000), note: a.note, serial: a.doc?.serial, doc: a.doc, ids, relays: servers, stale: [] }];
+      proposals[a.kind] = [...(proposals[a.kind] ?? []), { kind: a.kind, author: { key_fingerprint: "e1e2e3e4e5e6e7e8", name: "Erika Editor", oid: "o-9", upn: "erika@example.com" }, created: Math.floor(Date.now() / 1000), note: a.note, serial: a.doc?.serial, doc: a.doc, ids, relays: servers, base: a.base, stale: a.base === { policy: policyHash(), team: `team-${teamDoc.serial}` }[a.kind as string] || a.kind === "release" ? [] : servers }];
       return servers.map((s) => ok(s, { id: ids[s] }));
     },
     proposal_delete: () => {
@@ -270,23 +293,39 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     serverkeys_delete_files: () => null,
     serverkeys_generate: () => "Qm9vbXRvd25OZXdTZXJ2ZXJLZXlGb3JQcmV2aWV3MDE=",
     serverkeys_publish: () => {
+      skAgain = true;
       skList = { serial: skList.serial + 1, keys: a.keys };
       return { serial: skList.serial, relays: servers.map((s) => ok(s, { serial: skList.serial })), signing_checked: true };
     },
     keys_lock: () => (unlocked = false),
+    keys_passphrase: () => (a.old === "wrong" ? (() => { throw new Error("Wrong passphrase, or the key file is damaged."); })() : null),
     keys_import_check: () => [],
     settings_set: () => (servers = String(a.settings.server).split(",").map((s: string) => s.trim()).filter(Boolean)),
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
     relays_check: () => servers.map((s) => (silent && s === R1 ? { server: s, ok: false, error: NO_ANSWER, detail: null } : ok(s, status(s)))),
     devices_all: () => ({ devices, failed: [] }),
+    host_keys_all: () => JSON.parse(JSON.stringify(hostKeys)),
+    host_key_reset: () => {
+      if (!unlocked) throw new Error("Unlock the keys first.");
+      for (const r of hostKeys) r.resets = [...r.resets.filter((x) => x.id !== a.id), { id: a.id, device: a.device, at: Math.floor(Date.now() / 1000) }];
+      return hostKeys.map((r) => ok(r.server, null));
+    },
+    host_keys_send: () => {
+      for (const r of hostKeys) r.resets = hostKeys[0].resets;
+      return hostKeys.map((r) => ok(r.server, null));
+    },
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
     text_save: () => null,
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
     features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
-    policy_draft: () => draft,
+    policy_draft: () => {
+      if (!servers.length) throw new Error("No relay is set. Add yours under Status and relays.");
+      return [draft, draftBase];
+    },
     // `?nosave`: the draft cannot be saved.
     policy_save_draft: () => {
       if (new URLSearchParams(location.search).has("nosave")) throw new Error("The disk is full");
+      draftBase = a.base;
       return (draft = a.bundle);
     },
     policy_check: () => null,
@@ -304,6 +343,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     policy_preview: () => resolve(a.bundle, a.profile, a.device),
     policy_diff: () => diff(a.from, a.to),
     policy_live: () => {
+      if (!servers.length) throw new Error("No relay is set. Add yours under Status and relays.");
       const eff = (p: string) => {
         const e = resolve(liveBundle, p, "");
         return Object.entries(e.values).map(([id, value]) => ({ id, value, locked: e.locked.includes(id), hidden: e.hidden.includes(id), source: liveBundle.profiles[p]?.[id] ? "profile" : "default" }));
@@ -314,14 +354,17 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
         effective: { technician: eff("technician"), customer: eff("customer") },
         unconfigured: ["tether-desk3.duckdns.org"].filter((h) => !servers.includes(`https://${h}`)),
         bundle: liveBundle,
+        hash: policyHash(),
         split: [],
+        previous_key: previousKey,
       };
     },
     policy_publish: () => {
+      previousKey = false;
       const serial = liveBundle.serial + 1;
       liveBundle = { ...a.bundle, serial, issued_at: now };
       servers.forEach((s) => (relaySerial[s] = serial));
-      return { serial, relays: servers.map((s) => ok(s, { serial })) };
+      return { serial, hash: policyHash(), relays: servers.map((s) => ok(s, { serial })) };
     },
     policy_sync: () => servers.map((s) => {
       const already = relaySerial[s] === liveBundle.serial;
@@ -397,7 +440,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     },
     release_prune: () => servers.map((s) => ok(s, { deleted: a.delete, kept: [], gone: [], failed: [], freed_bytes: a.delete.length * 34_898_944 })),
     release_index_refresh: () => [],
-    cdn_state: () => ({ enabled: false, base: "https://tether-dl.thomas-schend.workers.dev", worker: "tether-dl", credentials: null }),
+    cdn_state: () => ({ enabled: false, base: "", worker: "", credentials: null }),
     cdn_configure: () => null,
     page_render: async () => (await import("./mock-page.html?raw")).default,
     page_publish: () => servers.map((s) => ok(s)),
@@ -410,10 +453,18 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     page_template_delete: () => void delete templates[a.file],
     page_template_read: () => templates[a.file] ?? (() => { throw new Error("missing"); })(),
     page_data: () => {
-      const r = (file: string, cdn = false) => ({ version: "0.5.24", file, size: 24_100_000, sha256: "9f".repeat(32), notes: "Faster reconnects.", minimum_version: "", mandatory: false, date: now - 7200, cdn_url: cdn ? `https://tether-dl.thomas-schend.workers.dev/stable/technician/windows-x86_64/${file}` : null });
+      const r = (file: string, cdn = false) => ({ version: "0.5.24", file, size: 24_100_000, sha256: "9f".repeat(32), notes: "Faster reconnects.", minimum_version: "", mandatory: false, date: now - 7200, cdn_url: cdn ? `https://tether-dl.example.workers.dev/stable/technician/windows-x86_64/${file}` : null });
       return { "technician/windows-x86_64": r("Tether_0.5.24_x64-setup.exe", true), "customer/windows-x86_64": r("TetherQS-0.5.24.exe"), "technician/darwin-universal": r("Tether_0.5.24_universal.dmg") };
     },
-    custom_list: () => custom.map((c) => ({ ...c, link: `${R1}/q/${c.token}`, status: c.expires > now ? "active" : "expired" })),
+    // Relay 2 missed the first app until "Bring up to date".
+    custom_list: () => custom.map((c, i) => {
+      const relays = servers.map((s) => ({ server: s, state: i === 0 && s === R2 && !customSynced ? "missing" : "ok" }));
+      return { ...c, link: `${R1}/q/${c.token}`, status: c.expires > now ? "active" : "expired", relays, behind: relays.filter((r) => r.state !== "ok").map((r) => r.server) };
+    }),
+    custom_sync: () => {
+      customSynced = true;
+      return [ok(R2)];
+    },
     custom_save: () => {
       const id = a.args.id ?? Math.random().toString(36).slice(2, 18);
       const token = "TmV3LXByZXZpZXctdG9rZW4tZm9yLXRoZS1tb2NrLTAx";
@@ -425,7 +476,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       custom = custom.filter((c) => c.id !== a.id);
       return servers.map((s) => ok(s));
     },
-    team_load: () => ({ doc: teamDoc, signed: teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
+    team_load: () => ({ doc: teamDoc, base: `team-${teamDoc.serial}`, signed: teamSigned || param("previouskey"), previous_key: param("previouskey") && !teamSigned, differ: teamSigned ? [] : [R2], split: [], failed: [] }),
     team_publish: () => {
       teamDoc = { ...a.doc, serial: teamDoc.serial + 1 };
       teamSigned = true;

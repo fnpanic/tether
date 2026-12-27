@@ -753,7 +753,7 @@ impl App {
                     let mut v: Vec<_> = self.devices.values().collect();
                     v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
                     let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.last_seen });
-                    self.json_file(|w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
+                    crate::json_file(&self.data, |w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
                 }
                 ("GET", "tags") => Ok(json(&self.team.tags)),
                 // Every status route sees only the devices of the member's customers: one outside them
@@ -1066,11 +1066,10 @@ impl App {
         if !scope.sees(None) {
             match self.scoped_tether_id(&device, scope) {
                 Some(id) => device = id,
-                None => return Ok(audit::answer(Vec::new(), false)),
+                None => return Ok(json(&serde_json::json!([]))),
             }
         }
-        let dir = self.audit.dir.clone();
-        self.defer(move |_| Ok(audit::response(&dir, since, limit, &device)))
+        self.audit_answer(since, limit, device)
     }
 }
 

@@ -10,6 +10,7 @@ const FINGERPRINT = "0f1e 2d3c 4b5a 6978 8796 a5b4 c3d2 e1f0 0f1e 2d3c 4b5a 6978
 
 const state = {
   password: "k7x9q2",
+  moved: false,
   options: {} as Record<string, string>,
   peers: [
     { id: "184392571", hostname: "Design-Studio", username: "maria", platform: "Mac OS" },
@@ -28,6 +29,12 @@ const team = { rev: 0, doc: null as unknown, by: "", at: 0 };
 // what the signed-in person (or, without sign-in, the roster key) may do; default: everything.
 const signin = { signed: false, note: null as string | null };
 const q = (k: string) => new URLSearchParams(globalThis.location?.search).get(k);
+/** `?admin=1`: the service with a standard user, the prompt accepted; `?admin=no`: declined. */
+async function adminPrompt() {
+  if (!q("admin")) return;
+  await new Promise((r) => setTimeout(r, 300));
+  if (q("admin") === "no") throw "This change needs an administrator. Nothing was changed.";
+}
 function perms() {
   const p = q("perm");
   const has = (x: string) => p === null || p.split(",").includes(x);
@@ -89,7 +96,7 @@ export const mock = {
     (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd, args: a });
     switch (cmd) {
       case "status":
-        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, installed: false, version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
+        return { id: "731204986", password: state.password, status: Number(q("status") ?? 1), key_confirmed: true, id_notice: state.moved ? "moved" : (q("idnotice") ?? ""), installed: !!q("admin"), needs_admin: !!q("admin"), version: "0.1.0", source: "https://github.com/fnpanic/tether/tree/0123456789abcdef0123456789abcdef01234567" } as T;
       case "device_fingerprint":
         return FINGERPRINT as T;
       // Kept over a reload, as the core keeps it per computer.
@@ -98,6 +105,9 @@ export const mock = {
         return undefined as T;
       case "session_quality_get":
         return (sessionStorage.getItem("tether.mock.quality") ?? "balanced") as T;
+      case "take_new_id":
+        state.moved = true;
+        return undefined as T;
       case "refresh_password":
         state.password = Math.random().toString(36).slice(2, 8);
         return undefined as T;
@@ -118,18 +128,22 @@ export const mock = {
         return "otpauth://totp/Tether:731204986?secret=JBSWY3DPEHPK3PXP&issuer=Tether" as T;
       case "tfa_confirm":
         if (a.code !== "123456") throw "That code is not valid. Check the time on your phone and try again.";
+        await adminPrompt();
         state.options["2fa"] = "on";
         return undefined as T;
       case "tfa_disable":
+        await adminPrompt();
         state.options["2fa"] = "";
         return undefined as T;
       case "get_option":
         return (state.options[a.key as string] ?? "") as T;
       case "set_option":
+        await adminPrompt();
         state.options[a.key as string] = a.value as string;
         return undefined as T;
       case "set_permanent_password":
         if (String(a.password).length < 12) throw "Use at least 12 characters.";
+        await adminPrompt();
         return undefined as T;
       case "open_session":
         window.open(`#/session/mock?peer=${a.peer}&conn=${a.conn ?? "default"}${lang === "de" ? "&lang=de" : ""}`, "_blank");

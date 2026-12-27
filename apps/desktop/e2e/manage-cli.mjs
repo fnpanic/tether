@@ -4,7 +4,7 @@
 //   node e2e/manage-cli.mjs setup                      create the test vault via the first-run UI
 //   node e2e/manage-cli.mjs call <command> [json-args] unlock, invoke a Tauri command, print JSON
 //
-// Env: MANAGE_DIR (default C:\vms\manage-test), MANAGE_EXE, MANAGE_SERVER.
+// Env: MANAGE_DIR (default C:\vms\manage-test), MANAGE_EXE, MANAGE_SERVER (setup: the relay to use).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { chromium } from "playwright-core";
 const ROOT = resolve(import.meta.dirname, "../../..");
 const DIR = process.env.MANAGE_DIR || "C:\\vms\\manage-test";
 const EXE = process.env.MANAGE_EXE || join(ROOT, "apps/manage/src-tauri/target/debug/tether-manage.exe");
-const SERVER = process.env.MANAGE_SERVER || "https://tether-desk.duckdns.org";
+const SERVER = process.env.MANAGE_SERVER;
 const PORT = 9444;
 const PASS_FILE = join(DIR, "test-passphrase.txt");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,6 +49,7 @@ const [, , action, cmd, rawArgs] = process.argv;
 const app = await start();
 try {
   if (action === "setup") {
+    if (!SERVER) throw new Error("set MANAGE_SERVER to the relay to use");
     if (existsSync(PASS_FILE)) throw new Error(`test vault already exists in ${DIR}`);
     const pass = randomBytes(18).toString("base64url");
     writeFileSync(PASS_FILE, pass);

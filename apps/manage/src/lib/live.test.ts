@@ -35,6 +35,10 @@ test("another policy with the same serial does not count as live", () => {
   assert.deepEqual(liveLine(l, null), { tone: "warn", text: "Live: serial 4 on 1/2 relays" });
 });
 
+test("no relay set yet is a step to do, not a failed check", () => {
+  assert.deepEqual(liveLine(null, "No relay is set. Add yours under Status and relays."), { tone: "muted", text: "Live: no relay yet" });
+});
+
 test("first check failed outright, or a later one failed", () => {
   assert.deepEqual(liveLine(null, "Unlock the keys first."), { tone: "danger", text: "Live: could not check (Unlock the keys first.)" });
   assert.deepEqual(liveLine(null, null), { tone: "muted", text: "Live: checking…" });

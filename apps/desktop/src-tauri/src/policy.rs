@@ -166,10 +166,10 @@ fn valid_uuid(s: &str) -> bool {
     (8..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// A root process resolves policy with the uuid the UI published (the one heartbeated and assigned
-/// to groups in Tether Manage); before any UI ran, and everywhere else, with its own.
-fn pick_uuid(root: bool, published: &str, own: impl FnOnce() -> String) -> String {
-    if root && valid_uuid(published) {
+/// One PC, one uuid (the one heartbeated and assigned to groups in Tether Manage): the service's
+/// process and the windows beside a service use the service's, every other process its own.
+fn pick_uuid(service: bool, published: &str, own: impl FnOnce() -> String) -> String {
+    if service && valid_uuid(published) {
         published.to_owned()
     } else {
         own()
@@ -178,18 +178,41 @@ fn pick_uuid(root: bool, published: &str, own: impl FnOnce() -> String) -> Strin
 
 /// Install uuid (heartbeat `uuid`, group assignment): generated once per config dir.
 pub fn install_uuid() -> String {
-    pick_uuid(librustdesk::platform::is_root(), &Config::get_option(UUID_OPTION), own_uuid)
+    let service = librustdesk::platform::is_root() || librustdesk::ui::api::is_service_registered();
+    pick_uuid(service, &Config::get_option(UUID_OPTION), own_uuid)
 }
 
-/// Main UI: hand the service this user's uuid. Only from the session the service serves, so two
-/// signed-in users do not overwrite each other in turn.
+/// The uuid selects the policy group, so the service has one from the start and an ordinary user's
+/// window cannot set it (core ipc/gate.rs). An existing one stays: groups refer to it.
+#[cfg(windows)]
+fn store_service_uuid() {
+    if librustdesk::platform::is_root() && !valid_uuid(&Config::get_option(UUID_OPTION)) {
+        Config::set_option(UUID_OPTION.to_owned(), own_uuid());
+    }
+}
+
+/// Beside a service: takes its uuid over into this profile, once per start. False: it has not
+/// answered, and a heartbeat now would show a second device in Tether Manage.
+fn uuid_known(asked: &mut bool) -> bool {
+    if *asked || !librustdesk::ui::api::is_service_registered() {
+        return true;
+    }
+    let Some(host) = librustdesk::ui::api::host_options().and_then(|o| o.get(UUID_OPTION).cloned()).filter(|u| valid_uuid(u)) else {
+        return false;
+    };
+    *asked = true;
+    if Config::get_option(UUID_OPTION) != host {
+        Config::set_option(UUID_OPTION.to_owned(), host);
+        let cached = STATE.read().unwrap().bundle.clone();
+        apply(cached);
+    }
+    true
+}
+
+/// Main UI without a Windows service: a service installed later imports this uuid.
 fn publish_uuid() {
-    #[cfg(windows)]
-    {
-        use librustdesk::platform::{get_current_process_session_id, get_current_session_id, is_share_rdp};
-        if get_current_process_session_id() != Some(get_current_session_id(is_share_rdp())) {
-            return;
-        }
+    if librustdesk::ui::api::is_service_registered() {
+        return;
     }
     let own = own_uuid();
     if librustdesk::ui::api::get_option(UUID_OPTION) != own {
@@ -296,6 +319,11 @@ fn apply(bundle: Option<Bundle>) -> bool {
     let mut st = STATE.write().unwrap();
     let changed = st.eff != eff;
     apply_core(&eff, &mut st.applied);
+    #[cfg(windows)]
+    BUILTIN_SETTINGS.write().unwrap().insert(
+        librustdesk::ipc::gate::USER_SETTINGS.to_owned(),
+        if users_may_change(&eff, bundle.as_ref(), machine.as_ref()) { "Y" } else { "N" }.to_owned(),
+    );
     // Servers first: apply_direct points STUN at every server.
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
@@ -316,6 +344,14 @@ fn apply(bundle: Option<Bundle>) -> bool {
         crate::app::emit("policy", state_json());
     }
     changed
+}
+
+/// `security.user-settings`, which a group can turn off but not on: the uuid that selects the group
+/// is no secret and no proof.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn users_may_change(eff: &Effective, bundle: Option<&Bundle>, machine: Option<&Layer>) -> bool {
+    const ID: &str = "security.user-settings";
+    eff.on(ID) && resolve(bundle, PROFILE, "", machine).on(ID)
 }
 
 /// Why new incoming sessions are refused, as the text the viewer shows; None = accepted.
@@ -652,10 +688,10 @@ pub fn heartbeat() {
             body["update_version"] = json!(version);
         }
     }
-    let mut r = api(|c, base| c.post(format!("{base}/api/heartbeat")).json(&body));
+    let mut r = api(|c, base| heartbeat_post(c, base, &body));
     if new_relay && r.as_ref().is_ok_and(|r| r.status().as_u16() == 400) {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);
-        r = api(|c, base| c.post(format!("{base}/api/heartbeat")).json(&plain));
+        r = api(|c, base| heartbeat_post(c, base, &plain));
     }
     match r {
         // `{"releases": G}`: the relay's release generation; a change means "check for updates".
@@ -671,6 +707,14 @@ pub fn heartbeat() {
         Ok(r) => log::debug!("heartbeat: {}", r.status()),
         Err(e) => log::debug!("heartbeat: {e}"),
     }
+}
+
+/// Signed, so that the relay lets nobody else change this device's row in the device list.
+fn heartbeat_post(c: &reqwest::blocking::Client, base: &str, body: &Value) -> reqwest::blocking::RequestBuilder {
+    let raw = body.to_string();
+    let signed = tether_trust::reqauth::heartbeat_headers(&hbb_common::get_uuid(), &install_uuid(), base, raw.as_bytes(), api_now());
+    let rq = c.post(format!("{base}/api/heartbeat")).header("Content-Type", "application/json");
+    signed.into_iter().fold(rq, |rq, (k, v)| rq.header(k, v)).body(raw)
 }
 
 /// The heartbeat relay answered with a release generation (it knows the update fields).
@@ -689,6 +733,9 @@ static IS_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// Background refresh loop. `ui`: this is the main UI process (heartbeat, update checks).
 pub fn start(ui: bool) {
     IS_UI.store(ui, Ordering::Relaxed);
+    #[cfg(windows)]
+    store_service_uuid();
+    let mut uuid_asked = false;
     std::thread::spawn(move || loop {
         match refresh() {
             Ok(true) => crate::update::on_policy_change(),
@@ -702,7 +749,14 @@ pub fn start(ui: bool) {
         }
         // Dev builds without admin keys stay out of the production device list.
         if ui && ADMIN_KEYS.is_some_and(|k| !k.trim().is_empty()) {
-            heartbeat();
+            // The service may still be starting with the PC.
+            let known = (0..20).any(|_| uuid_known(&mut uuid_asked) || {
+                std::thread::sleep(Duration::from_secs(3));
+                false
+            });
+            if known {
+                heartbeat();
+            }
         }
         if ui {
             publish_uuid();
@@ -797,14 +851,35 @@ mod tests {
     }
 
     #[test]
-    fn service_uses_the_uuid_the_ui_published() {
+    fn one_uuid_per_pc_with_a_service() {
         let own = || "own-uuid-1".to_owned();
-        assert_eq!(pick_uuid(true, "ui-uuid-12", own), "ui-uuid-12");
-        // No UI ran yet, or a damaged value: the service's own.
+        assert_eq!(pick_uuid(true, "pc-uuid-12", own), "pc-uuid-12");
+        // Not known yet, or a damaged value.
         assert_eq!(pick_uuid(true, "", own), "own-uuid-1");
         assert_eq!(pick_uuid(true, "../x y", own), "own-uuid-1");
-        // A user process never takes it from the option.
-        assert_eq!(pick_uuid(false, "ui-uuid-12", own), "own-uuid-1");
+        // Without a service the option does not count.
+        assert_eq!(pick_uuid(false, "pc-uuid-12", own), "own-uuid-1");
+    }
+
+    #[test]
+    fn a_group_alone_does_not_open_the_settings_for_users() {
+        let layer = |on: Option<bool>| on.map_or_else(Layer::new, |on| {
+            let rule = if on { Rule { state: S::On, value: Some("Y".into()) } } else { Rule { state: S::Off, value: None } };
+            Layer::from([("security.user-settings".to_owned(), rule)])
+        });
+        let may = |profile, group, machine| {
+            let mut b = Bundle { serial: 1, ..Default::default() };
+            b.profiles.insert(PROFILE.into(), layer(profile));
+            b.groups.insert("g".into(), Group { profile: PROFILE.into(), overrides: layer(group) });
+            b.assignments.insert("dev".into(), "g".into());
+            let m = layer(machine);
+            users_may_change(&resolve(Some(&b), PROFILE, "dev", Some(&m)), Some(&b), Some(&m))
+        };
+        assert!(!may(None, None, None), "off by default");
+        assert!(!may(None, Some(true), None), "group alone");
+        assert!(may(Some(true), None, None));
+        assert!(may(None, None, Some(true)));
+        assert!(!may(Some(true), Some(false), None), "a group turns it off");
     }
 
     #[test]

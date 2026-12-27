@@ -18,6 +18,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `security.temporary-password-length` | security | One-time password length (6, 8, 10) | `10` | technician, customer | `temporary-password-length` |
 | `security.permanent-password` | security | Allow setting a permanent password | `Y` | technician | – |
 | `security.unattended` | security | Allow unattended access (background service) | `Y` | technician | – |
+| `security.user-settings` | security | Standard users may change the password and security settings (PCs with one user; not through a group alone) | `N` | technician | – |
 | `connect.outgoing` | connections | Allow connecting to other devices | `Y` | technician | – |
 | `connect.incoming` | connections | Allow incoming sessions | `Y` | technician, customer | – |
 | `connect.invitations` | connections | Invitation links (optional extra beside ID and password) | `N` | technician, customer | – |

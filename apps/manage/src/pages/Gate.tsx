@@ -17,7 +17,7 @@ export function Gate({ state, onDone, onCancel }: { state: AppState; onDone: () 
   const [signin, setSignin] = useState<SignIn>(state.signin);
   // Asks the relays whether they offer sign-in (and takes up a stored sign-in).
   useEffect(() => {
-    if (onCancel) return;
+    if (onCancel || !state.servers.length) return;
     invoke<SignIn>("signin_status", { check: true }).then((s) => {
       setSignin(s);
       if (s.signed_in) onDone();

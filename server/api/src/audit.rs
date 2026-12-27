@@ -15,6 +15,8 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -26,6 +28,7 @@ pub const READ_MAX: usize = 5000;
 /// Record bytes one read returns at most: READ_MAX records of LIMIT each would be 160 MB in
 /// memory (MemoryMax=64M).
 const READ_BYTES: usize = 8 << 20;
+const READ_WAIT: Duration = Duration::from_secs(5);
 const DAY: u64 = 86_400;
 /// Longer than the client's retry window (120 s), so a retried post is stored once.
 const NONCE_TTL: u64 = 600;
@@ -359,16 +362,28 @@ pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>,
 }
 
 /// The response of a `read`: the JSON array of the records, `X-Audit-Truncated: 1` if it was cut.
-pub fn response(dir: &Path, since: u64, limit: usize, device: &str) -> crate::Resp {
+/// One read at a time relay-wide (each holds up to READ_BYTES); another waits READ_WAIT, then `429`.
+pub fn response(dir: &Path, data: &Path, since: u64, limit: usize, device: &str) -> Result<crate::Resp, crate::Resp> {
+    static READING: AtomicUsize = AtomicUsize::new(0);
+    let t = Instant::now();
+    let _slot = loop {
+        if let Some(s) = crate::UploadSlot::take(&READING, 1) {
+            break s;
+        }
+        if t.elapsed() > READ_WAIT {
+            return Err(crate::text(429, "busy").with_header(crate::hdr("Retry-After", "2")));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    crate::test_pause();
     let (lines, cut) = read(dir, since, limit, device);
-    answer(lines, cut)
-}
-
-/// The JSON array of `lines` (records), `X-Audit-Truncated: 1` if `cut`.
-pub fn answer(lines: Vec<String>, cut: bool) -> crate::Resp {
-    let r = tiny_http::Response::from_data(format!("[{}]", lines.join(","))).with_header(crate::hdr("Content-Type", "application/json"));
-    // Content-Length, not chunks: the size is known.
-    if cut { r.with_header(crate::hdr("X-Audit-Truncated", "1")) } else { r }.with_chunked_threshold(usize::MAX).boxed()
+    let r = crate::json_file(data, |w| {
+        for (i, l) in lines.iter().enumerate() {
+            w.write_all(if i == 0 { b"[" } else { b"," }).and_then(|_| w.write_all(l.as_bytes())).map_err(serde_json::Error::io)?;
+        }
+        w.write_all(if lines.is_empty() { b"[]" } else { b"]" }).map_err(serde_json::Error::io)
+    })?;
+    Ok(if cut { r.with_header(crate::hdr("X-Audit-Truncated", "1")) } else { r })
 }
 
 /// `application/x-www-form-urlencoded` value.
