@@ -71,6 +71,9 @@ Update the relays first, then Tether Manage, then the apps.
 - The window in Tether in which technicians write the note is not part of this yet. Until it is, the report lists sessions
   without notes.
 
+#### Invitation links
+- Choosing how long an invitation is valid no longer creates one at once.
+
 ### 0.8.0 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps.
