@@ -71,15 +71,17 @@ fake firewall-cmd '[ ! -e "$W/cut" ] || [ "${@: -1}" != --reload ]'
 export PATH="$W/fake:$PATH"
 
 machine() { # name: an empty computer
-  local d m
+  local d m i
   kill $(cat "$W"/pid.* 2>/dev/null) 2>/dev/null || true
   rm -f "$W"/pid.* "$W"/on.* "$W"/calls; : >"$W/calls"
   for d in /usr/local/bin /var/backups /var/lib /etc; do
     m=$W/$1${d//\//_}; mkdir -p "$m"
     [ $d != /etc ] || cp -dR /etc/passwd /etc/group /etc/alternatives /etc/ssl "$m/" 2>/dev/null || true
-    umount $d 2>/dev/null || true
+    # The last computer's service may still be ending; a folder mounted over it could not be deleted later.
+    [ -z "${LAST:-}" ] || for i in $(seq 200); do umount $d 2>/dev/null && break; [ $i != 200 ] || fail "$d of $LAST stays in use"; sleep 1; done
     mount --bind "$m" $d
   done
+  LAST=$1
   mount -t tmpfs none /run
   mkdir -p /etc/systemd/system /etc/sysctl.d
   cp "$W/caddy" /usr/local/bin/
