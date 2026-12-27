@@ -154,7 +154,7 @@ service restarts. The page says so about two minutes before the first two, and n
 | Limit | |
 | --- | --- |
 | Sign-ins | 5 a minute for one account and 20 a minute from one address, right or wrong ones; then wait a minute. Nobody is locked out for good |
-| Reading the logs (Team activity, Sessions) | One person at a time; the page of the next one waits and says so |
+| Reading the logs (Team activity, Sessions, the monthly report) | One person at a time; the page of the next one waits and says so |
 | Deleting diagnostics tickets | 20 in ten minutes for one person |
 | Changes, exports and opened support files | 300 in an hour for one person, so that nobody pushes older days out of the log. Saved drafts do not count |
 | Waiting proposals | At most 3 of each kind (policy, team, release) for one person and 10 of each kind altogether |

@@ -17,7 +17,8 @@ What goes to those relay servers:
 | Update checks: app, channel, version | Offering signed updates | access logs of the relay |
 | Health report, only on machines where the organization installed a monitoring agent: machine name, names and versions of installed products, the state, title, value and hint of each check, agent version, time of the last report | Showing the health of supported machines to technicians | the last full report and 90 days of state changes; removed when the device is removed or after 180 days without a report |
 | Customer reference, only on machines where the organization installed a monitoring agent and its administrator put one in the enrolment token: a short label such as a customer number (set by the administrator, never by the machine) | Grouping supported machines by customer in Tether | with the device's enrolment: removed when the device is removed or after 180 days without a report |
-| Staff access record (team audit log), about the organization's technicians and other support staff, not about the supported machine's users: the staff member's name, user name and directory id, the time, the device and customer concerned, the search term of a software search, the staff member's IP address, the kind of access and its result; never what was shown or returned (no report or list contents, no search hits) | Accountability of staff access to supported machines' data (shown in Tether Manage › Team activity) | daily files on each relay, 90 days or 2 GB by default (the organization sets both) |
+| Session note (optional, from version 1.0, off unless the organization's policy asks technicians for one): what a technician writes about a session after it: a ticket number, the outcome, free text and a customer reference, with the technician's name, the time and the number of the session. It may contain what the technician learned about the person or computer helped; the organization tells its technicians what does not belong there (passwords, health data) | The organization's monthly report of its support work, for example for billing | in the staff access record on the relay (next row) and as long as that; it cannot be changed or deleted before. Read by the organization's administrators and the staff with a Tether Manage role, who can export it; not end-to-end encrypted, so the relay's operator can read it. Nothing is sent to the supported computer |
+| Staff access record (team audit log), about the organization's technicians and other support staff, not about the supported machine's users: the staff member's name, user name and directory id, the time, the device and customer concerned, the search term of a software search, the staff member's IP address, the kind of access and its result; never what was shown or returned (no report or list contents, no search hits), except the note a technician writes about a session | Accountability of staff access to supported machines' data (shown in Tether Manage › Team activity) | daily files on each relay, 90 days or 2 GB by default (the organization sets both) |
 | Software list and hardware identity, only on machines where the organization installed a monitoring agent that collects them, and only if the relay's operator switched the storage on: names, versions and publishers of the installed programs and of the operating system, and the machine's manufacturer, model, serial number, memory and processor | Showing a machine's installed software to technicians, searching the machines for an installed program (only names, versions and publishers, where the relay's operator switched the search on), and the organization's own inventory exports | one document per machine; removed when the device is removed or after 180 days without a report (the organization can also switch the collection off, which deletes it) |
 
 Health reports come from a separate monitoring agent, not from Tether or TetherQS, and only if the
@@ -65,7 +66,8 @@ team document decides what each role may read, and it can limit staff to the mac
 customers (by the customer reference above); without such a limit, staff with a role see every
 machine. Every access to a machine's data is recorded on the relay that served it: who (name, user
 name, directory id), when, which device and customer, the search term of a software search, and the
-staff member's IP address, never what was shown. The records are kept for the retention the
+staff member's IP address, never what was shown; the only text about a session is the note a
+technician writes (above). The records are kept for the retention the
 organization sets (90 days by default) and can be read only by the organization's administrators
 and the staff it gives a Tether Manage role, not by technicians. If a relay cannot write the log (disk
 full, overload), it still serves the accesses; the records it missed are counted and the operator can
@@ -77,6 +79,11 @@ key and the name in the list; the key is the same for every computer. With the k
 that person may connect to, with their names, also those of other customers. An organization should therefore name its groups with
 numbers instead of customer names. The session audit record still holds the name the
 technician's app sent, not the result of this check.
+
+From version 1.0 Tether Manage makes a monthly report of the sessions out of the session audit records and
+the session notes. It shows which technician worked how long on which computer. That is personal data of
+the organization's staff: agree on its use with the works council or the data protection officer where
+that is required.
 
 Session recordings are made only when recording is switched on and are saved on the technician's
 computer. They are uploaded only if the organization's signed policy sets an upload target

@@ -159,7 +159,9 @@ relays while that one does not answer (from 0.7.0) (`POST /api/audit/conn|file|a
   days within 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB`; `AUDIT_RETENTION_DAYS=0` stores nothing).
   CSV exports leave the relay: handle them like the records. One query answers at most about
   8 MiB of records and sets `X-Audit-Truncated: 1` when it cut; the Sessions page of Tether
-  Manage then names the relay.
+  Manage then names the relay. Its monthly report reads on until it has the whole month, and says in red (and in the
+  name of the CSV file) when anything is missing. Its times and computers are what hosts reported: a
+  working list for billing, not proof.
 
 ### Team access
 
@@ -268,7 +270,12 @@ alone (`manage_only`): that session never has technician rights, even when the p
 every sign-in (and refusal) and every admin change is one JSON line in
 `team-audit/<day>.jsonl` on the relay that served it (`0600`): time, person (name, `oid`, user name,
 key id), IP address, event, device, a short detail, result; never report or list contents, search
-hits or tokens. Events the desktop reports about itself (exports, session starts, agent requests)
+hits or tokens. The exception is the **session note** (`session-note`, from 1.0): ticket number, outcome and up to
+500 characters a technician writes about a session. The technician's key signs the request, so the relay knows
+who wrote it, not whether that person was in the session; the log keeps no signature, so a relay taken
+over could invent notes. Nobody can change or delete a note before the log's retention ends: a new note of
+the same person replaces it in the monthly report, and the old one stays readable in Team activity. At most 5 a minute per key.
+The journal gets only the hash of a note's line, never its text; the backup of the relay has it. Events the desktop reports about itself (exports, session starts, agent requests)
 are marked `self_reported`, and so are the log heads a Tether Manage service leaves there (the relay checks only their
 form). One writer thread with a bounded queue: a full queue or a write error
 drops records, counted in the log, the metrics and the journal; the relay keeps serving (fails
@@ -277,7 +284,7 @@ the SHA-256 of the line before (`prev`), so an edited, removed or inserted line 
 but only to someone who kept a later head: whoever controls the relay can rewrite the whole log
 after the last head anyone kept, or stop logging. Tether Manage's **Team activity** stores each
 relay's last checked head and warns when the log no longer continues from it; forwarding the
-journal (each line and the head every 10 minutes) to a separate SIEM is the only copy a relay
+journal (each line, of a session note its hash, and the head every 10 minutes) to a separate SIEM is the only copy a relay
 cannot change afterwards (journald drops lines above its rate limit unless
 `LogRateLimitIntervalSec=0`). No route lets a member change the log. Retention: 90 days and 2 GB
 (`TEAM_AUDIT_RETENTION_DAYS`, `TEAM_AUDIT_MAX_MB`). Readable with the admin key or a Tether Manage

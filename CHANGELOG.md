@@ -41,6 +41,15 @@ Update the relays first, then Tether Manage, then the apps.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
   `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
 
+#### Session notes and the monthly report
+- Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: every session of a month with time, technician, ticket number,
+  outcome, note and duration, for one customer or all, with CSV export. A red line and the file name say when anything is missing.
+- Relay: stores the note a technician writes about a session in the team audit log (`POST /api/team/session-note`), where
+  nobody can change or delete it before the log's retention ends; the journal gets only its hash. `GET /api/admin/audit`
+  takes `until`, so a whole period can be read.
+- The window in Tether in which technicians write the note is not part of this yet. Until it is, the report lists sessions
+  without notes.
+
 ### 0.8.0 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps.

@@ -33,7 +33,7 @@ a feature of this policy. Update the relay first, then publish again."
 | Status and relays | The relay list (every publish goes to all of them) with per-relay health; live policy vs draft |
 | Policy | Edit the draft, compare it with the live policy on every relay, history |
 | Devices | Every app that sent a heartbeat to any relay in the last 180 days; filters; group assignment |
-| Sessions | The session audit log the hosts reported |
+| Sessions | The session audit log the hosts reported, and the [monthly report](#monthly-report) per customer |
 | Team activity | What staff did on every relay: the team audit log, with chain checks |
 | Team | The signed team document: staff sign-in, directory roles, deny list, key entries. The signed access list: who may connect to which computer |
 | Releases | What each relay publishes vs the latest upload; sign and publish installers and `TetherQS.exe` |
@@ -820,6 +820,40 @@ shown (UTC times; cells a spreadsheet would run as a formula are prefixed with `
 The records are posted without a device key: anyone who can reach a relay can add rows. Read
 them as a log of what hosts reported, not as proof (SECURITY.md). Retention on the relays: 90 days
 and 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
+
+### Monthly report
+
+From 1.0. **Sessions › Monthly report** lists every session of a month with its time, computer, technician, ticket number,
+outcome, note and duration, for one customer or all, and saves them as CSV. It needs relays from 1.0. The notes come from
+the technicians' apps ([api.md](api.md#session-notes)); until those send notes, every session counts as "without a note".
+
+- **Customer** is the customer reference: the one the relay knew for the computer when the note was written, else what the
+  technician typed, else the one the relays know now. Sessions without any stand on top of the list as **No customer**.
+- **A session** is everything under one session number on one computer: reconnects and file transfers beside it are one row.
+  It belongs to the month of its first login, in the time of this PC (as a service: of the browser). Attempts that were refused are left out.
+- **Duration** is the time with at least one connection: what ran side by side counts once, breaks do not count. "at least"
+  means that the end of a connection was never reported (the computer was switched off, or the session still runs).
+- **Notes**: per person the newest one counts, also when it was corrected after the month; notes of several people stand
+  below each other. "no session record" means that there is only the note, with its own time: the computer reported to no
+  relay of this list, or the session is from an earlier month and its note was corrected in this one.
+- **The CSV** has one line per session (times of this PC, notes of several people separated by `|`) and also the author of the
+  note, the customer as typed and the relay. The export is recorded on the relays like the one of the log.
+
+**A red line "This report is incomplete: …"** names what is missing, and the file name then ends in `-incomplete`:
+
+| Reason | What to do |
+| --- | --- |
+| A relay did not answer, or broke off | **Refresh** when it is back |
+| "runs a version before 1.0" | Update that relay |
+| "no longer keeps session records / notes from the beginning of this period" | The month is older than the relay's retention, or its log reached its size limit. Export every month once it is over; with 90 days the last full month is there |
+| "more session records … than one report can hold", "… in one second than it can send" | At most 200 000 records per relay (three per session) and about 45 000 sessions in all are read. So many mean that somebody floods the log: see the relay's metrics |
+| "more notes than one report can read" | At most the newest 5000 notes per relay since the beginning of the month, and 500 000 records of the team audit log |
+| A warning of the team audit log (records not shown, the log no longer continues, records were dropped) | Look at [Team activity](#team-activity), which has the buttons for it |
+
+What the report cannot know: records a computer could not deliver, or a relay refused because its log was full
+(`tether_api_audit_refused_total`). It is a working list for billing, not proof: times and computers are what the
+customers' computers reported, without a signature. It shows how long each technician worked; in Germany the works council
+normally has a say in that.
 
 ## Team activity
 
