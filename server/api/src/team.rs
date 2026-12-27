@@ -800,8 +800,8 @@ impl App {
                 }
                 ("GET", "devices") => {
                     let mut v: Vec<_> = self.devices.values().collect();
-                    v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                    let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.last_seen });
+                    v.sort_by_key(|d| std::cmp::Reverse(d.heard()));
+                    let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.heard() });
                     crate::json_file(&self.data, |w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
                 }
                 ("GET", "tags") => Ok(json(&self.team.tags)),

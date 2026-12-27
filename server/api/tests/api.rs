@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tether_trust::{custom, envelope, generate_key, key_to_b64, reqauth, SigningKey};
+use tether_trust::{access, custom, envelope, generate_key, key_to_b64, reqauth, SigningKey};
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -273,6 +273,165 @@ fn server_key_list_publish_fetch_and_heartbeat() {
     let devs = s.admin(&k, "GET", "/api/admin/devices", b"").json();
     let by = |u: &str| devs.as_array().unwrap().iter().find(|d| d["uuid"] == u).unwrap()["server_keys_serial"].clone();
     assert_eq!((by("keys-0001"), by("keys-0002")), (serde_json::json!(2), serde_json::json!(0)));
+}
+
+/// A signed access list with `staff` entries.
+fn access_doc(key: &SigningKey, serial: u64, staff: usize) -> Vec<u8> {
+    let person = |i: usize| access::DraftStaff { key: key_to_b64(&generate_key().verifying_key()), name: format!("Technician {i:05}"), scope: vec!["*".into()] };
+    let rules = vec![access::Rule { profile: "technician".into(), groups: vec!["*".into()], mode: access::Mode::Accept }];
+    access::Draft { serial, issued_at: 1, org: "Example IT".into(), staff: (0..staff).map(person).collect(), rules }.sign(key).unwrap()
+}
+
+#[test]
+fn access_list_publish_and_fetch() {
+    const P: &str = "/api/admin/access";
+    let (s, k) = admin_server();
+    let serial = || s.admin(&k, "GET", "/api/admin/status", b"").json()["access_serial"].clone();
+    assert_eq!(s.req("GET", "/api/access", &[], b"").status, 404);
+    assert_eq!(serial(), serde_json::Value::Null);
+    let v2 = access_doc(&k, 2, 2);
+    // The document's signature alone does not publish it, nor does another key's request.
+    assert_eq!(s.req("PUT", P, &[], &v2).status, 401);
+    assert_eq!(s.admin(&generate_key(), "PUT", P, &v2).status, 401);
+    assert_eq!(s.req("PUT", "/api/access", &[], &v2).status, 404);
+    assert_eq!(s.admin(&k, "PUT", P, &v2).status, 204);
+    let r = s.req("GET", "/api/access", &[], b"");
+    assert_eq!((r.status, r.header("ETag"), r.header("Cache-Control")), (200, Some("\"2\""), Some("no-cache")));
+    assert_eq!(r.body, v2, "served exactly as signed");
+    let r = s.req("GET", "/api/access", &[("If-None-Match", "\"2\"")], b"");
+    assert_eq!((r.status, r.header("Cache-Control"), r.body.len()), (304, Some("no-cache"), 0));
+    assert_eq!(s.req("GET", "/api/access", &[("If-None-Match", "\"1\"")], b"").body, v2);
+    // Same or lower serial, a foreign signer, another kind of document, an invalid or oversized list.
+    assert_eq!(s.admin(&k, "PUT", P, &access_doc(&k, 2, 1)).status, 409);
+    assert_eq!(s.admin(&k, "PUT", P, &access_doc(&k, 1, 1)).status, 409);
+    assert_eq!(s.admin(&k, "PUT", P, &access_doc(&generate_key(), 9, 1)).status, 400);
+    assert_eq!(s.admin(&k, "PUT", P, &policy_doc(&k, r#"{"serial":9,"issued_at":1}"#)).status, 400);
+    assert_eq!(s.admin(&k, "PUT", P, &policy_doc(&k, r#"{"kind":"tether-access","serial":9,"issued_at":1,"org":"","salt":"","scopes":[],"staff":[],"rules":[]}"#)).status, 400);
+    assert_eq!(s.admin(&k, "PUT", P, b"not json").status, 400);
+    assert_eq!(s.admin(&k, "PUT", P, &vec![b' '; access::MAX_DOC + 1]).status, 413);
+    assert_eq!(s.admin(&k, "PUT", "/api/admin/policy", &access_doc(&k, 9, 1)).status, 400);
+    assert_eq!(s.req("GET", "/api/access", &[], b"").body, v2, "a refused list changes nothing");
+    assert_eq!(serial(), 2);
+    // The largest list there may be.
+    let big = access_doc(&k, 3, access::MAX_STAFF);
+    assert_eq!(s.admin(&k, "PUT", P, &big).status, 204);
+    assert_eq!(s.req("GET", "/api/access", &[], b"").body, big);
+    assert_eq!(s.req("GET", "/api/policy", &[], b"").status, 404, "the policy is untouched");
+    let m = String::from_utf8_lossy(&s.req("GET", "/metrics", &[], b"").body).into_owned();
+    assert!(m.contains("tether_api_requests_total{endpoint=\"access\",code=\"304\"} 1"), "{m}");
+    // Every publish with the admin key is recorded, refused ones too: the serial, not the list.
+    let recs: Vec<_> = team_audit_records(&s, &k).into_iter().map(|r| (r["event"].clone(), r["detail"]["serial"].clone(), r["result"].clone())).collect();
+    let rec = |serial: u64, code: u16| (serde_json::json!("access-publish"), serde_json::json!(serial), serde_json::json!(code));
+    assert_eq!(recs[..3], [rec(2, 204), rec(2, 409), rec(1, 409)]);
+    assert!(recs.contains(&rec(3, 204)));
+
+    // A restart serves the stored list and still refuses an older one.
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[], |d| std::fs::write(d.join("access.json"), &v2).unwrap());
+    assert_eq!(s.req("GET", "/api/access", &[], b"").body, v2);
+    assert_eq!(s.admin(&k, "GET", "/api/admin/status", b"").json()["access_serial"], 2);
+    assert_eq!(s.admin(&k, "PUT", P, &access_doc(&k, 2, 1)).status, 409);
+}
+
+/// The hosting process reports the access list it applies beside what the window reported; only
+/// the device's own key changes a signed device's report.
+#[test]
+fn hosting_process_reports_beside_the_window() {
+    let k = generate_key();
+    let day = 86_400;
+    let key_of = |uuid: &str| reqauth::heartbeat_key(b"m1", uuid);
+    let mut s = start_env(&key_to_b64(&k.verifying_key()), &[("RELAY_HOST", "relay.test")], |d| {
+        let row = |uuid: &str, key: String, seen: u64, access: serde_json::Value| serde_json::json!({"uuid": uuid, "id": "111111111", "profile": "customer", "version": "0.9.9", "os": "x", "serial": 5,
+            "release_serial": 7, "update_state": "staged", "update_version": "1.0.1", "ip": "192.0.2.1", "last_seen": seen, "key": key, "access": access});
+        let report = |ago: u64| serde_json::json!({"serial": 3, "mode": "required", "last_seen": now() - ago});
+        let rows = [
+            row("window-01", key_to_b64(&key_of("window-01").verifying_key()), now() - 100, serde_json::Value::Null),
+            row("window-02", key_to_b64(&key_of("window-02").verifying_key()), now() - 100, serde_json::Value::Null),
+            // The window was closed for weeks, its hosting process still reports.
+            row("closed-01", key_to_b64(&key_of("closed-01").verifying_key()), now() - 300 * day, report(100)),
+            row("closed-02", key_to_b64(&key_of("closed-02").verifying_key()), now() - 300 * day, report(181 * day)),
+            row("plain-001", String::new(), now() - 100, report(100)),
+        ];
+        std::fs::write(d.join("devices.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    });
+    let send = |body: &str, machine: Option<&[u8]>| {
+        let uuid = serde_json::from_str::<serde_json::Value>(body).unwrap()["uuid"].as_str().unwrap().to_owned();
+        let h: Vec<(&str, String)> = machine.map_or(vec![], |m| reqauth::heartbeat_headers(m, &uuid, "https://relay.test", body.as_bytes(), now()).into());
+        let h: Vec<(&str, &str)> = h.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        s.req("POST", "/api/heartbeat", &h, body.as_bytes()).status
+    };
+    let host = |uuid: &str, access: &str| hb(uuid).replace("\"serial\":12", &format!("\"serial\":12,\"access\":{access}"));
+    let device = |uuid: &str| s.admin(&k, "GET", "/api/admin/devices", b"").json().as_array().unwrap().iter().find(|d| d["uuid"] == uuid).cloned().unwrap_or_default();
+    let applied = |uuid: &str| (device(uuid)["access"]["serial"].clone(), device(uuid)["access"]["mode"].clone());
+    let is = |serial: u64, mode: &str| (serde_json::json!(serial), serde_json::json!(mode));
+
+    // What the window reported stays, its update state above all; the report has its own time.
+    let before = device("window-01");
+    assert_eq!(send(&host("window-01", r#"{"serial":4,"mode":"accept"}"#), Some(b"m1")), 200);
+    let mut after = device("window-01");
+    assert!(after["access"]["last_seen"].as_u64().unwrap() >= now() - 5);
+    assert_eq!(applied("window-01"), is(4, "accept"));
+    after.as_object_mut().unwrap().remove("access");
+    assert_eq!((&after["update_state"], &after["last_seen"]), (&serde_json::json!("staged"), &before["last_seen"]));
+    for f in ["id", "profile", "version", "os", "serial", "server_keys_serial", "release_serial", "update_version", "ip", "key"] {
+        assert_eq!(after[f], before[f], "{f}");
+    }
+    // A process that is window and host at once signs both in one second, whatever its clock says.
+    let at = now() - 1000;
+    for body in [hb("window-02"), host("window-02", r#"{"serial":4,"mode":"accept"}"#)] {
+        let h = reqauth::heartbeat_headers(b"m1", "window-02", "https://relay.test", body.as_bytes(), at);
+        let h: Vec<(&str, &str)> = h.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        assert_eq!(s.req("POST", "/api/heartbeat", &h, body.as_bytes()).status, 200);
+    }
+    assert_eq!((device("window-02")["version"].clone(), applied("window-02")), (serde_json::json!("0.3.0"), is(4, "accept")));
+    // Each process has its own interval, and the window's heartbeat keeps the report.
+    assert_eq!(send(&host("window-01", r#"{"serial":5,"mode":"accept"}"#), Some(b"m1")), 429);
+    assert_eq!(send(&hb("window-01"), Some(b"m1")), 200);
+    assert_eq!((device("window-01")["version"].clone(), applied("window-01")), (serde_json::json!("0.3.0"), is(4, "accept")));
+
+    // Forged for a device that signs: answered like any other, changes nothing. The hosting
+    // process keeps the device's key also while the window is closed.
+    for forged in [None, Some(b"m2".as_slice())] {
+        assert_eq!(send(&host("closed-01", r#"{"serial":99,"mode":"off"}"#), forged), 200);
+        assert_eq!(send(&hb("closed-01"), forged), 200);
+        assert_eq!((applied("closed-01"), device("closed-01")["version"].clone()), (is(3, "required"), serde_json::json!("0.9.9")));
+    }
+    assert!(device("closed-02").is_null(), "neither process for 180 days");
+    // A report from before the device signed is not taken over under its key.
+    assert_eq!(applied("plain-001"), is(3, "required"));
+    assert_eq!(send(&hb("plain-001"), Some(b"m1")), 200);
+    assert!(device("plain-001")["key"].is_string() && device("plain-001")["access"].is_null());
+
+    // Without a window (a service nobody is signed in at): in the list, but no window seen.
+    assert_eq!(send(&host("service-1", r#"{"serial":4,"mode":"required"}"#), Some(b"m1")), 200);
+    let d = device("service-1");
+    assert_eq!((&d["last_seen"], &d["version"], &d["access"]["mode"]), (&serde_json::json!(0), &serde_json::json!("0.3.0"), &serde_json::json!("required")));
+    // Technicians see when either process was heard of, not the report.
+    let member = generate_key();
+    add_member(&s, &k, &member);
+    let team = s.admin(&member, "GET", "/api/team/devices", b"").json();
+    let t = team.as_array().unwrap().iter().find(|d| d["uuid"] == "service-1").unwrap();
+    assert!(t["last_seen"].as_u64().unwrap() >= now() - 5 && t["access"].is_null());
+    // The window opens within the minute.
+    assert_eq!(send(&hb("service-1"), Some(b"m1")), 200);
+    assert!(device("service-1")["last_seen"].as_u64().unwrap() >= now() - 5);
+    assert_eq!(applied("service-1"), is(4, "required"));
+
+    // No list applied; a mode of a later version is the strictest; anything else is refused.
+    assert_eq!(send(&host("other-001", r#"{"serial":0,"mode":"off"}"#), Some(b"m1")), 200);
+    assert_eq!(send(&host("other-002", r#"{"serial":1,"mode":"later"}"#), Some(b"m1")), 200);
+    assert_eq!((applied("other-001"), applied("other-002")), (is(0, "off"), is(1, "required")));
+    for bad in [r#"{"serial":1}"#, r#"{"mode":"off"}"#, r#"{"serial":-1,"mode":"off"}"#, r#"{"serial":1,"mode":1}"#, r#"{"serial":1,"mode":"off","x":1}"#, "7"] {
+        assert_eq!(send(&host("other-003", bad), Some(b"m1")), 400, "{bad}");
+    }
+    // Made-up uuids count against the address as with the window's heartbeat.
+    let from = [("X-Forwarded-For", "192.0.2.77")];
+    let codes: Vec<u16> = (0..31).map(|i| s.req("POST", "/api/heartbeat", &from, host(&format!("made-up-{i:02}"), r#"{"serial":1,"mode":"off"}"#).as_bytes()).status).collect();
+    assert_eq!((codes[29], codes[30]), (200, 429));
+
+    let want = [device("window-01"), device("service-1"), device("other-002")];
+    sigterm_and_wait(&mut s);
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(s.dir.join("devices.json")).unwrap()).unwrap();
+    assert!(want.iter().all(|w| saved.as_array().unwrap().contains(w)), "kept over a restart");
 }
 
 fn hb(uuid: &str) -> String {

@@ -7,6 +7,13 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
+### 1.0.0 (in work)
+
+Update the relays first, then Tether Manage, then the apps.
+
+- Relay: stores and serves the signed access list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the
+  hosting process of a computer reports about it (`access` in the device list). Without a list nothing changes.
+
 ### 0.8.0 (in work)
 
 Update the relays first, then Tether Manage, then the apps.
