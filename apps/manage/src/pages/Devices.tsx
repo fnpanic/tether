@@ -63,7 +63,7 @@ export function Devices() {
     .filter((d) => !profile || d.profile === profile)
     .filter((d) => !group || (group === "-" ? !draft.assignments[d.uuid] : draft.assignments[d.uuid] === group))
     .filter((d) => !updates || (updates === "-" ? !d.update_state : d.update_state === updates))
-    .filter((d) => !text || [d.id, d.uuid, d.profile, d.version, d.os, d.ip, draft.assignments[d.uuid] ?? ""].some((v) => String(v).toLowerCase().includes(text)))
+    .filter((d) => !text || [d.id, ...(d.ids ?? []), d.uuid, d.profile, d.version, d.os, d.ip, draft.assignments[d.uuid] ?? ""].some((v) => String(v).toLowerCase().includes(text)))
     .sort((a, b) => b.last_seen - a.last_seen);
   const filtered = when !== "all" || os || version || profile || group || updates || text;
   // Back to page 1 whenever the filters change; paginate() clamps if the list shrinks otherwise.
@@ -250,7 +250,8 @@ export function Devices() {
           return (
             <tr key={d.uuid}>
               <td>
-                <p className="whitespace-nowrap font-mono">{d.id || "–"}</p>
+                <p className={d.ids ? "font-mono" : "whitespace-nowrap font-mono"}>{(d.ids ?? [d.id]).join(" or ") || "–"}</p>
+                {d.ids && <p className="text-footnote text-warn">Relays know different keys for it: any of this row may be made up.</p>}
                 <p className="select-text break-all font-mono text-footnote text-muted">{d.uuid}</p>
               </td>
               <td>

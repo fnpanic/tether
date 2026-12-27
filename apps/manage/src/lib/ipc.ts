@@ -59,6 +59,8 @@ export interface Effective {
 export interface Device {
   uuid: string;
   id: string;
+  /** Only when relays know different keys for this computer: every ID reported. All of its details may be made up. */
+  ids?: string[];
   profile: string;
   version: string;
   os: string;

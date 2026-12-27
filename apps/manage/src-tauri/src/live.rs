@@ -207,7 +207,9 @@ pub fn unconfigured_hosts(servers: &[String], bundles: &[&Bundle]) -> Vec<String
 /// ahead of an unsigned one from a relay that does not know that key, as long as the relays keep it.
 /// The report about the access list (`access`) counts only when it is signed with the key of the row
 /// that stays and no relay knows another key for the uuid: anybody can send one with an own key to a
-/// relay that has not met the device. Else it is left out, as if the device had not reported.
+/// relay that has not met the device. Else it is left out, as if the device had not reported. When
+/// relays know different keys, the rest of the row may be made up too: `ids` then has every Tether ID
+/// reported with a key.
 pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> {
     let mut by: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for d in lists.into_iter().flatten() {
@@ -222,7 +224,9 @@ pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> 
         .filter_map(|rows| {
             let mut d = rows.iter().reduce(|a, b| if rank(b) > rank(a) { b } else { a })?.clone();
             let own = key(&d);
-            let one_key = !own.is_empty() && rows.iter().map(key).all(|k| k.is_empty() || k == own);
+            let signed = || rows.iter().filter(|r| !key(r).is_empty());
+            let rivals = signed().any(|r| key(r) != own);
+            let one_key = !own.is_empty() && !rivals;
             // The process that lets sessions in reports by itself, maybe to another relay than the window.
             let access = rows.iter().filter(|r| one_key && key(r) == own).map(|r| &r["access"]).max_by_key(|a| seen(a)).cloned().unwrap_or_default();
             // 0: so far only that process was heard, the app itself not.
@@ -232,6 +236,10 @@ pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> 
             }
             if d["access"] != access {
                 d["access"] = access;
+            }
+            if rivals {
+                let ids: BTreeSet<&str> = signed().filter_map(|r| r["id"].as_str()).filter(|id| !id.is_empty()).collect();
+                d["ids"] = ids.into_iter().collect();
             }
             Some(d)
         })
@@ -396,5 +404,19 @@ mod tests {
         assert_eq!(merge_devices([row("k1", "off", 90), row("", "required", 90 + 8 * 86_400)])[0]["access"], Value::Null);
         assert_eq!(merge_devices([row("", "required", 90)])[0]["access"], Value::Null, "nobody signed it");
         assert_eq!(merge_devices([row("k1", "off", 90), row("k1", "accept", 95)])[0]["access"]["mode"], "accept");
+    }
+
+    /// Their row may be the newer one: the computer's real ID must still be there to read.
+    #[test]
+    fn every_id_is_shown_when_relays_know_different_keys() {
+        let row = |key: &str, id: &str, seen: u64| vec![json!({"uuid":"u1","key":key,"id":id,"last_seen":seen})];
+        for lists in [[row("k1", "real", 90), row("k2", "made up", 95)], [row("k2", "made up", 95), row("k1", "real", 90)]] {
+            assert_eq!(merge_devices(lists)[0]["ids"], json!(["made up", "real"]));
+        }
+        assert_eq!(merge_devices([row("k1", "real", 90), row("k2", "", 95)])[0]["ids"], json!(["real"]));
+        assert_eq!(merge_devices([row("k1", "real", 90), row("", "made up", 90 + 8 * 86_400)])[0]["ids"], json!(["real"]));
+        for lists in [[row("k1", "real", 90), row("k1", "new", 95)], [row("k1", "real", 90), row("", "made up", 95)]] {
+            assert!(merge_devices(lists)[0].get("ids").is_none());
+        }
     }
 }

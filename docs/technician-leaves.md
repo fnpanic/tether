@@ -26,7 +26,9 @@ These computers need steps 2 and 3 as well.
 5. Check the result of every relay. A relay that did not get it still lets the technician into the
    team: publish again when it answers.
 6. Read **Still to do by hand** in the same window. It lists the computers where a known password is still
-   enough: use it for step 3. The list rests on what the computers report through the relays, which is no proof. If
+   enough: use it for step 3. When a relay did not answer, the window says so and the list is incomplete: open
+   **Team** again later. Two IDs in one line mean that the relays know different keys for the computer, and one ID may
+   be made up. The list rests on what the computers report through the relays, which is no proof. If
    you do not trust the person, change every password they knew.
 7. If the person signs in with the organisation's account: disable the account there, and add its object id to
    the **Deny list** ([sign-in.md](sign-in.md)). Disabling the account alone does not close the computers.

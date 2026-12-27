@@ -79,7 +79,7 @@ const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
     ]
   : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
-// The access list (access_load; `?access=ahead`: a computer reports a newer one): `?access` a live one with a key no entry has, computers of 1.0 that
+// The access list (access_load; `?access=ahead`: a computer reports a newer one, `=partial`: one relay's devices are missing, two know different keys for a computer): `?access` a live one with a key no entry has, computers of 1.0 that
 // report it, and a second relay older than 1.0; without it there is none.
 const withAccess = mockQuery.has("access");
 let accessList: any = null;
@@ -318,7 +318,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     settings_set: () => (servers = String(a.settings.server).split(",").map((s: string) => s.trim()).filter(Boolean)),
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
     relays_check: () => servers.map((s) => (silent && s === R1 ? { server: s, ok: false, error: NO_ANSWER, detail: null } : ok(s, status(s)))),
-    devices_all: () => ({ devices, failed: [] }),
+    devices_all: () => (mockQuery.get("access") === "partial" ? { devices: devices.map((d, i) => (i === 3 ? { ...d, access: null, ids: ["305 662 901", "999 000 111"] } : d)), failed: [`${R2}: timed out`] } : { devices, failed: [] }),
     host_keys_all: () => JSON.parse(JSON.stringify(hostKeys)),
     host_key_reset: () => {
       if (!unlocked) throw new Error("Unlock the keys first.");

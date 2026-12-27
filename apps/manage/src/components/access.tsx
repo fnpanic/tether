@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useApp } from "../App";
 import { ago, host, invoke, SERVICE, SIGN_ON_PC, visible, type Device, type RelayResult } from "../lib/ipc";
-import { alike, alsoPublished, area, areaText, draftOf, ENFORCES, enforces, KIND_TEXT, keysForAll, MODES, MODE_TEXT, patternProblem, reported, toPublish, type AccessDraft, type AccessLoaded, type AccessRule, type Mode } from "../lib/access";
+import { alike, alsoPublished, area, areaText, draftOf, ENFORCES, enforces, KIND_TEXT, keysForAll, MODES, MODE_TEXT, passwordsLeft, patternProblem, reported, toPublish, type AccessDraft, type AccessLoaded, type AccessRule, type Mode } from "../lib/access";
 import type { DocMember } from "../lib/teamdoc";
 import { PublishSheet } from "./publish";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, Segmented, Select, Sub, Table, TextField } from "./ui";
@@ -21,12 +21,18 @@ export function DeviceIds({ devices }: { devices: Device[] }) {
       <ul className="mt-1 max-h-48 select-text overflow-y-auto font-mono text-footnote text-muted" tabIndex={0} aria-label="Computers">
         {devices.map((d) => (
           <li key={d.uuid}>
-            {d.id || "no ID"} · {d.version} · {d.os} · {ago(Math.max(d.last_seen, d.access?.last_seen ?? 0))}
+            {(d.ids ?? [d.id]).join(" or ") || "no ID"}
+            {d.ids && <span className="text-warn"> (relays know different keys for it: any of this may be made up)</span>} · {d.version} · {d.os} · {ago(Math.max(d.last_seen, d.access?.last_seen ?? 0))}
           </li>
         ))}
       </ul>
     </details>
   );
+}
+
+/** Relays whose computers are not in the list beside it. */
+function Missing({ failed }: { failed: string[] }) {
+  return failed.map((f) => <ErrorText key={f} error={`Computers of one relay are missing here, and without it a made-up report may count: ${f}`} />);
 }
 
 /** Which computers one person may connect to. `scope` undefined: not listed. */
@@ -189,6 +195,7 @@ export function AccessCard({
   members,
   fp,
   devices,
+  missing,
   onChange,
   error,
   problem,
@@ -200,6 +207,8 @@ export function AccessCard({
   fp: (key: string) => string;
   /** null: not read. */
   devices: Device[] | null;
+  /** Relays whose devices could not be read. */
+  missing: string[];
   onChange: (d: AccessDraft) => void;
   error: string | null;
   problem: string | null;
@@ -277,6 +286,7 @@ export function AccessCard({
               {report.old.length > 0 && ` ${report.old.length} run a version before ${ENFORCES} and check nothing.`}
             </p>
             <DeviceIds devices={report.old} />
+            <Missing failed={missing} />
           </div>
         )}
         {report && report.ahead.length > 0 && (
@@ -404,7 +414,7 @@ export function FewKeys({ left, children }: { left: number | null; children?: Re
 }
 
 /** What a stricter list means, before it is signed. `raised`: the strictest mode it newly asks for. */
-export function StricterReview({ raised, draft, members, devices, checked, onChange }: { raised: Mode; draft: AccessDraft; members: DocMember[]; devices: Device[] | null; checked: boolean; onChange: (v: boolean) => void }) {
+export function StricterReview({ raised, draft, members, devices, missing, checked, onChange }: { raised: Mode; draft: AccessDraft; members: DocMember[]; devices: Device[] | null; missing: string[]; checked: boolean; onChange: (v: boolean) => void }) {
   const bundle = useApp().live?.bundle ?? null;
   if (raised === "off") return null;
   const old = devices?.filter((d) => !enforces(d)) ?? [];
@@ -418,6 +428,7 @@ export function StricterReview({ raised, draft, members, devices, checked, onCha
             <li>
               {devices ? `${old.length} of ${computers(devices.length)} run a version before ${ENFORCES}: they check nothing and still let everybody in who knows the password.` : "The device list could not be read: computers with an older version still let everybody in who knows the password."}
               <DeviceIds devices={old} />
+              <Missing failed={missing} />
             </li>
             <li>{!bundle ? "The live policy could not be read, so areas without a computer are not known." : empty.length ? `Areas without a computer, maybe mistyped: ${empty.join(", ")}.` : "Every area has a computer."}</li>
             <li>Technicians whose app is older than {ENFORCES} cannot prove who they are and are refused.</li>
@@ -439,6 +450,7 @@ export function RemoveTechnician({
   list,
   fp,
   devices,
+  missing,
   run,
   draftOnly,
   onClose,
@@ -448,6 +460,7 @@ export function RemoveTechnician({
   list: AccessLoaded["list"];
   fp: (key: string) => string;
   devices: Device[] | null;
+  missing: string[];
   /** `nobody`: confirmed that no key for everything is left. */
   run: (keys: string[], skip: string[], nobody: boolean) => Promise<RelayResult[]>;
   /** Takes the entry out of the draft only, for example to add the person's new key. */
@@ -456,8 +469,7 @@ export function RemoveTechnician({
 }) {
   const others = alike(member, members);
   const [keys, setKeys] = useState([member.key]);
-  const strict = (d: Device) => enforces(d) && (d.access?.mode === "accept" || d.access?.mode === "required");
-  const open = devices?.filter((d) => !strict(d)) ?? [];
+  const { open, text } = passwordsLeft(devices, missing);
   const left = list && keysForAll(toPublish(draftOf(list), members.filter((m) => !keys.includes(m.key))));
   const also = list ? alsoPublished(list, members, keys, fp) : [];
   // A tick covers only what it was set for.
@@ -468,9 +480,9 @@ export function RemoveTechnician({
       <h3 className="mb-1 font-semibold">Still to do by hand</h3>
       <ul className="list-disc pl-5">
         <li>
-          Change the passwords this person knew{" "}
-          {devices ? (open.length ? `on ${open.length} of ${computers(devices.length)}: they run a version before ${ENFORCES}, let in everybody who knows the password, or did not report reliably.` : "where you can. No computer reports that the password alone is enough.") : "on every computer that lets in everybody who knows the password. The device list could not be read."}
+          Change the passwords this person knew {text}
           <DeviceIds devices={open} />
+          <Missing failed={missing} />
           {devices && <Sub>This rests on what the computers report through the relays, which is no proof. A report that is not signed, or for which two relays know different keys, does not count.</Sub>}
         </li>
         <li>If the person signs in with the organisation's account: disable it there, and add its object id to the deny list.</li>

@@ -132,6 +132,17 @@ export function alsoPublished(list: AccessView, members: Pick<DocMember, "key" |
 /** Keys that may connect to everything; null: no computer accepts only listed staff, so it does not matter. */
 export const keysForAll = (d: { rules: AccessRule[]; staff: { scope: string[] }[] }) => (d.rules.some((r) => r.mode === "required") ? d.staff.filter((s) => s.scope.includes("*")).length : null);
 
+const strict = (d: Device) => enforces(d) && (d.access?.mode === "accept" || d.access?.mode === "required");
+
+/** The computers a known password still opens, and that line of "Still to do by hand". `failed`: relays whose devices are missing. */
+export function passwordsLeft(devices: Device[] | null, failed: string[]) {
+  const open = devices?.filter((d) => !strict(d)) ?? [];
+  if (!devices) return { open, text: "on every computer that lets in everybody who knows the password. The device list could not be read." };
+  if (open.length)
+    return { open, text: `on ${failed.length ? "at least " : ""}${open.length} of ${devices.length} computer${devices.length === 1 ? "" : "s"}: they run a version before ${ENFORCES}, let in everybody who knows the password, or did not report reliably.` };
+  return { open, text: `where you can. ${failed.length ? "The device list is incomplete, so it is not known where the password alone is enough." : "No computer reports that the password alone is enough."}` };
+}
+
 /** What the computers report through the relays: the process that lets sessions in tells which list it applies. */
 export function reported(devices: Device[], serial: number) {
   const old = devices.filter((d) => !enforces(d));

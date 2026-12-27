@@ -736,7 +736,9 @@ screen for `monitor.json`.
 
 The list is built from heartbeats (`POST /api/heartbeat`) and read from **every** relay, merged by
 install uuid (newest `last_seen` wins), because a device heartbeats to whichever relay it uses. A
-relay that does not answer is named above the list. The technician app sends a heartbeat after each
+relay that does not answer is named above the list. A computer for which two relays know different keys shows every
+Tether ID reported for it, and a warning: anybody who knows a uuid can report it, with an own key, to a relay that has
+not met the computer. The technician app sends a heartbeat after each
 policy check from its main window process; TetherQS after each policy check. Builds without an
 admin key send none.
 

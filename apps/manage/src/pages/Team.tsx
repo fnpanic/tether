@@ -217,6 +217,8 @@ export function Team() {
   /** access_check of the list below. */
   const [checked, setChecked] = useState<{ size: number; attached: number; raised: Mode } | null>(null);
   const [devices, setDevices] = useState<Device[] | null>(null);
+  /** Relays whose devices are not in it. */
+  const [missing, setMissing] = useState<string[]>([]);
   const [removing, setRemoving] = useState<DocMember | null>(null);
   const [adding, setAdding] = useState(false);
   const [rolesOf, setRolesOf] = useState<number | null>(null);
@@ -230,7 +232,7 @@ export function Team() {
 
   const load = (discard = false, discardAccess = discard) => {
     setError(null);
-    api.devices().then((r) => setDevices(r.devices), () => setDevices(null));
+    api.devices().then((r) => (setDevices(r.devices), setMissing(r.failed)), () => (setDevices(null), setMissing([])));
     return invoke<Loaded>("team_load").then(
       async (l) => {
         setLoaded(l);
@@ -551,7 +553,7 @@ export function Team() {
       )}
       {draft && (
         <div className="mt-6">
-          <AccessCard loaded={access} draft={accessDoc} members={draft.members} fp={fp} devices={devices} error={accessError} problem={accessProblem} size={checked} onChange={(doc) => setAccessDraft((d) => ({ doc, base: d?.base ?? access!.base }))} />
+          <AccessCard loaded={access} draft={accessDoc} members={draft.members} fp={fp} devices={devices} missing={missing} error={accessError} problem={accessProblem} size={checked} onChange={(doc) => setAccessDraft((d) => ({ doc, base: d?.base ?? access!.base }))} />
         </div>
       )}
       {removing && loaded && (
@@ -561,6 +563,7 @@ export function Team() {
           list={access?.list ?? null}
           fp={fp}
           devices={devices}
+          missing={missing}
           run={removeNow}
           draftOnly={() => (dropMember(removing.key), setRemoving(null))}
           onClose={() => setRemoving(null)}
@@ -638,7 +641,7 @@ export function Team() {
                   <TeamChangeList changes={s.changes} />
                 </div>
               ))}
-              {checked && <StricterReview raised={checked.raised} draft={accessDoc!} members={draft.members} devices={devices} checked={strictOk} onChange={setStrictOk} />}
+              {checked && <StricterReview raised={checked.raised} draft={accessDoc!} members={draft.members} devices={devices} missing={missing} checked={strictOk} onChange={setStrictOk} />}
               <FewKeys left={left}>
                 {left === 0 && (
                   <label className="mt-2 flex items-start gap-2 font-semibold">

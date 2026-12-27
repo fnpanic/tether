@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accessChanges, alike, alsoPublished, area, draftOf, keysForAll, matches, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
+import { accessChanges, alike, alsoPublished, area, draftOf, keysForAll, matches, passwordsLeft, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
 import type { Device } from "./ipc";
 
 const members = [{ name: "Anna Berg", key: "a" }, { name: "Ben Kraus", key: "b" }];
@@ -54,6 +54,19 @@ test("what the computers report: old ones enforce nothing, a higher serial than 
   const d = (version: string, serial?: number) => ({ version, ...(serial != null && { access: { serial, mode: "accept", last_seen: 1 } }) }) as Device;
   const r = reported([d("0.8.0"), d("1.0.0", 3), d("1.0.1", 4), d("1.0.0", 2), d("1.0.0")], 3);
   assert.deepEqual([r.of, r.done, r.old.length, r.behind, r.ahead.map((x) => x.version)], [5, 2, 1, 2, ["1.0.1"]]);
+});
+
+test("the list of passwords to change says when a relay is missing", () => {
+  const d = (version: string, mode?: string) => ({ version, ...(mode && { access: { serial: 3, mode, last_seen: 1 } }) }) as Device;
+  const strict = [d("1.0.0", "required"), d("1.0.0", "accept")];
+  assert.match(passwordsLeft(strict, []).text, /No computer reports that the password alone is enough/);
+  assert.doesNotMatch(passwordsLeft(strict, ["r1: down"]).text, /No computer reports/);
+  assert.match(passwordsLeft(strict, ["r1: down"]).text, /incomplete/);
+  const all = [...strict, d("1.0.0", "off"), d("1.0.0"), d("0.8.0", "required")];
+  assert.deepEqual(passwordsLeft(all, []).open, all.slice(2));
+  assert.match(passwordsLeft(all, []).text, /^on 3 of 5 computers/);
+  assert.match(passwordsLeft(all, ["r1: down"]).text, /^on at least 3 of 5 computers/);
+  assert.match(passwordsLeft(null, []).text, /could not be read/);
 });
 
 test("a removal names what else goes out with it: entries without a team key, other names", () => {
