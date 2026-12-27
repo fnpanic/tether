@@ -10,7 +10,8 @@ scan on, once a day). Earlier it only names the time. The full report is saved a
 tools/release/virustotal/<file name>/<sha256 prefix>.json plus one line per scan in summary.md there.
 Exit 1 when a file is FLAGGED (a Microsoft detection, or two or more engines); a single detection by
 another engine is WARN (reported, exit 0). 2 on errors, which includes a file without a finished
-analysis newer than the last one (verdict ERROR): no result is never CLEAN. Self-check: python -I scripts/vtscan.py --selftest
+analysis newer than the last one, or without an answer from Microsoft in it (verdict ERROR): no result
+is never CLEAN. Self-check: python -I scripts/vtscan.py --selftest
 
 API key: env VT_API_KEY, else the file C:\\vms\\virustotal\\api-key.txt (never printed or saved).
 Uploading shares the file with VirusTotal's partners; release files are public anyway.
@@ -81,19 +82,18 @@ def upload(path: Path, k: str) -> str:
     return call("POST", url, k, body, f"multipart/form-data; boundary={b}")["data"]["id"]
 
 
-def verdict(stats: dict, engines: list[str] | None = None) -> str:
+def verdict(stats: dict, microsoft: str | None) -> str:
     """CLEAN; WARN for a single detection by an engine other than Microsoft (ML guesses of small
     engines are common for unsigned remote-access tools); FLAGGED for a Microsoft detection (Defender
-    blocks downloads with it) or two or more engines; ERROR when no engine has answered (unknown
-    file, or the analysis did not finish in time)."""
-    if not sum(stats.values()):
-        return "ERROR"
+    blocks downloads with it) or two or more engines; ERROR when Microsoft did not answer (`microsoft`:
+    its category; also "timeout" or "failure") and the others do not flag the file: unknown file, or
+    the analysis did not finish in time."""
     bad = stats.get("malicious", 0) + stats.get("suspicious", 0)
-    if bad == 0:
-        return "CLEAN"
-    if bad == 1 and not any(e.lower() == "microsoft" for e in (engines or [])):
-        return "WARN"
-    return "FLAGGED"
+    if bad > 1 or microsoft in ("malicious", "suspicious"):
+        return "FLAGGED"
+    if microsoft not in ("undetected", "harmless"):
+        return "ERROR"
+    return "WARN" if bad else "CLEAN"
 
 
 HOUR = 3600
@@ -105,9 +105,9 @@ def attrs(rep: dict) -> dict:
 
 def judge(rep: dict) -> tuple[str, list[str]]:
     """Verdict and detections ("engine: name") of a report."""
-    hits = sorted(f"{eng}: {r.get('result')}" for eng, r in attrs(rep).get("last_analysis_results", {}).items()
-                  if r.get("category") in ("malicious", "suspicious"))
-    return verdict(attrs(rep).get("last_analysis_stats", {}), [h.split(":")[0] for h in hits]), hits
+    results = attrs(rep).get("last_analysis_results", {})
+    hits = sorted(f"{eng}: {r.get('result')}" for eng, r in results.items() if r.get("category") in ("malicious", "suspicious"))
+    return verdict(attrs(rep).get("last_analysis_stats", {}), results.get("Microsoft", {}).get("category")), hits
 
 
 def a_day_old(rep: dict) -> bool:
@@ -179,6 +179,8 @@ def main(files: list[str]) -> int:
                 s.write(line + "\n")
         print(f"{v} {p.name} {sha[:16]} {stats}" + (f"\n  " + "\n  ".join(hits) if hits else ""))
         print(f"  https://www.virustotal.com/gui/file/{sha}")
+        if v == "ERROR" and rep:
+            print("  Microsoft gave no answer in this scan. Run this again with the same file.")
         if v == "FLAGGED":
             print(f"  Do not build again. Scan the same file again after {local(counts_until(rep))}.")
             microsoft = [h for h in hits if h.lower().startswith("microsoft:")]
@@ -189,12 +191,15 @@ def main(files: list[str]) -> int:
 
 
 def selftest() -> None:
-    assert verdict({}) == "ERROR"
-    assert verdict({"malicious": 0, "suspicious": 0, "undetected": 0}) == "ERROR"
-    assert verdict({"malicious": 0, "undetected": 70}) == "CLEAN"
-    assert verdict({"malicious": 1, "undetected": 69}, ["Trapmine"]) == "WARN"
-    assert verdict({"malicious": 1, "undetected": 69}, ["Microsoft"]) == "FLAGGED"
-    assert verdict({"malicious": 1, "suspicious": 1, "undetected": 68}, ["A", "B"]) == "FLAGGED"
+    assert verdict({}, None) == "ERROR"
+    assert verdict({"malicious": 0, "undetected": 70}, "undetected") == "CLEAN"
+    assert verdict({"malicious": 1, "undetected": 69}, "undetected") == "WARN"
+    assert verdict({"malicious": 1, "undetected": 69}, "malicious") == "FLAGGED"
+    assert verdict({"malicious": 1, "suspicious": 1, "undetected": 68}, "undetected") == "FLAGGED"
+    for none in ("timeout", "confirmed-timeout", "failure", "type-unsupported", None):
+        assert verdict({"malicious": 0, "timeout": 1, "undetected": 69}, none) == "ERROR"
+        assert verdict({"malicious": 1, "timeout": 1, "undetected": 68}, none) == "ERROR"
+        assert verdict({"malicious": 2, "timeout": 1, "undetected": 67}, none) == "FLAGGED"
     with tempfile.TemporaryDirectory() as tmp:
         selftest_again(Path(tmp))
     print("selftest ok")
@@ -211,11 +216,11 @@ def selftest_again(tmp: Path) -> None:
     time.time = lambda: now[0]
     time.sleep = lambda s: now.__setitem__(0, now[0] + s)
 
-    def report(flagged: bool, date: float, first: float) -> dict:
+    def report(flagged: bool, date: float, first: float, microsoft: str = "undetected") -> dict:
         return {"data": {"attributes": {
             "last_analysis_date": int(date), "first_submission_date": int(first),
             "last_analysis_stats": {"malicious": int(flagged), "undetected": 69},
-            "last_analysis_results": {"Microsoft": {"category": "malicious", "result": "Trojan!ml"}} if flagged else {}}}}
+            "last_analysis_results": {"Microsoft": {"category": "malicious", "result": "Trojan!ml"} if flagged else {"category": microsoft, "result": None}}}}}
 
     def run(known: dict, then: dict) -> tuple[int, str, list[str]]:
         """Exit code, output and what was asked of VirusTotal, which has `known` and `then` after a scan."""
@@ -249,8 +254,13 @@ def selftest_again(tmp: Path) -> None:
     # Three hours later: the same bytes once more, and one clean scan is enough.
     now[0] = t + 3 * HOUR
     assert run(report(True, t + 60, t), clean)[::2] == (0, ["analyse"])
+    # Flagged, then scanned again without an answer from Microsoft: no result, and asked again at once.
+    silent = report(False, t + 3 * HOUR, t, "timeout")
+    rc, out, asked = run(report(True, t + 60, t), silent)
+    assert (rc, asked) == (2, ["analyse"]) and out.startswith("ERROR") and "Microsoft gave no answer" in out, out
+    assert run(silent, clean)[::2] == (0, ["analyse"])
     lines = [x for x in (OUT / "summary.md").read_text(encoding="utf-8").splitlines() if "Tether 1.exe" in x]
-    assert [x.split(" | ")[3] for x in lines] == ["FLAGGED", "CLEAN"], lines
+    assert [x.split(" | ")[3] for x in lines] == ["FLAGGED", "CLEAN", "ERROR"], lines
     # The analysis is finished, its report still the old one.
     now[0] = t + 3 * HOUR
     assert run(report(True, t + 60, t), report(True, t + 60, t))[::2] == (2, ["analyse"])

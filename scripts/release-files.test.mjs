@@ -218,6 +218,9 @@ test("release-checks.sh: Defender only reports, the worst result counts", (t) =>
   assert.match(r.stdout, /Threat: Test/);
   assert.ok(existsSync(bad));
   assert.equal(run(0, join(dir, "gone.exe"), bad).status, 2);
+  // Another system, or a PC without Defender: no result, so release.sh copies nothing.
+  rmSync(join(dir, "bin/MpCmdRun.exe"));
+  assert.equal(run(0, good).status, 2);
 });
 
 test("collect takes the eight files from the artifacts desktop.yml uploads, or fails", () => {

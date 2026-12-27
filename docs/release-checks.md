@@ -61,8 +61,8 @@ passes a flagged file. In an emergency a single file can still be published in T
 
 `scripts/release-checks.sh FILE...` is the scan alone:
 
-1. **Microsoft Defender** (`MpCmdRun -Scan -ScanType 3 -DisableRemediation`, Windows only; skipped elsewhere). It only
-   reports: a detected file stays, and exclusions of the PC do not count.
+1. **Microsoft Defender** (`MpCmdRun -Scan -ScanType 3 -DisableRemediation`, Windows only; without it there is no
+   result, exit 2). It only reports: a detected file stays, and exclusions of the PC do not count.
 2. **VirusTotal** (`scripts/vtscan.py`): looks the SHA-256 up, uploads unknown files (over 32 MB
    through an upload URL) and waits for the analysis, about 70 engines. The full JSON report goes
    to `tools/release/virustotal/<file>/<sha256 prefix>.json` and one line per scan to
@@ -71,7 +71,7 @@ passes a flagged file. In an emergency a single file can still be published in T
 Verdicts: CLEAN; WARN for a single detection by an engine other than Microsoft (printed and kept in
 the report, exit 0); FLAGGED for any Microsoft detection or two or more engines (exit 1); ERROR
 when there is no result: the analysis did not finish within the waiting time, the report is still the
-one from before the new scan, or a request failed (exit 2). No result is never CLEAN: run the check again later.
+one from before the new scan, Microsoft did not answer in it (such as a timeout), or a request failed (exit 2). No result is never CLEAN: run the check again later.
 `release-checks.sh` exits with the highest code of its checks: 0 all clean (or WARN only), 1 a
 detection by Defender or VirusTotal, 2 a missing file or a check without a result.
 
@@ -118,7 +118,7 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 An `!ml` verdict changes from file to file. Measured on 2026-12-26 with 0.7.2: the same source built twice
 gave one `tether.exe` flagged by Microsoft and one not, and of seven setups with the same content, which
 differ only in a file time, three were flagged. So one scan does not show that a code change caused or
-cured a detection. Compare several builds. Do not build again until one passes: Defender with cloud
+cured a detection. Do not build again until one passes: Defender with cloud
 protection let one setup install twice, quarantined the same file about 10 minutes after its first start
 (2026-12-27, 00:17:47), and then removed it 3 of 3 times from `C:\Users\Public`, under the two names tried
 (00:25 to 00:31). At 04:18, with newer signatures, the VM took that file again.
