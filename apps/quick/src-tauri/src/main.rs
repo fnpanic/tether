@@ -3,6 +3,8 @@
 //! no installation, no service, no tray. The host server and the connection manager both run in
 //! this one process (see app.rs).
 
+#[path = "../../../desktop/src-tauri/src/access.rs"]
+mod access;
 #[cfg(windows)]
 mod after_restart;
 mod agent;
@@ -102,6 +104,8 @@ fn main() -> ExitCode {
     security::apply_policy();
     netpolicy::apply();
     policy::load_cached();
+    // Who may connect here. Without it the core refuses every session.
+    librustdesk::ui::access::set_check(access::check);
     update::load_cached();
     // A technician's health agent request in a session: the elevated path (spec 11). Without a
     // handler the core answers "not-supported".

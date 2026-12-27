@@ -391,9 +391,11 @@ fn apply(bundle: Option<Bundle>) -> bool {
     if changed && !eff.rejected.is_empty() {
         log::warn!("policy rules not applied: {}", eff.rejected.join("; "));
     }
+    let group = eff.group.clone();
     st.eff = eff;
     st.bundle = bundle;
     drop(st);
+    crate::access::load(Config::path("access.json"), trusted_keys(), PROFILE, group);
     apply_incoming();
     if changed {
         crate::sink::enforce_permission_locks();

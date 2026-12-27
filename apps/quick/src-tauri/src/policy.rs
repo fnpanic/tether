@@ -235,7 +235,9 @@ fn set(bundle: Option<&Bundle>) {
     // Servers first: apply_direct points STUN at every server.
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
+    let group = eff.group.clone();
     *EFFECTIVE.write().unwrap() = Some(eff);
+    crate::access::load(Config::path("access.json"), trusted_keys(), PROFILE_CUSTOMER, group);
     apply_incoming();
     crate::commands::revoke_denied(&current());
     if servers_changed {

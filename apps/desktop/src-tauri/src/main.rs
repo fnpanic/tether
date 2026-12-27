@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod access;
 mod admin_settings;
 mod agent;
 mod agent_elevated;
@@ -97,6 +98,10 @@ fn main() -> ExitCode {
     fluxrt::apply_defaults();
     // Cached admin policy (no network) in every role; it never weakens the settings above.
     policy::init();
+    // Who may connect here, and who this app is elsewhere. Without the first the core refuses
+    // every session.
+    librustdesk::ui::access::set_check(access::check);
+    librustdesk::ui::access::set_sign(team::prove);
     diag::apply_verbose_env();
     // A technician's health agent request in a session, wherever this process hosts one. Without a
     // handler the core answers "not-supported".

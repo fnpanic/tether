@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use hbb_common::config::Config;
+use librustdesk::ui::access::TetherStaff;
 use serde_json::Value;
-use tether_trust::{reqauth, SigningKey};
+use tether_trust::{access, reqauth, SigningKey};
 
 type R<T> = Result<T, String>;
 
@@ -102,6 +103,25 @@ fn store_new(path: &std::path::Path, k: SigningKey) -> R<SigningKey> {
 
 fn key() -> R<SigningKey> {
     key_at(&data_path("team-key"))
+}
+
+/// This app's proof for one connection to a computer that asks for it
+/// (`librustdesk::ui::access::Sign`), with the access list for a computer that is behind. Only
+/// with a list and a key; none is created here.
+pub fn prove(binding: &[u8; 32]) -> Option<TetherStaff> {
+    let raw = tether_trust::read_limited(std::fs::File::open(data_path("access.json")).ok()?, access::MAX_DOC).ok()?;
+    access::AccessList::open(&raw, &crate::policy::admin_keys()).ok()?;
+    prove_with(&read_key(&data_path("team-key")).map_err(|e| hbb_common::log::warn!("{e}")).ok()??, raw, binding)
+}
+
+fn prove_with(key: &SigningKey, list: Vec<u8>, binding: &[u8; 32]) -> Option<TetherStaff> {
+    Some(TetherStaff {
+        key: key.verifying_key().to_bytes().to_vec().into(),
+        sig: access::prove(key, binding).to_vec().into(),
+        // A larger one would not fit into a message before the login; the computer gets it from a relay.
+        access: if list.len() <= access::MAX_ATTACHED { list } else { Vec::new() }.into(),
+        ..Default::default()
+    })
 }
 
 /// A file in Tether's config folder (a test's own folder in tests).
@@ -958,6 +978,17 @@ mod tests {
         // 2000 x (35 + uuid 64 + name 128 escaped to 256 + version 64 escaped to 128): 966 KB, twice over.
         const WORST: usize = 2000 * (35 + 64 + 256 + 128);
         assert!(SOFTWARE_MAX >= 2 * WORST, "{SOFTWARE_MAX} < 2 x {WORST}");
+    }
+
+    #[test]
+    fn a_proof_fits_its_connection_and_brings_a_small_list() {
+        let k = tether_trust::generate_key();
+        let p = prove_with(&k, vec![1; access::MAX_ATTACHED], &[5; 32]).unwrap();
+        assert_eq!(access::verify_proof(&p.key, &p.sig, &[5; 32]), Some(k.verifying_key()));
+        assert_eq!(access::verify_proof(&p.key, &p.sig, &[6; 32]), None);
+        assert_eq!(p.access.len(), access::MAX_ATTACHED);
+        let p = prove_with(&k, vec![1; access::MAX_ATTACHED + 1], &[5; 32]).unwrap();
+        assert!(p.access.is_empty() && !p.sig.is_empty(), "the proof goes without it");
     }
 
     #[test]

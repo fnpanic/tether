@@ -1526,6 +1526,8 @@ export const TEXTS = {
   "core.key.peer": { en: "This device uses an outdated, insecure encryption; update it. Tether refused the connection.", de: "Dieses Gerät verwendet eine veraltete, unsichere Verschlüsselung; aktualisieren Sie es. Tether hat die Verbindung abgelehnt." },
   "core.address": { en: "Tether connects only by device ID through your organisation's servers; an address or id@server is not accepted.", de: "Tether verbindet nur über die Geräte-ID und die Server Ihrer Organisation; eine Adresse oder ID@Server geht nicht." },
   "core.refused": { en: "Connection not allowed", de: "Verbindung nicht erlaubt" },
+  "core.access.refused": { en: "This computer accepts only listed staff of its organisation. Ask your administrator and give them the fingerprint that Tether shows under Team.", de: "Dieser Computer lässt nur eingetragene Mitarbeiter seiner Organisation zu. Fragen Sie Ihren Administrator und nennen Sie ihm den Fingerabdruck, den Tether unter Team anzeigt." },
+  "core.access.ended": { en: "The session was ended because your access to this computer is not allowed any more.", de: "Die Sitzung wurde beendet, weil Ihr Zugang zu diesem Computer nicht mehr erlaubt ist." },
   "core.refused.minute": { en: "Please try 1 minute later", de: "Bitte versuchen Sie es in einer Minute noch einmal" },
   "core.refused.attempts": { en: "Too many wrong attempts", de: "Zu viele falsche Versuche" },
   "core.refused.ip": { en: "Your ip is blocked by the peer", de: "Der entfernte Computer hat Ihre IP-Adresse gesperrt" },
