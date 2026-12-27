@@ -1249,7 +1249,7 @@ fn audit_retention_and_cap() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/audit", b"").json().as_array().unwrap().len(), 0);
 }
 
-/// A period: its end is included, and the answer says when it begins before the retention.
+/// A period: its end is included, and the answer says when its beginning was removed.
 #[test]
 fn an_audit_period_has_an_end_and_says_what_expired() {
     let k = generate_key();
@@ -1261,6 +1261,7 @@ fn an_audit_period_has_an_end_and_says_what_expired() {
     let at = now() - 3 * 86_400;
     let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "30")], |dir| {
         std::fs::create_dir_all(dir.join("audit")).unwrap();
+        std::fs::write(dir.join(format!("audit/{}.jsonl", utc_day(40))), "").unwrap();
         std::fs::write(dir.join(format!("audit/{}.jsonl", utc_day(3))), format!("{{\"ts\":{at},\"id\":\"1\",\"action\":\"connect\"}}\n")).unwrap();
     });
     assert_eq!(period(&s, &format!("since={}&until={at}", now() - 29 * 86_400)), (1, None));
@@ -1268,9 +1269,30 @@ fn an_audit_period_has_an_end_and_says_what_expired() {
     assert_eq!(period(&s, &format!("since={}&until={at}", now() - 31 * 86_400)), (1, Some("1".into())));
     assert_eq!(period(&s, &format!("since={}", now() - 31 * 86_400)), (1, None), "without an end the answer is as before");
     assert_eq!(s.admin(&k, "GET", "/api/admin/audit?until=x", b"").status, 400);
+    // The same data with a longer retention: what 30 days removed is still gone.
+    let raised = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "90")], |dir| {
+        std::fs::create_dir_all(dir.join("audit")).unwrap();
+        for f in std::fs::read_dir(s.dir.join("audit")).unwrap().flatten() {
+            std::fs::copy(f.path(), dir.join("audit").join(f.file_name())).unwrap();
+        }
+        std::fs::copy(s.dir.join("audit.complete"), dir.join("audit.complete")).unwrap();
+    });
+    assert_eq!(period(&raised, &format!("since={}&until={at}", now() - 31 * 86_400)), (1, Some("1".into())));
+    assert_eq!(period(&raised, &format!("since={}&until={at}", now() - 29 * 86_400)), (1, None));
 
     let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "0")], |_| {});
     assert_eq!(period(&s, &format!("since={}&until={}", now(), now())), (0, Some("1".into())), "nothing is kept");
+}
+
+/// Who reads a period with a day on which a record was refused is told, and only then.
+#[test]
+fn an_audit_period_says_that_a_record_was_refused() {
+    let k = generate_key();
+    let s = start_env(&key_to_b64(&k.verifying_key()), &[("AUDIT_MAX_MB", "0")], |_| {});
+    let lost = |q: &str| s.admin(&k, "GET", &format!("/api/admin/audit?{q}"), b"").header("X-Audit-Lost").map(str::to_owned);
+    assert_eq!(lost(&format!("until={}", now())), None);
+    assert_eq!(s.req("POST", "/api/audit/conn", &[], conn_close(1, "c-1").as_bytes()).status, 507);
+    assert_eq!((lost(&format!("until={}", now() + 60)), lost(&format!("until={}", now() - 2 * 86_400)), lost("since=0")), (Some("1".into()), None, None));
 }
 
 /// A client that sends the head and part of a heartbeat body, then stalls.

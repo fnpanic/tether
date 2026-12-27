@@ -1231,7 +1231,7 @@ impl App {
     fn open(data: PathBuf, keys: Vec<VerifyingKey>, audit_days: u64, audit_max: u64, team_audit: (u64, u64)) -> io::Result<Self> {
         mkdirs(&data, 0o750)?;
         mkdirs(&data.join("download"), 0o750)?;
-        for d in ["policy-history", "diag", "custom", "audit", "tmp"] {
+        for d in ["policy-history", "diag", "custom", "tmp"] {
             mkdirs(&data.join(d), 0o700)?;
         }
         for e in fs::read_dir(data.join("tmp"))? {
@@ -1266,7 +1266,7 @@ impl App {
             q_hits: HashMap::new(),
             audit_ip_hits: HashMap::new(),
             audit_dev_hits: HashMap::new(),
-            audit: audit::Log::open(data.join("audit"), audit_days, audit_max)?,
+            audit: audit::Log::open(data.join("audit"), audit_days, audit_max, now())?,
             team: team::Team::open(&data)?,
             invites: invites::Invites::open(&data),
             team_audit: teamaudit::Log::start(data.join("team-audit"), team_audit.0, team_audit.1, true)?,
@@ -1575,10 +1575,13 @@ impl App {
         if self.audit.seen(&nonce) {
             return Ok(empty(204));
         }
-        self.check_space(audit::LIMIT)?;
+        if let Err(e) = self.check_space(audit::LIMIT) {
+            self.audit.lost(t);
+            return Err(e);
+        }
         rec.insert("ts".into(), t.into());
         rec.insert("src".into(), src.into());
-        match self.audit.append(nonce, rate_ip(rq), &rec, t) {
+        match self.audit.append(nonce, rate_ip(rq), &rec, t).inspect_err(|_| self.audit.lost(t)) {
             Ok(()) => Ok(empty(204)),
             Err(audit::Refused::Full) => {
                 metrics::AUDIT_REFUSED[0].fetch_add(1, Ordering::Relaxed);
@@ -1610,7 +1613,7 @@ impl App {
     }
 
     /// The session audit records asked for, read after the state lock is released. Who asks for a
-    /// period (`until`) is told when it begins before the retention: `X-Audit-Expired: 1`.
+    /// period (`until`) is told when its beginning is no longer there: `X-Audit-Expired: 1`.
     pub(crate) fn audit_answer(&mut self, since: u64, until: Option<u64>, limit: usize, device: String) -> Result<Resp, Resp> {
         let (dir, data) = (self.audit.dir.clone(), self.data.clone());
         let expired = until.is_some() && self.audit.expired(since, now());

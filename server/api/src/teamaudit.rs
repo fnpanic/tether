@@ -395,6 +395,8 @@ impl Writer {
     fn write(&mut self, mut rec: Rec, t: u64, force: bool) -> bool {
         let day = date(rec.ts).max(self.day.clone());
         if day != self.day {
+            // Its last lines may belong to a request that waits for the next `Flush`.
+            self.sync();
             self.file = None;
             self.day = day;
             self.cap_day = None;
@@ -458,6 +460,18 @@ impl Writer {
         true
     }
 
+    fn sync(&mut self) {
+        if self.dirty {
+            if let Some(f) = &self.file {
+                if let Err(e) = f.sync_data() {
+                    self.counters.write_errors.fetch_add(1, Relaxed);
+                    eprintln!("error: team-audit: sync: {e}");
+                }
+            }
+            self.dirty = false;
+        }
+    }
+
     /// Every second and on a flush: the `dropped` record when records were dropped, the sync, the
     /// head file; the head into the journal, retention.
     fn housekeep(&mut self, t: u64, now: bool) {
@@ -473,15 +487,7 @@ impl Writer {
                 (self.seen, self.since) = (seen, t);
             }
         }
-        if self.dirty {
-            if let Some(f) = &self.file {
-                if let Err(e) = f.sync_data() {
-                    self.counters.write_errors.fetch_add(1, Relaxed);
-                    eprintln!("error: team-audit: sync: {e}");
-                }
-            }
-            self.dirty = false;
-        }
+        self.sync();
         if self.head_saved != self.prev {
             let tmp = self.dir.join("head.tmp");
             let r = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(self.prev.as_bytes())).and_then(|_| fs::rename(&tmp, self.dir.join("head")));
@@ -520,7 +526,7 @@ impl Writer {
     }
 }
 
-fn ends_unterminated(f: &mut File) -> io::Result<bool> {
+pub(crate) fn ends_unterminated(f: &mut File) -> io::Result<bool> {
     let len = f.metadata()?.len();
     if len == 0 {
         return Ok(false);
@@ -1120,6 +1126,21 @@ mod tests {
         assert_eq!((last["event"].as_str(), last["detail"].clone()), (Some("dropped"), json!({"since": T - 100, "queue_full": 0, "log_full": 0, "write_failed": 3})));
         assert!(w.write(rec(T - 10, "d"), T - 10, false));
         assert!(problems(&answer(&dir, "/x", &w.prev)).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// At a new day the lines of the old one are synced before its file is closed: a request that waits
+    /// for its line's sync is not told that all is well.
+    #[test]
+    fn a_new_day_syncs_the_old_file_first() {
+        let dir = tmp();
+        let mut w = writer(&dir, 90, 1 << 30, T);
+        assert!(w.write(rec(T, "a"), T, false));
+        w.file = Some(File::open("/dev/null").unwrap()); // cannot be synced
+        assert!(w.write(rec(T + DAY, "b"), T + DAY, false));
+        assert_eq!(w.counters.write_errors.load(Relaxed), 1);
+        w.housekeep(T + DAY, true);
+        assert_eq!(w.counters.write_errors.load(Relaxed), 1, "the new file is fine");
         fs::remove_dir_all(&dir).unwrap();
     }
 
