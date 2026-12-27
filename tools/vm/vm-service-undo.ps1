@@ -31,7 +31,8 @@ function Get-Keys {
   Get-Hives | ForEach-Object { "HKU\$_\SOFTWARE\tether"; "HKU\$_\SOFTWARE\Classes\tether"; "HKU\$_\SOFTWARE\Policies\Tether" }
 }
 # Single values of Windows that the test changes.
-$values = @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; n = 'ConsentPromptBehaviorAdmin' }, @{ k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; n = 'fDenyTSConnections' }
+$values = @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; n = 'ConsentPromptBehaviorAdmin' }, @{ k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; n = 'fDenyTSConnections' },
+  @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'; n = 'AutoAdminLogon' }
 function Get-Reg($k) { "Registry::$($k -replace '^HKLM', 'HKEY_LOCAL_MACHINE' -replace '^HKU', 'HKEY_USERS')" }
 function Invoke-Tool($exe) { $ErrorActionPreference = 'Continue'; $o = & $exe @args 2>&1 | Out-String; if ($LASTEXITCODE) { throw "$exe ${args}: $LASTEXITCODE $o" }; $o }
 function Copy-Tree { $ErrorActionPreference = 'Continue'; $o = & robocopy.exe @args /COPYALL /DCOPY:DAT /IS /IT /B /R:3 /W:2 /NP /NFL /NDL /NJH 2>&1 | Out-String; if ($LASTEXITCODE -ge 8) { throw "robocopy ${args}: $LASTEXITCODE $o" } }
@@ -108,7 +109,7 @@ if ($Do -eq 'undo') {
   if (Test-Path "$app\uninstall.exe") { Start-Process "$app\uninstall.exe" '/S' -Wait; for ($i = 0; $i -lt 60 -and (Test-Path "$app\tether.exe"); $i++) { Start-Sleep 1 } }
   if (Get-Service Tether -ErrorAction SilentlyContinue) { Stop-Service Tether -Force -ErrorAction SilentlyContinue; Invoke-Tool sc.exe delete Tether | Out-Null }
   Stop-Apps
-  Get-ScheduledTask | Where-Object TaskName -match '^(svc-[0-9a-f]{8}|con[12]|qs2)$' | Unregister-ScheduledTask -Confirm:$false
+  Get-ScheduledTask | Where-Object TaskName -match '^(svc-[0-9a-f]{8}|con[12]|qs2|access-tunnel)$' | ForEach-Object { $_ | Stop-ScheduledTask; $_ | Unregister-ScheduledTask -Confirm:$false }
   if (Get-LocalUser second -ErrorAction SilentlyContinue) {
     query user 2>$null | Select-String '^[\s>]*second\s' | ForEach-Object { if ("$_" -match '\s(\d+)\s+(Active|Disc)') { logoff $Matches[1] } }
     Start-Sleep 5
