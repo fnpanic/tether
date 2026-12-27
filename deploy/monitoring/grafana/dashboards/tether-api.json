@@ -1059,7 +1059,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (endpoint) (rate(tether_api_requests_total{job=\"api\",node=~\"$node\",endpoint=~\"policy|server_keys|custom_download|diag_upload\"}[$__rate_interval])) * 60",
+          "expr": "sum by (endpoint) (rate(tether_api_requests_total{job=\"api\",node=~\"$node\",endpoint=~\"policy|server_keys|access|custom_download|diag_upload\"}[$__rate_interval])) * 60",
           "legendFormat": "{{endpoint}}",
           "refId": "A"
         },

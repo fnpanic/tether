@@ -1,7 +1,7 @@
 //! Tether relay API. Wire contract: `docs/api.md`. Flat files under the data dir, no database.
 //!
 //! Layout: `policy.json`, `policy-history/<serial>.json`, `server-keys.json` (signed server key
-//! list, docs/key-rotation.md), `key-resets.json` (signed host key resets, read by hbbs), `devices.json`, `nonces.json`,
+//! list, docs/key-rotation.md), `access.json` (signed access list, trust `access.rs`), `key-resets.json` (signed host key resets, read by hbbs), `devices.json`, `nonces.json`,
 //! `diag/tickets.json` + `diag/<ticket>.zip`, `custom/<id>.json` (custom TetherQS apps),
 //! `invites.json` (invitation links, `invites.rs`),
 //! `audit/<YYYY-MM-DD>.jsonl` (session audit log, `audit.rs`), `team/roster.json` + `team/tags.json`
@@ -40,7 +40,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tether_trust::policy::{resolve, Bundle, PROFILE_CUSTOMER};
 use tether_trust::version::{below_minimum, compare};
-use tether_trust::{custom, envelope, hostkey::HostKeyReset, release, reqauth, serverkeys::KeyList, VerifyingKey};
+use tether_trust::{access, custom, envelope, hostkey::HostKeyReset, release, reqauth, serverkeys::KeyList, VerifyingKey};
 use tiny_http::{Header, Request, Response, Server};
 
 const DAY: u64 = 86_400;
@@ -73,6 +73,7 @@ const LIMIT_SMALL: u64 = 4096;
 const LIMIT_HEARTBEAT: u64 = 2048;
 const LIMIT_POLICY: u64 = 256 << 10;
 const LIMIT_SERVER_KEYS: u64 = 16 << 10;
+const LIMIT_ACCESS: u64 = access::MAX_DOC as u64;
 const LIMIT_PAGE: u64 = 512 << 10;
 const LIMIT_DIAG: u64 = 2 << 20;
 const LIMIT_RELEASE: u64 = 200 << 20;
@@ -133,6 +134,17 @@ struct Heartbeat {
     /// The version being downloaded / staged / waited for.
     #[serde(default)]
     update_version: String,
+    /// Only in the heartbeat of the process that lets sessions in: the access list it applies.
+    #[serde(default)]
+    access: Option<HostAccess>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostAccess {
+    /// 0: no usable list.
+    serial: u64,
+    mode: access::Mode,
 }
 
 /// `update_state` values (docs/api.md "Heartbeat").
@@ -155,6 +167,7 @@ struct Device {
     #[serde(default)]
     update_version: String,
     ip: String,
+    /// The window's last heartbeat. 0: only its hosting process reported so far.
     last_seen: u64,
     /// The key of its signed heartbeats (`reqauth::heartbeat_key`), empty while none was signed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -162,6 +175,30 @@ struct Device {
     /// The newest time in a heartbeat signed with `key`, by the device's clock.
     #[serde(default)]
     signed_at: u64,
+    /// The hosting process's last report, checked against the same `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access: Option<AccessReport>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct AccessReport {
+    serial: u64,
+    mode: access::Mode,
+    last_seen: u64,
+    /// As `Device::signed_at`, for the reports alone: both processes may sign in the same second.
+    #[serde(default)]
+    signed_at: u64,
+}
+
+impl Device {
+    fn reported(&self) -> u64 {
+        self.access.map_or(0, |a| a.last_seen)
+    }
+
+    /// The newest heartbeat of either process.
+    fn heard(&self) -> u64 {
+        self.last_seen.max(self.reported())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -393,6 +430,7 @@ struct App {
     tickets: Vec<Ticket>,
     policy_serial: Option<u64>,
     server_keys_serial: Option<u64>,
+    access_serial: Option<u64>,
     /// `key-resets.json`: one per device ID, read by hbbs too (group tether-api).
     key_resets: Vec<(HostKeyReset, envelope::Signed)>,
     team: team::Team,
@@ -1119,6 +1157,7 @@ fn admin_change(method: &str, rest: &str, body: &[u8]) -> Option<(&'static str, 
     Some(match (method, rest) {
         ("PUT", "policy") => ("policy-publish", serial(&v)),
         ("PUT", "server-keys") => ("server-keys-publish", serial(&v)),
+        ("PUT", "access") => ("access-publish", serial(&v)),
         // The document as it names itself, as above.
         ("POST", "host-keys") => ("host-key-reset", key_reset_named(&v).map_or(Value::Null, |r| json!({"id": r.id, "device": r.device[..16]}))),
         // A signed document names its serial; a plain roster (before the first one) only its size.
@@ -1201,6 +1240,7 @@ impl App {
         let devices: Vec<Device> = load_json(&data.join("devices.json"));
         let policy_serial = fs::read(data.join("policy.json")).ok().and_then(|b| stored_meta(&b)).map(|m| m.serial);
         let server_keys_serial = fs::read(data.join("server-keys.json")).ok().and_then(|b| stored_meta(&b)).map(|m| m.serial);
+        let access_serial = fs::read(data.join("access.json")).ok().and_then(|b| stored_meta(&b)).map(|m| m.serial);
         let release_gen = fs::read_to_string(data.join("release-generation")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         let (mut indexes, mut indexes_v2, mut monitor_indexes) = (HashMap::new(), HashMap::new(), HashMap::new());
         for e in fs::read_dir(data.join("download"))?.flatten() {
@@ -1245,6 +1285,7 @@ impl App {
             tickets: load_json(&data.join("diag/tickets.json")),
             policy_serial,
             server_keys_serial,
+            access_serial,
             release_gen,
             indexes,
             indexes_v2,
@@ -1388,6 +1429,8 @@ impl App {
         match (method.as_str(), path) {
             ("GET", "/api/policy") => self.get_signed(rq, self.policy_serial, "policy.json", "no policy published"),
             ("GET", "/api/server-keys") => self.get_signed(rq, self.server_keys_serial, "server-keys.json", "no server key list published"),
+            // `no-cache`: a stale copy at a proxy would hold back a removal.
+            ("GET", "/api/access") => Ok(self.get_signed(rq, self.access_serial, "access.json", "no access list published")?.with_header(hdr("Cache-Control", "no-cache"))),
             ("GET", p) if release_index_channel(p).is_some() => {
                 let (ch, name) = release_index_channel(p).unwrap_or_default();
                 let serial = self.index_map(name).get(ch).map(|m| m.0);
@@ -1413,7 +1456,7 @@ impl App {
         }
     }
 
-    /// A stored signed document (policy, server key list) with `ETag: "<serial>"`.
+    /// A stored signed document (policy, server key list, access list) with `ETag: "<serial>"`.
     fn get_signed(&self, rq: &Request, serial: Option<u64>, file: &str, missing: &str) -> Result<Resp, Resp> {
         let serial = serial.ok_or_else(|| text(404, missing))?;
         // Deleted on disk (scripts/release-index-v1.sh removes releases-v2.json): gone at once,
@@ -1429,6 +1472,7 @@ impl App {
         }
         let doc = fs::read(self.data.join(file)).map_err(internal)?;
         Ok(Response::from_data(doc)
+            .with_chunked_threshold(usize::MAX) // the size is known: no chunks above 32 KiB
             .with_header(hdr("Content-Type", "application/json"))
             .with_header(hdr("ETag", &etag))
             .boxed())
@@ -1441,27 +1485,45 @@ impl App {
         valid_heartbeat(&hb).map_err(|e| text(400, &e))?;
         // Known devices are limited per uuid only: a site behind one NAT IP has hundreds of them.
         // The per-IP limit is for new uuids, which would push real devices out of the list.
+        // The window and the hosting process share a uuid, not the interval.
+        let host = hb.access.is_some();
         match self.devices.get(&hb.uuid) {
-            Some(d) if t < d.last_seen + HB_UUID_INTERVAL => return Err(text(429, "heartbeat too frequent")),
+            Some(d) if t < (if host { d.reported() } else { d.last_seen }) + HB_UUID_INTERVAL => return Err(text(429, "heartbeat too frequent")),
             Some(_) => {}
             None if !rate_ok(&mut self.ip_hits, rate_ip(rq), t, HB_IP_PER_MIN) => return Err(text(429, "too many requests")),
             None => {}
         }
         if !self.devices.contains_key(&hb.uuid) && self.devices.len() >= MAX_DEVICES {
-            if let Some(oldest) = self.devices.values().min_by_key(|d| d.last_seen).map(|d| d.uuid.clone()) {
+            if let Some(oldest) = self.devices.values().min_by_key(|d| d.heard()).map(|d| d.uuid.clone()) {
                 self.devices.remove(&oldest);
             }
         }
         let known = self.devices.get(&hb.uuid).filter(|d| !d.key.is_empty());
         // A known device's clock may be wrong: its signature then counts if it is newer than its last one.
-        let signer = heartbeat_signer(rq, &hb.uuid, body).filter(|(key, ts)| t.abs_diff(*ts) <= reqauth::MAX_SKEW_SECS || known.is_some_and(|d| d.key == *key && d.signed_at < *ts));
+        let last = known.map_or(0, |d| if host { d.access.map_or(0, |a| a.signed_at) } else { d.signed_at });
+        let signer = heartbeat_signer(rq, &hb.uuid, body).filter(|(key, ts)| t.abs_diff(*ts) <= reqauth::MAX_SKEW_SECS || known.is_some_and(|d| d.key == *key && last < *ts));
         let (key, ts) = signer.unwrap_or_default();
         // A device that signs its heartbeats: one that is not signed by it changes nothing. It is
         // answered as any other, so a device whose key changed goes on until HB_KEY_KEEP is over.
-        if known.is_some_and(|d| d.key != key && t < d.last_seen + HB_KEY_KEEP) {
+        if known.is_some_and(|d| d.key != key && t < d.heard() + HB_KEY_KEEP) {
             if rate_ok(&mut self.ip_hits, "ignored heartbeats".into(), t, HB_IGNORED_LOG_PER_MIN) {
                 eprintln!("heartbeat of {} ignored: not signed with the key of this device, or its clock went back", hb.uuid);
             }
+            return Ok(json(&serde_json::json!({ "releases": self.release_gen })));
+        }
+        let signed_at = known.filter(|d| d.key == key).map_or(ts, |_| ts.max(last));
+        let access = match hb.access {
+            Some(a) => Some(AccessReport { serial: a.serial, mode: a.mode, last_seen: t, signed_at }),
+            // Not one that came before the device's key was known, or under another key.
+            None => self.devices.get(&hb.uuid).filter(|d| d.key == key).and_then(|d| d.access),
+        };
+        // The hosting process reports beside the window: what the window sent stays.
+        if let Some(d) = self.devices.get_mut(&hb.uuid).filter(|d| host && d.last_seen > 0) {
+            if d.key != key {
+                (d.key, d.signed_at) = (key, 0);
+            }
+            d.access = access;
+            self.devices_dirty = true;
             return Ok(json(&serde_json::json!({ "releases": self.release_gen })));
         }
         let ip = client_ip(rq);
@@ -1477,14 +1539,15 @@ impl App {
             update_state: hb.update_state,
             update_version: hb.update_version,
             ip,
-            last_seen: t,
-            signed_at: known.filter(|d| d.key == key).map_or(ts, |d| ts.max(d.signed_at)),
+            last_seen: if host { 0 } else { t },
+            signed_at: if host { 0 } else { signed_at },
             key,
+            access,
         };
         // "Downloads by version": a device reporting a staged update it did not report before.
         let staged = |s: &str| matches!(s, "staged" | "waiting-idle");
         let prev = self.devices.get(&d.uuid).filter(|p| staged(&p.update_state)).map(|p| p.update_version.clone());
-        if staged(&d.update_state) && !d.update_version.is_empty() && prev.as_deref() != Some(&d.update_version) {
+        if !host && staged(&d.update_state) && !d.update_version.is_empty() && prev.as_deref() != Some(&d.update_version) {
             let k = (d.profile.clone(), d.update_version.clone());
             if self.downloads.contains_key(&k) || self.downloads.len() < MAX_DOWNLOAD_SERIES {
                 *self.downloads.entry(k).or_default() += 1;
@@ -1701,6 +1764,7 @@ impl App {
         let limit = match (method, rest) {
             ("PUT", "policy") => LIMIT_POLICY,
             ("PUT", "server-keys") => LIMIT_SERVER_KEYS,
+            ("PUT", "access") => LIMIT_ACCESS,
             ("PUT", "download-page") => LIMIT_PAGE,
             ("PUT", "team") => team::LIMIT_TEAM,
             ("POST", "diag-ticket") => LIMIT_SMALL,
@@ -1750,6 +1814,7 @@ impl App {
             }
             ("PUT", "policy") => self.put_policy(body),
             ("PUT", "server-keys") => self.put_server_keys(body),
+            ("PUT", "access") => self.put_access(body),
             ("GET", "host-keys") => self.host_keys(),
             ("POST", "host-keys") => self.put_host_key_reset(body),
             ("PUT", "team") => self.put_team(body),
@@ -1798,6 +1863,8 @@ impl App {
                 "devices": self.devices.len(),
                 "policy_serial": self.policy_serial,
                 "server_keys_serial": self.server_keys_serial,
+                // Present (`null` without a list): this relay takes access lists.
+                "access_serial": self.access_serial,
                 "release_generation": self.release_gen,
                 "release_indexes": self.indexes.iter().map(|(c, (s, e))| (c.clone(), serde_json::json!({"serial": s, "expires": e}))).collect::<serde_json::Map<_, _>>(),
                 "uptime": now().saturating_sub(self.started),
@@ -1846,6 +1913,19 @@ impl App {
         self.check_space(body.len() as u64)?;
         self.write_atomic(&self.data.join("server-keys.json"), body, 0o600).map_err(internal)?;
         self.server_keys_serial = Some(list.serial);
+        Ok(empty(204))
+    }
+
+    /// Which technician keys may connect to which computers (trust `access.rs`). Only the
+    /// computers judge by it; the relay stores and serves it.
+    fn put_access(&mut self, body: &[u8]) -> Result<Resp, Resp> {
+        let list = access::AccessList::open(body, &self.keys).map_err(|e| text(400, &e))?;
+        if self.access_serial.is_some_and(|s| list.serial <= s) {
+            return Err(text(409, "serial must be greater than the current access list's"));
+        }
+        self.check_space(body.len() as u64)?;
+        self.write_atomic(&self.data.join("access.json"), body, 0o600).map_err(internal)?;
+        self.access_serial = Some(list.serial);
         Ok(empty(204))
     }
 
@@ -2267,7 +2347,7 @@ impl App {
     fn maintain_now(&mut self) {
         let t = now();
         let before = self.devices.len();
-        self.devices.retain(|_, d| d.last_seen + DEVICE_TTL > t);
+        self.devices.retain(|_, d| d.heard() + DEVICE_TTL > t);
         self.devices_dirty |= self.devices.len() != before;
         self.ip_hits.retain(|_, (start, _)| t < *start + 60);
         self.q_hits.retain(|_, (start, _)| t < *start + 60);

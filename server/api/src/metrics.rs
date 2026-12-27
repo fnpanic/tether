@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const ENDPOINTS: [&str; 15] = [
+pub const ENDPOINTS: [&str; 16] = [
     "policy", "server_keys", "heartbeat", "audit_conn", "audit_file", "audit_alarm", "diag_upload", "custom_download", "admin",
-    "metrics", "other", "release_index", "status", "team", "invite",
+    "metrics", "other", "release_index", "status", "team", "invite", "access",
 ];
 /// The build shown in Manage and `tether_build_info`: `git describe` of the checkout, set by
 /// scripts/build-relay.sh.
@@ -56,6 +56,7 @@ pub fn endpoint(method: &str, url: &str) -> usize {
     match (method, p) {
         ("GET", "/api/policy") => 0,
         ("GET", "/api/server-keys") => 1,
+        ("GET", "/api/access") => 15,
         ("POST", "/api/heartbeat") => 2,
         ("POST", "/api/audit/conn") => 3,
         ("POST", "/api/audit/file") => 4,
@@ -314,6 +315,8 @@ mod tests {
         assert_eq!(ENDPOINTS[endpoint("GET", "/api/policy?x=1")], "policy");
         assert_eq!(ENDPOINTS[endpoint("POST", "/api/diag/ABCD")], "diag_upload");
         assert_eq!(ENDPOINTS[endpoint("GET", "/q/secret-token")], "custom_download");
+        assert_eq!(ENDPOINTS[endpoint("GET", "/api/access")], "access");
+        assert_eq!(ENDPOINTS[endpoint("PUT", "/api/admin/access")], "admin");
         assert_eq!(ENDPOINTS[endpoint("PUT", "/api/admin/policy")], "admin");
         assert_eq!(ENDPOINTS[endpoint("GET", "/metrics")], "metrics");
         assert_eq!(ENDPOINTS[endpoint("GET", "/anything/else")], "other");

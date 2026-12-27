@@ -919,6 +919,7 @@ mod with_the_mock {
             ("PUT", "/api/admin/policy", signed_policy.clone(), [false; 5]),
             ("PUT", "/api/admin/team", doc.clone(), [false; 5]),
             ("PUT", "/api/admin/server-keys", b"{}".to_vec(), [false; 5]),
+            ("PUT", "/api/admin/access", b"{}".to_vec(), [false; 5]),
             ("PUT", "/api/admin/custom/x", b"{}".to_vec(), [false; 5]),
             ("PUT", "/api/admin/download-page", b"<p>x</p>".to_vec(), [false; 5]),
             ("POST", "/api/admin/host-keys", b"{}".to_vec(), [false; 5]),
@@ -1002,7 +1003,7 @@ mod with_the_mock {
         assert_eq!(refused.len(), 10);
         assert_eq!(refused[0]["actor"]["oid"], oid(5));
         assert_eq!(refused[1]["actor"], json!({"key_fingerprint": team::key_id(&keys[0].verifying_key()), "name": "Key auditor"}));
-        for e in ["team-publish", "server-keys-publish", "custom-app-publish"] {
+        for e in ["team-publish", "server-keys-publish", "access-publish", "custom-app-publish"] {
             assert_eq!(s.records(&admin, e).iter().filter(|r| r["result"] == 403).count(), 10, "{e}: every refusal is recorded");
         }
         let other = s.records(&admin, "admin-refused");
