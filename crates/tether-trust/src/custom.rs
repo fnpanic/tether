@@ -45,6 +45,9 @@ pub struct CustomProfile {
     pub layer: Layer,
     /// Unix seconds.
     pub issued_at: u64,
+    /// The rules [`open_app`] left out, for the log.
+    #[serde(skip)]
+    pub unread: Vec<String>,
 }
 
 impl CustomProfile {
@@ -190,11 +193,10 @@ pub fn open(signed_doc_json: &[u8], trusted: &[crate::VerifyingKey]) -> Result<C
 pub fn open_app(signed_doc_json: &[u8], trusted: &[crate::VerifyingKey]) -> Result<CustomProfile, String> {
     let payload = envelope::open_json(signed_doc_json, trusted)?;
     let mut v: serde_json::Value = serde_json::from_slice(&payload).map_err(|e| format!("invalid custom app: {e}"))?;
-    if let Some(layer) = v.get_mut("layer") {
-        crate::policy::drop_unreadable_rules(layer);
-    }
-    let p: CustomProfile = serde_json::from_value(v).map_err(|e| format!("invalid custom app: {e}"))?;
+    let unread = v.get_mut("layer").map(crate::policy::drop_unreadable_rules).unwrap_or_default();
+    let mut p: CustomProfile = serde_json::from_value(v).map_err(|e| format!("invalid custom app: {e}"))?;
     p.check(false)?;
+    p.unread = unread;
     Ok(p)
 }
 
@@ -249,6 +251,7 @@ mod tests {
             logo_png: String::new(),
             layer: Layer::from([("security.approve-mode".into(), Rule { state: State::Locked, value: Some("click".into()) })]),
             issued_at: 1,
+            ..Default::default()
         }
     }
 
@@ -338,6 +341,7 @@ mod tests {
         assert!(e.is_locked("permission.clipboard") && !e.on("permission.clipboard"));
         assert_eq!((e.get("update.minimum-version"), e.get("update.channel")), ("", "stable"));
         assert_eq!(e.rejected.len(), 3, "{:?}", e.rejected);
+        assert!(p.unread.len() == 1 && p.unread[0].starts_with("rule \"permission.audio\" left out: "), "{:?}", p.unread);
         // Still refused: another signer, a technician-only setting, a bad name.
         assert!(open_app(&doc, &[crate::generate_key().verifying_key()]).is_err());
         assert!(open_app(&signed(r#"{"id":"acme-1","name":"ACME","issued_at":1,"layer":{"recording.mode":{"state":"off"}}}"#), &keys).is_err());
