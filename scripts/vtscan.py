@@ -4,19 +4,24 @@
   python scripts/vtscan.py dist/windows/Tether_0.5.31_x64-setup.exe dist/quick/TetherQS-0.5.29.exe ...
 
 Per file: look the SHA-256 up on VirusTotal; if unknown, upload it (files over 32 MB through an
-upload URL) and wait for the analysis. The full report is saved as
-tools/release/virustotal/<file name>/<sha256 prefix>.json plus a line in summary.md there.
+upload URL) and wait for the analysis. A known file is scanned again, the same bytes, when its report
+no longer counts: a clean one after 24 hours, a flagged one after 2 hours (from a day after the first
+scan on, once a day). Earlier it only names the time. The full report is saved as
+tools/release/virustotal/<file name>/<sha256 prefix>.json plus one line per scan in summary.md there.
 Exit 1 when a file is FLAGGED (a Microsoft detection, or two or more engines); a single detection by
 another engine is WARN (reported, exit 0). 2 on errors, which includes a file without a finished
-analysis (verdict ERROR): no result is never CLEAN. Self-check: python -I scripts/vtscan.py --selftest
+analysis newer than the last one (verdict ERROR): no result is never CLEAN. Self-check: python -I scripts/vtscan.py --selftest
 
 API key: env VT_API_KEY, else the file C:\\vms\\virustotal\\api-key.txt (never printed or saved).
 Uploading shares the file with VirusTotal's partners; release files are public anyway.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -91,22 +96,53 @@ def verdict(stats: dict, engines: list[str] | None = None) -> str:
     return "FLAGGED"
 
 
+HOUR = 3600
+
+
+def attrs(rep: dict) -> dict:
+    return rep.get("data", {}).get("attributes", {})
+
+
+def judge(rep: dict) -> tuple[str, list[str]]:
+    """Verdict and detections ("engine: name") of a report."""
+    hits = sorted(f"{eng}: {r.get('result')}" for eng, r in attrs(rep).get("last_analysis_results", {}).items()
+                  if r.get("category") in ("malicious", "suspicious"))
+    return verdict(attrs(rep).get("last_analysis_stats", {}), [h.split(":")[0] for h in hits]), hits
+
+
+def a_day_old(rep: dict) -> bool:
+    """The last scan was a day or more after the first one."""
+    date = attrs(rep).get("last_analysis_date", 0)
+    return date - attrs(rep).get("first_submission_date", date) >= 24 * HOUR
+
+
+def counts_until(rep: dict) -> int:
+    """From then on the file is scanned again; before, the report stands."""
+    v = judge(rep)[0]
+    if v == "ERROR":
+        return 0
+    return attrs(rep).get("last_analysis_date", 0) + (2 if v == "FLAGGED" and not a_day_old(rep) else 24) * HOUR
+
+
 def scan(path: Path, k: str) -> tuple[str, dict]:
+    """SHA-256 and report; an empty report when there is none that counts."""
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    rep = call("GET", f"/files/{sha}", k)
-    if not rep:
-        aid = upload(path, k)
-        for _ in range(30):  # one status query a minute, up to 30 min (quota)
-            time.sleep(45)
-            a = call("GET", f"/analyses/{aid}", k)
-            if a.get("data", {}).get("attributes", {}).get("status") == "completed":
-                break
-        for _ in range(10):  # the file object can lag behind the finished analysis
-            rep = call("GET", f"/files/{sha}", k)
-            if rep.get("data", {}).get("attributes", {}).get("last_analysis_stats"):
-                break
-            time.sleep(30)
-    return sha, rep
+    old = call("GET", f"/files/{sha}", k)
+    if time.time() < counts_until(old):
+        return sha, old
+    # The bytes stay, the question is asked again: a report belongs to them, not to the version.
+    aid = call("POST", f"/files/{sha}/analyse", k)["data"]["id"] if old else upload(path, k)
+    for _ in range(30):  # one status query a minute, up to 30 min (quota)
+        time.sleep(45)
+        a = call("GET", f"/analyses/{aid}", k)
+        if a.get("data", {}).get("attributes", {}).get("status") == "completed":
+            break
+    for _ in range(10):  # the file object can lag behind the finished analysis
+        rep = call("GET", f"/files/{sha}", k)
+        if attrs(rep).get("last_analysis_stats") and attrs(rep).get("last_analysis_date", 0) > attrs(old).get("last_analysis_date", 0):
+            return sha, rep
+        time.sleep(30)
+    return sha, {}  # never the old verdict
 
 
 def main(files: list[str]) -> int:
@@ -123,25 +159,31 @@ def main(files: list[str]) -> int:
             print(f"ERROR {p.name}: {e}")
             worst = max(worst, 2)
             continue
-        attrs = rep.get("data", {}).get("attributes", {})
-        stats = attrs.get("last_analysis_stats", {})
-        hits = sorted(f"{eng}: {r.get('result')}" for eng, r in attrs.get("last_analysis_results", {}).items()
-                      if r.get("category") in ("malicious", "suspicious"))
-        d = OUT / p.name
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{sha[:16]}.json").write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
-        v = verdict(stats, [h.split(":")[0] for h in hits])
-        line = (f"| {time.strftime('%Y-%m-%d %H:%M')} | {p.name} | `{sha[:16]}` | {v} | "
+        stats = attrs(rep).get("last_analysis_stats", {})
+        v, hits = judge(rep)
+        if rep:
+            d = OUT / p.name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{sha[:16]}.json").write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+        local = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))  # noqa: E731
+        line = (f"| {local(attrs(rep).get('last_analysis_date', time.time()))} | {p.name} | `{sha[:16]}` | {v} | "
                 f"{stats.get('malicious', 0)} malicious, {stats.get('suspicious', 0)} suspicious, "
                 f"{stats.get('undetected', 0)} undetected | {'; '.join(hits) or '-'} |")
         summary = OUT / "summary.md"
         if not summary.exists():
+            OUT.mkdir(parents=True, exist_ok=True)
             summary.write_text("# VirusTotal results of release files\n\n| Checked | File | SHA-256 | Verdict | Engines | Detections |\n"
                                "| --- | --- | --- | --- | --- | --- |\n", encoding="utf-8")
-        with summary.open("a", encoding="utf-8") as s:
-            s.write(line + "\n")
+        if line not in summary.read_text(encoding="utf-8"):  # one line per scan, not per question
+            with summary.open("a", encoding="utf-8") as s:
+                s.write(line + "\n")
         print(f"{v} {p.name} {sha[:16]} {stats}" + (f"\n  " + "\n  ".join(hits) if hits else ""))
         print(f"  https://www.virustotal.com/gui/file/{sha}")
+        if v == "FLAGGED":
+            print(f"  Do not build again. Scan the same file again after {local(counts_until(rep))}.")
+            microsoft = [h for h in hits if h.lower().startswith("microsoft:")]
+            if microsoft and a_day_old(rep):
+                print(f"  Still flagged a day after the first scan. Report it to Microsoft (docs/release-checks.md): {p.name}, {sha}, {microsoft[0]}")
         worst = max(worst, {"FLAGGED": 1, "ERROR": 2}.get(v, 0))
     return worst
 
@@ -153,7 +195,79 @@ def selftest() -> None:
     assert verdict({"malicious": 1, "undetected": 69}, ["Trapmine"]) == "WARN"
     assert verdict({"malicious": 1, "undetected": 69}, ["Microsoft"]) == "FLAGGED"
     assert verdict({"malicious": 1, "suspicious": 1, "undetected": 68}, ["A", "B"]) == "FLAGGED"
+    with tempfile.TemporaryDirectory() as tmp:
+        selftest_again(Path(tmp))
     print("selftest ok")
+
+
+def selftest_again(tmp: Path) -> None:
+    """Made-up answers of VirusTotal and a clock of our own: nothing is sent, nothing waits."""
+    global OUT
+    os.environ["VT_API_KEY"] = "none"
+    OUT = tmp / "out"
+    file = tmp / "Tether 1.exe"
+    file.write_bytes(b"release")
+    now, sent, found = [1_800_000_000.0], [], {}
+    time.time = lambda: now[0]
+    time.sleep = lambda s: now.__setitem__(0, now[0] + s)
+
+    def report(flagged: bool, date: float, first: float) -> dict:
+        return {"data": {"attributes": {
+            "last_analysis_date": int(date), "first_submission_date": int(first),
+            "last_analysis_stats": {"malicious": int(flagged), "undetected": 69},
+            "last_analysis_results": {"Microsoft": {"category": "malicious", "result": "Trojan!ml"}} if flagged else {}}}}
+
+    def run(known: dict, then: dict) -> tuple[int, str, list[str]]:
+        """Exit code, output and what was asked of VirusTotal, which has `known` and `then` after a scan."""
+        found.clear(), sent.clear()
+        found.update(known)
+
+        def answer(method, url, _k, body=None, _ctype=None):
+            if method == "POST":
+                sent.append(f"upload {b'release' in body}" if url == "/files" else url.rsplit("/", 1)[1])
+                return {"data": {"id": "a1"}}
+            if url == "/analyses/a1":
+                found.clear(), found.update(then)
+                return {"data": {"attributes": {"status": "completed"}}}
+            assert url == f"/files/{hashlib.sha256(b'release').hexdigest()}", url
+            return dict(found)
+
+        globals()["call"] = answer
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = main([str(file)])
+        return rc, out.getvalue(), list(sent)
+
+    t = now[0]
+    clean = report(False, t + 30 * HOUR, t)
+    rc, _, asked = run({}, report(True, t + 60, t))
+    assert (rc, asked) == (1, ["upload True"]), "unknown: uploaded"
+    # An hour later: not asked again, the time is named.
+    now[0] = t + HOUR
+    rc, out, asked = run(report(True, t + 60, t), clean)
+    assert (rc, asked) == (1, []) and time.strftime("%Y-%m-%d %H:%M", time.localtime(t + 60 + 2 * HOUR)) in out, out
+    assert "Microsoft (docs" not in out
+    # Three hours later: the same bytes once more, and one clean scan is enough.
+    now[0] = t + 3 * HOUR
+    assert run(report(True, t + 60, t), clean)[::2] == (0, ["analyse"])
+    lines = [x for x in (OUT / "summary.md").read_text(encoding="utf-8").splitlines() if "Tether 1.exe" in x]
+    assert [x.split(" | ")[3] for x in lines] == ["FLAGGED", "CLEAN"], lines
+    # The analysis is finished, its report still the old one.
+    now[0] = t + 3 * HOUR
+    assert run(report(True, t + 60, t), report(True, t + 60, t))[::2] == (2, ["analyse"])
+    assert run(report(False, t - 25 * HOUR, t), report(False, t - 25 * HOUR, t))[::2] == (2, ["analyse"]), "a clean one neither"
+    # A clean report counts for a day.
+    now[0] = t + 23 * HOUR
+    assert run(report(False, t, t), {})[::2] == (0, [])
+    now[0] = t + 25 * HOUR
+    assert run(report(False, t, t), report(True, t + 26 * HOUR, t))[::2] == (1, ["analyse"])
+    # Still flagged after a day: to be reported, and asked once a day from then on.
+    now[0] = t + 30 * HOUR
+    rc, out, asked = run(report(True, t + 25 * HOUR, t), clean)
+    assert (rc, asked) == (1, []) and f"Microsoft (docs/release-checks.md): Tether 1.exe, {hashlib.sha256(b'release').hexdigest()}, Microsoft: Trojan!ml" in out, out
+    now[0] = t + 50 * HOUR
+    assert run(report(True, t + 25 * HOUR, t), report(False, t + 50 * HOUR, t))[::2] == (0, ["analyse"])
+    # Known, but never scanned to the end.
+    assert run({"data": {"attributes": {}}}, report(False, t + 51 * HOUR, t))[::2] == (0, ["analyse"])
 
 
 if __name__ == "__main__":
