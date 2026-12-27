@@ -133,7 +133,8 @@ view-only session). They are kept per computer. What the remote computer has tur
 **Block remote mouse and keyboard** is there for a Windows PC with Tether installed for unattended access (0.8.0 or later). The PC has
 to allow it first: Settings › Security › **Allow blocking mouse and keyboard**, or policy
 `permission.block-input`. The menu shows what the remote computer answered, not what was clicked. The block ends when
-it is turned off, when the session ends and when the connection drops; after a reconnect it is off. It
+it is turned off, when the session ends and when the connection drops or the technician's app stops answering for five
+seconds; after a reconnect it is off. It
 works only while one technician is connected, because it would block the others too: a second one ends it.
 Ctrl+Alt+Del at the PC always works and interrupts it for a moment.
 

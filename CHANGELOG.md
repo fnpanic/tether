@@ -33,7 +33,8 @@ Update the relays first, then Tether Manage, then the apps.
   remote pointer. A view-only session always shows it.
 - **Block remote mouse and keyboard** for Windows PCs with Tether installed. Off until the PC allows it in
   Settings > Security or by policy `permission.block-input`, which is now off by default. The menu shows what the PC
-  reports. The block ends with the connection, and when a second technician connects.
+  reports. The block ends with the connection, when a second technician connects, and after five seconds without a
+  sign of life from the technician's app.
 - Lock and restart have texts that fit a Mac, with a note about FileVault.
 - `--view-camera` and `--terminal` are refused with a message. Hosts always refuse TCP tunnels;
   `permission.tunnel` only affects versions before 0.8.0.

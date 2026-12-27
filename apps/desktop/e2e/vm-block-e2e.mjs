@@ -1,7 +1,7 @@
 // End-to-end: Session options > Block remote mouse and keyboard, on the installed app in the test VM. Proven
 // there: the PC's own mouse and keyboard and another program's input do nothing while blocked, the technician's
-// mouse still works; all is back after unblock, after the session ended and after a reconnect; the menu says what
-// the host does. Off until the host allows it.
+// mouse still works; all is back after unblock, after a reconnect and soon after the technician's program hangs or
+// is gone; the menu says what the host does. Off until the host allows it.
 //   node e2e/vm-block-e2e.mjs
 // Env: TECH_EXE, NEW_SETUP (Tether_x.y.z_x64-setup.exe). Technician on an invisible desktop.
 import { execFileSync } from "node:child_process";
@@ -40,6 +40,9 @@ const input = (name, on) => {
 };
 const both = async (name, shows, on) => (record(`${name}: shown as ${on ? "" : "not "}blocked`, await shows(on)), input(name, on));
 
+/** The technician's program stands still: the connection stays, but nothing comes any more. */
+const freeze = (pid, on) => ps(["-Command", `$t = Add-Type -PassThru -Name N${on ? 1 : 0} -MemberDefinition '[DllImport("ntdll.dll")] public static extern int Nt${on ? "Suspend" : "Resume"}Process(IntPtr h);'; exit $t::Nt${on ? "Suspend" : "Resume"}Process((Get-Process -Id ${pid}).Handle)`]);
+
 /** A session with the open "Session options" menu; `use` gets the page and the block line. */
 async function session(id, use, n = 0) {
   const env = { ...process.env, TETHER_PROFILE: `block-tech${n || ""}`, TETHER_E2E_PW: PW, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT + n}` };
@@ -54,7 +57,7 @@ async function session(id, use, n = 0) {
     await v.getByRole("button", { name: "Session options" }).click();
     const line = v.getByRole("menuitemcheckbox", { name: /^Block remote mouse and keyboard/ });
     await line.waitFor({ timeout: 10000 });
-    await use(v, line, (on) => until(`shown ${on}`, async () => (await line.getAttribute("aria-checked")) === String(on), 10000).then(() => true, () => false));
+    await use(v, line, (on) => until(`shown ${on}`, async () => (await line.getAttribute("aria-checked")) === String(on), 10000).then(() => true, () => false), pid);
   } finally {
     await b?.close().catch(() => {});
     ps(["-Command", `Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue; exit 0`]);
@@ -72,7 +75,7 @@ try {
   input("before", false);
   await session(id, async (_, line) => record("not allowed on the host: greyed out, says so", (await line.isDisabled()) && /Turned off on the remote computer/.test(await line.innerText())));
   vm("vm-restart.ps1", "RESULT", "option", "-Value", "Y");
-  await session(id, async (v, line, shows) => {
+  await session(id, async (v, line, shows, pid) => {
     await line.click();
     await both("blocked", shows, true);
     await v.keyboard.press("Escape"); // the open menu takes the pointer
@@ -104,7 +107,17 @@ try {
     }, 1);
     // The second session's connection ends on the host a moment after its window.
     await until("blocked again alone", async () => (await line.click(), await shows(true)), 60000, 3000);
+    freeze(pid, true);
+    try {
+      await sleep(7000); // the host waits 5 s for a sign of life
+      input("the technician's program hangs", false);
+    } finally {
+      freeze(pid, false);
+    }
+    record("it goes on: shown as not blocked", await shows(false));
+    await until("blocked once more", async () => (await line.click(), await shows(true)), 60000, 3000);
   });
+  await sleep(4000); // without TCP the host only notices that nothing comes any more
   input("the session ended while blocked", false);
 } catch (e) {
   record("run", false, { error: e.message });
