@@ -299,7 +299,7 @@ fn server_key_list_publish_fetch_and_heartbeat() {
 
 /// A signed access list with `staff` entries.
 fn access_doc(key: &SigningKey, serial: u64, staff: usize) -> Vec<u8> {
-    let person = |i: usize| access::DraftStaff { key: key_to_b64(&generate_key().verifying_key()), name: format!("Technician {i:05}"), scope: vec!["*".into()] };
+    let person = |i: usize| access::DraftStaff { key: key_to_b64(&generate_key().verifying_key()), name: format!("Technician {i:05}"), scope: vec!["*".into()], terminal: false };
     let rules = vec![access::Rule { profile: "technician".into(), groups: vec!["*".into()], mode: access::Mode::Accept }];
     access::Draft { serial, issued_at: 1, org: "Example IT".into(), staff: (0..staff).map(person).collect(), rules }.sign(key).unwrap()
 }

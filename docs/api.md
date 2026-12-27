@@ -61,8 +61,9 @@ Served and cached like the policy, `ETag: "<serial>"` and `If-None-Match` → `3
 (`access::MAX_DOC`), which is also where clients stop reading. They store it with `access::accept`
 (signature, highest serial); a list that cannot be stored counts until the process ends. The relay takes no part in the decision: each computer judges by its own
 copy, so a relay can hold the list back but not change it. The list is public: it shows the
-organisation's name, the number of entries, group patterns and modes, and which groups each entry may
-reach; keys are hashed and names encrypted, so a name can be read only by somebody who has that
+organisation's name, the number of entries, group patterns and modes, which groups each entry may
+reach and whether it may open a terminal there (`"t":true` in the entry, left out when not; readers of
+the list ignore fields they do not know); keys are hashed and names encrypted, so a name can be read only by somebody who has that
 person's public key. The hash of a key is the same in every list, and the encrypted name shows the
 name's length ([SECURITY.md](../SECURITY.md#access-list-10)).
 

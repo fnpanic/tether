@@ -26,7 +26,7 @@ const KEY_USE: &str = "access/key-use.json";
 struct Found {
     list: AccessList,
     hash: String,
-    /// It has fields or modes this version does not know.
+    /// It has fields or modes this version does not know or show.
     newer: bool,
     previous_key: bool,
 }
@@ -34,7 +34,9 @@ struct Found {
 fn open(app: &App, raw: &[u8], keys: &[VerifyingKey]) -> R<Found> {
     let l = AccessList::open(raw, keys).map_err(|e| if e.contains("untrusted") { "The access list is signed by a different admin key".to_owned() } else { format!("Not a valid access list: {e}") })?;
     let payload: Value = serde_json::from_slice(&envelope::open_json(raw, keys)?).map_err(|e| e.to_string())?;
-    Ok(Found { newer: serde_json::to_value(&l).map_err(|e| e.to_string())? != payload, list: l, hash: proposals::sha256_hex(raw), previous_key: app.previous_key(raw) })
+    // The terminal right is not on the page yet: a publish from here would take it away.
+    let newer = l.staff.iter().any(|e| e.t) || serde_json::to_value(&l).map_err(|e| e.to_string())? != payload;
+    Ok(Found { newer, list: l, hash: proposals::sha256_hex(raw), previous_key: app.previous_key(raw) })
 }
 
 /// Every relay's list; `Ok(None)`: it has none.
@@ -258,7 +260,7 @@ mod tests {
     use tether_trust::{key_to_b64, SigningKey};
 
     fn person(name: &str, scope: &[&str]) -> DraftStaff {
-        DraftStaff { key: key_to_b64(&tether_trust::generate_key().verifying_key()), name: name.into(), scope: scope.iter().map(|s| s.to_string()).collect() }
+        DraftStaff { key: key_to_b64(&tether_trust::generate_key().verifying_key()), name: name.into(), scope: scope.iter().map(|s| s.to_string()).collect(), terminal: false }
     }
     fn rule(profile: &str, group: &str, mode: Mode) -> Rule {
         Rule { profile: profile.into(), groups: vec![group.into()], mode }
@@ -353,7 +355,10 @@ mod tests {
         let l = run(load(&a, &[])).unwrap();
         assert!(l["list"]["serial"] == 5 && l["rolled_back"].as_str().unwrap().contains("serial 4 but this PC published access list serial 5"), "{l}");
         assert_eq!(go(&a, draft(&[], Mode::Off), None).unwrap()["serial"], 6);
-        // A later format is shown, not changed.
+        // A list with the terminal right, and a later format, are shown, not changed.
+        put(&f1, "/api/access", Draft { serial: 7, ..draft(&[&DraftStaff { terminal: true, ..anna.clone() }], Mode::Off) }.sign(&key).unwrap());
+        assert_eq!(run(load(&a, &[])).unwrap()["newer"], NEWER);
+        assert_eq!(go(&a, draft(&[&anna], Mode::Off), None).unwrap_err(), NEWER);
         let mut j: Value = serde_json::from_slice(&envelope::open_json(&signed(7, Mode::Off, &key), &[key.verifying_key()]).unwrap()).unwrap();
         j["rules"][0]["mode"] = json!("later");
         put(&f1, "/api/access", serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&j).unwrap(), &key)).unwrap());

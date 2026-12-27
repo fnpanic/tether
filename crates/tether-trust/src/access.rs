@@ -108,6 +108,10 @@ pub struct Staff {
     pub n: String,
     /// Index into [`AccessList::scopes`].
     pub s: usize,
+    /// May open a terminal on the computers in their area, where the policy allows it. Left out
+    /// when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub t: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,6 +240,9 @@ pub struct DraftStaff {
     pub name: String,
     /// Group patterns.
     pub scope: Vec<String>,
+    /// [`Staff::t`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
 }
 
 impl Draft {
@@ -266,7 +273,7 @@ impl Draft {
                 scopes.len() - 1
             });
             let n = name_cipher(&salt, &key).encrypt(&name_nonce(), p.name.as_bytes()).map_err(|e| e.to_string())?;
-            staff.push(Staff { k: key_hash(&key), n: b64().encode(n), s });
+            staff.push(Staff { k: key_hash(&key), n: b64().encode(n), s, t: p.terminal });
         }
         let list = AccessList {
             kind: KIND.into(),
@@ -461,7 +468,7 @@ mod tests {
         p.iter().map(|s| s.to_string()).collect()
     }
     fn person(key: &SigningKey, name: &str, scope: &[&str]) -> DraftStaff {
-        DraftStaff { key: key_to_b64(&key.verifying_key()), name: name.into(), scope: v(scope) }
+        DraftStaff { key: key_to_b64(&key.verifying_key()), name: name.into(), scope: v(scope), terminal: false }
     }
     fn rule(profile: &str, groups: &[&str], mode: Mode) -> Rule {
         Rule { profile: profile.into(), groups: v(groups), mode }
@@ -534,6 +541,29 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_right_is_an_extra_of_an_entry() {
+        let (admin, anna, ben) = (generate_key(), generate_key(), generate_key());
+        let trusted = [admin.verifying_key()];
+        let payload = |raw: &[u8]| String::from_utf8(envelope::open_json(raw, &trusted).unwrap()).unwrap();
+        let mut d = draft(1, vec![person(&anna, "Anna", &["*"]), person(&ben, "Ben", &["*"])], vec![]);
+        // Without a tick an entry is written as before there was one, and reads as "no".
+        let raw = d.sign(&admin).unwrap();
+        let l = AccessList::open(&raw, &trusted).unwrap();
+        let entry = |e: &Staff| format!(r#"{{"k":"{}","n":"{}","s":0}}"#, e.k, e.n);
+        assert!(payload(&raw).contains(&format!(r#""staff":[{},{}],"#, entry(&l.staff[0]), entry(&l.staff[1]))), "{}", payload(&raw));
+        assert!(l.staff.iter().all(|e| !e.t));
+        // With one, only that entry has it.
+        d.staff[1].terminal = true;
+        let raw = d.sign(&admin).unwrap();
+        assert_eq!(payload(&raw).matches(r#""t":"#).count(), 1);
+        let l = AccessList::open(&raw, &trusted).unwrap();
+        assert_eq!(l.staff.iter().map(|e| e.t).collect::<Vec<_>>(), [false, true]);
+        // What Tether Manage hands over does not need the field.
+        let d: DraftStaff = serde_json::from_str(r#"{"key":"k","name":"n","scope":[]}"#).unwrap();
+        assert!(!d.terminal && !serde_json::to_string(&d).unwrap().contains("terminal"));
+    }
+
+    #[test]
     fn drafts_refuse_what_would_do_nothing() {
         let (admin, a) = (generate_key(), generate_key());
         let ok = || draft(1, vec![person(&a, "Anna", &["*"])], vec![rule(C, &["*"], Mode::Off)]);
@@ -542,7 +572,7 @@ mod tests {
             ("same key twice", Draft { staff: vec![person(&a, "Anna", &["*"]), person(&a, "Ben", &["*"])], ..ok() }),
             ("no name", Draft { staff: vec![person(&a, "", &["*"])], ..ok() }),
             ("hidden character in a name", Draft { staff: vec![person(&a, "An\u{200b}na", &["*"])], ..ok() }),
-            ("bad key", Draft { staff: vec![DraftStaff { key: "x".into(), name: "Anna".into(), scope: v(&["*"]) }], ..ok() }),
+            ("bad key", Draft { staff: vec![DraftStaff { key: "x".into(), name: "Anna".into(), scope: v(&["*"]), terminal: false }], ..ok() }),
             ("empty pattern", Draft { staff: vec![person(&a, "Anna", &[""])], ..ok() }),
             ("unknown profile", Draft { rules: vec![rule("technican", &["*"], Mode::Required)], ..ok() }),
             ("rule without groups", Draft { rules: vec![rule(T, &[], Mode::Required)], ..ok() }),

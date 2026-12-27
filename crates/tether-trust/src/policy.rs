@@ -129,6 +129,9 @@ pub const FEATURES: &[Feature] = &[
     // No option any more; Tether Manage shows it only in a layer that already sets it.
     b!("permission.tunnel", "permissions", "Allow TCP tunnels (only Tether before 0.8.0)", "TCP-Tunnel erlauben (nur Tether vor 0.8.0)", "N", None, BOTH),
     b!("permission.block-input", "permissions", "Let technicians block the mouse and keyboard of this PC (Windows, installed)", "Techniker dürfen Maus und Tastatur dieses PCs sperren (Windows, installiert)", "N", Some("enable-block-input"), TECH),
+    // No option: it opens a terminal only together with the person's right in the access list, and
+    // only the app may write `enable-terminal` (FLOOR).
+    b!("permission.terminal", "permissions", "Let technicians with the terminal right open a command line (Windows with the service, Mac with unattended access)", "Techniker mit dem Terminal-Recht dürfen eine Befehlszeile öffnen (Windows mit Dienst, Mac mit unbeaufsichtigtem Zugriff)", "N", None, TECH),
     // Access to this device.
     c!("security.approve-mode", "security", "How incoming sessions are approved", "Wie eingehende Sitzungen freigegeben werden", "both", &["both", "click", "password"], "click", Some("approve-mode"), BOTH),
     c!("security.verification-method", "security", "Accepted passwords", "Akzeptierte Passwörter", "both", &["both", "use-temporary-password", "use-permanent-password"], "use-temporary-password", Some("verification-method"), BOTH),
@@ -142,6 +145,7 @@ pub const FEATURES: &[Feature] = &[
     b!("connect.incoming", "connections", "Allow incoming sessions", "Eingehende Sitzungen erlauben", "Y", None, BOTH),
     b!("connect.invitations", "connections", "Invitation links (optional extra beside ID and password)", "Einladungslinks (Zusatz neben ID und Passwort)", "N", None, BOTH),
     b!("connect.chat", "connections", "Chat in sessions", "Chat in Sitzungen", "Y", None, BOTH),
+    b!("session.note", "connections", "Ask for a note, ticket number and outcome after each session", "Nach jeder Sitzung nach Notiz, Ticketnummer und Ergebnis fragen", "N", None, TECH),
     t!("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "Nach Verbindungsverlust erneut verbinden (Minuten)", Kind::Number, "10", BOTH),
     b!("settings.server", "connections", "Allow changing the relay server", "Relay-Server ändern erlauben", "N", None, TECH),
     t!("servers.list", "connections", "Additional relay servers (host names or wss:// URLs, comma-separated)", "Weitere Relay-Server (Hostnamen oder wss://-URLs, kommagetrennt)", Kind::Text, "", BOTH),
@@ -664,6 +668,24 @@ mod tests {
         }
         for o in ["enable-camera", "enable-terminal", "enable-tunnel"] {
             assert!(FLOOR.contains(&o), "{o} must be a floor option");
+        }
+    }
+
+    /// `permission.terminal` alone opens nothing: no policy reaches the core's option.
+    #[test]
+    fn the_terminal_and_the_note_are_off_and_for_technicians_only() {
+        let ids = ["permission.terminal", "session.note"];
+        let on: Layer = ids.iter().map(|id| (id.to_string(), rule(State::Locked, None))).collect();
+        let mut b = Bundle::default();
+        b.profiles.insert(PROFILE_TECHNICIAN.into(), on.clone());
+        b.profiles.insert(PROFILE_CUSTOMER.into(), on);
+        b.validate().unwrap();
+        let (off, tech, qs) = (resolve(None, PROFILE_TECHNICIAN, "d", None), resolve(Some(&b), PROFILE_TECHNICIAN, "d", None), resolve(Some(&b), PROFILE_CUSTOMER, "d", None));
+        for id in ids {
+            assert_eq!((off.get(id), tech.get(id), qs.get(id)), ("N", "Y", ""), "{id}");
+        }
+        for e in [tech, qs] {
+            assert!(!e.core_overrides().iter().chain(&e.core_defaults()).any(|(k, _)| FLOOR.contains(k)));
         }
     }
 

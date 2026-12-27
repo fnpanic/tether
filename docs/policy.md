@@ -13,6 +13,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `permission.restart` | permissions | Allow remote restart | `Y` | technician, customer | `enable-remote-restart` |
 | `permission.tunnel` | permissions | Allow TCP tunnels (only Tether before 0.8.0) | `N` | technician, customer | – |
 | `permission.block-input` | permissions | Let technicians block the mouse and keyboard of this PC (Windows, installed) | `N` | technician | `enable-block-input` |
+| `permission.terminal` | permissions | Let technicians with the terminal right open a command line (Windows with the service, Mac with unattended access) | `N` | technician | – |
 | `security.approve-mode` | security | How incoming sessions are approved (both, click, password) | `both` | technician, customer | `approve-mode` |
 | `security.verification-method` | security | Accepted passwords (both, use-temporary-password, use-permanent-password) | `both` | technician, customer | `verification-method` |
 | `security.temporary-password-length` | security | One-time password length (6, 8, 10) | `10` | technician, customer | `temporary-password-length` |
@@ -23,6 +24,7 @@ States per layer: `on` (user may change, `value` is the default), `off` (locked 
 | `connect.incoming` | connections | Allow incoming sessions | `Y` | technician, customer | – |
 | `connect.invitations` | connections | Invitation links (optional extra beside ID and password) | `N` | technician, customer | – |
 | `connect.chat` | connections | Chat in sessions | `Y` | technician, customer | – |
+| `session.note` | connections | Ask for a note, ticket number and outcome after each session | `N` | technician | – |
 | `connect.reconnect-minutes` | connections | Keep reconnecting after a connection loss (minutes) | `10` | technician, customer | – |
 | `settings.server` | connections | Allow changing the relay server | `N` | technician | – |
 | `servers.list` | connections | Additional relay servers (host names or wss:// URLs, comma-separated) | – | technician, customer | – |

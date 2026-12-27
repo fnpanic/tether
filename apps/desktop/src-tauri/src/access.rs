@@ -144,7 +144,7 @@ mod tests {
     };
 
     fn list(serial: u64, admin: &SigningKey, staff: &[(&SigningKey, &str)], mode: access::Mode) -> Vec<u8> {
-        let person = |(k, scope): &(&SigningKey, &str)| DraftStaff { key: key_to_b64(&k.verifying_key()), name: "Anna Berg".into(), scope: vec![scope.to_string()] };
+        let person = |(k, scope): &(&SigningKey, &str)| DraftStaff { key: key_to_b64(&k.verifying_key()), name: "Anna Berg".into(), scope: vec![scope.to_string()], terminal: false };
         let rules = vec![Rule { profile: "technician".into(), groups: vec!["*".into()], mode }];
         Draft { serial, issued_at: 1, org: "Example IT".into(), staff: staff.iter().map(person).collect(), rules }.sign(admin).unwrap()
     }
