@@ -1592,26 +1592,32 @@ impl App {
         }
     }
 
-    /// `GET /api/admin/audit?since=<unix>&limit=<n>&device=<id or uuid>`.
+    /// `GET /api/admin/audit?since=<unix>&until=<unix>&limit=<n>&device=<id or uuid>`.
     fn audit_read(&mut self, url: &str) -> Result<Resp, Resp> {
-        let (mut since, mut limit, mut device) = (0, 1000, String::new());
+        let (mut since, mut until, mut limit, mut device) = (0, None, 1000, String::new());
         for kv in url.split_once('?').map_or("", |(_, q)| q).split('&').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
             let bad = || text(400, &format!("bad {k}"));
             match k {
                 "since" => since = v.parse().map_err(|_| bad())?,
+                "until" => until = Some(v.parse().map_err(|_| bad())?),
                 "limit" => limit = v.parse::<usize>().ok().filter(|n| (1..=audit::READ_MAX).contains(n)).ok_or_else(bad)?,
                 "device" => device = audit::unescape(v),
                 _ => return Err(text(400, &format!("unknown parameter {k}"))),
             }
         }
-        self.audit_answer(since, limit, device)
+        self.audit_answer(since, until, limit, device)
     }
 
-    /// The session audit records asked for, read after the state lock is released.
-    pub(crate) fn audit_answer(&mut self, since: u64, limit: usize, device: String) -> Result<Resp, Resp> {
+    /// The session audit records asked for, read after the state lock is released. Who asks for a
+    /// period (`until`) is told when it begins before the retention: `X-Audit-Expired: 1`.
+    pub(crate) fn audit_answer(&mut self, since: u64, until: Option<u64>, limit: usize, device: String) -> Result<Resp, Resp> {
         let (dir, data) = (self.audit.dir.clone(), self.data.clone());
-        self.defer(move |_| audit::response(&dir, &data, since, limit, &device))
+        let expired = until.is_some() && self.audit.expired(since, now());
+        self.defer(move |_| {
+            let r = audit::response(&dir, &data, since, until, limit, &device)?;
+            Ok(if expired { r.with_header(hdr("X-Audit-Expired", "1")) } else { r })
+        })
     }
 
     /// `GET /api/admin/host-keys`: what hbbs saw (devices that asked for a known ID with another

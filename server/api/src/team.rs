@@ -1139,7 +1139,7 @@ impl App {
                 None => return Ok(json(&serde_json::json!([]))),
             }
         }
-        self.audit_answer(since, limit, device)
+        self.audit_answer(since, None, limit, device)
     }
 }
 

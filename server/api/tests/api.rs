@@ -1249,6 +1249,30 @@ fn audit_retention_and_cap() {
     assert_eq!(s.admin(&k, "GET", "/api/admin/audit", b"").json().as_array().unwrap().len(), 0);
 }
 
+/// A period: its end is included, and the answer says when it begins before the retention.
+#[test]
+fn an_audit_period_has_an_end_and_says_what_expired() {
+    let k = generate_key();
+    let keys = key_to_b64(&k.verifying_key());
+    let period = |s: &Srv, q: &str| {
+        let r = s.admin(&k, "GET", &format!("/api/admin/audit?{q}"), b"");
+        (r.json().as_array().unwrap().len(), r.header("X-Audit-Expired").map(str::to_owned))
+    };
+    let at = now() - 3 * 86_400;
+    let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "30")], |dir| {
+        std::fs::create_dir_all(dir.join("audit")).unwrap();
+        std::fs::write(dir.join(format!("audit/{}.jsonl", utc_day(3))), format!("{{\"ts\":{at},\"id\":\"1\",\"action\":\"connect\"}}\n")).unwrap();
+    });
+    assert_eq!(period(&s, &format!("since={}&until={at}", now() - 29 * 86_400)), (1, None));
+    assert_eq!(period(&s, &format!("since={}&until={}", now() - 29 * 86_400, at - 1)), (0, None));
+    assert_eq!(period(&s, &format!("since={}&until={at}", now() - 31 * 86_400)), (1, Some("1".into())));
+    assert_eq!(period(&s, &format!("since={}", now() - 31 * 86_400)), (1, None), "without an end the answer is as before");
+    assert_eq!(s.admin(&k, "GET", "/api/admin/audit?until=x", b"").status, 400);
+
+    let s = start_env(&keys, &[("AUDIT_RETENTION_DAYS", "0")], |_| {});
+    assert_eq!(period(&s, &format!("since={}&until={}", now(), now())), (0, Some("1".into())), "nothing is kept");
+}
+
 /// A client that sends the head and part of a heartbeat body, then stalls.
 fn stalled_client(s: &Srv) -> TcpStream {
     let mut c = TcpStream::connect(&s.addr).unwrap();

@@ -260,9 +260,19 @@ impl Log {
         Ok(Log { dir, retention_days, max_bytes, day: String::new(), today: 0, others: 0, sources: HashMap::new(), nonces: HashMap::new() })
     }
 
+    /// The oldest day kept.
+    fn cutoff(&self, t: u64) -> String {
+        date(t.saturating_sub(self.retention_days.saturating_mul(DAY)))
+    }
+
+    /// Whether records since `since` may be gone: older than the retention, or nothing is kept.
+    pub fn expired(&self, since: u64, t: u64) -> bool {
+        self.retention_days == 0 || date(since) < self.cutoff(t)
+    }
+
     /// Retention: whole days, never `today`.
     pub fn prune(&mut self, t: u64) {
-        let cutoff = date(t.saturating_sub(self.retention_days.saturating_mul(DAY)));
+        let cutoff = self.cutoff(t);
         let today = date(t);
         (self.today, self.others) = (0, 0);
         for (day, n) in files(&self.dir) {
@@ -329,12 +339,12 @@ fn files(dir: &Path) -> Vec<(String, u64)> {
     v
 }
 
-/// Records in the log at `dir` with `ts >= since` (and `id` or `uuid` == `device` if given),
+/// Records in the log at `dir` with `ts >= since` (`ts <= until` and `id` or `uuid` == `device` if given),
 /// newest first, each as its JSON line; true if older ones were left out to stay within
 /// READ_BYTES. Needs no `Log` (runs without the state lock): files are only appended to, a
 /// half-written last line does not parse and is skipped, a file pruned meanwhile is skipped.
-pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>, bool) {
-    let first = date(since);
+pub fn read(dir: &Path, since: u64, until: Option<u64>, limit: usize, device: &str) -> (Vec<String>, bool) {
+    let (first, last) = (date(since), until.map(date));
     // A line without the device's text cannot match: skipped unparsed. Valid while serde_json
     // writes the value unescaped (no quote, backslash or control character in it).
     let quick = !device.is_empty() && !device.chars().any(|c| c == '"' || c == '\\' || c.is_control());
@@ -343,6 +353,9 @@ pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>,
     for (day, _) in files(dir).into_iter().rev() {
         if day < first || out.len() >= limit || cut {
             break;
+        }
+        if last.as_ref().is_some_and(|l| day > *l) {
+            continue;
         }
         let Ok(f) = fs::File::open(dir.join(format!("{day}.jsonl"))) else { continue };
         // Lines are in time order: keep the last `limit` matches of the day.
@@ -353,7 +366,8 @@ pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>,
                 continue;
             }
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-            if v["ts"].as_u64().unwrap_or(0) < since || (!device.is_empty() && v["id"] != device && v["uuid"] != device) {
+            let ts = v["ts"].as_u64().unwrap_or(0);
+            if ts < since || until.is_some_and(|u| ts > u) || (!device.is_empty() && v["id"] != device && v["uuid"] != device) {
                 continue;
             }
             kept += line.len();
@@ -371,7 +385,7 @@ pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>,
 
 /// The response of a `read`: the JSON array of the records, `X-Audit-Truncated: 1` if it was cut.
 /// One read at a time relay-wide (each holds up to READ_BYTES); another waits READ_WAIT, then `429`.
-pub fn response(dir: &Path, data: &Path, since: u64, limit: usize, device: &str) -> Result<crate::Resp, crate::Resp> {
+pub fn response(dir: &Path, data: &Path, since: u64, until: Option<u64>, limit: usize, device: &str) -> Result<crate::Resp, crate::Resp> {
     static READING: AtomicUsize = AtomicUsize::new(0);
     let t = Instant::now();
     let _slot = loop {
@@ -384,7 +398,7 @@ pub fn response(dir: &Path, data: &Path, since: u64, limit: usize, device: &str)
         std::thread::sleep(Duration::from_millis(100));
     };
     crate::test_pause();
-    let (lines, cut) = read(dir, since, limit, device);
+    let (lines, cut) = read(dir, since, until, limit, device);
     let r = crate::json_file(data, |w| {
         for (i, l) in lines.iter().enumerate() {
             w.write_all(if i == 0 { b"[" } else { b"," }).and_then(|_| w.write_all(l.as_bytes())).map_err(serde_json::Error::io)?;
@@ -513,8 +527,47 @@ mod tests {
             writeln!(f, "{}", json!({"ts": t, "id": id, "uuid": "u-1"})).unwrap();
         }
         for (device, n) in [("a\"b", 1), ("a\\b", 1), ("abc", 1), ("u-1", 4), ("b", 0), ("", 4)] {
-            assert_eq!(read(&dir, 0, 10, device).0.len(), n, "{device}");
+            assert_eq!(read(&dir, 0, None, 10, device).0.len(), n, "{device}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// As Tether Manage reads a period: the next page ends at the oldest second of the page before,
+    /// records it already has go out by nonce.
+    #[test]
+    fn pages_backwards_give_every_record_once() {
+        let dir = std::env::temp_dir().join(format!("tether-audit-pages-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let t = 1_794_009_599; // the last second of a day
+        // Three records in each of these seconds, over three days.
+        let seconds = [t - 2 * DAY, t - DAY - 5, t - DAY, t - 7, t - 1, t];
+        for (i, ts) in seconds.into_iter().enumerate() {
+            let mut f = OpenOptions::new().create(true).append(true).open(dir.join(format!("{}.jsonl", date(ts)))).unwrap();
+            for k in 0..3 {
+                writeln!(f, "{}", json!({"ts": ts, "id": "a", "nonce": format!("{i}-{k}")})).unwrap();
+            }
+        }
+        // Read from the second `since` to the second `until`, four at a time.
+        let all = |since: u64, until: u64| {
+            let (mut until, mut got) = (until, Vec::new());
+            for _ in 0..20 {
+                let page: Vec<Value> = read(&dir, since, Some(until), 4, "a").0.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+                got.extend(page.iter().map(|r| r["nonce"].as_str().unwrap().to_owned()).filter(|n| !got.contains(n)).collect::<Vec<_>>());
+                if page.len() < 4 {
+                    break;
+                }
+                until = page[3]["ts"].as_u64().unwrap();
+            }
+            got.sort();
+            got
+        };
+        let want = |seconds: std::ops::Range<usize>| seconds.flat_map(|i| (0..3).map(move |k| format!("{i}-{k}"))).collect::<Vec<_>>();
+        assert_eq!(all(0, t), want(0..6));
+        // Both ends in the middle of a day, themselves included.
+        assert_eq!(all(t - DAY, t - 1), want(2..5));
+        assert_eq!(all(t - DAY + 1, t - 8), want(0..0));
+        // Without an end: as before.
+        assert_eq!(read(&dir, t - 1, None, 10, "").0.len(), 6);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -531,14 +584,14 @@ mod tests {
                 writeln!(f, "{}", json!({"ts": day, "id": "a", "conn_id": i, "path": pad})).unwrap();
             }
         }
-        let (lines, cut) = read(&dir, 0, READ_MAX, "");
+        let (lines, cut) = read(&dir, 0, None, READ_MAX, "");
         let size: usize = lines.iter().map(String::len).sum();
         assert!(cut && size <= READ_BYTES && size > READ_BYTES - 8000, "{cut} {size}");
         // The newest are kept, newest first: all of the last day, then the end of the day before.
         let v: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!((v[0]["ts"].as_u64(), v[0]["conn_id"].as_u64()), (Some(t), Some(999)));
         assert_eq!((v[1000]["ts"].as_u64(), v[1000]["conn_id"].as_u64()), (Some(t - DAY), Some(999)));
-        assert_eq!(read(&dir, 0, 100, ""), (lines[..100].to_vec(), false));
+        assert_eq!(read(&dir, 0, None, 100, ""), (lines[..100].to_vec(), false));
         fs::remove_dir_all(&dir).unwrap();
     }
 
