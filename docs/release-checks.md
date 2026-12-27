@@ -115,6 +115,15 @@ three bytes in it. Compare it with the same file of the last version.
 | – | Tether_0.7.2_x64-setup.exe (`7a64042d9f246a4d`), 2026-12-27, the next build | Sophos `Generic ML PUA` (VirusTotal); Microsoft clean there, in the VM (up to half an hour after the first start) and on the build PC | test build, not published |
 | – | TetherQS-0.7.2.exe (`5cd5a365d30118da` and `3131569e568cc895`), 2026-12-27, the same source as `8795a51079d51ea1`, which Microsoft passes | Microsoft `Trojan:Win32/Wacatac.C!ml`, Trapmine `malicious.moderate.ml.score` (VirusTotal); the VM and the build PC are clean | not published |
 
+Real sessions with the 0.7.2 files, 2026-12-27 (build `0105362`): `release-check.mjs` passed, 10 of 10, in the test
+VM; two Windows users at the same time and TetherQS next to Tether on one PC passed; the test of the Windows service
+(`vm-service-e2e.mjs`: update from 0.7.1, settings, uninstalling, silent, administrator prompt) passed, 66 of 66. The
+relay tests passed, and both relays ran 0.7.2 before the apps were published. VirusTotal: Microsoft clean on the
+setup, TetherQS, Tether Manage and the three Mac files; Sophos `Generic ML PUA` on the setup, Trapmine on
+`TetherQS-0.7.2.exe` and `Tether Manage 0.7.2.exe` (1 engine each), as for earlier versions. `tether.exe` on its own had
+no VirusTotal result yet. Defender with cloud protection in the VM took all four Windows files after that upload; the
+setup was started four times. Not checked: the finished Mac apps were not started on a Mac.
+
 Real sessions with the 0.7.1 files, 2026-12-25 (build `9d0c522`): `release-check.mjs --windows` passed, 8 of 8
 scripts, in the test VM. A double click on **Allow admin access** gives one administrator prompt, and the
 fingerprint is the same on both sides. The relay tests passed, and both relays ran 0.7.1 before the apps were
