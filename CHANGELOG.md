@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.8.0 (in work)
+### 0.8.0 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps.
 
@@ -53,6 +53,8 @@ Update the relays first, then Tether Manage, then the apps.
 - After a change to a network with an inspecting proxy, the system's certificate check is used without a restart.
 
 #### Tether Manage
+- The released apps trust two admin keys, the one in use and a second one kept offline. When the first is lost or stolen,
+  policies and releases can be signed with the second.
 - Devices: assign all devices shown to a group in one step, filter by update state, and remove assignments of devices
   not seen for 180 days or listed by no relay from the draft.
 - Rollouts shows how many devices run a release and how many failed to update.
@@ -95,7 +97,7 @@ Update the relays first, then Tether Manage, then the apps.
 - Docs: an operator guide without assumptions about one installation, a page about mass deployment, and one table
   with the order of updates.
 
-## [0.7.2] — 2026-12-26
+## [0.7.2] — 2026-12-27
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
