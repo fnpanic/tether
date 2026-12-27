@@ -83,6 +83,12 @@ export const TEXTS = {
     en: "(ID {id}) wants to {what}. The name is chosen by the other side and is not verified. Only accept if you expect this.",
     de: "(ID {id}) möchte {what}. Den Namen hat die andere Seite selbst gewählt, er ist nicht geprüft. Erlauben Sie den Zugriff nur, wenn Sie ihn erwarten.",
   },
+  "ask.verified": {
+    en: "(ID {id}) wants to {what}. Only accept if you expect this.",
+    de: "(ID {id}) möchte {what}. Erlauben Sie den Zugriff nur, wenn Sie ihn erwarten.",
+  },
+  "verified": { en: "Verified: {name}, {org}", de: "Geprüft: {name}, {org}" },
+  "verified.area": { en: "This computer is not in this person's area.", de: "Dieser Computer gehört nicht zum Bereich dieser Person." },
   "ask.screen": { en: "see and control this screen", de: "diesen Bildschirm sehen und steuern" },
   "ask.files": { en: "transfer files with this computer", de: "Dateien mit diesem Computer austauschen" },
   "ask.camera": { en: "see this computer's camera", de: "das Bild der Kamera dieses Computers sehen" },

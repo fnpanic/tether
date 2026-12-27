@@ -580,6 +580,9 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     const gaveUp = series.current != null;
     series.current = null;
     setPhase({ kind: "error", title: fromCore(title) || t("failed"), text: failureText(text), retry: retry || gaveUp || canRetry({ type, title, text }) });
+    // Refused by the access list: with what the administrator needs to list this app.
+    if (text === TEXTS["core.access.refused"].en)
+      invoke<{ fingerprint: string }>("team_identity").then(({ fingerprint: v }) => setPhase((p) => (p.kind === "error" && p.text === fromCore(text) ? { ...p, text: `${p.text} ${t("team.fingerprint")}: ${v}` } : p)), () => {});
   };
 
   const startRecording = () => {

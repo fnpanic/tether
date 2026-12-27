@@ -135,10 +135,11 @@ pub(crate) fn data_path(name: &str) -> std::path::PathBuf {
 #[cfg(test)]
 pub(crate) static TEST_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
-/// `{key, fingerprint}`: what the technician gives the admin, and reads out to compare.
+/// `{key, fingerprint, access}`: what the technician gives the admin, and reads out to compare, and
+/// where the organisation lets this key connect to (null without an access list).
 pub fn identity() -> R<Value> {
     let k = key()?.verifying_key();
-    Ok(serde_json::json!({ "key": tether_trust::key_to_b64(&k), "fingerprint": tether_trust::team::fingerprint(&k) }))
+    Ok(serde_json::json!({ "key": tether_trust::key_to_b64(&k), "fingerprint": tether_trust::team::fingerprint(&k), "access": crate::access::area(&k) }))
 }
 
 fn now() -> u64 {

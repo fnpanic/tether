@@ -10,6 +10,8 @@
 //!   serial. Platform: windows-x86_64 or darwin-universal. Options: `halted`, `expired`,
 //!   `ramp` (nobody reached yet), `corrupt` (the served file differs from the signed one),
 //!   `quick` (for TetherQS instead of the technician app), `forced` (installs by itself).
+//! `cargo run --example test_index -- access <dir> <draft.json>`
+//!   prints the signed access list for this `access::Draft` (`PUT /api/admin/access`).
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -29,8 +31,12 @@ fn main() {
             println!("TETHER_UPDATER_PUB_KEY={}", encode(&updater.pk.to_box().unwrap().to_string()));
         }
         ["publish", dir, platform, file, version, options @ ..] => publish(Path::new(dir), platform, Path::new(file), version, options),
+        ["access", dir, draft] => {
+            let d: tether_trust::access::Draft = serde_json::from_slice(&std::fs::read(draft).unwrap()).unwrap();
+            println!("{}", String::from_utf8(d.sign(&keys(Path::new(dir)).0).unwrap()).unwrap());
+        }
         _ => {
-            eprintln!("usage: test_index keys <dir> | publish <dir> <platform> <file> <version> [halted|expired|ramp|corrupt|quick|forced]");
+            eprintln!("usage: test_index access <dir> <draft.json> | keys <dir> | publish <dir> <platform> <file> <version> [halted|expired|ramp|corrupt|quick|forced]");
             std::process::exit(2);
         }
     }

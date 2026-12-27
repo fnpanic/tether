@@ -353,6 +353,62 @@ mod tests {
         assert_eq!(go(&a, draft(&[], Mode::Off), None).unwrap_err(), NEWER);
     }
 
+    /// Against the real tether-api, a stand-in can agree with a wrong idea of it. Only where
+    /// `TETHER_API` names the program (on the build server: checks.yml).
+    #[test]
+    fn a_real_relay_takes_the_list() {
+        use std::io::BufRead;
+        use tether_trust::reqauth;
+        let Some(bin) = std::env::var_os("TETHER_API") else { return eprintln!("NOT TESTED: set TETHER_API to a tether-api program") };
+        struct Relay(std::process::Child);
+        impl Drop for Relay {
+            fn drop(&mut self) {
+                let _ = (self.0.kill(), self.0.wait());
+            }
+        }
+        let a = app("access-real", &[]);
+        let key = a.admin_key().unwrap();
+        let data = a.dir.join("relay");
+        fs::create_dir_all(&data).unwrap();
+        let mut child = std::process::Command::new(bin)
+            .args(["--data", data.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+            .env("ADMIN_PUB_KEY", key_to_b64(&key.verifying_key()))
+            .env("RELAY_HOST", "127.0.0.1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let relay = Relay(child);
+        let url = format!("http://{}", line.trim().strip_prefix("listening on ").unwrap());
+        crate::set_relays(&a, &url);
+        let call = |method: &str, path: &str, body: &[u8]| run(a.call_on(&url, method, path, body.to_vec(), "application/json"));
+
+        let member = tether_trust::generate_key();
+        let anna = DraftStaff { key: key_to_b64(&member.verifying_key()), ..person("Anna", &["*"]) };
+        let spare = person("Spare PC", &["*"]);
+        assert!(run(load(&a, &[])).unwrap()["list"].is_null());
+        assert_eq!(go(&a, draft(&[&anna, &spare], Mode::Accept), None).unwrap()["relays"][0]["ok"], true);
+        let first = fs::read(data.join("access.json")).unwrap();
+        assert_eq!(go(&a, draft(&[&anna, &spare], Mode::Required), None).unwrap()["serial"], 2);
+        let l = run(load(&a, &[anna.key.clone()])).unwrap();
+        assert_eq!((&l["list"]["serial"], &l["list"]["staff"][0]["name"], &l["rolled_back"]), (&json!(2), &json!("Anna"), &Value::Null), "{l}");
+        assert!(call("PUT", "/api/admin/access", &first).unwrap_err().contains("409"), "an older list");
+        let foreign = Draft { serial: 9, ..draft(&[], Mode::Off) }.sign(&tether_trust::generate_key()).unwrap();
+        assert!(call("PUT", "/api/admin/access", &foreign).unwrap_err().contains("400"));
+        let status: Value = serde_json::from_slice(&call("GET", "/api/admin/status", b"").unwrap()).unwrap();
+        assert_eq!(status["access_serial"], 2);
+
+        // Anna's app asks the relay for the devices: her key was used, the spare one never was.
+        call("PUT", "/api/admin/team", json!({"members": [{"name": "Anna", "key": anna.key, "write": false, "audit": false}]}).to_string().as_bytes()).unwrap();
+        let sig = reqauth::sign_request_for(&member, &url, "GET", "/api/team/devices", b"", api::now());
+        let r = run(async { api::client(&url).await.get(format!("{url}/api/team/devices")).header(reqauth::HEADER, sig).send().await.unwrap() });
+        assert_eq!(r.status().as_u16(), 200);
+        let used = run(key_use(&a, &[anna.key.clone(), spare.key.clone()], api::now())).unwrap();
+        assert!(used["used"][&anna.key].as_u64().is_some_and(|t| t.abs_diff(api::now()) < 60) && used["used"][&spare.key].is_null(), "{used}");
+        drop(relay);
+    }
+
     #[test]
     fn stricter_for_any_group_is_seen() {
         use Mode::*;

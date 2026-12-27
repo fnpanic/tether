@@ -127,6 +127,8 @@ const APPS = {
           ["home-search-none", "main", at("/?hosts=200#/"), { act: (p) => p.getByRole("textbox", { name: tr("Search recent devices", "Zuletzt verwendete Geräte durchsuchen") }).fill("zzzzzz") }],
           ...SECTIONS.map(([id, en, de]) => [`settings-${id}`, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr(en, de), exact: true }).click(); } }]),
           ...[["settings-diag-sent", "K7Q2M9XD"], ["settings-diag-error", "ZZZZZZZZ"]].map(([n, code]) => [n, "main", at("/#/"), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Diagnostics", "Diagnose"), exact: true }).click(); await p.getByRole("textbox", { name: tr("Support ticket code", "Ticket-Code vom Support") }).fill(code); await btn(p, tr("Send to support", "An den Support senden")); await sleep(400); await p.getByRole("button", { name: tr("Send to support", "An den Support senden") }).scrollIntoViewIfNeeded(); } }]),
+          // Where the access list lets this app connect to.
+          ...[["groups", "acme*,beta-office,servers-frankfurt*"], ["all", "*"], ["none", "none"], ["unlisted", "unlisted"]].map(([n, area]) => [`settings-area-${n}`, "main", at(`/?area=${area}#/`), { act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByTestId("own-area").scrollIntoViewIfNeeded({ timeout: CLICK }); } }]),
           ["settings-contrast", "main", at("/#/"), { contrast: true, act: async (p) => { await btn(p, tr("Settings", "Einstellungen")); await p.getByRole("dialog", { name: tr("Settings", "Einstellungen") }).getByRole("button", { name: tr("Security", "Sicherheit") }).click(); }, expect: contrast }],
           ["hosts-contrast", "adv", at("/?hosts=50#/hosts"), { contrast: true, act: (p) => p.getByRole("grid", { name: "Hosts" }).getByRole("row").nth(1).click(), expect: contrast }],
           ["recordings", "main", at("/#/"), { act: (p) => btn(p, tr("Recordings", "Aufzeichnungen")) }],
@@ -169,6 +171,7 @@ const APPS = {
         return [
           ["cm", "cm", cm()],
           ["cm-second", "cm", cm(), { act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click() }],
+          ...["in", "out"].map((v) => [`cm-verified-${v}`, "cm", cm(`?verified=${v}`), { act: (p) => p.getByTestId("cm-verified").waitFor({ timeout: CLICK }) }]),
           ["cm-chat", "cm", cm(), { act: async (p) => { await p.locator("button", { hasText: /@/ }).nth(1).click(); await p.getByRole("radio").nth(1).click(); } }],
           ["cm-message", "cm", cm(), { act: emitMock("cm", "chat", { id: 2, text: "Hi, I am connecting now. " + "z".repeat(200) }) }],
           ["cm-consent", "cm", cm(), { act: emitMock("cm", "record_consent_request", { conn_id: 2, peer_name: LONG, text: "The technician wants to record this session. Allow?" }) }],
@@ -236,6 +239,8 @@ const APPS = {
         ["idle-blocked", "quick", "/", { state: qstate({ blocked: true, status: 2 }, {}, { available: "0.5.27", installing: true, progress: [3, 10] }) }],
         ["request", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: LONG })] }) }],
         ["request-plain", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "Thomas Example" })] }, { approve_mode: "both" }) }],
+        ...[true, false].flatMap((in_area) => [false, true].map((authorized) => [`${authorized ? "session" : "request"}-verified-${in_area ? "in" : "out"}`, "quick", "/",
+          { state: qstate({ clients: [qclient(1, { authorized, name: "Anna Berg", verified: { name: "Anna Berg", org: LONG.slice(0, 64), in_area } })] }), act: (p) => p.getByTestId("qs-verified").waitFor({ timeout: CLICK }) }])),
         ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
         ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
         ["session-contrast", "quick", "/", { contrast: true, state: qstate({ clients: [qclient(1, { name: LONG }), qclient(2, { audio: false })] }), expect: contrast }],

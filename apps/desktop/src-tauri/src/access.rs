@@ -41,6 +41,12 @@ impl Held {
         differs
     }
 
+    fn applied(&self) -> Option<(u64, &'static str)> {
+        let a = &self.access;
+        let had = a.list.is_some() || a.mode != access::Mode::Off || self.path.exists();
+        had.then(|| (a.list.as_ref().map_or(0, |l| l.serial), a.mode.as_str()))
+    }
+
     fn judge(&self, proof: Option<&Proof>) -> Decision {
         let key = proof.and_then(|p| access::verify_proof(&p.key, &p.sig, &p.binding));
         Decision {
@@ -75,14 +81,40 @@ pub fn load(path: PathBuf, keys: Vec<VerifyingKey>, profile: &'static str, group
     }
 }
 
+/// A signed list of a relay or a caller (`from`).
+pub fn offer(from: &str, raw: &[u8]) {
+    let mut held = HELD.write().unwrap();
+    if held.as_mut().is_some_and(|h| h.offer(raw)) {
+        drop(held);
+        log::info!("access list of {from} taken");
+        changed();
+    }
+}
+
+/// What this computer applies: the list's serial (0: none it can use) and how strict it is.
+/// `None` as long as it never had a list.
+pub fn applied() -> Option<(u64, &'static str)> {
+    HELD.read().unwrap().as_ref()?.applied()
+}
+
+/// The serial of the list in force; `None`: a relay's current one is wanted, whatever its serial.
+pub fn serial() -> Option<u64> {
+    applied().map(|a| a.0).filter(|s| *s > 0)
+}
+
+/// Where this app's own key may connect to, for its user: `{org, scope}` with group patterns,
+/// `scope` null when the key is not listed. `None` without a list.
+#[allow(dead_code)] // TetherQS connects to nothing.
+pub fn area(key: &VerifyingKey) -> Option<serde_json::Value> {
+    let held = HELD.read().unwrap();
+    let list = held.as_ref()?.access.list.as_ref()?;
+    Some(serde_json::json!({ "org": list.org, "scope": list.scope_of(key) }))
+}
+
 /// The core's question about a caller (`librustdesk::ui::access::Check`).
 pub fn check(proof: Option<&Proof>, attached: &[u8]) -> Decision {
     if !attached.is_empty() {
-        let mut held = HELD.write().unwrap();
-        if held.as_mut().is_some_and(|h| h.offer(attached)) {
-            log::info!("access list of a caller taken");
-            changed();
-        }
+        offer("a caller", attached);
     }
     HELD.read().unwrap().as_ref().map_or(Decision::REFUSE, |h| h.judge(proof))
 }
@@ -127,11 +159,13 @@ mod tests {
         let d = h.judge(None);
         assert_eq!((d.mode, &d.verdict, d.proved), (Mode::Off, &Verdict::None, false));
         assert!(d.lets_in(false), "without a list nothing changes");
+        assert_eq!(h.applied(), None, "and nothing is reported");
         assert!(h.judge(who(&anna).as_ref()).proved, "a key that is not listed is still the same caller");
 
         assert!(!h.offer(b"garbage"));
         assert!(!h.offer(&list(1, &stranger, &[(&stranger, "*")], access::Mode::Off)), "not our administrator's");
         assert!(h.offer(&list(2, &admin, &[(&anna, "ac*"), (&ben, "beta")], access::Mode::Required)));
+        assert_eq!(h.applied(), Some((2, "required")));
         let (name, org) = ("Anna Berg".to_owned(), "Example IT".to_owned());
         assert_eq!(h.judge(who(&anna).as_ref()).verdict, Verdict::Valid { name: name.clone(), org: org.clone() });
         assert_eq!(h.judge(who(&ben).as_ref()).verdict, Verdict::OutOfArea { name, org });
@@ -146,6 +180,8 @@ mod tests {
         assert!(!h.judge(who(&anna).as_ref()).lets_in(true), "removed");
         assert!(!h.offer(&list(2, &admin, &[(&anna, "*")], access::Mode::Off)), "an older one does not come back");
         assert!(h.judge(who(&ben).as_ref()).lets_in(false));
+        std::fs::write(&path, b"damaged").unwrap();
+        assert_eq!(load().applied(), Some((0, "required")), "the last mode stays, and any relay's list is wanted");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

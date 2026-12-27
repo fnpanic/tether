@@ -13,8 +13,16 @@ import { loadPerms, type SignIn } from "../signin";
 
 export type OnlineState = "idle" | "loading" | "ok" | "unsupported" | "error";
 
+/** This app's key; `access`: where the organisation's access list lets it connect to (`scope` null:
+ *  not listed), null without such a list. */
+export interface Identity {
+  key: string;
+  fingerprint: string;
+  access: { org: string; scope: string[] | null } | null;
+}
+
 export interface TeamInfo {
-  identity?: { key: string; fingerprint: string };
+  identity?: Identity;
   /** `GET /api/team/me`: the signed-in person's or the roster entry's permissions (`sbom`, `agent`
    *  and `customers` only from relays with a signed team document). */
   me?: { name: string; write: boolean; audit: boolean; sbom?: boolean; agent?: boolean; customers?: string[] } | null;
@@ -237,7 +245,7 @@ export const actions = {
     const team: Partial<TeamInfo> = { error: undefined };
     const keep = () => ({ ...get().team, ...team });
     try {
-      team.identity = get().team.identity ?? (await invoke<{ key: string; fingerprint: string }>("team_identity"));
+      team.identity = get().team.identity ?? (await invoke<Identity>("team_identity"));
       // The relays' sign-in settings first (also takes up a stored sign-in), then who this app is.
       const signin = await invoke<SignIn>("team_signin_status", { check: true }).catch(() => undefined);
       if (signin) team.signin = signin;

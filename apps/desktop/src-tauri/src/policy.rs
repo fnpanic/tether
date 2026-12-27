@@ -5,7 +5,8 @@
 //!
 //! Every process role loads the cached bundle at startup without network (`init`); the main UI and
 //! the `--server` role keep it fresh (`start`), only the main UI sends heartbeats.
-//! The signed server key list (docs/key-rotation.md) travels the same way: `server-keys.json`.
+//! The signed server key list (docs/key-rotation.md) and the access list (`access.rs`) travel the
+//! same way: `server-keys.json`, `access.json`. The process that hosts reports the latter.
 
 use std::{
     path::{Path, PathBuf},
@@ -316,23 +317,31 @@ fn accept(dir: &Path, raw: &[u8], keys: &[VerifyingKey], applied: Option<u64>) -
     Ok(Some(bundle))
 }
 
-/// Asks every relay for the server key list and the policy: the highest serial wins, whichever relay
-/// has it. Each newer document is stored in `dir` and handed to `new` at once: a policy, or None for
-/// a key list. An error only when no relay had a usable answer about the policy.
-fn check(dir: &Path, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial): (Option<u64>, Option<u64>), mut new: impl FnMut(Option<Bundle>)) -> Result<(), String> {
+/// What a check found: a newer policy or server key list, already stored, or a relay's access list,
+/// which `access::offer` still has to judge.
+enum New {
+    Policy(Bundle),
+    ServerKeys,
+    Access(Vec<u8>),
+}
+
+/// Asks every relay for the server key list, the policy and the access list: the highest serial
+/// wins, whichever relay has it. Each document is handed to `new` at once. An error only when no
+/// relay had a usable answer about the policy.
+fn check(dir: &Path, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial, access_serial): (Option<u64>, Option<u64>, Option<u64>), mut new: impl FnMut(&str, New)) -> Result<(), String> {
     let (asked, mut answered, mut errors) = (serial, false, Vec::new());
     relays::ask_all(
         relays,
         |relay| match signed_doc(relay, "/api/server-keys", list_serial, 16 * 1024) {
             // Not twice through every route to a relay that is gone.
-            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e)),
-            list => (list, signed_doc(relay, "/api/policy", asked, 512 * 1024)),
+            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e), Ok(None)),
+            list => (list, signed_doc(relay, "/api/policy", asked, 512 * 1024), signed_doc(relay, "/api/access", access_serial, tether_trust::access::MAX_DOC)),
         },
-        |relay, (list, policy)| {
+        |relay, (list, policy, access)| {
             match list.and_then(|raw| raw.map_or(Ok(None), |raw| serverkeys::accept(&dir.join("server-keys.json"), &raw, keys))) {
                 Ok(Some(l)) => {
                     log::info!("server key list {} of {relay} applied", l.serial);
-                    new(None);
+                    new(relay, New::ServerKeys);
                 }
                 Ok(None) => {}
                 Err(e) => log::info!("server key list of {relay}: {e}"),
@@ -343,13 +352,18 @@ fn check(dir: &Path, relays: &[String], keys: &[VerifyingKey], (list_serial, mut
                     if let Some(b) = bundle {
                         log::info!("policy {} of {relay} applied", b.serial);
                         serial = Some(b.serial);
-                        new(Some(b));
+                        new(relay, New::Policy(b));
                     }
                 }
                 Err(e) => {
                     log::info!("policy of {relay}: {e}");
                     errors.push(e);
                 }
+            }
+            // After the policy: the group in it decides how strict this computer is.
+            match access {
+                Ok(raw) => raw.into_iter().for_each(|raw| new(relay, New::Access(raw))),
+                Err(e) => log::info!("access list of {relay}: {e}"),
             }
         },
     );
@@ -684,12 +698,13 @@ pub fn refresh() -> Result<bool, String> {
     let list = Some(SERVER_KEYS_SERIAL.load(Ordering::Relaxed)).filter(|s| *s > 0);
     let policy = STATE.read().unwrap().bundle.as_ref().map(|b| b.serial);
     let mut new = false;
-    let checked = check(&Config::path(""), &relays, &keys, (list, policy), |doc| match doc {
-        None => apply_server_keys(&keys),
-        Some(b) => {
+    let checked = check(&Config::path(""), &relays, &keys, (list, policy, crate::access::serial()), |relay, doc| match doc {
+        New::ServerKeys => apply_server_keys(&keys),
+        New::Policy(b) => {
             apply(Some(b));
             new = true;
         }
+        New::Access(raw) => crate::access::offer(relay, &raw),
     });
     apply_server_keys(&keys);
     checked?;
@@ -711,16 +726,39 @@ pub fn refresh_or_cached() -> Result<(), String> {
     }
 }
 
-/// `POST /api/heartbeat`, best effort.
-pub fn heartbeat() {
-    let mut body = json!({
+fn heartbeat_body() -> Value {
+    json!({
         "uuid": install_uuid(),
         "id": librustdesk::ui::api::get_id(),
         "profile": PROFILE,
         "version": env!("CARGO_PKG_VERSION"),
         "os": hbb_common::whoami::distro(),
         "serial": effective().serial,
-    });
+    })
+}
+
+/// This process lets sessions in: the server role, or the window's process where nothing else does.
+fn hosts() -> bool {
+    librustdesk::common::is_server() || librustdesk::common::is_server_running()
+}
+
+/// The hosting process tells the relay which access list it really applies, beside the window's
+/// heartbeat (docs/api.md). Nothing without a list. A relay before 1.0 answers 400: not sent again
+/// without `access`, that would be a window's heartbeat.
+fn report_access() {
+    let Some((serial, mode)) = crate::access::applied() else { return };
+    let mut body = heartbeat_body();
+    body["access"] = json!({ "serial": serial, "mode": mode });
+    match api(|c, base| heartbeat_post(c, base, &body)) {
+        Ok(r) if r.status().is_success() || r.status().as_u16() == 429 => {}
+        Ok(r) => log::info!("report of the access list: {}", r.status()),
+        Err(e) => log::debug!("report of the access list: {e}"),
+    }
+}
+
+/// `POST /api/heartbeat`, best effort.
+pub fn heartbeat() {
+    let mut body = heartbeat_body();
     // Only with a list: relay APIs from before key rotation reject unknown fields.
     let keys_serial = SERVER_KEYS_SERIAL.load(Ordering::Relaxed);
     if keys_serial > 0 {
@@ -819,6 +857,10 @@ pub fn start(ui: bool) {
         }
         if ui {
             publish_uuid();
+        }
+        // The server role hosts in a moment, whether or not it does yet at the first check.
+        if hosts() && ADMIN_KEYS.is_some_and(|k| !k.trim().is_empty()) {
+            report_access();
         }
         std::thread::sleep(relays::pause(failed, interval()));
     });
@@ -941,9 +983,9 @@ mod tests {
         assert!(!may(Some(true), Some(false), None), "a group turns it off");
     }
 
-    /// A stand-in relay: `(policy, server key list)`, each with its serial, or a status for both. It
-    /// answers 304 to its own serial, and keeps the requests.
-    fn stand_in(answer: Result<[(u64, Vec<u8>); 2], u16>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    /// A stand-in relay: `[policy, server key list, access list]`, each with its serial, or a status
+    /// for all. It answers 304 to its own serial, and keeps the requests.
+    fn stand_in(answer: Result<[(u64, Vec<u8>); 3], u16>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{Read as _, Write as _};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -960,7 +1002,7 @@ mod tests {
                 let (code, body) = match &answer {
                     Err(code) => (*code, &[][..]),
                     Ok(docs) => {
-                        let (serial, doc) = &docs[head.contains("/api/server-keys") as usize];
+                        let (serial, doc) = &docs[if head.contains("/api/server-keys") { 1 } else if head.contains("/api/access") { 2 } else { 0 }];
                         if head.contains(&format!("if-none-match: \"{serial}\"")) { (304, &[][..]) } else { (200, &doc[..]) }
                     }
                 };
@@ -981,8 +1023,9 @@ mod tests {
         let keys = [admin.verifying_key()];
         let sign = |json: String| serde_json::to_vec(&envelope::sign(json.as_bytes(), &admin)).unwrap();
         let server_key = tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key());
+        let access = |serial: u64| tether_trust::access::Draft { serial, issued_at: 0, org: "Example IT".into(), staff: vec![], rules: vec![] }.sign(&admin).unwrap();
         let docs = |policy: u64, list: u64| {
-            Ok([(policy, sign(json!({"serial": policy, "issued_at": 0}).to_string())), (list, sign(json!({"serial": list, "issued_at": 0, "keys": [{"key": server_key}]}).to_string()))])
+            Ok([(policy, sign(json!({"serial": policy, "issued_at": 0}).to_string())), (list, sign(json!({"serial": list, "issued_at": 0, "keys": [{"key": server_key}]}).to_string())), (list + 1, access(list + 1))])
         };
         let (stuck, _) = stand_in(Err(304));
         let (old, _) = stand_in(docs(3, 1));
@@ -992,24 +1035,31 @@ mod tests {
         let relays = [stuck, old.clone(), broken, gone, new];
         std::env::set_var("TETHER_DEV_API", relays.join(","));
         let run = |relays: &[String], serials| {
-            let mut got = Vec::new();
-            let r = check(&dir, relays, &keys, serials, |doc| got.push(doc.map(|b| b.serial)));
-            (r, got)
+            let (mut got, mut lists) = (Vec::new(), Vec::new());
+            let r = check(&dir, relays, &keys, serials, |_, doc| match doc {
+                New::Policy(b) => got.push(b.serial),
+                New::ServerKeys => {}
+                New::Access(raw) => lists.push(tether_trust::access::accept(&dir.join("access.json"), &raw, &keys, PROFILE, None).map(|a| a.is_some())),
+            });
+            (r, got, lists)
         };
-        let first = run(&relays, (None, Some(2)));
+        let first = run(&relays, (None, Some(2), None));
+        let applied = tether_trust::access::load(&dir.join("access.json"), &keys, PROFILE, None).list.map(|l| l.serial);
         let list = serverkeys::load(&dir.join("server-keys.json"), &keys).map(|l| l.serial);
         seen.lock().unwrap().clear();
-        let again = run(&relays, (Some(5), Some(7)));
-        let only_old = run(&[old], (Some(5), Some(7)));
+        let again = run(&relays, (Some(5), Some(7), Some(6)));
+        let only_old = run(&[old], (Some(5), Some(7), Some(6)));
         std::env::remove_var("TETHER_DEV_API");
         let floor = last_serial(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(first.0, Ok(()));
-        assert_eq!(first.1.iter().flatten().last(), Some(&7), "{:?}", first.1);
+        assert_eq!(first.1.last(), Some(&7), "{:?}", first.1);
+        assert_eq!(applied, Some(6), "{:?}", first.2);
         assert_eq!((list, floor), (Some(5), 7));
-        assert_eq!(again, (Ok(()), vec![]));
+        assert_eq!((again.0, again.1), (Ok(()), vec![]));
+        assert!(again.2.iter().chain(&only_old.2).all(Result::is_err), "an older access list does not come back");
         let seen = seen.lock().unwrap();
-        assert!(seen.len() == 2 && seen.iter().all(|h| h.contains("if-none-match: ")), "{seen:?}");
+        assert!(seen.len() == 3 && seen.iter().all(|h| h.contains("if-none-match: ")), "{seen:?}");
         assert!(only_old.0.unwrap_err().contains("older") && only_old.1.is_empty());
     }
 

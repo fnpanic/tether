@@ -1,8 +1,8 @@
 //! Minimal policy client for the `customer` profile (docs/api.md): fetch the signed bundle,
 //! verify it against the compiled-in admin key(s), reject older serials, cache it, resolve it and
 //! apply the core options. Every relay is asked, the highest serial wins. Heartbeat after every
-//! check. The signed server key list (docs/key-rotation.md) is fetched, cached (`server-keys.json`)
-//! and applied the same way.
+//! check. The signed server key list (docs/key-rotation.md) and the access list (`access.rs`) are
+//! fetched, cached (`server-keys.json`, `access.json`) and applied the same way.
 
 use std::{
     path::Path,
@@ -368,23 +368,35 @@ fn take(dir: &Path, raw: &[u8], keys: &[VerifyingKey], applied: u64) -> Result<O
     Ok(Some(b))
 }
 
-/// Asks every relay for the server key list and the policy: the highest serial wins, whichever relay
-/// has it. Each newer document is stored in `dir` and handed to `new` at once: a policy, or None for
-/// a key list. The relays with a usable answer about the policy, quickest first; none: an error.
-fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial): (u64, u64), mut new: impl FnMut(Option<Bundle>)) -> Result<Vec<String>, String> {
+/// What a check found: a newer policy or server key list, already stored, or a relay's access list,
+/// which `access::offer` still has to judge.
+enum New {
+    Policy(Bundle),
+    ServerKeys,
+    Access(Vec<u8>),
+}
+
+/// Asks every relay for the server key list, the policy and the access list: the highest serial
+/// wins, whichever relay has it. Each document is handed to `new` at once. The relays with a usable
+/// answer about the policy, quickest first; none: an error.
+fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial, access_serial): (u64, u64, u64), mut new: impl FnMut(&str, New)) -> Result<Vec<String>, String> {
     let (asked, mut answered, mut error) = (serial, Vec::new(), None);
     relays::ask_all(
         relays,
         |base| match signed_doc(client, &format!("{base}/api/server-keys"), list_serial, 16 * 1024) {
             // Not twice through every route to a relay that is gone.
-            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e)),
-            list => (list, signed_doc(client, &format!("{base}/api/policy"), asked, MAX_DOC)),
+            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e), Ok(None)),
+            list => (
+                list,
+                signed_doc(client, &format!("{base}/api/policy"), asked, MAX_DOC),
+                signed_doc(client, &format!("{base}/api/access"), access_serial, tether_trust::access::MAX_DOC),
+            ),
         },
-        |base, (list, policy)| {
+        |base, (list, policy, access)| {
             match list.and_then(|raw| raw.map_or(Ok(None), |raw| serverkeys::accept(&dir.join("server-keys.json"), &raw, keys))) {
                 Ok(Some(l)) => {
                     hbb_common::log::info!("server key list {} of {base} applied", l.serial);
-                    new(None);
+                    new(base, New::ServerKeys);
                 }
                 Ok(None) => {}
                 Err(e) => hbb_common::log::warn!("server key list of {base}: {e}"),
@@ -395,7 +407,7 @@ fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (l
                     if let Some(b) = bundle {
                         hbb_common::log::info!("policy serial {} of {base} applied", b.serial);
                         serial = b.serial;
-                        new(Some(b));
+                        new(base, New::Policy(b));
                     }
                     // One answer is enough to go on; a newer policy still counts when it comes.
                     CHECKED.store(true, Ordering::Relaxed);
@@ -405,6 +417,11 @@ fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (l
                     error.get_or_insert(e);
                 }
             }
+            // After the policy: the group in it decides how strict this computer is.
+            match access {
+                Ok(raw) => raw.into_iter().for_each(|raw| new(base, New::Access(raw))),
+                Err(e) => hbb_common::log::warn!("access list of {base}: {e}"),
+            }
         },
     );
     if answered.is_empty() { Err(error.unwrap_or_else(|| "no server".into())) } else { Ok(answered) }
@@ -413,13 +430,14 @@ fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (l
 /// One check. The preferred relay stays the preferred one as long as it answers.
 fn fetch(keys: &[VerifyingKey], on_change: &impl Fn()) -> Result<(), String> {
     let relays = base_urls();
-    let serials = (SERVER_KEYS_SERIAL.load(Ordering::Relaxed), current().serial);
-    let answered = check(&Config::path(""), &http(), &relays, keys, serials, |doc| match doc {
-        None => apply_server_keys(keys),
-        Some(b) => {
+    let serials = (SERVER_KEYS_SERIAL.load(Ordering::Relaxed), current().serial, crate::access::serial().unwrap_or(0));
+    let answered = check(&Config::path(""), &http(), &relays, keys, serials, |base, doc| match doc {
+        New::ServerKeys => apply_server_keys(keys),
+        New::Policy(b) => {
             set(Some(&b));
             on_change();
         }
+        New::Access(raw) => crate::access::offer(base, &raw),
     })?;
     if !answered.contains(&relays[0]) {
         *LAST_BASE.lock().unwrap() = answered[0].clone();
@@ -443,6 +461,11 @@ fn heartbeat() -> Result<(), String> {
         body["server_keys_serial"] = serde_json::json!(keys_serial);
     }
     let plain = body.clone();
+    let report = crate::access::applied().map(|(serial, mode)| {
+        let mut b = plain.clone();
+        b["access"] = serde_json::json!({ "serial": serial, "mode": mode });
+        b
+    });
     // Update state only to relays that answered with a release generation: older ones reject
     // unknown fields (400), and then the plain heartbeat goes again.
     let new_relay = RELAY_HAS_RELEASES.load(Ordering::Relaxed);
@@ -465,6 +488,15 @@ fn heartbeat() -> Result<(), String> {
             signed.into_iter().fold(rq, |rq, (k, v)| rq.header(k, v)).body(raw.clone())
         })
     };
+    // Sessions are let in here too, so this program also sends the hosting process's report
+    // (docs/api.md). A relay before 1.0 answers 400: not sent again without `access`.
+    if let Some(r) = report {
+        match send(&r) {
+            Ok(r) if r.status().is_success() || r.status().as_u16() == 429 => {}
+            Ok(r) => hbb_common::log::info!("report of the access list: {}", r.status()),
+            Err(e) => hbb_common::log::debug!("report of the access list: {e}"),
+        }
+    }
     let mut resp = send(&body)?;
     if new_relay && resp.status().as_u16() == 400 {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);
@@ -562,7 +594,7 @@ mod tests {
         use std::io::{Read, Write};
         let admin = tether_trust::generate_key();
         let keys = [admin.verifying_key()];
-        let relay = |code: u16, policy: Vec<u8>, list: Vec<u8>| {
+        let relay = |code: u16, policy: Vec<u8>, list: Vec<u8>, access: Vec<u8>| {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let base = format!("http://{}", l.local_addr().unwrap());
             std::thread::spawn(move || {
@@ -572,7 +604,8 @@ mod tests {
                     while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
                         head.push(b[0]);
                     }
-                    let body = if String::from_utf8_lossy(&head).contains("/api/server-keys") { &list } else { &policy };
+                    let head = String::from_utf8_lossy(&head);
+                    let body = if head.contains("/api/server-keys") { &list } else if head.contains("/api/access") { &access } else { &policy };
                     let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
                     let _ = s.write_all(body);
                 }
@@ -581,27 +614,37 @@ mod tests {
         };
         let server_key = tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key());
         let list = |serial: u64| serde_json::to_vec(&envelope::sign(format!(r#"{{"serial":{serial},"issued_at":0,"keys":[{{"key":"{server_key}"}}]}}"#).as_bytes(), &admin)).unwrap();
+        let access = |serial: u64| tether_trust::access::Draft { serial, issued_at: 0, org: "Example IT".into(), staff: vec![], rules: vec![] }.sign(&admin).unwrap();
         // Takes the connection and gives no answer.
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let gone = format!("http://{}", l.local_addr().unwrap());
         let asked = std::sync::Arc::new(AtomicU64::new(0));
         let count = asked.clone();
         std::thread::spawn(move || l.incoming().for_each(|s| drop((s, count.fetch_add(1, Ordering::Relaxed)))));
-        let (stuck, old, new) = (relay(304, vec![], vec![]), relay(200, doc(3, &admin, ""), list(1)), relay(200, doc(7, &admin, ""), list(5)));
-        let relays = [stuck.clone(), old.clone(), relay(500, vec![], vec![]), gone, new.clone()];
+        let (stuck, old, new) = (relay(304, vec![], vec![], vec![]), relay(200, doc(3, &admin, ""), list(1), access(2)), relay(200, doc(7, &admin, ""), list(5), access(6)));
+        let relays = [stuck.clone(), old.clone(), relay(500, vec![], vec![], vec![]), gone, new.clone()];
         let dir = std::env::temp_dir().join(format!("tether-quick-relays-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let http = Http { proxy: None, https_only: false };
         let mut got = Vec::new();
-        let answered = check(&dir, &http, &relays, &keys, (0, 2), |d| got.extend(d.map(|b| b.serial)));
+        let take_list = |raw: Vec<u8>| tether_trust::access::accept(&dir.join("access.json"), &raw, &keys, PROFILE_CUSTOMER, None);
+        let answered = check(&dir, &http, &relays, &keys, (0, 2, 0), |_, d| match d {
+            New::Policy(b) => got.push(b.serial),
+            New::ServerKeys => {}
+            New::Access(raw) => drop(take_list(raw)),
+        });
+        let applied = tether_trust::access::load(&dir.join("access.json"), &keys, PROFILE_CUSTOMER, None).list.map(|l| l.serial);
         let kept = serverkeys::load(&dir.join("server-keys.json"), &keys).map(|l| l.serial);
-        let only_old = check(&dir, &http, &[old], &keys, (5, 7), |_| panic!("an older one counts"));
+        let only_old = check(&dir, &http, &[old], &keys, (5, 7, 6), |_, d| match d {
+            New::Access(raw) => assert!(take_list(raw).unwrap_err().contains("older")),
+            _ => panic!("an older one counts"),
+        });
         let floor = serial_floor(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         let answered = answered.unwrap();
         assert!(answered.contains(&stuck) && answered.contains(&new) && answered.len() <= 3, "{answered:?}");
-        assert_eq!((got.last(), kept, floor), (Some(&7), Some(5), 7));
+        assert_eq!((got.last(), kept, floor, applied), (Some(&7), Some(5), 7, Some(6)));
         assert!(only_old.unwrap_err().contains("older"));
         assert_eq!(asked.load(Ordering::Relaxed), 1, "no second request to a relay without an answer");
     }

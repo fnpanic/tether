@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Clipboard, FolderSync, Keyboard, Lock, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, Video } from "lucide-react";
+import { Activity, Clipboard, FolderSync, Keyboard, Lock, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, ShieldCheck, Video } from "lucide-react";
 import { formatId, invoke, subscribe } from "../lib/ipc";
 import { fromCore, t } from "../lib/lang";
 import { Button, isMac, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
@@ -203,6 +203,15 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
             {c.name || t("cm.unknown")}
           </div>
           <div className="font-mono text-footnote text-muted">{formatId(c.peer_id)}</div>
+          {c.verified && (
+            <div data-testid="cm-verified" className="mt-1 text-footnote">
+              <div className="flex items-start gap-1.5 text-ok">
+                <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 break-words">{t("cm.verified", c.verified)}</span>
+              </div>
+              {!c.verified.in_area && <div className="text-warn">{t("cm.verified.area")}</div>}
+            </div>
+          )}
         </div>
         {c.authorized && <div className="rounded-lg bg-ok/15 px-2 py-1 font-mono text-footnote text-ok">{elapsed}</div>}
       </div>

@@ -202,7 +202,7 @@ export const mock = {
         } as T;
       case "cm_clients":
         // `?cm=1`: only the first (a request).
-        return [{ id: 1, peer_id: "184392571", name: "maria@Design-Studio", authorized: false, keyboard: true, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false },
+        return [{ id: 1, peer_id: "184392571", name: q("verified") ? "Anna Berg" : "maria@Design-Studio", verified: q("verified") ? { name: "Anna Berg", org: "Example IT", in_area: q("verified") !== "out" } : null, authorized: false, keyboard: true, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false },
           { id: 2, peer_id: "902114538", name: "j.berg@FINANCE-PC-07", authorized: true, keyboard: true, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false }].slice(0, new URLSearchParams(location.search).get("cm") === "1" ? 1 : 2) as T;
       case "policy_state": {
         // `?ui=forced|off` in the page URL: policy ui.advanced for the mode tests.
@@ -270,7 +270,9 @@ export const mock = {
       case "session_focus_window":
         return true as T;
       case "team_identity":
-        return { key: "q2o5n0d6m7m3l1k8p4g2b7r9x0c5v8z1a3s6d9f2g4h=", fingerprint: "9F3A-12B0-C4D1-77E2" } as T;
+        return { key: "q2o5n0d6m7m3l1k8p4g2b7r9x0c5v8z1a3s6d9f2g4h=", fingerprint: "9F3A-12B0-C4D1-77E2",
+          // `?area=acme*,beta` (or none, unlisted): an access list.
+          access: q("area") === null ? null : { org: "Example IT", scope: q("area") === "unlisted" ? null : q("area") === "none" ? [] : q("area")!.split(",") } } as T;
       case "team_me":
         if (signin.signed) return { name: "Software Technician", ...perms(), customers: ["*"], service: false } as T;
         if (new URLSearchParams(location.search).get("team") === "none") throw "not-member: This app is not in your organisation's team. Send its key to your administrator.";
