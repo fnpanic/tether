@@ -1041,7 +1041,7 @@ others after Accept** is enough, but that person can be talked into a click.
 **Before "Only listed staff" can be published** Tether Manage insists that the present list is on every relay and
 that at least two keys may connect to everything. Keep the second one on a spare PC that is locked away: if the only
 technician with such a key loses the laptop, no computer lets anybody in until a new list is published. The card says when such a key was last used at
-a relay, and warns after 90 days.
+a relay, and warns after 90 days. Taking keys away is always possible: with fewer than two left the review warns, and with none it asks for a tick.
 
 **What it cannot do:**
 
@@ -1050,7 +1050,8 @@ a relay, and warns after 90 days.
 - A change arrives at the next policy check, normally within 15 minutes (`policy.fast-apply`: one minute). Relays can hold it
   back but not forge it: a computer asks every relay, and technicians' apps bring the newest list along when they
   connect (up to 96 KiB; the card warns above that).
-- What the computers report comes through the relays: a relay could invent it.
+- What the computers report comes through the relays: a relay could invent it, and anybody can report a made-up
+  computer. Reports without a signature, or with another key than another relay knows, are not counted.
 - The policy bundle is limited to 256 KiB. By calculation, about 3,700 computers can be assigned to groups.
 
 **If everybody is locked out**, publish a list with **Everybody, as before**. Computers fetch it over HTTPS, nobody has to

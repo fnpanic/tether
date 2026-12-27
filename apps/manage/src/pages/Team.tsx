@@ -5,11 +5,11 @@ import { useApp, type Proposal } from "../App";
 import { api, host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type Device } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
-import { accessChanges, draftOf, publishAll, toPublish, type AccessDraft, type AccessLoaded, type Mode, type Part } from "../lib/access";
+import { accessChanges, draftOf, keysForAll, publishAll, toPublish, type AccessDraft, type AccessLoaded, type Mode, type Part } from "../lib/access";
 import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { isMe, ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
-import { AccessCard, RemoveTechnician, StricterReview } from "../components/access";
+import { AccessCard, FewKeys, RemoveTechnician, StricterReview } from "../components/access";
 import { Proposals, ProposeSheet, removeProposal, StaleTick, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
 
@@ -310,6 +310,9 @@ export function Team() {
   }, [signed]);
   const sendTeam = dirty || !!loaded?.differ.length;
   const [strictOk, setStrictOk] = useState(false);
+  // Nobody with everything is left while computers accept only listed staff.
+  const left = inAccess ? keysForAll(toPublish(accessDoc, draft.members)) : null;
+  const [nobodyOk, setNobodyOk] = useState(false);
   const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
   const [compared, setCompared] = useState(false);
@@ -320,19 +323,19 @@ export function Team() {
   const needs080 = !!(loaded && draft && hasManageEntries(draft) && !hasManageEntries(loaded.doc));
   const [ok080, setOk080] = useState(false);
   // A tick covers only the changes it was set for.
-  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false), setStrictOk(false)), [JSON.stringify([loaded, access])]);
-  useEffect(() => setStrictOk(false), [signed]);
+  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false), setStrictOk(false), setNobodyOk(false)), [JSON.stringify([loaded, access])]);
+  useEffect(() => (setStrictOk(false), setNobodyOk(false)), [signed]);
   const teamPart = (doc: TeamDoc, skip: string[], reviewed: TeamDoc[]): Part => ({ name: "Team document", send: () => invoke("team_publish", { doc, skip, reviewed }) });
-  const accessPart = (doc: AccessDraft, members: DocMember[], skip: string[]): Part => ({ name: "Access list", send: () => invoke("access_publish", { draft: toPublish(doc, members), skip, reviewed: access!.reviewed }) });
+  const accessPart = (doc: AccessDraft, members: DocMember[], skip: string[], nobody: boolean): Part => ({ name: "Access list", send: () => invoke("access_publish", { draft: toPublish(doc, members), skip, reviewed: access!.reviewed, nobody }) });
   // In one step only from documents that need no review of their own; else through the draft.
   const oneStep = can("sign") && !SERVICE && loaded?.signed && !loaded.rolled_back && !loaded.previous_key && !loaded.split.length && access && !access.rolled_back && !access.previous_key && !access.newer && !access.split.length && (access.list || !access.failed.length);
   const dropMember = (key: string) => edit((d) => ({ ...d, members: d.members.filter((m) => m.key !== key) }));
   /** What is live without these keys: nothing else of the draft goes out with it. */
-  const removeNow = async (keys: string[], skip: string[]) => {
+  const removeNow = async (keys: string[], skip: string[], nobody: boolean) => {
     const [was, wasAccess] = [loaded!, access!];
     const stay = (m: DocMember) => !keys.includes(m.key);
     const doc = { ...was.doc, members: was.doc.members.filter(stay) };
-    const { rows } = await publishAll(state.servers, [...(wasAccess.list ? [accessPart(draftOf(wasAccess.list), doc.members, skip)] : []), teamPart(doc, skip, reviewed)]).catch(async (e) => {
+    const { rows } = await publishAll(state.servers, [...(wasAccess.list ? [accessPart(draftOf(wasAccess.list), doc.members, skip, nobody)] : []), teamPart(doc, skip, reviewed)]).catch(async (e) => {
       await load();
       throw e;
     });
@@ -588,10 +591,10 @@ export function Team() {
         <PublishSheet
           title={accessDirty ? (sendTeam ? "Sign and publish the team document and the access list" : "Sign and publish the access list") : "Sign and publish the team document"}
           action="Sign and publish"
-          blocked={(mustTick && !ticked) || ((mustCompare || mustCompareAccess) && !compared) || ((stale || accessStale) && !staleOk) || (needs080 && !ok080) || (accessDirty && (!checked || (checked.raised === "required" && !strictOk))) || !!notice || !!accessReview.notice}
+          blocked={(mustTick && !ticked) || ((mustCompare || mustCompareAccess) && !compared) || ((stale || accessStale) && !staleOk) || (needs080 && !ok080) || (accessDirty && (!checked || (checked.raised === "required" && !strictOk) || (left === 0 && !nobodyOk))) || !!notice || !!accessReview.notice}
           relayWarning={(r) => (hasManageEntries(draft) && !r.detail?.manage_entries ? "This relay is older than 0.8.0 and refuses this document: update it first." : accessDirty && r.detail && !("access_serial" in r.detail) ? "This relay is older than 1.0 and cannot store an access list: update it first." : null)}
           run={async (skip) => {
-            const r = await publishAll(state.servers, [...(accessDirty ? [accessPart(accessDoc!, draft.members, skip)] : []), ...(sendTeam ? [teamPart(draft, skip, reviewed)] : [])]).catch(async (e) => {
+            const r = await publishAll(state.servers, [...(accessDirty ? [accessPart(accessDoc!, draft.members, skip, nobodyOk)] : []), ...(sendTeam ? [teamPart(draft, skip, reviewed)] : [])]).catch(async (e) => {
               await load();
               throw e;
             });
@@ -611,6 +614,7 @@ export function Team() {
             setStaleOk(false);
             setOk080(false);
             setStrictOk(false);
+            setNobodyOk(false);
           }}
           warning={
             <>
@@ -635,6 +639,14 @@ export function Team() {
                 </div>
               ))}
               {checked && <StricterReview raised={checked.raised} draft={accessDoc!} members={draft.members} devices={devices} checked={strictOk} onChange={setStrictOk} />}
+              <FewKeys left={left}>
+                {left === 0 && (
+                  <label className="mt-2 flex items-start gap-2 font-semibold">
+                    <input type="checkbox" className="mt-0.5" checked={nobodyOk} onChange={(e) => setNobodyOk(e.target.checked)} />
+                    I want that no key may connect to everything.
+                  </label>
+                )}
+              </FewKeys>
               {sendTeam && <h3 className="mb-1 mt-4 text-caption font-semibold">Team document</h3>}
             </section>
           )}

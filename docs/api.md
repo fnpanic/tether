@@ -61,8 +61,10 @@ Served and cached like the policy, `ETag: "<serial>"` and `If-None-Match` → `3
 (`access::MAX_DOC`), which is also where clients stop reading. They store it with `access::accept`
 (signature, highest serial). The relay takes no part in the decision: each computer judges by its own
 copy, so a relay can hold the list back but not change it. The list is public: it shows the
-organisation's name, the number of entries, group patterns and modes; keys are hashed and names
-encrypted, so a name can be read only by somebody who has that person's public key.
+organisation's name, the number of entries, group patterns and modes, and which groups each entry may
+reach; keys are hashed and names encrypted, so a name can be read only by somebody who has that
+person's public key. The hash of a key is the same in every list, and the encrypted name shows the
+name's length ([SECURITY.md](../SECURITY.md#access-list-10)).
 
 ### `POST /api/heartbeat`
 Body (JSON, ≤ 2048 bytes, unknown fields rejected):
@@ -98,7 +100,9 @@ interval; a program that is both sends both, the report first. Tether and Tether
 the computer has, or had, an access list, and to the first relay that answers. Only while no window has sent a heartbeat for the uuid does the report fill in the other
 fields too; `last_seen` is then 0 in the admin list. How long a device and its key are kept counts from
 the newer of the two. Relays before 1.0 answer `400` (unknown field) and store
-nothing: do not send it again without `access`, that would be a window's heartbeat.
+nothing: do not send it again without `access`, that would be a window's heartbeat. The relay also takes
+an unsigned report, or one with any key for a uuid it has not met: Tether Manage ignores unsigned ones and those of a
+uuid for which two relays know different keys.
 
 **Signed heartbeats (0.7.2).** The apps sign the heartbeat like a device request
 (`Tether-Sig: device-v1 …`, below) with a key made from the machine uuid, and send its public half in

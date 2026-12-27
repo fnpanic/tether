@@ -21,10 +21,13 @@ These computers need steps 2 and 3 as well.
 3. Under **Entries to remove** tick the person's other devices too. Every app has its own entry: one that is
    forgotten keeps its access. Compare the fingerprints, because a similar name can be somebody else.
 4. Click **Remove and publish**. This takes the entries out of the team and the access list and publishes both.
+   If the window lists something else that would be published too, for example an unknown key, or warns that no key
+   for everything is left, read it before you tick the box.
 5. Check the result of every relay. A relay that did not get it still lets the technician into the
    team: publish again when it answers.
 6. Read **Still to do by hand** in the same window. It lists the computers where a known password is still
-   enough: use it for step 3.
+   enough: use it for step 3. The list rests on what the computers report through the relays, which is no proof. If
+   you do not trust the person, change every password they knew.
 7. If the person signs in with the organisation's account: disable the account there, and add its object id to
    the **Deny list** ([sign-in.md](sign-in.md)). Disabling the account alone does not close the computers.
 

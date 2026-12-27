@@ -213,7 +213,7 @@ async function main() {
   await publish("accept", [{ ...anna, scope: ["other*"] }, spare]);
   check('TetherQS reports "accept"', await reported(Q, "accept"));
   let s = await open(Q);
-  const card = await until("the card", () => Q.p.getByTestId("qs-verified").innerText({ timeout: 1000 }), 60000).catch((e) => e.message);
+  const card = await until("the card", () => Q.p.getByTestId("qs-request-text").innerText({ timeout: 1000 }), 60000).catch((e) => e.message);
   check("outside the area: the card names the person and says so", card.includes("Verified: Anna Berg, Example IT") && card.includes("This computer is not in this person's area."), card.replace(/\n/g, " "));
   await sleep(4000);
   check("outside the area: no picture before Accept", !(await picture(s)) && (await Q.clients())[0]?.authorized === false);

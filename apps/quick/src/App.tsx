@@ -463,7 +463,6 @@ function Verified({ c }: { c: Client }) {
         <ShieldCheck size={14} className="mt-0.5 shrink-0" />
         <span className="min-w-0 break-words">{t("verified", c.verified)}</span>
       </div>
-      {!c.verified.in_area && !c.authorized && <div className="text-warn">{t("verified.area")}</div>}
     </div>
   );
 }
@@ -494,7 +493,8 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
       <div data-testid="qs-request-text" role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
         <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
         <span>
-          <b className="font-semibold">{c.name || t("name.someone")}</b> {t(c.verified ? "ask.verified" : "ask", { id: formatId(c.peer_id), what })}
+          <b className="font-semibold">{c.verified ? t("verified", c.verified) : c.name || t("name.someone")}</b> {t(c.verified ? "ask.verified" : "ask", { id: formatId(c.peer_id), what })}
+          {c.verified && !c.verified.in_area && <b className="font-semibold"> {t("verified.area")}</b>}
         </span>
       </div>
       <p className="mt-2 text-footnote text-muted">

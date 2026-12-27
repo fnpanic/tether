@@ -79,11 +79,11 @@ const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
     ]
   : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
-// The access list (access_load): `?access` a live one with a key no entry has, computers of 1.0 that
+// The access list (access_load; `?access=ahead`: a computer reports a newer one): `?access` a live one with a key no entry has, computers of 1.0 that
 // report it, and a second relay older than 1.0; without it there is none.
 const withAccess = mockQuery.has("access");
 let accessList: any = null;
-if (withAccess) devices.slice(0, 4).forEach((d, i) => Object.assign(d, { version: "1.0.0", access: i < 3 ? { serial: i < 2 ? 2 : 1, mode: i ? "off" : "accept", last_seen: d.last_seen } : null }));
+if (withAccess) devices.slice(0, 4).forEach((d, i) => Object.assign(d, { version: "1.0.0", access: i < 3 ? { serial: !i && mockQuery.get("access") === "ahead" ? 9 : i < 2 ? 2 : 1, mode: i ? "off" : "accept", last_seen: d.last_seen } : null }));
 
 // Session audit log (audit_all): one remote session with an upload, one file-transfer session
 // still open, both relays logged the first connect (deduplicated by nonce), an IP whitelist alarm.

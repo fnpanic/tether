@@ -123,6 +123,15 @@ export function accessChanges(from: AccessView | null, to: AccessDraft, members:
   return [...out.filter((c) => c.risk), ...out.filter((c) => !c.risk)];
 }
 
+/** What removing `keys` publishes besides: the list goes out with the entries and names of the team document. */
+export function alsoPublished(list: AccessView, members: Pick<DocMember, "key" | "name">[], keys: string[], fp: (key: string) => string): TeamChange[] {
+  const rest = { ...list, staff: list.staff.filter((s) => !s.key || !keys.includes(s.key)) };
+  return accessChanges(rest, draftOf(rest), members, fp);
+}
+
+/** Keys that may connect to everything; null: no computer accepts only listed staff, so it does not matter. */
+export const keysForAll = (d: { rules: AccessRule[]; staff: { scope: string[] }[] }) => (d.rules.some((r) => r.mode === "required") ? d.staff.filter((s) => s.scope.includes("*")).length : null);
+
 /** What the computers report through the relays: the process that lets sessions in tells which list it applies. */
 export function reported(devices: Device[], serial: number) {
   const old = devices.filter((d) => !enforces(d));
@@ -134,8 +143,8 @@ export function reported(devices: Device[], serial: number) {
     old,
     /** Another list, or none yet. */
     behind: able.filter((d) => (d.access?.serial ?? 0) < serial).length,
-    /** The highest serial a computer has: above the relays' when those lost theirs. */
-    highest: devices.reduce((n, d) => Math.max(n, d.access?.serial ?? 0), 0),
+    /** A newer list than the relays': those lost theirs, or the report is made up. */
+    ahead: devices.filter((d) => (d.access?.serial ?? 0) > serial),
   };
 }
 

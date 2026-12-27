@@ -318,10 +318,16 @@ What it does not do:
 - The key file of the technician's app is not in the operating system's credential store. Malware on that PC can
   use or copy it; the entry must then be removed and the app get a new key.
 - An administrator of a host can have left other ways in.
-- What hosts report about the list (Tether Manage, **Devices**) comes through the relays and is not evidence.
-- The list is public. It shows the organisation's name, the number of entries, group patterns and strictness. Keys are hashed
+- What hosts report about the list (Tether Manage, **Devices**) comes through the relays and is not evidence. Tether Manage
+  counts a report only if it is signed and no relay knows another key for that computer, but anybody can report a made-up
+  computer with an own key.
+- The list is public. It shows the organisation's name, the number of entries, group patterns and strictness, and for each
+  entry its groups. Keys are hashed
   and names encrypted with a key derived from the person's public key, so only who has that public key can read the
-  name: a computer the person connects to, or an administrator.
+  name: a computer the person connects to, or an administrator. The hash has no salt and stays the same from list to list:
+  who keeps copies sees when an entry came, changed or went. The encrypted name is as long as the name plus 16 bytes. A
+  computer that knows a technician's key can look up that person's whole area, with the names of other customers' groups.
+  Use numbers instead of customer names for groups if that matters.
 
 ### Tether Manage as a service (0.8.0)
 

@@ -66,7 +66,7 @@ export function requestText(c: CmClient, id: string): string {
         : c.port_forward
           ? t("cm.ask.network", { target: c.port_forward })
           : t("cm.ask.screen");
-  if (c.verified) return t("cm.ask.verified", { name: c.name, id, what });
+  if (c.verified) return t("cm.ask.verified", { who: t("cm.verified", c.verified), id, what }) + (c.verified.in_area ? "" : ` ${t("cm.verified.area")}`);
   return c.name ? t("cm.ask", { name: c.name, id, what }) : t("cm.ask.noname", { id, what });
 }
 

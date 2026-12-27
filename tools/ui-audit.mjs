@@ -40,6 +40,11 @@ const btn = async (p, name) => {
   if (!(await b.isVisible()) && (await handle.isVisible())) await handle.click();
   await b.click({ timeout: CLICK });
 };
+/** What is read out when a listed person asks: who it is, and that the computer is not in their area. */
+const saysWho = async (p, inArea) => {
+  const s = await p.getByRole("alert").filter({ hasText: "Anna Berg" }).innerText({ timeout: CLICK });
+  if (!/(Verified|Geprüft): Anna Berg, /.test(s) || inArea === /(not in this person's area|nicht zum Bereich dieser Person)/.test(s)) throw new Error(`the alert says: ${s}`);
+};
 const txt = (p, re) => p.getByText(re).first().click({ timeout: CLICK });
 
 /** Desktop: an event from the backend, sent through the mock. */
@@ -171,7 +176,7 @@ const APPS = {
         return [
           ["cm", "cm", cm()],
           ["cm-second", "cm", cm(), { act: (p) => p.locator("button", { hasText: /@/ }).nth(1).click() }],
-          ...["in", "out"].map((v) => [`cm-verified-${v}`, "cm", cm(`?verified=${v}`), { act: (p) => p.getByTestId("cm-verified").waitFor({ timeout: CLICK }) }]),
+          ...["in", "out"].map((v) => [`cm-verified-${v}`, "cm", cm(`?verified=${v}`), { act: async (p) => { await p.getByTestId("cm-verified").waitFor({ timeout: CLICK }); await saysWho(p, v === "in"); } }]),
           ["cm-chat", "cm", cm(), { act: async (p) => { await p.locator("button", { hasText: /@/ }).nth(1).click(); await p.getByRole("radio").nth(1).click(); } }],
           ["cm-message", "cm", cm(), { act: emitMock("cm", "chat", { id: 2, text: "Hi, I am connecting now. " + "z".repeat(200) }) }],
           ["cm-consent", "cm", cm(), { act: emitMock("cm", "record_consent_request", { conn_id: 2, peer_name: LONG, text: "The technician wants to record this session. Allow?" }) }],
@@ -240,7 +245,7 @@ const APPS = {
         ["request", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: LONG })] }) }],
         ["request-plain", "quick", "/", { state: qstate({ clients: [qclient(1, { authorized: false, name: "Thomas Example" })] }, { approve_mode: "both" }) }],
         ...[true, false].flatMap((in_area) => [false, true].map((authorized) => [`${authorized ? "session" : "request"}-verified-${in_area ? "in" : "out"}`, "quick", "/",
-          { state: qstate({ clients: [qclient(1, { authorized, name: "Anna Berg", verified: { name: "Anna Berg", org: LONG.slice(0, 64), in_area } })] }), act: (p) => p.getByTestId("qs-verified").waitFor({ timeout: CLICK }) }])),
+          { state: qstate({ clients: [qclient(1, { authorized, name: "Anna Berg", verified: { name: "Anna Berg", org: LONG.slice(0, 64), in_area } })] }), act: async (p) => { await p.getByTestId("qs-verified").waitFor({ timeout: CLICK }); if (!authorized) await saysWho(p, in_area); } }])),
         ["request-update-mac", "quick", "/", { state: qstate({ mac: { screen: true, accessibility: false }, clients: [qclient(1, { authorized: false })] }, {}, { available: "0.5.27" }) }],
         ["session", "quick", "/", { state: qstate({ clients: [qclient(1, { name: LONG })] }) }],
         ["session-contrast", "quick", "/", { contrast: true, state: qstate({ clients: [qclient(1, { name: LONG }), qclient(2, { audio: false })] }), expect: contrast }],
@@ -304,6 +309,10 @@ const APPS = {
       // The access list: started from nothing, no computer refused; a list with an unknown key, reports and an older relay.
       ["access-none", "manage", "/", { page: "Team", act: (p) => btn(p, "Set up an access list") }],
       ["access", "manage", "/?access", { page: "Team", act: async (p) => { const c = p.getByText(/^Reported by 2 of 6 computers/); await c.waitFor({ timeout: CLICK }); await p.getByText("Unknown key").waitFor({ timeout: CLICK }); await p.getByText(/^Anna Berger: no use at a relay seen/).waitFor({ timeout: CLICK }); await p.getByRole("heading", { name: "Who may connect to which computer" }).scrollIntoViewIfNeeded(); } }],
+      // Whoever reaches a relay can send such a report: the computers are named.
+      ["access-ahead", "manage", "/?access=ahead", { page: "Team", act: async (p) => { const a = p.getByRole("alert").filter({ hasText: "1 computer reports access list serial 9" }); await a.getByText("Show 1 computer").click({ timeout: CLICK }); await a.scrollIntoViewIfNeeded(); } }],
+      // Nobody with everything is left: a tick of its own.
+      ["access-nobody", "manage", "/?access&signed", { page: "Team", act: async (p) => { const d = p.getByRole("dialog"), go = d.getByRole("button", { name: /^Sign and publish · 2/ }); await btn(p, "Change what Anna Berger may connect to"); await d.getByRole("radio", { name: "No computer" }).click({ timeout: CLICK }); await btn(p, "Use this"); await p.getByLabel("Tether, all others: who gets in").selectOption("required", { timeout: CLICK }); await btn(p, "Sign and publish…"); await d.getByRole("checkbox", { name: /I checked these points/ }).check({ timeout: CLICK }); await d.getByText(/no key may connect to everything, while/).waitFor({ timeout: CLICK }); if (await go.isEnabled()) throw new Error("locks everybody out without the tick"); await d.getByRole("checkbox", { name: /I want that no key/ }).check({ timeout: CLICK }); if (!(await go.isEnabled())) throw new Error("does not publish with the tick"); } }],
       ["access-rules", "manage", "/?access", { page: "Team", act: async (p) => { await p.getByLabel("Group of Tether computers with an own line").fill("servers*"); await btn(p, "Own line"); await p.getByLabel("Tether, group servers*: who gets in").selectOption("required", { timeout: CLICK }); await p.getByLabel("Tether, group servers*: who gets in").scrollIntoViewIfNeeded(); } }],
       ["access-contrast", "manage", "/?access", { page: "Team", contrast: true, act: async (p) => { await p.getByText("Unknown key").waitFor({ timeout: CLICK }); await p.getByRole("heading", { name: "Who may connect to which computer" }).scrollIntoViewIfNeeded(); }, expect: contrast }],
       ["access-area", "manage", "/?access", { page: "Team", act: async (p) => { await btn(p, "Change what Ben Kraus may connect to"); await p.getByRole("dialog").getByText(/^Covers now: front-desk \(1\); together 1 computer\./).waitFor({ timeout: CLICK }); } }],
@@ -312,7 +321,7 @@ const APPS = {
       ["access-publish-result", "manage", "/?access&signed", { page: "Team", act: async (p) => { const d = p.getByRole("dialog"); await btn(p, "Change what Ben Kraus may connect to"); await d.getByRole("radio", { name: "No computer" }).click({ timeout: CLICK }); await btn(p, "Use this"); await btn(p, "Sign and publish…"); await d.getByRole("button", { name: /^Sign and publish · 2/ }).click({ timeout: CLICK }); await d.getByText(/Access list: Not found/).waitFor({ timeout: CLICK }); } }],
       ["access-new-key", "manage", "/", { page: "Team", act: async (p) => { const d = p.getByRole("dialog"), go = d.getByRole("button", { name: /^Sign and publish · 2/ }); await btn(p, "Set up an access list"); await btn(p, "Change what Ben Kraus may connect to"); await d.getByRole("radio", { name: "Everything" }).click({ timeout: CLICK }); await btn(p, "Use this"); await btn(p, "Sign and publish…"); await d.getByText(/Ben Kraus, key .*may connect to: Everything/).waitFor({ timeout: CLICK }); if (await go.isEnabled()) throw new Error("publishes without the comparison"); await d.getByRole("checkbox", { name: /I compared the fingerprint/ }).check({ timeout: CLICK }); if (!(await go.isEnabled())) throw new Error("does not publish with the tick"); } }],
       ["access-remove", "manage", "/?access&signed", { page: "Team", act: async (p) => { await btn(p, "Remove Ben Kraus"); await p.getByRole("dialog").getByText("Still to do by hand").waitFor({ timeout: CLICK }); } }],
-      ["access-removed", "manage", "/?access&signed", { page: "Team", act: async (p) => { await btn(p, "Remove Ben Kraus"); const d = p.getByRole("dialog"); await d.getByRole("button", { name: /^Remove and publish/ }).click({ timeout: CLICK }); await d.getByText(/Access list: Not found/).waitFor({ timeout: CLICK }); await d.getByText("Still to do by hand").waitFor({ timeout: CLICK }); if (await p.getByRole("button", { name: "Change what Ben Kraus may connect to", includeHidden: true }).count()) throw new Error("still on the page"); } }],
+      ["access-removed", "manage", "/?access&signed", { page: "Team", act: async (p) => { await btn(p, "Remove Ben Kraus"); const d = p.getByRole("dialog"), go = d.getByRole("button", { name: /^Remove and publish · 2/ }); await go.waitFor({ timeout: CLICK }); await d.getByText(/^Unknown key .* is dropped/).waitFor({ timeout: CLICK }); if (await go.isEnabled()) throw new Error("drops the unknown key without the tick"); await d.getByRole("checkbox", { name: /I read this/ }).check({ timeout: CLICK }); await go.click({ timeout: CLICK }); await d.getByText(/Access list: Not found/).waitFor({ timeout: CLICK }); await d.getByText("Still to do by hand").waitFor({ timeout: CLICK }); if (await p.getByRole("button", { name: "Change what Ben Kraus may connect to", includeHidden: true }).count()) throw new Error("still on the page"); } }],
       ["access-devices", "manage", "/?access", { page: "Devices", act: (p) => p.getByText(/access list 2 reported by 2 of 6/).waitFor({ timeout: CLICK }) }],
       ["custom-new", "manage", "/", { page: "Custom apps", act: (p) => btn(p, "New custom app") }],
       ["diag-created", "manage", "/", { page: "Diagnostics", act: async (p) => { const t = p.locator("main input, main textarea").first(); await t.fill(LONG); await btn(p, "Create ticket"); } }],

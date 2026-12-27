@@ -120,11 +120,15 @@ fn only_removes(before: &AccessList, d: &Draft) -> bool {
 
 /// What has to be true before computers refuse everybody who is not listed: otherwise the
 /// organisation can lock itself out. `everywhere`: every relay serves `before` and gets the new
-/// list. Taking somebody off is never held up by it.
-fn check_required(before: Option<&AccessList>, d: &Draft, everywhere: bool) -> R<()> {
+/// list. Taking somebody off is never held up by it, but when nobody with everything is left the
+/// admin has to have said so (`nobody`).
+fn check_required(before: Option<&AccessList>, d: &Draft, everywhere: bool, nobody: bool) -> R<()> {
     let all = d.staff.iter().filter(|p| p.scope.iter().any(|s| s == "*")).count();
     if all < SPARE && d.rules.iter().any(|r| r.mode == Mode::Required) && !before.is_some_and(|b| only_removes(b, d)) {
         return Err(format!("Not published: “Only listed staff” needs at least {SPARE} keys that may connect to everything (there {}). Keep one of them on a spare PC in a safe: if the only one is lost, nobody gets in.", if all == 1 { "is 1".into() } else { format!("are {all}") }));
+    }
+    if all == 0 && !nobody && d.rules.iter().any(|r| r.mode == Mode::Required) {
+        return Err("Not published: no key may connect to everything after this, while some computers accept only listed staff. Confirm that in the review first.".into());
     }
     if raised(before.map_or(&[], |b| &b.rules), &d.rules) == Mode::Required && !everywhere {
         return Err("Not published: before computers accept only listed staff, every relay must serve the present access list, and none may be left out. Publish the list with a milder setting to every relay first, and check who still connects unverified.".into());
@@ -142,12 +146,13 @@ pub fn access_check(draft: Draft, rules: Vec<Rule>) -> R<Value> {
 
 /// Signs the list (serial and time are set here) and publishes it to every relay but those in
 /// `skip`, then reads each one back. `reviewed`: from `access_load`, what the changes were compared with.
+/// `nobody`: the admin confirmed that no key for everything is left (`check_required`).
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn access_publish(app: State<'_, App>, draft: Draft, skip: Option<Vec<String>>, reviewed: Vec<(u64, String)>) -> R<Value> {
-    publish(&app, draft, skip, reviewed).await
+pub async fn access_publish(app: State<'_, App>, draft: Draft, skip: Option<Vec<String>>, reviewed: Vec<(u64, String)>, nobody: Option<bool>) -> R<Value> {
+    publish(&app, draft, skip, reviewed, nobody == Some(true)).await
 }
 
-pub(crate) async fn publish(app: &App, draft: Draft, skip: Option<Vec<String>>, reviewed: Vec<(u64, String)>) -> R<Value> {
+async fn publish(app: &App, draft: Draft, skip: Option<Vec<String>>, reviewed: Vec<(u64, String)>, nobody: bool) -> R<Value> {
     let admin = app.admin_key()?;
     let live = relays(app).await?;
     let found: Vec<&Found> = live.iter().filter_map(|(_, r)| r.as_ref().ok()?.as_ref()).collect();
@@ -163,7 +168,7 @@ pub(crate) async fn publish(app: &App, draft: Draft, skip: Option<Vec<String>>, 
     }
     let (to, left) = app.chosen(&skip)?;
     let everywhere = left.is_empty() && before.is_some_and(|b| live.iter().all(|(_, r)| matches!(r, Ok(Some(f)) if f.hash == b.hash)));
-    check_required(before.map(|b| &b.list), &draft, everywhere)?;
+    check_required(before.map(|b| &b.list), &draft, everywhere, nobody)?;
     let serial = next_serial(before.map(|b| b.list.serial), "access list")?;
     let raw = Draft { serial, issued_at: api::now(), ..draft }.sign(&admin)?;
     let (doc, hash) = (&raw, &proposals::sha256_hex(&raw));
@@ -265,7 +270,7 @@ mod tests {
         serde_json::from_value(run(load(a, &[])).unwrap()["reviewed"].take()).unwrap()
     }
     fn go(a: &App, d: Draft, skip: Option<Vec<String>>) -> R<Value> {
-        run(publish(a, d, skip, seen(a)))
+        run(publish(a, d, skip, seen(a), false))
     }
 
     #[test]
@@ -290,6 +295,9 @@ mod tests {
         let less = DraftStaff { scope: vec!["acme*".into()], ..spare.clone() };
         assert!(go(&a, draft(&[&anna, &less], Mode::Required), None).unwrap_err().contains("at least 2 keys"));
         go(&a, draft(&[&spare], Mode::Required), None).unwrap();
+        // The last one too, but not by accident.
+        assert!(go(&a, draft(&[], Mode::Required), None).unwrap_err().contains("no key may connect to everything"));
+        run(publish(&a, draft(&[], Mode::Required), None, seen(&a), true)).unwrap();
         // Everybody locked out: milder settings are never held up.
         go(&a, draft(&[], Mode::Off), Some(vec![r2])).unwrap();
     }
@@ -336,7 +344,7 @@ mod tests {
         let l = run(load(&a, &[])).unwrap();
         assert_eq!((l["list"]["staff"][0]["key"].is_null(), l["split"][0]["server"].as_str(), l["reviewed"].as_array().unwrap().len()), (true, Some(r2.as_str()), 2));
         let one = vec![seen(&a)[0].clone()];
-        assert!(run(publish(&a, draft(&[], Mode::Off), None, one)).unwrap_err().contains("not the one you reviewed"));
+        assert!(run(publish(&a, draft(&[], Mode::Off), None, one, false)).unwrap_err().contains("not the one you reviewed"));
         assert_eq!(go(&a, draft(&[&anna], Mode::Accept), None).unwrap()["serial"], 5);
         // Both relays restored from a backup: this PC's copy is the base, above it the next serial.
         for f in [&f1, &f2] {

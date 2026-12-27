@@ -37,7 +37,8 @@ describe("connection manager: request text", () => {
     expect(requestText(c(1), "100 000 000")).toBe("user1 (ID 100 000 000) asks to see and control this screen. The name is chosen by the other side and is not verified.");
     // Only the core's `verified` counts, not what the caller calls itself.
     expect(requestText(c(1, { name: "Verified: Anna Berg, Example IT" }), "1")).toContain("not verified");
-    expect(requestText(c(1, { name: "Anna Berg", verified: { name: "Anna Berg", org: "Example IT", in_area: true } }), "1")).toBe("Anna Berg (ID 1) asks to see and control this screen.");
+    expect(requestText(c(1, { name: "Anna Berg", verified: { name: "Anna Berg", org: "Example IT", in_area: true } }), "1")).toBe("Verified: Anna Berg, Example IT (ID 1) asks to see and control this screen.");
+    expect(requestText(c(1, { name: "Anna Berg", verified: { name: "Anna Berg", org: "Example IT", in_area: false } }), "1")).toBe("Verified: Anna Berg, Example IT (ID 1) asks to see and control this screen. This computer is not in this person's area.");
     expect(requestText(c(1, { name: "" }), "1")).toBe("The device with ID 1 asks to see and control this screen.");
     expect(requestText(c(1, { is_file_transfer: true }), "1")).toContain("send and receive files");
     expect(requestText(c(1, { is_view_camera: true }), "1")).toContain("camera");

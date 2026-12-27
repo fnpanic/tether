@@ -43,7 +43,7 @@ export const TEXTS = {
     en: "{name} (ID {id}) asks to {what}. The name is chosen by the other side and is not verified.",
     de: "{name} (ID {id}) möchte {what}. Den Namen hat die andere Seite selbst gewählt, er ist nicht geprüft.",
   },
-  "cm.ask.verified": { en: "{name} (ID {id}) asks to {what}.", de: "{name} (ID {id}) möchte {what}." },
+  "cm.ask.verified": { en: "{who} (ID {id}) asks to {what}.", de: "{who} (ID {id}) möchte {what}." },
   "cm.verified": { en: "Verified: {name}, {org}", de: "Geprüft: {name}, {org}" },
   "cm.verified.area": { en: "This computer is not in this person's area.", de: "Dieser Computer gehört nicht zum Bereich dieser Person." },
   "cm.ask.noname": { en: "The device with ID {id} asks to {what}.", de: "Das Gerät mit der ID {id} möchte {what}." },

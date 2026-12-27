@@ -1,10 +1,10 @@
 // Team: who may connect to which computer (lib/access.ts): areas, strictness, what the computers
 // report, and removing a technician from the team and the access list in one step.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useApp } from "../App";
 import { ago, host, invoke, SERVICE, SIGN_ON_PC, visible, type Device, type RelayResult } from "../lib/ipc";
-import { alike, area, areaText, ENFORCES, enforces, KIND_TEXT, MODES, MODE_TEXT, patternProblem, reported, type AccessDraft, type AccessLoaded, type AccessRule, type Mode } from "../lib/access";
+import { alike, alsoPublished, area, areaText, draftOf, ENFORCES, enforces, KIND_TEXT, keysForAll, MODES, MODE_TEXT, patternProblem, reported, toPublish, type AccessDraft, type AccessLoaded, type AccessRule, type Mode } from "../lib/access";
 import type { DocMember } from "../lib/teamdoc";
 import { PublishSheet } from "./publish";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, Segmented, Select, Sub, Table, TextField } from "./ui";
@@ -273,16 +273,19 @@ export function AccessCard({
           <div>
             <p>
               Reported by {report.done} of {computers(report.of)}, as the relays pass it on.
-              {report.behind > 0 && ` ${report.behind} have an older list or none, or did not report yet.`}
+              {report.behind > 0 && ` ${report.behind} have an older list or none, or sent no signed report yet.`}
               {report.old.length > 0 && ` ${report.old.length} run a version before ${ENFORCES} and check nothing.`}
             </p>
             <DeviceIds devices={report.old} />
           </div>
         )}
-        {report && report.highest > list.serial && (
-          <p className="text-warn" role="alert">
-            A computer reports access list serial {report.highest}, newer than the relays serve. A relay may have been restored from a backup, or another key holder's publish got lost. Publish from the PC that published last: computers ignore a list with a lower serial.
-          </p>
+        {report && report.ahead.length > 0 && (
+          <div className="text-warn" role="alert">
+            <p>
+              {computers(report.ahead.length)} {report.ahead.length === 1 ? "reports" : "report"} access list serial {Math.max(...report.ahead.map((d) => d.access!.serial))}, newer than the relays serve. The report may be made up: whoever reaches a relay can send one. If you know a computer below, a relay may have been restored from a backup, or another key holder's publish got lost: then publish from the PC that published last, because computers ignore a list with a lower serial.
+            </p>
+            <DeviceIds devices={report.ahead} />
+          </div>
         )}
         {loaded.rolled_back && <p className="select-text text-warn">{loaded.rolled_back}</p>}
         {loaded.previous_key && <p className="text-warn">This list was signed with a previous admin key. Check every entry, then sign and publish it with the present key.</p>}
@@ -387,6 +390,19 @@ export function AccessCard({
   );
 }
 
+/** Whether the organisation can lock itself out, for the list as it is published. */
+export function FewKeys({ left, children }: { left: number | null; children?: ReactNode }) {
+  if (left === null || left > 1) return null;
+  return (
+    <div className="mt-3 text-caption text-warn" data-testid="few-keys">
+      <p>
+        <Badge tone="warn">warning</Badge> After this, {left ? "only one key" : "no key"} may connect to everything, while some computers accept only listed staff. {left ? "Add another one soon: if it is lost, nobody gets in." : "Nobody gets into those that are in nobody's area."}
+      </p>
+      {children}
+    </div>
+  );
+}
+
 /** What a stricter list means, before it is signed. `raised`: the strictest mode it newly asks for. */
 export function StricterReview({ raised, draft, members, devices, checked, onChange }: { raised: Mode; draft: AccessDraft; members: DocMember[]; devices: Device[] | null; checked: boolean; onChange: (v: boolean) => void }) {
   const bundle = useApp().live?.bundle ?? null;
@@ -432,7 +448,8 @@ export function RemoveTechnician({
   list: AccessLoaded["list"];
   fp: (key: string) => string;
   devices: Device[] | null;
-  run: (keys: string[], skip: string[]) => Promise<RelayResult[]>;
+  /** `nobody`: confirmed that no key for everything is left. */
+  run: (keys: string[], skip: string[], nobody: boolean) => Promise<RelayResult[]>;
   /** Takes the entry out of the draft only, for example to add the person's new key. */
   draftOnly: () => void;
   onClose: () => void;
@@ -441,15 +458,20 @@ export function RemoveTechnician({
   const [keys, setKeys] = useState([member.key]);
   const strict = (d: Device) => enforces(d) && (d.access?.mode === "accept" || d.access?.mode === "required");
   const open = devices?.filter((d) => !strict(d)) ?? [];
-  const left = list?.staff.filter((s) => s.key && !keys.includes(s.key) && s.scope.includes("*")).length ?? 0;
+  const left = list && keysForAll(toPublish(draftOf(list), members.filter((m) => !keys.includes(m.key))));
+  const also = list ? alsoPublished(list, members, keys, fp) : [];
+  // A tick covers only what it was set for.
+  const confirm = also.length || left === 0 ? JSON.stringify([left, also]) : "";
+  const [ticked, setTicked] = useState("");
   const todo = (
     <div className="mt-4 text-caption">
       <h3 className="mb-1 font-semibold">Still to do by hand</h3>
       <ul className="list-disc pl-5">
         <li>
           Change the passwords this person knew{" "}
-          {devices ? (open.length ? `on ${open.length} of ${computers(devices.length)}: they run a version before ${ENFORCES}, or let in everybody who knows the password.` : "where you can. No computer reports that the password alone is enough.") : "on every computer that lets in everybody who knows the password. The device list could not be read."}
+          {devices ? (open.length ? `on ${open.length} of ${computers(devices.length)}: they run a version before ${ENFORCES}, let in everybody who knows the password, or did not report reliably.` : "where you can. No computer reports that the password alone is enough.") : "on every computer that lets in everybody who knows the password. The device list could not be read."}
           <DeviceIds devices={open} />
+          {devices && <Sub>This rests on what the computers report through the relays, which is no proof. A report that is not signed, or for which two relays know different keys, does not count.</Sub>}
         </li>
         <li>If the person signs in with the organisation's account: disable it there, and add its object id to the deny list.</li>
         <li>If the person had a copy of Tether Manage's keys, they can still sign: the admin key has to be replaced.</li>
@@ -460,9 +482,9 @@ export function RemoveTechnician({
     <PublishSheet
       title={`Remove ${visible(member.name)}`}
       action="Remove and publish"
-      blocked={!keys.length}
+      blocked={!keys.length || ticked !== confirm}
       onClose={onClose}
-      run={(skip) => run(keys, skip)}
+      run={(skip) => run(keys, skip, left === 0)}
       after={() => todo}
       warning={<p className="text-caption text-muted">A relay that does not get this keeps the old entries: publish again when it answers. Other changes on this page are not published with it.</p>}
     >
@@ -482,10 +504,23 @@ export function RemoveTechnician({
           ? `The keys stop working at the relays at once. Computers from version ${ENFORCES} treat them as a stranger's as soon as they have the new access list, normally within 15 minutes, and end a running session that no longer meets their setting.`
           : "The keys stop working at the relays. There is no access list, so this does not change who can connect to a computer: that needs new passwords."}
       </p>
-      {list?.rules.some((r) => r.mode === "required") && left < 2 && (
-        <p className="mt-2 text-caption text-warn">
-          <Badge tone="warn">warning</Badge> After this, {left ? "only one key" : "no key"} may connect to everything, while some computers accept only listed staff. Add another one soon.
-        </p>
+      {also.length > 0 && (
+        <div className="mt-3 text-caption text-warn">
+          <p>The access list and the team document do not fit together. This is published too:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {also.map((c) => (
+              <li key={c.text} className="break-words">{visible(c.text.replace(/`/g, ""))}</li>
+            ))}
+          </ul>
+          <p className="mt-1">If one of them is a colleague, cancel and add the key entry first.</p>
+        </div>
+      )}
+      <FewKeys left={left} />
+      {confirm && (
+        <label className="mt-2 flex items-start gap-2 text-caption font-semibold text-warn">
+          <input type="checkbox" className="mt-0.5" checked={ticked === confirm} onChange={(e) => setTicked(e.target.checked ? confirm : "")} />
+          I read this and want to publish it all the same.
+        </label>
       )}
       {todo}
       <p className="mt-3 text-caption text-muted">

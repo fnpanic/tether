@@ -209,7 +209,8 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
                 <ShieldCheck size={14} className="mt-0.5 shrink-0" />
                 <span className="min-w-0 break-words">{t("cm.verified", c.verified)}</span>
               </div>
-              {!c.verified.in_area && <div className="text-warn">{t("cm.verified.area")}</div>}
+              {/* While it asks, the alert below says so: it is read out. */}
+              {!c.verified.in_area && c.authorized && <div className="text-warn">{t("cm.verified.area")}</div>}
             </div>
           )}
         </div>

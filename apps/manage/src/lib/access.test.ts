@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accessChanges, alike, area, draftOf, matches, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
+import { accessChanges, alike, alsoPublished, area, draftOf, keysForAll, matches, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
 import type { Device } from "./ipc";
 
 const members = [{ name: "Anna Berg", key: "a" }, { name: "Ben Kraus", key: "b" }];
@@ -53,7 +53,23 @@ test("another key under the same name, a new name for a key, the organisation an
 test("what the computers report: old ones enforce nothing, a higher serial than the relays' shows", () => {
   const d = (version: string, serial?: number) => ({ version, ...(serial != null && { access: { serial, mode: "accept", last_seen: 1 } }) }) as Device;
   const r = reported([d("0.8.0"), d("1.0.0", 3), d("1.0.1", 4), d("1.0.0", 2), d("1.0.0")], 3);
-  assert.deepEqual([r.of, r.done, r.old.length, r.behind, r.highest], [5, 2, 1, 2, 4]);
+  assert.deepEqual([r.of, r.done, r.old.length, r.behind, r.ahead.map((x) => x.version)], [5, 2, 1, 2, ["1.0.1"]]);
+});
+
+test("a removal names what else goes out with it: entries without a team key, other names", () => {
+  const fp = (k: string) => `FP-${k}`;
+  const from = list();
+  from.staff.push({ k: "kb", key: "b", name: "Ben", scope: ["*"] });
+  assert.deepEqual(alsoPublished(from, members, ["b"], fp).map((c) => c.text), ["Unknown key `kx` (Everything) is dropped: no key entry of the team has it"]);
+  assert.deepEqual(alsoPublished(from, members, ["a"], fp).map((c) => c.text), ["Ben → Ben Kraus: the name on the Accept card, key `FP-b`", "Unknown key `kx` (Everything) is dropped: no key entry of the team has it"]);
+  assert.deepEqual(alsoPublished({ ...from, staff: [from.staff[0], from.staff[2]] }, members, ["b"], fp), []);
+});
+
+test("keys for everything count only where a computer accepts listed staff alone", () => {
+  const strict = [{ profile: "technician", groups: ["servers*"], mode: "required" as const }];
+  assert.equal(keysForAll({ rules: list().rules, staff: [] }), null);
+  assert.equal(keysForAll({ rules: strict, staff: [] }), 0);
+  assert.equal(keysForAll({ rules: strict, staff: [{ scope: ["acme"] }, { scope: ["*"] }] }), 1);
 });
 
 test("other entries of the same person", () => {

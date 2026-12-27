@@ -205,32 +205,35 @@ pub fn unconfigured_hosts(servers: &[String], bundles: &[&Bundle]) -> Vec<String
 /// Device lists of several relays merged by `uuid`, newest `last_seen` wins (a client heartbeats to
 /// whichever relay it uses; docs/relay-ha.md). A row whose device signs its heartbeats (`key`) stays
 /// ahead of an unsigned one from a relay that does not know that key, as long as the relays keep it.
+/// The report about the access list (`access`) counts only when it is signed with the key of the row
+/// that stays and no relay knows another key for the uuid: anybody can send one with an own key to a
+/// relay that has not met the device. Else it is left out, as if the device had not reported.
 pub fn merge_devices(lists: impl IntoIterator<Item = Vec<Value>>) -> Vec<Value> {
-    let mut by: BTreeMap<String, Value> = BTreeMap::new();
+    let mut by: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for d in lists.into_iter().flatten() {
-        let Some(uuid) = d["uuid"].as_str().map(str::to_owned) else { continue };
-        let rank = |d: &Value, seen: &Value| seen.as_u64().unwrap_or(0) + if d["key"].as_str().is_some_and(|k| !k.is_empty()) { 7 * 86_400 } else { 0 };
-        let Some(o) = by.get_mut(&uuid) else {
-            by.insert(uuid, d);
-            continue;
-        };
-        // The process that lets sessions in reports its access list by itself, maybe to another relay.
-        let (newer, report) = (rank(o, &o["last_seen"]) < rank(&d, &d["last_seen"]), rank(o, &o["access"]["last_seen"]) < rank(&d, &d["access"]["last_seen"]));
-        let access = if o["access"].is_null() || (report && !d["access"].is_null()) { d["access"].clone() } else { o["access"].clone() };
-        if newer {
-            *o = d;
-        }
-        if !access.is_null() {
-            o["access"] = access;
+        if let Some(uuid) = d["uuid"].as_str() {
+            by.entry(uuid.to_owned()).or_default().push(d);
         }
     }
-    // 0: so far only that process was heard, the app itself not.
+    let key = |d: &Value| d["key"].as_str().unwrap_or_default().to_owned();
+    let seen = |d: &Value| d["last_seen"].as_u64().unwrap_or(0);
+    let rank = |d: &Value| seen(d) + if key(d).is_empty() { 0 } else { 7 * 86_400 };
     by.into_values()
-        .map(|mut d| {
-            if let Some(t) = d["access"]["last_seen"].as_u64().filter(|t| *t > d["last_seen"].as_u64().unwrap_or(0)) {
-                d["last_seen"] = t.into();
+        .filter_map(|rows| {
+            let mut d = rows.iter().reduce(|a, b| if rank(b) > rank(a) { b } else { a })?.clone();
+            let own = key(&d);
+            let one_key = !own.is_empty() && rows.iter().map(key).all(|k| k.is_empty() || k == own);
+            // The process that lets sessions in reports by itself, maybe to another relay than the window.
+            let access = rows.iter().filter(|r| one_key && key(r) == own).map(|r| &r["access"]).max_by_key(|a| seen(a)).cloned().unwrap_or_default();
+            // 0: so far only that process was heard, the app itself not.
+            let last = seen(&d).max(seen(&access)).max(seen(&d["access"]));
+            if d["last_seen"] != last {
+                d["last_seen"] = last.into();
             }
-            d
+            if d["access"] != access {
+                d["access"] = access;
+            }
+            Some(d)
         })
         .collect()
 }
@@ -371,12 +374,27 @@ mod tests {
         assert_eq!(merge_devices([signed(), made_up(99)])[0]["id"], "real");
         assert_eq!(merge_devices([signed(), made_up(10 + 8 * 86_400)])[0]["id"], "other");
         // The window and the hosting process report to different relays, in either order.
-        let window = || vec![json!({"uuid":"u1","last_seen":100,"version":"1.0.0","access":{"serial":2,"mode":"off","last_seen":5}})];
-        let host = || vec![json!({"uuid":"u1","last_seen":0,"version":"1.0.0","access":{"serial":3,"mode":"accept","last_seen":90}})];
+        let window = || vec![json!({"uuid":"u1","key":"k","last_seen":100,"version":"1.0.0","access":{"serial":2,"mode":"off","last_seen":5}})];
+        let host = || vec![json!({"uuid":"u1","key":"k","last_seen":0,"version":"1.0.0","access":{"serial":3,"mode":"accept","last_seen":90}})];
         for m in [merge_devices([window(), host()]), merge_devices([host(), window()])] {
             assert_eq!((m[0]["last_seen"].as_u64(), m[0]["access"]["serial"].as_u64()), (Some(100), Some(3)));
         }
         assert_eq!(merge_devices([host()])[0]["last_seen"], 90);
         assert!(merge_devices([signed(), signed()])[0].get("access").is_none());
+    }
+
+    /// A leaving technician knows the uuids and tells a relay that has not met the computer that it
+    /// is strict: it must stay on the list of computers whose password has to be changed.
+    #[test]
+    fn a_report_with_another_key_or_none_does_not_count() {
+        let row = |key: &str, mode: &str, seen: u64| vec![json!({"uuid":"u1","key":key,"version":"1.0.0","last_seen":seen,"access":{"serial":3,"mode":mode,"last_seen":seen}})];
+        for lists in [[row("k1", "off", 90), row("k2", "required", 95)], [row("k2", "required", 95), row("k1", "off", 90)], [row("k1", "off", 95), row("k2", "required", 90)]] {
+            let m = merge_devices(lists);
+            assert_eq!((m.len(), &m[0]["access"], &m[0]["last_seen"]), (1, &Value::Null, &json!(95)));
+        }
+        assert_eq!(merge_devices([row("k1", "off", 90), row("", "required", 95)])[0]["access"]["mode"], "off");
+        assert_eq!(merge_devices([row("k1", "off", 90), row("", "required", 90 + 8 * 86_400)])[0]["access"], Value::Null);
+        assert_eq!(merge_devices([row("", "required", 90)])[0]["access"], Value::Null, "nobody signed it");
+        assert_eq!(merge_devices([row("k1", "off", 90), row("k1", "accept", 95)])[0]["access"]["mode"], "accept");
     }
 }
