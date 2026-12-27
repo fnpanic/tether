@@ -7,10 +7,6 @@
 !define TETHER_NETSH '"$SYSDIR\netsh.exe"'
 !define TETHER_POWERSHELL '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"'
 
-; cmd.exe arguments: deletes the team sign-in (oidc.rs, "refresh-token <id> <n>") from the Windows
-; credentials of the account it runs in.
-!define TETHER_FORGET_SIGN_IN `for /f "tokens=1* delims==" %a in ('$SYSDIR\cmdkey.exe /list ^| $SYSDIR\findstr.exe /l /c:"refresh-token " ^| $SYSDIR\findstr.exe /l /c:".${PRODUCTNAME} sign-in"') do $SYSDIR\cmdkey.exe /delete:"%b"`
-
 ; "1" when the installer closed a running Tether main window/tray process (POSTINSTALL restarts it).
 Var TetherRelaunch
 
@@ -67,6 +63,33 @@ Var TetherRelaunch
     nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --uninstall-service'
   nsExec::Exec '${TETHER_NETSH} advfirewall firewall delete rule name="${PRODUCTNAME}"'
   !insertmacro TETHER_STOP_ALL
+  ; "Delete the application data": the team sign-in is in the Windows credentials (oidc.rs). Tether
+  ; deletes its own entries, while its program is still there: for the elevated account (the admin
+  ; who confirmed UAC) and for the signed-in user (RunAsUser).
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --forget-sign-in'
+    Pop $2
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "--forget-sign-in"
+    Pop $3
+    ; "0" and "0", unless the program is missing or blocked or (elevated call only: RunAsUser gives
+    ; no exit code) an entry was not deleted.
+    ${If} "$2$3" != "00"
+      MessageBox MB_ICONEXCLAMATION|MB_OK `The team sign-in of ${PRODUCTNAME} could not be deleted from the Windows credentials. If you have signed in to a team, open Credential Manager in the Control Panel and remove the entries under Windows Credentials that end in "${PRODUCTNAME} sign-in".` /SD IDOK
+    ${EndIf}
+    ; RunAsUser does not wait. Windows opens a running program for writing only after it has ended.
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${For} $0 1 50
+        ClearErrors
+        FileOpen $1 "$INSTDIR\${MAINBINARYNAME}.exe" a
+        ${IfNot} ${Errors}
+          FileClose $1
+          ${ExitFor}
+        ${EndIf}
+        Sleep 200
+      ${Next}
+    ${EndIf}
+  ${EndIf}
   ; What the updates by the service left (unattended.rs).
   RmDir /r "$INSTDIR\update"
 !macroend
@@ -74,19 +97,16 @@ Var TetherRelaunch
 !macro NSIS_HOOK_POSTUNINSTALL
   ; "Delete the application data": Tether keeps its data (device key, password hash, remembered
   ; peer passwords, team key, policy cache, logs) in %APPDATA%\Tether, not under the bundle id the
-  ; bundler removes, the service keeps its own in the LocalService profile, and the team sign-in is
-  ; in the Windows credentials.
+  ; bundler removes, and the service keeps its own in the LocalService profile.
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     RmDir /r "$WINDIR\ServiceProfiles\LocalService\AppData\Roaming\${PRODUCTNAME}"
     ; The elevated uninstaller's profile (the admin who confirmed UAC) ...
     SetShellVarContext current
     RmDir /r "$APPDATA\${PRODUCTNAME}"
-    nsExec::Exec `"$SYSDIR\cmd.exe" /q /c ${TETHER_FORGET_SIGN_IN}`
     ; ... and the signed-in user's, as that user (RunAsUser: unelevated, %APPDATA% is theirs).
-    ; One command line, because RunAsUser does not wait.
     ; shortcut: other users' profiles on this PC keep their %APPDATA%\Tether and sign-in; walk
     ; HKLM\...\ProfileList when shared PCs must be wiped by one uninstall.
-    nsis_tauri_utils::RunAsUser "$SYSDIR\cmd.exe" `/q /c (${TETHER_FORGET_SIGN_IN}) & rd /s /q "%APPDATA%\${PRODUCTNAME}"`
+    nsis_tauri_utils::RunAsUser "$SYSDIR\cmd.exe" '/c rd /s /q "%APPDATA%\${PRODUCTNAME}"'
   ${EndIf}
 !macroend

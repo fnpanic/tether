@@ -699,11 +699,15 @@ const PARTS = {
   async uninstall() {
     const s0 = await ensure();
     const print = await (await openWindow(), await ready(), fingerprint());
-    const stored = asUser("cmd /c 'cmdkey /generic:\"refresh-token vmtest 0.Tether sign-in\" /user:t /pass:t'");
-    const token = () => /refresh-token vmtest/.test(asUser("cmdkey /list | Out-String"));
-    record("(a stored sign-in is there)", token(), { stored });
+    // The signed-in user's and the one of the administrator who confirms the prompt.
+    const accounts = [asUser, inVm];
+    const store = () => accounts.map((as) => as("cmd /c 'cmdkey /generic:\"refresh-token vmtest 0.Tether sign-in\" /user:t /pass:t'"));
+    const stored = store();
+    const tokens = () => accounts.filter((as) => /refresh-token vmtest/.test(as("cmdkey /list | Out-String"))).length;
+    record("(a stored sign-in is there, for both accounts)", tokens() === 2, { stored });
     const DELETE_KEYS = "2A 0F 8F AA,39 B9,1C 9C"; // Shift+Tab to the box, Space, Enter
-    const uninstaller = async (del, name) => {
+    const there = () => /True/.test(inVm("Test-Path $dir\\uninstall.exe"));
+    const uninstaller = async (del, name, message) => {
       // Through the shell: started from here, it would wait for the answer to the prompt.
       asUser("Start-Process explorer.exe \"`\"$dir\\uninstall.exe`\"\"; 'started'");
       await prompt("password", name);
@@ -711,14 +715,15 @@ const PARTS = {
       run("vm-uac-key.ps1", "-Action", "shot", "-Out", shot(`${name}-page`));
       vm("keys", "-Codes", del ? DELETE_KEYS : "1C 9C");
       run("vm-uac-key.ps1", "-Action", "shot", "-Out", shot(`${name}-page2`));
-      await until("the program gone", () => !state().version && !state().service, 90000, 2000);
+      await message?.();
+      await until("the program gone", () => !there() && !state().version && !state().service, 90000, 2000);
       await sleep(3000);
       vm("keys", "-Codes", "1C 9C"); // the last page
       await sleep(3000);
     };
     await uninstaller(false, "uninstall-keep");
     const kept = state();
-    record("uninstalled by another administrator, data kept: the service's files and the sign-in stay", !same(s0.svc, kept.svc).length && token(), { changed: same(s0.svc, kept.svc) });
+    record("uninstalled by another administrator, data kept: the service's files and the sign-in stay", !same(s0.svc, kept.svc).length && tokens() === 2, { changed: same(s0.svc, kept.svc) });
     noLeak("and no secret in the profiles", kept);
     await install("new");
     await installService();
@@ -728,7 +733,19 @@ const PARTS = {
     await works("uninstalled and installed again");
     await uninstaller(true, "uninstall-delete");
     const gone = state();
-    record("uninstalled with \"Delete the application data\": no files and no sign-in left", !gone.svc.there && !gone.users.customer.there && !token(), { service: gone.svc.there, customer: gone.users.customer.there, sign_in: token() });
+    record("uninstalled with \"Delete the application data\": no files and no sign-in left", !gone.svc.there && !gone.users.customer.there && !tokens(), { service: gone.svc.there, customer: gone.users.customer.there, sign_ins: tokens() });
+    // Without tether.exe nothing deletes the sign-in: the uninstaller must say so, and waits for the answer.
+    await install("new");
+    store();
+    inVm("Remove-Item $exe -Force -ErrorAction Stop");
+    let waits;
+    await uninstaller(true, "uninstall-no-exe", async () => {
+      await sleep(25000);
+      run("vm-uac-key.ps1", "-Action", "shot", "-Out", shot("uninstall-no-exe-message"));
+      waits = there();
+      vm("keys", "-Codes", "1C 9C");
+    });
+    record("uninstalled without tether.exe: a message about the sign-in, then the rest is removed", waits && tokens() === 2, { waits, sign_ins: tokens() });
   },
 
   async silent() {

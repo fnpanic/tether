@@ -96,7 +96,7 @@ What happens to them:
 | Service stopped | The window does not host in its place; the PC is not reachable. *Install as service* in Settings starts it again with its key, password and 2FA unchanged. |
 | Service removed (Settings, `--uninstall-service`, uninstaller) | Nothing is copied to the user. The window hosts with the same ID, its own key, no permanent password and no 2FA; viewers see a changed key. The service's files stay, unless the uninstaller deletes the application data. |
 | Service installed again | The key the relays know: the window's, if a relay accepted it for the same ID while there was no service, otherwise the earlier service's. Password, 2FA, trusted devices and device id of the earlier service on this PC count again. A permanent password set in the window in the meantime replaces the old one, which ends the trusted devices made with it. An import never turns 2FA off. |
-| Uninstall with "Delete the application data" | Also deletes the team sign-in from the Windows credentials of the signed-in user and of the administrator who confirmed. Other users keep theirs. |
+| Uninstall with "Delete the application data" | Also deletes the team sign-in from the Windows credentials of the signed-in user and of the administrator who confirmed. Other users keep theirs. Tether deletes these entries itself: if `tether.exe` is missing or blocked, the uninstaller says so and names the entries to remove by hand. |
 
 macOS: the signed-in user's process hosts, so the user can read and change these settings there.
 
