@@ -26,8 +26,9 @@ use std::sync::{Mutex, PoisonError};
 pub const KIND: &str = "tether-access";
 /// Most entries of one list.
 pub const MAX_STAFF: usize = 2000;
-/// Largest signed document (the envelope as served and stored).
-pub const MAX_DOC: usize = 256 << 10;
+/// Largest signed document (the envelope as served and stored): room for MAX_STAFF with ordinary
+/// names, each with the terminal right.
+pub const MAX_DOC: usize = 288 << 10;
 /// Largest signed document a technician app hands to a host at login (128 KiB is the core's
 /// limit for a message before login). Tether Manage warns above it.
 pub const MAX_ATTACHED: usize = 96 << 10;
@@ -584,21 +585,21 @@ mod tests {
     #[test]
     fn largest_list() {
         let admin = generate_key();
-        let staff = |n: u32, name: &str| {
+        let staff = |n: u32, name: &str, terminal: bool| {
             let one = |i: u32| {
                 let mut seed = [7u8; 32];
                 seed[..4].copy_from_slice(&i.to_le_bytes());
-                person(&SigningKey::from_bytes(&seed), name, &["*"])
+                DraftStaff { terminal, ..person(&SigningKey::from_bytes(&seed), name, &["*"]) }
             };
             draft(1, (0..n).map(one).collect(), vec![])
         };
-        let raw = staff(2000, "Anna-Maria Bergmann").sign(&admin).unwrap();
+        let raw = staff(2000, "Anna-Maria Bergmann", true).sign(&admin).unwrap();
         assert!(raw.len() <= MAX_DOC, "{}", raw.len());
         assert_eq!(AccessList::open(&raw, &[admin.verifying_key()]).unwrap().staff.len(), 2000);
-        assert!(staff(2001, "A").sign(&admin).unwrap_err().contains("2000 entries"));
-        assert!(staff(2000, &"x".repeat(64)).sign(&admin).unwrap_err().contains("256 KiB"));
+        assert!(staff(2001, "A", false).sign(&admin).unwrap_err().contains("2000 entries"));
+        assert!(staff(2000, &"x".repeat(64), false).sign(&admin).unwrap_err().contains("288 KiB"));
         // What a caller may hand over holds several hundred entries.
-        assert!(staff(700, "Anna-Maria Bergmann").sign(&admin).unwrap().len() <= MAX_ATTACHED);
+        assert!(staff(700, "Anna-Maria Bergmann", false).sign(&admin).unwrap().len() <= MAX_ATTACHED);
     }
 
     #[test]
