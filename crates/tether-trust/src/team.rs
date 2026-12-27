@@ -345,7 +345,7 @@ pub enum OpenError {
     Untrusted(String),
 }
 
-fn text_ok(what: &str, s: &str, max: usize, bad: fn(char) -> bool) -> Result<(), String> {
+pub(crate) fn text_ok(what: &str, s: &str, max: usize, bad: fn(char) -> bool) -> Result<(), String> {
     if (1..=max).contains(&s.chars().count()) && !s.chars().any(bad) {
         Ok(())
     } else {
