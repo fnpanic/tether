@@ -260,6 +260,8 @@ mod tests {
         let out = run(report(&app("report-flood", &[&flood, &few]), 0, 9000, 20_000)).unwrap();
         assert!(out["relays"][0]["gaps"].to_string().contains("the oldest are missing") && !lines(&out, 0).is_empty());
         assert_eq!((lines(&out, 1).len(), out["relays"][1]["gaps"].clone()), (20, json!([])));
+        // The room is for all relays together.
+        assert!(out["relays"][0]["records"].as_str().unwrap().len() <= 10_000);
         // Endless: a relay that always has older ones.
         let (endless, asked) = crate::api::tests::fake_relay(|_, path, _| {
             let Some(until) = path.split(['?', '&']).find_map(|p| p.strip_prefix("until=")) else { return (200, br#"{"devices":[],"next":null}"#.to_vec()) };

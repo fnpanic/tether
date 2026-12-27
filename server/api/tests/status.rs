@@ -688,6 +688,11 @@ fn keys_log_survives_a_torn_line_and_locks_on_a_bad_one() {
 
 #[test]
 fn summary_rebuilds_after_30_s_and_keeps_an_unchanged_etag() {
+    // The tag also changes with every quarter of an hour (`build_summary`): not across its edge.
+    let left = 900 - now() % 900;
+    if left < 80 {
+        std::thread::sleep(std::time::Duration::from_secs(left + 1));
+    }
     let admin = generate_key();
     let dir = new_dir();
     let (a, b) = (generate_key(), generate_key());
