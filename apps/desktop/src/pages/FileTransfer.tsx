@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, FolderSymlink, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
-import { decimal, t } from "../lib/lang";
+import { decimal, fromCore, t, TEXTS } from "../lib/lang";
 import { CodeForm } from "../components/CodeForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
@@ -175,7 +175,13 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     // Nobody answered: no reconnecting only to ask again.
     const step = onFailure(series.current, asking.current ? "fatal" : classify(p), Date.now(), limit);
     asking.current = false;
-    if (step.kind === "give-up") return down(everConnected.current ? `${LOST} ${failureText(p.text)}` : failureText(p.text));
+    if (step.kind === "give-up") {
+      down(everConnected.current ? `${LOST} ${failureText(p.text)}` : failureText(p.text));
+      // Refused by the access list: with what the administrator needs to list this app (as in Session.tsx).
+      if (p.text === TEXTS["core.access.refused"].en)
+        invoke<{ fingerprint: string }>("team_identity").then(({ fingerprint: v }) => setLinkText((x) => (x.endsWith(fromCore(p.text)) ? `${x} ${t("team.fingerprint")}: ${v}` : x)), () => {});
+      return;
+    }
     if (!series.current) {
       joinTried.current = false;
       if (!gate.held) back.current = remoteShown.current;
