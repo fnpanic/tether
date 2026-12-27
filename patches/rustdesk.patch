@@ -3383,7 +3383,7 @@ index cc1d96d..0a7936d 100644
  
  pub fn get_2fa(raw: Option<String>) -> Option<TOTP> {
 diff --git a/src/client.rs b/src/client.rs
-index ea71ca4..068ff46 100644
+index ea71ca4..1f093d0 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -28,7 +28,7 @@ use uuid::Uuid;
@@ -4417,7 +4417,23 @@ index ea71ca4..068ff46 100644
              } else {
                  let mut args_map: HashMap<String, &str> = HashMap::new();
                  for arg in args.split('&') {
-@@ -2981,6 +3465,7 @@ impl LoginConfigHandler {
+@@ -2944,8 +3428,13 @@ impl LoginConfigHandler {
+             if real_id != raw_id {
+                 force_relay = true;
+             }
+-            self.other_server = Some((real_id.clone(), server.to_owned(), key));
+-            id = format!("{real_id}@{server}");
++            if cfg!(feature = "tauri") && server == PUBLIC_SERVER {
++                // Tether: the same computer as `real_id`, so the same file with its known key.
++                id = real_id;
++            } else {
++                self.other_server = Some((real_id.clone(), server.to_owned(), key));
++                id = format!("{real_id}@{server}");
++            }
+         } else {
+             let real_id = crate::ui_interface::handle_relay_id(&id);
+             if real_id != id {
+@@ -2981,6 +3470,7 @@ impl LoginConfigHandler {
              }
          }
          self.session_id = sid;
@@ -4425,7 +4441,7 @@ index ea71ca4..068ff46 100644
          self.supported_encoding = Default::default();
          self.clear_restarting_remote_device();
          // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
-@@ -2989,8 +3474,10 @@ impl LoginConfigHandler {
+@@ -2989,8 +3479,10 @@ impl LoginConfigHandler {
          self.peer_relay =
              config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
                  || force_relay;
@@ -4438,7 +4454,7 @@ index ea71ca4..068ff46 100644
          if let Some((real_id, server, key)) = &self.other_server {
              let other_server_key = self.get_option("other-server-key");
              if !other_server_key.is_empty() && key.is_empty() {
-@@ -3011,6 +3498,12 @@ impl LoginConfigHandler {
+@@ -3011,6 +3503,12 @@ impl LoginConfigHandler {
          self.shared_password = shared_password;
          self.record_state = false;
          self.record_permission = true;
@@ -4451,7 +4467,7 @@ index ea71ca4..068ff46 100644
  
          // `std::env::remove_var("IS_TERMINAL_ADMIN");` is called in `session_add_sync()` - `flutter_ffi.rs`.
          let is_terminal_admin = conn_type == ConnType::TERMINAL
-@@ -3438,12 +3931,34 @@ impl LoginConfigHandler {
+@@ -3438,12 +3936,34 @@ impl LoginConfigHandler {
      }
  
      pub fn get_supported_decoding(&self) -> SupportedDecoding {
@@ -4488,16 +4504,7 @@ index ea71ca4..068ff46 100644
      }
  
      /// Parse the image quality option.
-@@ -3752,6 +4267,8 @@ impl LoginConfigHandler {
-         }
-         // no matter if change, for update file time
-         self.save_config(config);
-+        #[cfg(feature = "tauri")]
-+        self.remember_host_key();
-         self.supported_encoding = pi.encoding.clone().unwrap_or_default();
-         log::info!("peer info supported_encoding:{:?}", self.supported_encoding);
-     }
-@@ -3864,6 +4381,7 @@ impl LoginConfigHandler {
+@@ -3864,6 +4384,7 @@ impl LoginConfigHandler {
              my_platform,
              option: self.get_option_message(true).into(),
              session_id: self.session_id,
@@ -4505,7 +4512,7 @@ index ea71ca4..068ff46 100644
              version: crate::VERSION.to_string(),
              os_login,
              hwid,
-@@ -3900,12 +4418,7 @@ impl LoginConfigHandler {
+@@ -3900,12 +4421,7 @@ impl LoginConfigHandler {
      }
  
      pub fn update_supported_decodings(&self) -> Message {
@@ -4519,7 +4526,7 @@ index ea71ca4..068ff46 100644
          let mut misc = Misc::new();
          misc.set_option(OptionMessage {
              supported_decoding: hbb_common::protobuf::MessageField::some(decoding),
-@@ -3964,6 +4477,17 @@ impl LoginConfigHandler {
+@@ -3964,6 +4480,17 @@ impl LoginConfigHandler {
          &self.id
      }
  
@@ -4537,7 +4544,7 @@ index ea71ca4..068ff46 100644
      pub fn get_key_terminal_service_id(&self) -> &'static str {
          if self.is_terminal_admin {
              "terminal-admin-service-id"
-@@ -4103,6 +4627,9 @@ pub fn start_video_thread<F, T>(
+@@ -4103,6 +4630,9 @@ pub fn start_video_thread<F, T>(
                          // check invalid decoders
                          let mut should_update_supported = false;
                          if let Some(handler) = video_handler.as_mut() {
@@ -4547,7 +4554,7 @@ index ea71ca4..068ff46 100644
                              if !handler.decoder.valid()
                                  || handler.fail_counter >= MAX_DECODE_FAIL_COUNTER
                              {
-@@ -4523,8 +5050,22 @@ pub fn handle_login_error(
+@@ -4523,8 +5053,22 @@ pub fn handle_login_error(
          interface.msgbox("input-password", "Password Required", "", "");
          true
      } else if err == LOGIN_MSG_PASSWORD_WRONG {
@@ -4572,7 +4579,7 @@ index ea71ca4..068ff46 100644
          true
      } else if err == LOGIN_MSG_2FA_WRONG || err == REQUIRE_2FA {
          let enabled = lc.read().unwrap().get_option("trust-this-device") == "Y";
-@@ -4654,6 +5195,7 @@ pub async fn handle_hash(
+@@ -4654,6 +5198,7 @@ pub async fn handle_hash(
      peer: &mut Stream,
  ) -> bool {
      lc.write().unwrap().hash = hash.clone();
@@ -4580,7 +4587,7 @@ index ea71ca4..068ff46 100644
      // Take care of password application order
  
      // switch_uuid
-@@ -5035,6 +5577,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
+@@ -5035,6 +5580,14 @@ pub trait Interface: Send + Clone + 'static + Sized {
  #[derive(Clone)]
  pub enum Data {
      Close,
@@ -4595,7 +4602,7 @@ index ea71ca4..068ff46 100644
      RejectInsecureConnection,
      Login((String, String, String, bool)),
      Message(Message),
-@@ -5071,6 +5621,19 @@ pub async fn confirm_insecure_connection(
+@@ -5071,6 +5624,19 @@ pub async fn confirm_insecure_connection(
      interface: &impl Interface,
      receiver: &mut UnboundedReceiver<Data>,
  ) -> bool {
@@ -4615,7 +4622,7 @@ index ea71ca4..068ff46 100644
      interface.msgbox(
          "insecure-connection-nocancel-hasclose",
          "Insecure Connection",
-@@ -5082,6 +5645,8 @@ pub async fn confirm_insecure_connection(
+@@ -5082,6 +5648,8 @@ pub async fn confirm_insecure_connection(
              Data::ContinueInsecureConnection => return true,
              Data::RejectInsecureConnection => return false,
              Data::Close => return false,
@@ -4624,7 +4631,7 @@ index ea71ca4..068ff46 100644
              _ => {}
          }
      }
-@@ -5590,6 +6155,69 @@ async fn udp_nat_connect(
+@@ -5590,6 +6158,69 @@ async fn udp_nat_connect(
      Ok((res.1, Some(res.0), typ))
  }
  
@@ -4694,7 +4701,7 @@ index ea71ca4..068ff46 100644
  #[cfg(test)]
  mod webrtc_race_tests {
      use super::race_transports_prefer_webrtc;
-@@ -5628,6 +6256,7 @@ mod webrtc_race_tests {
+@@ -5628,6 +6259,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "relay")],
              60_000,
              |result| *result == "direct",
@@ -4702,7 +4709,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5641,6 +6270,7 @@ mod webrtc_race_tests {
+@@ -5641,6 +6273,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4710,7 +4717,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5656,6 +6286,7 @@ mod webrtc_race_tests {
+@@ -5656,6 +6289,7 @@ mod webrtc_race_tests {
              vec![ok_after(120, "direct")],
              60_000,
              |tag| *tag == "direct",
@@ -4718,7 +4725,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5670,6 +6301,7 @@ mod webrtc_race_tests {
+@@ -5670,6 +6304,7 @@ mod webrtc_race_tests {
              vec![err_after(50, "punch failed")],
              60_000,
              NOT_P2P,
@@ -4726,7 +4733,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5684,6 +6316,7 @@ mod webrtc_race_tests {
+@@ -5684,6 +6319,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              1_000,
              |t| *t == "ipv6",
@@ -4734,7 +4741,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5700,6 +6333,7 @@ mod webrtc_race_tests {
+@@ -5700,6 +6336,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay"), ok_after(100, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4742,7 +4749,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5714,6 +6348,7 @@ mod webrtc_race_tests {
+@@ -5714,6 +6351,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              150,
              NOT_P2P,
@@ -4750,7 +4757,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5729,6 +6364,7 @@ mod webrtc_race_tests {
+@@ -5729,6 +6367,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "relay")],
              60_000,
              NOT_P2P,
@@ -4758,7 +4765,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5743,6 +6379,7 @@ mod webrtc_race_tests {
+@@ -5743,6 +6382,7 @@ mod webrtc_race_tests {
              vec![ok_after(100, "relay")],
              60_000,
              NOT_P2P,
@@ -4766,7 +4773,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5756,12 +6393,31 @@ mod webrtc_race_tests {
+@@ -5756,12 +6396,31 @@ mod webrtc_race_tests {
              vec![err_after(10, "relay dead")],
              50,
              NOT_P2P,
@@ -4798,7 +4805,7 @@ index ea71ca4..068ff46 100644
      #[tokio::test]
      async fn p2p_transport_committed_immediately() {
          let start = Instant::now();
-@@ -5770,6 +6426,7 @@ mod webrtc_race_tests {
+@@ -5770,6 +6429,7 @@ mod webrtc_race_tests {
              vec![ok_after(10, "ipv6")],
              60_000,
              |t| *t == "ipv6",
@@ -4806,7 +4813,7 @@ index ea71ca4..068ff46 100644
          )
          .await
          .unwrap();
-@@ -5787,6 +6444,7 @@ mod webrtc_race_tests {
+@@ -5787,6 +6447,7 @@ mod webrtc_race_tests {
                  vec![err_after(fallback_ms, "Remote desktop is offline")],
                  60_000,
                  NOT_P2P,
@@ -4814,7 +4821,7 @@ index ea71ca4..068ff46 100644
              )
              .await
              .unwrap_err();
-@@ -5921,6 +6579,7 @@ mod kx_tests {
+@@ -5921,6 +6582,7 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4822,7 +4829,7 @@ index ea71ca4..068ff46 100644
      #[tokio::test]
      async fn test_a_peer_without_versions_gets_version_0() {
          let (seen, decrypted) = handshake(0, Some(0)).await;
-@@ -5928,6 +6587,23 @@ mod kx_tests {
+@@ -5928,6 +6590,23 @@ mod kx_tests {
          assert!(seen.decrypted && decrypted);
      }
  
@@ -4846,7 +4853,7 @@ index ea71ca4..068ff46 100644
      #[tokio::test]
      async fn test_a_pick_lowered_in_transit_decrypts_nothing() {
          // The controlled side takes 0 from a controller without versions, so a lowered pick is
-@@ -5937,3 +6613,21 @@ mod kx_tests {
+@@ -5937,3 +6616,21 @@ mod kx_tests {
          assert!(!seen.decrypted && !decrypted);
      }
  }
@@ -16048,10 +16055,27 @@ index d23fbc9..ad7a6c6 100644
  
  #[derive(Default, PartialEq, Serialize, Deserialize)]
 diff --git a/src/trusted_devices/tests.rs b/src/trusted_devices/tests.rs
-index 109b3ad..6324ea5 100644
+index 109b3ad..e0e51b9 100644
 --- a/src/trusted_devices/tests.rs
 +++ b/src/trusted_devices/tests.rs
-@@ -78,6 +78,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
+@@ -19,8 +19,14 @@ const PASSWORD: &str = "permanent-test-password";
+ pub(crate) fn initialize_config() {
+     static INITIALIZED: std::sync::Once = std::sync::Once::new();
+     INITIALIZED.call_once(|| {
+-        *hbb_common::config::APP_NAME.write().unwrap() =
+-            format!("RustDeskV2Test{}", uuid::Uuid::new_v4());
++        const NAME: &str = "RustDeskV2Test";
++        *hbb_common::config::APP_NAME.write().unwrap() = NAME.into();
++        // One folder in the user's profile, emptied by the next run: the test program has no hook at its end.
++        let config = Config::path("");
++        let folder = config.ancestors().find(|p| {
++            p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(&NAME.to_lowercase()))
++        });
++        let _ = fs::remove_dir_all(folder.unwrap());
+     });
+ }
+ 
+@@ -78,6 +84,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
  
  #[hbb_common::tokio::test]
  async fn password_and_configuration_revocation_gate_real_persisted_grants() {
@@ -16940,7 +16964,7 @@ index 995d6d0..641849d 100644
      fn validate_service_video_save_directory() {
          let absolute = if cfg!(windows) {
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
-index d9146f2..c7211ed 100644
+index d9146f2..64b5ba5 100644
 --- a/src/ui_session_interface.rs
 +++ b/src/ui_session_interface.rs
 @@ -439,7 +439,7 @@ impl<T: InvokeUiSession> Session<T> {
@@ -17004,7 +17028,7 @@ index d9146f2..c7211ed 100644
          self.reconnect_count.fetch_add(1, Ordering::SeqCst);
          let mut lock = self.thread.lock().unwrap();
          // No need to join the previous thread, because it will exit automatically.
-@@ -1763,10 +1784,14 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
+@@ -1763,10 +1784,16 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
      #[cfg(feature = "flutter")]
      fn is_multi_ui_session(&self) -> bool;
      fn update_record_status(&self, start: bool);
@@ -17016,10 +17040,12 @@ index d9146f2..c7211ed 100644
      fn handle_terminal_response(&self, response: TerminalResponse);
 +    // Tether: the host's answer about its health monitoring agent (tauri_ui/agent.rs).
 +    fn tether_agent_answer(&self, _answer: TetherAgentAnswer) {}
++    // Tether: another key answered under a known ID (client/host_key.rs).
++    fn tether_key_changed(&self) {}
  }
  
  impl<T: InvokeUiSession> Deref for Session<T> {
-@@ -1884,6 +1909,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
+@@ -1884,6 +1911,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                  crate::platform::windows::add_recent_document(&path);
              }
          }

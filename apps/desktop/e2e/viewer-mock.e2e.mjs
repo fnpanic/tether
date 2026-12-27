@@ -124,12 +124,17 @@ async function changedKey(browser, name) {
     await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
     const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
     const box = (o) => p.evaluate(async (o) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", retry: false, ...o }), o);
-    const stop = () => p.evaluate(async () => {
-      const { TEXTS } = await import("/src/lib/lang.ts");
-      (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", title: TEXTS["core.title.key"].en, text: TEXTS["core.key.changed"].en, retry: false });
-    });
+    const stop = () => p.evaluate(async () => (await import("/src/lib/mock.ts")).emit("session", "key_changed", null));
     await until(async () => (await calls("session_start")).length > 0);
     await sleep(1000); // the mock's own login
+    // Any computer that answers can send these words, also after it was given a password: no form for them.
+    const { title, text } = await p.evaluate(async () => {
+      const { TEXTS } = await import("/src/lib/lang.ts");
+      return { title: TEXTS["key.title"].en, text: TEXTS["key.changed"].en };
+    });
+    await box({ title, text });
+    await sleep(300);
+    check(tag("a message with the same words from the computer does not open the form"), !(await p.getByLabel("First line of the fingerprint (16 characters)").count()));
     // The connection drops, the next attempt meets the other key: the series ends.
     for (let i = 0; i < 3; i++) await box({ title: "Connection Error", text: "Timeout", retry: true });
     await stop();

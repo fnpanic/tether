@@ -172,7 +172,7 @@ const APPS = {
         const agent = async (p) => { await pin(p); await actions(p); await btn(p, /^(Health monitoring agent|Überwachungsprogramm)/); await p.getByTestId("agent-dialog").getByRole("button").nth(1).waitFor(); };
         const select = (p, pane, ...names) => (async () => { for (const n of names) await p.getByRole("listbox").nth(pane).getByRole("option", { name: n }).click({ modifiers: ["Control"] }); })();
         const listing = emitMock("session", "folder_files", { id: 0, path: "C:\\Users\\maria", is_local: false, entries: [{ name: "Archive", type: 0, size: 0 }, { name: "Link", type: 2, size: 0 }, { name: "report-q3.pdf", type: 4, size: 2483021 }] });
-        const keyChanged = async (p) => { const { TEXTS } = await import(new URL("../apps/desktop/src/lib/lang.ts", import.meta.url)); await m({ type: "error", title: TEXTS["core.title.key"].en, text: TEXTS["core.key.changed"].en })(p); };
+        const keyChanged = emitMock("session", "key_changed", null);
         // With the keyboard alone: the field has the focus.
         const keyWrong = async (p) => { await keyChanged(p); await p.locator("#key-line:focus").waitFor(); await p.keyboard.type("0000 0000 0000 0000"); await p.keyboard.press("Enter"); await p.getByText(tr("This does not match", "Das passt nicht")).waitFor({ timeout: CLICK }); if (!(await p.getByRole("alert").last().evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight + 1))) throw new Error("the refusal is outside the window"); };
         const upload = async (p) => { await select(p, 0, "Documents", "report-q3.pdf"); await btn(p, tr(/^Upload/, /^Hochladen/)); await sleep(200); };

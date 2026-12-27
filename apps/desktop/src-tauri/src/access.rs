@@ -156,8 +156,11 @@ mod tests {
     #[test]
     fn the_viewers_window_knows_the_cores_words() {
         let texts = include_str!("../../src/lib/lang.ts");
-        for s in [librustdesk::ui::access::REFUSED, librustdesk::ui::access::ENDED] {
+        for s in [librustdesk::ui::access::REFUSED, librustdesk::ui::access::ENDED, librustdesk::ui::KEY_UNREADABLE] {
             assert!(texts.contains(&format!("en: \"{s}\"")), "{s}");
+        }
+        for page in [include_str!("../../src/pages/Session.tsx"), include_str!("../../src/pages/FileTransfer.tsx")] {
+            assert!(page.contains(&format!("case \"{}\":", librustdesk::ui::KEY_CHANGED)));
         }
     }
 

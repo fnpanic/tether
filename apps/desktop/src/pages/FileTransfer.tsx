@@ -293,6 +293,12 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           else override(p, yes);
           break;
         }
+        case "key_changed":
+          series.current = null;
+          clearTimeout(retryTimer.current);
+          clearTimeout(pwTimer.current);
+          setKeyChanged(true);
+          break;
         case "msgbox":
           if (p.type === "input-password" || p.type === "re-input-password") {
             const why = passwordWhy(p.text, everConnected.current) ?? (p.type === "re-input-password" && !typed.current ? t("login.why.session") : null);
@@ -310,12 +316,6 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
             clearTimeout(pwTimer.current);
             series.current = null;
             setCode((asking.current = { wrong: p.title === "Wrong 2FA Code" }));
-          }
-          else if (p.text === TEXTS["core.key.changed"].en) {
-            series.current = null;
-            clearTimeout(retryTimer.current);
-            clearTimeout(pwTimer.current);
-            setKeyChanged(true);
           }
           else if (p.type.startsWith("wait")) {
             clearTimeout(pwTimer.current);

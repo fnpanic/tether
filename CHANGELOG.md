@@ -29,7 +29,7 @@ Update the relays first, then Tether Manage, then the apps.
   computer reports about it (`access` in the device list).
 
 #### Changed key of a computer
-- Tether remembers the key of every computer you logged in to. If another key answers under the same ID, it stops before it sends
+- Tether remembers the key of every computer you connect to, from its first answer on. If another key answers under the same ID, it stops before it sends
   a password, in a new session, a file transfer and a reconnect. There is no "connect anyway": type the first line of the
   fingerprint that the computer itself shows (Tether: Settings > Security, TetherQS: Help). The first connection to a computer
   after the update is trusted as before.

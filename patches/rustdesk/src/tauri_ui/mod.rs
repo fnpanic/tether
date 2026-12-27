@@ -23,6 +23,7 @@ use crate::{
     ui_session_interface::Session,
 };
 
+pub use crate::client::host_key::UNREADABLE as KEY_UNREADABLE;
 pub use crate::ui_session_interface::InvokeUiSession;
 pub use remote::TauriHandler;
 pub type TauriSession = Session<TauriHandler>;
@@ -33,6 +34,10 @@ lazy_static::lazy_static! {
     static ref SINK: RwLock<Option<Arc<dyn UiSink>>> = RwLock::new(None);
     static ref SESSIONS: RwLock<HashMap<String, Session<TauriHandler>>> = Default::default();
 }
+
+/// Session event: another key answered under a known ID, and the core stopped. An event of its own, because the
+/// other computer can send any text, title and type of a `msgbox`.
+pub const KEY_CHANGED: &str = "key_changed";
 
 /// Implemented by the embedding app (Tauri) to receive everything the core wants to show.
 pub trait UiSink: Send + Sync + 'static {

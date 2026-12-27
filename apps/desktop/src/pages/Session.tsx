@@ -328,6 +328,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         case "msgbox":
           onMsgbox(p.type, p.title, p.text, p.retry);
           break;
+        // Another key answered under this ID: nothing goes on before the technician has asked there.
+        case "key_changed":
+          series.current = null;
+          clearTimeout(retryTimer.current);
+          clearTimeout(pwTimer.current);
+          setPhase({ kind: "key" });
+          break;
         case "cancel_msgbox": {
           const n = hostNote(p.tag ?? "");
           if (!n) break;
@@ -550,13 +557,6 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
       clearTimeout(retryTimer.current);
       clearTimeout(pwTimer.current);
       return setPhase({ kind: "code", wrong: title === "Wrong 2FA Code" });
-    }
-    // Another key answered under this ID: nothing goes on before the technician has asked there.
-    if (text === TEXTS["core.key.changed"].en) {
-      series.current = null;
-      clearTimeout(retryTimer.current);
-      clearTimeout(pwTimer.current);
-      return setPhase({ kind: "key" });
     }
     // A copy here or there was too large to be sent.
     if (type === "info" && title === "tether-clipboard-large") return toast.show(fromCore(text), 8000);

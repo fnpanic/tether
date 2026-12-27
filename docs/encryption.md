@@ -20,7 +20,7 @@ Short version:
 - Cases of older versions in which the inner encryption was weak or absent (with non-Tether peers) are
   refused today. They are listed with their status under [Known weaknesses](#11-known-weaknesses).
 - **The viewer learns the host's public key from hbbs, signed with the server key.** From 1.0 it remembers
-  that key at the first login and stops when another one answers ([section 7](#a-known-computer-with-another-key-10)). Nothing else
+  that key when the computer first answers and stops when another one answers ([section 7](#a-known-computer-with-another-key-10)). Nothing else
   authenticates the host at the first connection. Whoever
   holds the server private key **and** can answer the viewer's rendezvous requests (control of an
   hbbs node, or a TLS man-in-the-middle on the viewer's WebSocket to hbbs) can impersonate a host the viewer
@@ -344,9 +344,13 @@ refuses the MITM. The viewer is not protected by it: a MITM can still pretend to
 `vendor/rustdesk/src/client/host_key.rs`, called from `io_loop.rs` before the message loop starts, so before the
 password, the access list's proof or anything else is sent:
 
-- **Stored** after a successful login only: `host_key` in the computer's own file in the technician's
-  profile (`peers/<id>.toml`, beside the saved password). It is not secret. A login never replaces a stored key. Removing the
-  computer from the list removes the key too.
+- **Stored** at the first answer, before a password or proof is sent: `host_key` in the computer's own file in the
+  technician's profile (`peers/<id>.toml`, beside the saved password). It is not secret. So somebody who pretends to be a
+  computer cannot take the password, refuse the login and stay unnoticed. An ID nobody ever logged in to is not in the list of
+  computers, but its key is kept. A login never replaces a stored key. Removing the computer from the list removes the key too.
+- **Same computer:** `<ID>@public` is `<ID>`, from wherever it comes (typed, a link, an invitation), with the same key.
+- **File that cannot be read** at that moment, for example because another program has it open: Tether stops as well and says
+  so. A damaged file counts as an unknown computer, like its other settings.
 - **Checked** in every session, file transfer and reconnect, on every route (LAN, WebRTC, relay): all of them get the
   key from the same signed answer. A different key ends the connection. The host sees one that ends before a login: nobody
   is asked, no password attempt is counted. The technician's log names both keys.
@@ -358,7 +362,7 @@ password, the access list's proof or anything else is sent:
   installed later keep the key. TetherQS that takes a new ID is a new computer.
 
 What stays: the first connection to a computer, and the first one after the update to 1.0, trust the key hbbs signed. If that was
-an attacker's key, the real computer causes the stop as soon as the attack ends. Who reads a line out must be somebody the
+an attacker's key, the real computer causes the stop as soon as the attack ends, whether or not a login succeeded. Who reads a line out must be somebody the
 technician knows: an attacker who phones can read out the line of the false key.
 
 ## 8. Who can decrypt, who can attack
@@ -375,7 +379,7 @@ technician knows: an attacker who phones can read out the line of the false key.
 
 ### Active attacks with the server key
 
-Can hbbs plus the server private key run a man-in-the-middle? **Yes, for a computer the viewer has not logged in to
+Can hbbs plus the server private key run a man-in-the-middle? **Yes, for a computer the viewer has not connected to
 before; nothing in the code detects that.** A viewer from 1.0 stops at a computer it knows, before it sends a password
 ([section 7](#a-known-computer-with-another-key-10)). The picture shows the first connection, or a viewer before 1.0.
 

@@ -436,6 +436,10 @@ impl InvokeUiSession for TauriHandler {
         // Only an asked question is answered, cleaned; an unasked answer is dropped.
         super::agent::deliver(&self.agent, answer);
     }
+
+    fn tether_key_changed(&self) {
+        self.emit(super::KEY_CHANGED, Value::Null);
+    }
 }
 
 #[cfg(test)]

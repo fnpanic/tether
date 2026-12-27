@@ -19,8 +19,8 @@ export function KeyForm({ sessionKey: key, onTrusted, className = "" }: { sessio
       }}
     >
       <div role="alert">
-        <div className="text-callout font-semibold text-danger">{t("core.title.key")}</div>
-        <p className="mt-1.5 text-caption">{t("core.key.changed")}</p>
+        <div className="text-callout font-semibold text-danger">{t("key.title")}</div>
+        <p className="mt-1.5 text-caption">{t("key.changed")}</p>
       </div>
       <p className="mt-3 text-caption">{t("key.how")}</p>
       <p className="mt-3 text-caption">{t("key.nobody")}</p>

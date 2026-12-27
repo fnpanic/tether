@@ -74,11 +74,11 @@ async function main() {
   // A computer with a saved password.
   let s = await open(H);
   await s.locator("#pw").waitFor({ timeout: 60000 });
-  check("Tether: before the login nothing is remembered", knownKey(H) === "");
+  check("Tether: the key is remembered before a password is sent", knownKey(H) === plain(await fingerprint(H)));
   await s.getByRole("checkbox").check();
   await typePassword(s, H);
   let pic = await seesPicture(s);
-  check("Tether: the first login remembers the key", isPicture(pic) && knownKey(H) === plain(await fingerprint(H)), pic);
+  check("Tether: the first login keeps the key", isPicture(pic) && knownKey(H) === plain(await fingerprint(H)), pic);
   await closeSession();
   s = await open(H);
   pic = await seesPicture(s);
