@@ -28,7 +28,8 @@ export function watched(browser, origin) {
       ctx.setDefaultTimeout(15_000);
       ctx.on("request", (r) => /^(blob:|data:)/.test(r.url()) || new URL(r.url()).origin === origin || w.problems.push(`request to ${r.url()}`));
       // WebKit reports every <select> as an inline style, also one on an empty page: its own inner element.
-      await ctx.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => (e.target.tagName === "SELECT" && !e.target.hasAttribute("style")) || console.log(`BLOCKED ${e.violatedDirective} ${e.blockedURI} ${e.target.outerHTML?.slice(0, 100)}`)));
+      // When the list has left the page before the report, that names the document. Chromium and Firefox still see ours.
+      await ctx.addInitScript((webkit) => document.addEventListener("securitypolicyviolation", (e) => (e.target.tagName === "SELECT" && !e.target.hasAttribute("style")) || (webkit && e.target === document && e.violatedDirective === "style-src-attr") || console.log(`BLOCKED ${e.violatedDirective} ${e.blockedURI} ${e.target.outerHTML?.slice(0, 100)}`)), browser.browserType().name() === "webkit");
       ctx.on("page", (p) => {
         p.on("pageerror", (e) => w.problems.push(`script error: ${e}`));
         p.on("console", (m) => m.text().startsWith("BLOCKED") && w.problems.push(m.text()));

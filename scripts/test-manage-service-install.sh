@@ -206,6 +206,7 @@ if [ -n "$nginx" ]; then
   mkdir "$W/nginx"
   cat >"$W/nginx.conf" <<CONF
 user root;
+error_log $W/log.nginx;
 pid $W/nginx/pid;
 events {}
 http {
@@ -214,7 +215,7 @@ http {
 	include $W/site.conf;
 }
 CONF
-  "$nginx" -e "$W/log.nginx" -c "$W/nginx.conf" -g "daemon off;" 2>"$W/log.nginx" & echo $! >"$W/pid.nginx"
+  "$nginx" -c "$W/nginx.conf" -g "daemon off;" 2>"$W/log.nginx" & echo $! >"$W/pid.nginx"
   for _ in $(seq 100); do [ "$(from 10.20.1.5 /healthz)" != "ok 200" ] || break; sleep 1; done
   run 1.0.0 || fail "behind nginx with the sample: $out"
   [ "$(from 10.20.1.5 /healthz)" = "ok 200" ] || fail "nginx: the office gets $(from 10.20.1.5 /healthz)"

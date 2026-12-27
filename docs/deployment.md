@@ -30,7 +30,7 @@ sudo cat /var/lib/tether/id_ed25519.pub     # TETHER_PUB_KEY for building the ap
 | `ADMIN_PUB_KEY` | The public half of the admin key; comma-separated to trust several during a rotation. Without it the admin routes answer 503 |
 | `DUCKDNS_DOMAIN`, `DUCKDNS_TOKEN` | Keeps `<domain>.duckdns.org` pointed at this server, every 5 minutes and at boot |
 | `RELAY_SERVERS` | Every relay of the deployment, for several ([relay-ha.md](relay-ha.md)) |
-| `PROXY=nginx` | nginx in place of Caddy as the front end: 2.7 times less memory per device ([proxy-benchmark.md](proxy-benchmark.md)) |
+| `PROXY=nginx` | nginx (1.19.5 or newer, so not the one of Ubuntu 22.04 or Debian 11) in place of Caddy as the front end: 2.7 times less memory per device ([proxy-benchmark.md](proxy-benchmark.md)) |
 | `TLS_PORT_80=on` | [Port 80](#port-80) |
 
 All of them are kept when `install.sh` runs again without them. It ends with an error when one of the
