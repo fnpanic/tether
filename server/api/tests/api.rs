@@ -221,6 +221,28 @@ fn policy_publish_and_fetch() {
     assert_eq!(s.req("GET", "/api/policy", &[("If-None-Match", "\"5\"")], b"").status, 200);
 }
 
+/// What this relay cannot read is refused, not left out: a rule, a field of the policy or of a group.
+#[test]
+fn a_policy_the_relay_cannot_read_is_refused() {
+    let (s, k) = admin_server();
+    let live = policy_doc(&k, r#"{"serial":5,"issued_at":1}"#);
+    assert_eq!(s.admin(&k, "PUT", "/api/admin/policy", &live).status, 204);
+    for unread in [
+        r#"{"serial":9,"issued_at":1,"profiles":{"technician":{"permission.audio":{"state":"forced"}}}}"#,
+        r#"{"serial":9,"issued_at":1,"profiles":{"technician":{"permission.audio":{"state":"on","until":9}}}}"#,
+        r#"{"serial":9,"issued_at":1,"not_after":9}"#,
+        r#"{"serial":9,"issued_at":1,"groups":{"g":{"profile":"technician","colour":"red"}}}"#,
+    ] {
+        let r = s.admin(&k, "PUT", "/api/admin/policy", &policy_doc(&k, unread));
+        assert_eq!((r.status, String::from_utf8_lossy(&r.body).contains("invalid policy")), (400, true), "{unread}");
+        let r = s.admin(&k, "PUT", "/api/admin/proposals/policy", format!(r#"{{"base":"","note":"n","doc":{unread}}}"#).as_bytes());
+        assert_eq!((r.status, String::from_utf8_lossy(&r.body).contains("not a valid policy")), (400, true), "{unread}");
+    }
+    assert_eq!(s.req("GET", "/api/policy", &[], b"").body, live, "the live policy is unchanged");
+    let fine = s.admin(&k, "PUT", "/api/admin/proposals/policy", br#"{"base":"","note":"n","doc":{"serial":9,"issued_at":1}}"#);
+    assert_eq!(fine.status, 200);
+}
+
 #[test]
 fn policy_history_keeps_last_50() {
     let (s, k) = admin_server();

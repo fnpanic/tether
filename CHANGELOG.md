@@ -28,6 +28,19 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
+#### Policy
+- A typing error in one rule of a Windows or Mac machine policy (a wrong `state`) no longer switches the whole machine
+  policy off. That rule is left out and the log names it.
+- Tether and TetherQS apply a policy also when a newer Tether Manage added a field they do not know, and the log names
+  everything they left out.
+- The relay refuses a policy or proposal with a rule or field it cannot read; it accepted such a rule without a word.
+  Tether Manage does not open or replace a policy that a newer Tether Manage wrote with something it cannot read: publishing
+  again would have deleted that rule for everybody.
+
+#### Source code
+- The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
+  `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
+
 ### 0.8.0 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps.

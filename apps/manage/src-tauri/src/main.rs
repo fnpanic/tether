@@ -1119,7 +1119,15 @@ fn unverified_header(raw: &[u8]) -> Option<(u64, u64)> {
 }
 
 fn verified_policy(raw: &[u8], keys: &[VerifyingKey]) -> R<Bundle> {
-    envelope::open_json(raw, keys).and_then(|p| Bundle::from_json(&p))
+    envelope::open_json(raw, keys).and_then(|p| read_policy(&p))
+}
+
+const NEWER_POLICY: &str = "This policy was written by a newer Tether Manage, or it is damaged. Update Tether Manage before you change it.";
+
+/// Exact, not `Bundle::from_json`: what that leaves out, the next publish would delete for everybody.
+/// Without `validate`: a policy with a bad value must open to be repaired.
+fn read_policy(payload: &[u8]) -> R<Bundle> {
+    serde_json::from_slice(payload).map_err(|e| format!("{NEWER_POLICY} ({e})"))
 }
 
 const NO_POLICY: &str = "No policy published";
@@ -1140,6 +1148,8 @@ async fn live_doc(server: &str, key: &[VerifyingKey]) -> LiveDoc {
                     }
                     d.note = Some(if e.contains("untrusted") {
                         "Signed by a different admin key: devices built with this app's key reject it".into()
+                    } else if e.starts_with(NEWER_POLICY) {
+                        e
                     } else {
                         format!("Not a valid policy: {e}")
                     });
@@ -1286,6 +1296,9 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>, reviewed:
     // The relays left out are read too: one may serve a newer policy than the one reviewed.
     let all = app.servers();
     let docs = futures_util::future::join_all(all.iter().map(|sv| live_doc(sv, &trusted))).await;
+    if let Some((sv, e)) = all.iter().zip(&docs).find_map(|(sv, d)| Some((sv, d.note.as_deref().filter(|n| n.starts_with(NEWER_POLICY))?))) {
+        return Err(format!("Not published. {sv}: {e}"));
+    }
     let live: Vec<_> = docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| (b.serial, b))).collect();
     check_reviewed("policy", &live, &reviewed.iter().map(|b| (b.serial, b)).collect::<Vec<_>>())?;
     b.serial = next_serial(live.iter().map(|(s, _)| *s).chain(reviewed.iter().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
@@ -1551,11 +1564,10 @@ async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
     if let Some(p) = app.published("policy/published").remove(&serial) {
-        return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
+        return read_policy(&fs::read(p).map_err(err)?);
     }
     let doc = app.call("GET", &format!("/api/admin/policy-history/{serial}"), Vec::new(), "application/json").await?;
-    let payload = envelope::open_json(&doc, &app.verify_keys())?;
-    Bundle::from_json(&payload)
+    verified_policy(&doc, &app.verify_keys())
 }
 
 // ---- releases ----
@@ -4678,6 +4690,36 @@ mod tests {
         assert_eq!(load(false).unwrap().0.profiles, with_minimum("0.6.1").profiles);
         let kept: Vec<PathBuf> = fs::read_dir(b.path("policy")).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains("unreadable")).collect();
         assert_eq!(kept.iter().map(|p| fs::read(p).unwrap()).collect::<Vec<_>>(), [b"{\"newer\":1}"]);
+    }
+
+    #[test]
+    fn a_policy_of_a_newer_manage_is_not_opened_nor_replaced() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let app = with_relays("policy-newer", &[&r1, &r2]);
+        let key = app.admin_key().unwrap();
+        let put = |r: &String, payload: &str, serial| {
+            let doc = serde_json::to_vec(&envelope::sign(payload.as_bytes(), &key)).unwrap();
+            async_runtime::block_on(put_policy(&app, &[r.clone()], &doc, serial, &key.verifying_key())).remove(0);
+        };
+        let served = |r: &String| async_runtime::block_on(live_doc(r, &[key.verifying_key()]));
+        // An old policy with a value that can no longer be published opens, to be repaired.
+        let old = r#"{"serial":1,"issued_at":0,"profiles":{"technician":{"update.minimum-version":{"state":"locked","value":"0.5.x"}}}}"#;
+        put(&r1, old, 1);
+        put(&r2, old, 1);
+        let draft = async_runtime::block_on(load_draft(&app, true)).unwrap().0;
+        assert!(draft.validate().is_err() && draft.profiles["technician"].len() == 1);
+        let seen = reviewed_policy(&app);
+        // One relay has a policy with a rule this version cannot read; publishing would delete the rule.
+        put(&r2, r#"{"serial":2,"issued_at":0,"profiles":{"technician":{"permission.audio":{"state":"forced"},"permission.clipboard":{"state":"off"}}}}"#, 2);
+        let d = served(&r2);
+        assert!(d.bundle.is_none() && d.serial == Some(2) && d.note.as_deref().unwrap().starts_with(NEWER_POLICY), "{:?}", d.note);
+        let e = async_runtime::block_on(publish(&app, with_minimum("0.6.1"), None, seen)).unwrap_err();
+        assert!(e.starts_with("Not published. ") && e.contains(NEWER_POLICY) && e.contains("forced"), "{e}");
+        assert_eq!((served(&r1).serial, served(&r2).serial), (Some(1), Some(2)), "nothing was published");
+        // On every relay: no draft either.
+        put(&r1, r#"{"serial":2,"issued_at":0,"not_after":9}"#, 2);
+        let e = async_runtime::block_on(load_draft(&app, true)).unwrap_err();
+        assert!(e.contains("could not be read") && e.contains(NEWER_POLICY) && e.contains("not_after"), "{e}");
     }
 
     #[test]

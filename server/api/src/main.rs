@@ -1883,8 +1883,8 @@ impl App {
 
     fn put_policy(&mut self, body: &[u8]) -> Result<Resp, Resp> {
         let payload = envelope::open_json(body, &self.keys).map_err(|e| text(400, &e))?;
-        let bundle = Bundle::from_json(&payload).map_err(|e| text(400, &e))?;
-        // from_json tolerates what a newer app may know; what is published here must be exact.
+        // Not Bundle::from_json, which leaves out what it cannot read: what is published here must be exact.
+        let bundle: Bundle = serde_json::from_slice(&payload).map_err(|e| text(400, &format!("invalid policy: {e}")))?;
         bundle.validate().map_err(|e| text(400, &e))?;
         if self.policy_serial.is_some_and(|s| bundle.serial <= s) {
             return Err(text(409, "serial must be greater than the current policy's"));

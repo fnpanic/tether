@@ -276,7 +276,7 @@ leaves its nonce only when it succeeds.
 
 | Method & path | Body | Result |
 | --- | --- | --- |
-| `PUT /api/admin/policy` | signed policy document (≤ 256 KiB) | `204`. The server also verifies the signature, validates the bundle strictly (`Bundle::validate`; `400` for an unknown feature, a bad value, an `update.minimum-version` that is not empty or a version, an `update.channel` that is not empty or a channel name) and requires `serial` > current (`409` otherwise). Stored atomically, previous versions kept in `policy-history/<serial>.json` (last 50). |
+| `PUT /api/admin/policy` | signed policy document (≤ 256 KiB) | `204`. The server also verifies the signature, validates the bundle strictly (`Bundle::validate`; `400` for an unknown feature, a bad value, an `update.minimum-version` that is not empty or a version, an `update.channel` that is not empty or a channel name; from 1.0 also for a rule, state or field this relay does not know, which was left out of the check before) and requires `serial` > current (`409` otherwise). Stored atomically, previous versions kept in `policy-history/<serial>.json` (last 50). |
 | `PUT /api/admin/server-keys` | signed server key list (≤ 16 KiB) | `204`. Verified against the admin keys, validated (`KeyList::validate`), `serial` > current (`409` otherwise). Stored as `server-keys.json`. |
 | `PUT /api/admin/access` | signed access list (≤ 256 KiB) | `204`. Verified against the admin keys and validated (`400` otherwise, `AccessList::open`), `serial` > current (`409` otherwise). Stored as `access.json`. From 1.0; `404` before. |
 | `GET /api/admin/policy-history` | – | `[{"serial":…, "issued_at":…}]` newest first |

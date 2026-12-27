@@ -24,7 +24,7 @@ use hbb_common::{
 use serde_json::{json, Value};
 use tether_trust::{
     envelope,
-    policy::{parse_servers, resolve, server_host, Bundle, Effective, Layer, FEATURES, FLOOR, PROFILE_TECHNICIAN, SERVERS_LIST, DIRECT},
+    policy::{layer_from_json, parse_servers, resolve, server_host, Bundle, Effective, Layer, FEATURES, FLOOR, PROFILE_TECHNICIAN, SERVERS_LIST, DIRECT},
     relays, serverkeys, VerifyingKey,
 };
 
@@ -500,8 +500,11 @@ fn apply_core(eff: &Effective, applied: &mut Vec<String>) {
 /// `/Library/Managed Preferences/net.tether.app.plist` key `PolicyJson`. An instance build
 /// (`TETHER_INSTANCE`) reads `…\Policies\Tether-<i>` and `net.tether.app.<i>`.
 fn machine_layer() -> Option<Layer> {
-    let raw = machine_json()?;
-    serde_json::from_str(&raw).map_err(|e| log::error!("machine policy ignored: {e}")).ok()
+    let (layer, left_out) = layer_from_json(&machine_json()?).map_err(|e| log::error!("machine policy ignored: {e}")).ok()?;
+    for e in left_out {
+        log::warn!("machine policy: {e}");
+    }
+    Some(layer)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

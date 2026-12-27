@@ -537,9 +537,13 @@ publishable"; a typo never silently does nothing. The EN/DE switch only changes 
 The apps are less strict: one rule never makes an app ignore the policy. An app skips a rule with
 a feature it does not know or a value it finds invalid, logs it (technician app: `policy rules not
 applied: …`; TetherQS: `policy <serial>: rules not applied: …`) and applies the rest; a rule with a
-state or field from a newer Tether Manage is skipped without a log line. An unparsable
+state or field from a newer Tether Manage is skipped and logged too (before 1.0: without a log line). An unparsable
 `update.minimum-version` or `update.channel` is such a skipped rule (the channel falls back to
 `stable`); Tether Manage and the relay refuse to publish one.
+
+A policy that a newer Tether Manage wrote with something this version cannot read is not opened, and
+nothing is published over it: "This policy was written by a newer Tether Manage, or it is damaged.
+Update Tether Manage before you change it."
 
 ### Groups and device assignment
 
