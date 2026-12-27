@@ -994,7 +994,7 @@ A WebCodecs decoder can fail without an error: it takes every frame and outputs 
 viewer then showed a frozen (or, before the first picture, black) window for the whole session;
 only a decoder **error** switched to native decoding (`onFail`).
 
-## Design (`apps/desktop/src/lib/video.ts` `watchdog`, `Session.tsx`)
+## Design (`apps/desktop/src/lib/video.ts` `watchdog`, `components/picture.tsx`)
 
 Once a second the session compares two counters of its `VideoPipeline`: pictures given to the
 decoder (`fed`; RGBA pictures from native decoding count too) and pictures drawn (`drawn`). It
