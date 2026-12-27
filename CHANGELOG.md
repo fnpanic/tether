@@ -28,7 +28,7 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
-### 0.8.0 (in work)
+### 0.8.0 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps.
 
@@ -54,7 +54,8 @@ Update the relays first, then Tether Manage, then the apps.
   remote pointer. A view-only session always shows it.
 - **Block remote mouse and keyboard** for Windows PCs with Tether installed. Off until the PC allows it in
   Settings > Security or by policy `permission.block-input`, which is now off by default. The menu shows what the PC
-  reports. The block ends with the connection, and when a second technician connects.
+  reports. The block ends with the connection, when a second technician connects, and after five seconds without a
+  sign of life from the technician's app.
 - Lock and restart have texts that fit a Mac, with a note about FileVault.
 - `--view-camera` and `--terminal` are refused with a message. Hosts always refuse TCP tunnels;
   `permission.tunnel` only affects versions before 0.8.0.
@@ -74,6 +75,8 @@ Update the relays first, then Tether Manage, then the apps.
 - After a change to a network with an inspecting proxy, the system's certificate check is used without a restart.
 
 #### Tether Manage
+- The released apps trust two admin keys, the one in use and a second one kept offline. When the first is lost or stolen,
+  policies and releases can be signed with the second.
 - Devices: assign all devices shown to a group in one step, filter by update state, and remove assignments of devices
   not seen for 180 days or listed by no relay from the draft.
 - Rollouts shows how many devices run a release and how many failed to update.
@@ -116,7 +119,7 @@ Update the relays first, then Tether Manage, then the apps.
 - Docs: an operator guide without assumptions about one installation, a page about mass deployment, and one table
   with the order of updates.
 
-## [0.7.2] — 2026-12-26
+## [0.7.2] — 2026-12-27
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
