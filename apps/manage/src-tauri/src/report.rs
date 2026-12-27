@@ -3,7 +3,6 @@
 //! Team activity (src/lib/report.ts). Whatever is missing is named: a report is never silently short.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -15,10 +14,12 @@ use crate::{api, App, R};
 /// Records in one answer of a relay, and answers read of one relay.
 const PAGE: usize = 5000;
 const PAGES: usize = 40;
-/// What the records of all relays may take in the answer: a worker of the service may say 32 MiB in
-/// a line (worker.rs, `LINE`) and has 256 MB.
-const ROOM: usize = 24 << 20;
+/// What the records of all relays may take in one answer: a worker of the service may say 32 MiB in
+/// a line (worker.rs, `LINE`) and has 256 MB. Each relay has its share, so that a flood of made-up
+/// records on one costs the others nothing.
+pub const ROOM: usize = 24 << 20;
 const TOO_MANY: &str = "has more session records in this period than one report can hold: the oldest are missing.";
+const LOST: &str = "refused session records of this period (its log was full), or cannot read some.";
 
 /// What the report needs of a record.
 #[derive(Serialize, Deserialize, Default)]
@@ -37,12 +38,16 @@ struct Record {
     peer_name: Option<String>,
 }
 
+/// What a record takes as a line of a string within the answer: quotes and backslashes twice, and the line break.
+pub fn size(line: &str) -> usize {
+    line.len() + line.bytes().filter(|b| matches!(b, b'"' | b'\\')).count() + 2
+}
+
 /// One relay's logins and disconnects of the period, one JSON text per line (as values they would
 /// not fit into a worker's memory), and what is missing, as the rest of a sentence about the relay.
 /// Read backwards: the next answer ends with the oldest second of the last one, and what that one
-/// had of this second is left out.
-/// shortcut: a relay whose clock was set back between two records can lose those in between at the border of two answers; page by position if that is ever seen.
-async fn records(app: &App, relay: &str, since: u64, mut until: u64, room: &AtomicUsize) -> (String, Vec<String>) {
+/// had of this second is left out. They take at most `room`.
+async fn records(app: &App, relay: &str, since: u64, mut until: u64, mut room: usize) -> (String, Vec<String>) {
     let (mut out, mut gaps, mut border) = (String::new(), Vec::new(), HashSet::<String>::new());
     let key = match app.request_key() {
         Ok(k) => k,
@@ -54,7 +59,7 @@ async fn records(app: &App, relay: &str, since: u64, mut until: u64, room: &Atom
             break;
         }
         let path = format!("/api/admin/audit?since={since}&until={until}&limit={PAGE}");
-        let (body, [cut, expired]) = match api::admin_quick_flags(relay, &key, &path, ["X-Audit-Truncated", "X-Audit-Expired"]).await {
+        let (body, [cut, expired, lost]) = match api::admin_quick_flags(relay, &key, &path, ["X-Audit-Truncated", "X-Audit-Expired", "X-Audit-Lost"]).await {
             Ok(r) => r,
             Err(e) if e.contains("unknown parameter until") => {
                 gaps.push("runs a version before 1.0, which cannot be read month by month. Update it.".to_owned());
@@ -70,7 +75,10 @@ async fn records(app: &App, relay: &str, since: u64, mut until: u64, room: &Atom
             break;
         };
         if expired && n == 0 {
-            gaps.push("no longer keeps session records from the beginning of this period.".to_owned());
+            gaps.push("no longer keeps session records from the beginning of this period, or did not store any then.".to_owned());
+        }
+        if lost && !gaps.iter().any(|g| g == LOST) {
+            gaps.push(LOST.to_owned());
         }
         let (mut fresh, mut oldest, mut at_oldest) = (false, until, HashSet::new());
         for raw in &page {
@@ -91,15 +99,11 @@ async fn records(app: &App, relay: &str, since: u64, mut until: u64, room: &Atom
                 continue;
             }
             let line = serde_json::to_string(&r).unwrap();
-            // As a string within the answer: quotes and backslashes twice, and the line break.
-            let size = line.len() + line.bytes().filter(|b| matches!(b, b'"' | b'\\')).count() + 2;
-            // The relays are read in one task, so nothing comes between the two.
-            let left = room.load(Relaxed);
-            if size > left {
+            let Some(left) = room.checked_sub(size(&line)) else {
                 gaps.push(TOO_MANY.to_owned());
                 return (out, gaps);
-            }
-            room.store(left - size, Relaxed);
+            };
+            room = left;
             out += &line;
             out.push('\n');
         }
@@ -155,9 +159,10 @@ pub async fn session_report(app: State<'_, App>, since: u64, until: u64) -> R<Va
 }
 
 async fn report(app: &App, since: u64, until: u64, room: usize) -> R<Value> {
-    let (servers, room) = (app.relays()?, AtomicUsize::new(room));
+    let servers = app.relays()?;
+    let room = room / servers.len();
     let got = futures_util::future::join_all(servers.iter().map(|sv| async {
-        let (records, mut gaps) = records(app, sv, since, until, &room).await;
+        let (records, mut gaps) = records(app, sv, since, until, room).await;
         let known = customers(app, sv).await.unwrap_or_else(|e| {
             gaps.push(format!("did not send which customer each computer belongs to: {e}"));
             BTreeMap::new()
@@ -250,6 +255,11 @@ mod tests {
         let some = relay(log(30), PAGE).0;
         assert!(gaps("report-room", &some, 1000).contains("the oldest are missing"));
         assert_eq!(gaps("report-fits", &some, ROOM), "[]");
+        // A flooded relay takes no room from another one.
+        let (flood, few) = (relay(log(3_000), PAGE).0, relay(log(30), PAGE).0);
+        let out = run(report(&app("report-flood", &[&flood, &few]), 0, 9000, 20_000)).unwrap();
+        assert!(out["relays"][0]["gaps"].to_string().contains("the oldest are missing") && !lines(&out, 0).is_empty());
+        assert_eq!((lines(&out, 1).len(), out["relays"][1]["gaps"].clone()), (20, json!([])));
         // Endless: a relay that always has older ones.
         let (endless, asked) = crate::api::tests::fake_relay(|_, path, _| {
             let Some(until) = path.split(['?', '&']).find_map(|p| p.strip_prefix("until=")) else { return (200, br#"{"devices":[],"next":null}"#.to_vec()) };
@@ -279,9 +289,9 @@ mod tests {
                 let (flags, body) = if head.contains("status/devices") {
                     ("", r#"{"devices":[],"next":null}"#.to_owned())
                 } else if head.contains("until=9000") {
-                    ("X-Audit-Truncated: 1\r\nX-Audit-Expired: 1\r\n", rec(50))
+                    ("X-Audit-Truncated: 1\r\nX-Audit-Expired: 1\r\nX-Audit-Lost: 1\r\n", rec(50))
                 } else {
-                    ("X-Audit-Expired: 1\r\n", rec(40))
+                    ("X-Audit-Expired: 1\r\nX-Audit-Lost: 1\r\n", rec(40))
                 };
                 let _ = write!(&s, "HTTP/1.1 200 X\r\n{flags}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
@@ -289,6 +299,6 @@ mod tests {
         let out = run(report(&app("report-flags", &[&server]), 0, 9000, ROOM)).unwrap();
         assert_eq!(lines(&out, 0).iter().map(|r| r["ts"].as_u64().unwrap()).collect::<Vec<_>>(), [50, 40]);
         let gaps = out["relays"][0]["gaps"].as_array().unwrap();
-        assert!(gaps.len() == 1 && gaps[0].as_str().unwrap().contains("no longer keeps"), "{gaps:?}");
+        assert!(gaps.len() == 2 && gaps[0].as_str().unwrap().contains("no longer keeps") && gaps[1].as_str().unwrap().contains("refused"), "{gaps:?}");
     }
 }

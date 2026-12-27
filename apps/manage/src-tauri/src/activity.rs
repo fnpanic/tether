@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
+use crate::report::{size, ROOM};
 use crate::shell::State;
 use crate::{App, R};
 
@@ -51,6 +52,9 @@ pub struct Filter {
     customer: Option<String>,
     event: Option<String>,
     limit: Option<u32>,
+    /// For the monthly report: every record that fits, as `records` of its relay (report.rs, `lines`).
+    #[serde(default)]
+    lines: bool,
 }
 
 pub(crate) fn enc(s: &str) -> String {
@@ -58,9 +62,9 @@ pub(crate) fn enc(s: &str) -> String {
 }
 
 impl Filter {
-    /// Records shown at most (the newest).
+    /// Records shown at most (the newest), as far as they fit (`Walk::room`).
     fn limit(&self) -> usize {
-        self.limit.unwrap_or(1000).clamp(1, 5000) as usize
+        if self.lines { usize::MAX } else { self.limit.unwrap_or(1000).clamp(1, 5000) as usize }
     }
 
     /// Whether `r` is shown: as the relay's own filter (tether-api `teamaudit::Query::matches`).
@@ -83,8 +87,10 @@ fn load(app: &App) -> BTreeMap<String, Head> {
 }
 
 /// What a read shows about the log itself: the relay's `problems`, and records of dropped lines
-/// or a chain gap the relay found at start.
-fn warnings_of(relay: &str, page: &Value) -> Vec<String> {
+/// or a chain gap the relay found at start. `true`: stored records from `since` on may be missing. A
+/// dropped one was never stored, and who waits for that (a note's writer) was told.
+fn warnings_of(relay: &str, page: &Value, since: u64) -> Vec<(bool, String)> {
+    let first = crate::release::rfc3339(since);
     let mut w = Vec::new();
     for p in page["problems"].as_array().into_iter().flatten() {
         let what = match p["problem"].as_str().unwrap_or("") {
@@ -95,12 +101,13 @@ fn warnings_of(relay: &str, page: &Value) -> Vec<String> {
             "starts-after-removed-day" => continue, // retention, not a break
             other => other,
         };
-        w.push(format!("{relay}: the log shows {what} ({} at byte {}).", p["day"].as_str().unwrap_or("?"), p["at"]));
+        let day = p["day"].as_str().unwrap_or("?");
+        w.push((day >= &first[..10], format!("{relay}: the log shows {what} ({day} at byte {}).", p["at"])));
     }
     for r in page["records"].as_array().into_iter().flatten() {
         match r["event"].as_str() {
-            Some("dropped") => w.push(format!("{relay}: records were dropped ({}).", r["detail"])),
-            Some("chain-gap") => w.push(format!("{relay}: the relay found a gap in its chain at start ({}).", r["detail"])),
+            Some("dropped") => w.push((false, format!("{relay}: records were dropped ({}).", r["detail"]))),
+            Some("chain-gap") => w.push((r["ts"].as_u64() >= Some(since), format!("{relay}: the relay found a gap in its chain at start ({}).", r["detail"]))),
             _ => {}
         }
     }
@@ -138,9 +145,12 @@ struct Walk {
     /// The stored head's own line, and the first line naming it as `prev`.
     anchor: Option<usize>,
     after: Option<usize>,
-    /// The records to show: the newest `limit` lines `keep` matches, and every line it matches.
+    /// The records to show: the newest `limit` lines `keep` matches as far as they fit in `room`
+    /// (what they take in the answer), and every line it matches.
     keep: Option<Filter>,
-    kept: VecDeque<(usize, Value)>,
+    room: usize,
+    used: usize,
+    kept: VecDeque<(usize, String)>,
     matched: Vec<usize>,
     /// The day the lines begin, when older ones were removed for their age or the log's size.
     begins: Option<String>,
@@ -148,7 +158,7 @@ struct Walk {
 
 impl Walk {
     fn new(stored: &Head) -> Walk {
-        Walk { stored: stored.clone(), cur: None, ts: stored.ts, from: None, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new(), begins: None }
+        Walk { stored: stored.clone(), cur: None, ts: stored.ts, from: None, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, room: ROOM, used: 0, kept: VecDeque::new(), matched: Vec::new(), begins: None }
     }
 
     /// Records as the relay holds them (the exact line bytes it hashed).
@@ -168,10 +178,11 @@ impl Walk {
             }
             if let Some(f) = self.keep.as_ref().filter(|f| f.matches(&v)) {
                 self.matched.push(i);
-                if self.kept.len() == f.limit() {
-                    self.kept.pop_front();
+                self.used += size(l);
+                self.kept.push_back((i, (*l).to_owned()));
+                while self.kept.len() > f.limit() || self.used > self.room {
+                    self.used -= self.kept.pop_front().map_or(0, |(_, l)| size(&l));
                 }
-                self.kept.push_back((i, v.clone()));
             }
             self.last = Some(h.clone());
             match &self.cur {
@@ -249,14 +260,15 @@ async fn page_bytes(app: &App, relay: &str, q: &str) -> R<Vec<u8>> {
 
 /// Reads unfiltered from `since` up to `pages` pages, feeding `walk`: the relay's last head,
 /// whether everything was read, the read's warnings and the newest record time.
-async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut Walk) -> R<(String, bool, Vec<String>, Option<u64>)> {
+async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut Walk) -> R<(String, bool, Vec<(bool, String)>, Option<u64>)> {
+    let period = walk.keep.as_ref().and_then(|f| f.since).unwrap_or(0);
     let (mut q, mut head, mut warnings, mut newest) = (format!("since={since}&limit=5000"), String::new(), Vec::new(), None);
     for _ in 0..pages {
         let b = page_bytes(app, relay, &q).await?;
         let bad = |_| "unexpected team audit answer".to_owned();
         let (v, raw): (Value, Raw) = (serde_json::from_slice(&b).map_err(bad)?, serde_json::from_slice(&b).map_err(bad)?);
         walk.feed(&raw.records.iter().map(|r| r.get()).collect::<Vec<_>>());
-        warnings.extend(warnings_of(relay, &v));
+        warnings.extend(warnings_of(relay, &v, period));
         for p in v["problems"].as_array().into_iter().flatten().filter(|p| p["problem"] == "starts-after-removed-day") {
             walk.begins = walk.begins.take().max(p["day"].as_str().map(str::to_owned));
         }
@@ -286,24 +298,25 @@ fn kept_days(source: &str) -> Option<u64> {
 
 /// One relay: one unfiltered read from the period's start (or the stored head's time, if earlier),
 /// the chain check against the stored head over it, and of its lines those `filter` matches that
-/// chain to the stored head.
-async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &Filter, pages: usize) -> R<(Vec<Value>, Value, Option<Head>)> {
+/// chain to the stored head. `room`: what they may take in the answer.
+async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &Filter, pages: usize, room: usize) -> R<(Vec<Value>, Value, Option<Head>)> {
     let mut warnings = Vec::new();
     let mut walk = Walk::new(stored.as_ref().unwrap_or(&Head { head: String::new(), ts: 0 }));
-    walk.keep = Some(filter.clone());
+    (walk.keep, walk.room) = (Some(filter.clone()), room);
     let since = filter.since.unwrap_or(0).min(stored.as_ref().map_or(u64::MAX, |h| h.ts)).saturating_sub(MARGIN);
     let (head, done, w, newest) = read_since(app, relay, since, pages, &mut walk).await?;
     let expired = stored.is_some() && done && kept_days(relay).is_some_and(|d| walk.expired(d, crate::api::now()));
     let stored = stored.filter(|_| !expired);
     let note = expired.then(|| format!("{relay}: the lines last checked here are older than the log is kept (AUDIT_DAYS), so there is nothing to compare with. The check starts again from the lines there are."));
     let mut chain = None;
+    let mut warn = |w: String| warnings.push((true, w));
     if let Some(h) = &stored {
         let c = walk.finish(&head, done);
         let short = &h.head[..h.head.len().min(12)];
         match &c {
-            Chain::Broken => warnings.push(format!("{relay}: the log no longer continues from the point {HERE} last read ({short}…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.")),
-            Chain::Undecided => warnings.push(format!("{relay}: too many records since the last read to find where the log continues from the point {HERE} last checked ({short}…); that point is kept. Read further back, or accept the relay's current state.")),
-            Chain::Partly(_) => warnings.push(format!("{relay}: the log continues as far as read, but more records since the last check remain; read again to check the rest.")),
+            Chain::Broken => warn(format!("{relay}: the log no longer continues from the point {HERE} last read ({short}…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.")),
+            Chain::Undecided => warn(format!("{relay}: too many records since the last read to find where the log continues from the point {HERE} last checked ({short}…); that point is kept. Read further back, or accept the relay's current state.")),
+            Chain::Partly(_) => warn(format!("{relay}: the log continues as far as read, but more records since the last check remain; read again to check the rest.")),
             Chain::Continues(_) => {}
         }
         chain = Some(c);
@@ -313,7 +326,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
     let shown = walk.checked(stored.is_none(), on);
     let hidden = walk.matched.iter().filter(|i| !shown.contains(i)).count();
     if hidden > 0 {
-        warnings.push(format!("{relay}: {hidden} records of this period are not shown: they do not chain to the point {HERE} checked, so they may have been changed, removed or inserted."));
+        warnings.push((true, format!("{relay}: {hidden} records of this period are not shown: they do not chain to the point {HERE} checked, so they may have been changed, removed or inserted.")));
     }
     warnings.dedup();
     // The stored head moves only along a checked chain, or is set when there was none.
@@ -324,19 +337,23 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
         Some(Chain::Undecided) => (None, "undecided"),
         Some(Chain::Broken) => (None, "broken"),
     };
-    let more = !done || walk.matched.len() > filter.limit();
+    let more = !done || walk.matched.len() > walk.kept.len();
     // Whole days (UTC) are removed: lines of this period are gone only when the log begins after its first day.
     let cut = walk.begins.as_deref() > crate::release::rfc3339(filter.since.unwrap_or(0)).get(..10);
-    let records: Vec<Value> = walk
-        .kept
-        .into_iter()
-        .filter(|(i, _)| shown.contains(i))
-        .map(|(_, mut r)| {
+    let kept = walk.kept.iter().filter(|(i, _)| shown.contains(i)).map(|(_, l)| l.as_str());
+    let (mut records, mut lines) = (Vec::new(), None);
+    if filter.lines {
+        lines = Some(kept.flat_map(|l| [l, "\n"]).collect::<String>());
+    } else {
+        for l in kept {
+            let mut r: Value = serde_json::from_str(l).map_err(crate::err)?;
             r["relay"] = json!(relay);
-            r
-        })
-        .collect();
-    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "cut": cut, "warnings": warnings, "note": note, "chain": state, "broken": state == "broken"});
+            records.push(r);
+        }
+    }
+    let missing: Vec<&String> = warnings.iter().filter(|w| w.0).map(|w| &w.1).collect();
+    let all: Vec<&String> = warnings.iter().map(|w| &w.1).collect();
+    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "cut": cut, "warnings": all, "missing": missing, "records": lines, "note": note, "chain": state, "broken": state == "broken"});
     Ok((records, info, new))
 }
 
@@ -353,10 +370,11 @@ pub async fn team_activity(app: State<'_, App>, filter: Option<Filter>, deep: Op
 
 async fn activity(app: &App, filter: Filter, deep: bool) -> R<Value> {
     let pages = if deep { DEEP_PAGES } else { VERIFY_PAGES };
-    app.relays()?;
-    let servers = sources(app);
+    let relays = app.relays()?;
+    // Only relays hold notes for the report.
+    let servers = if filter.lines { relays } else { sources(app) };
     let heads = load(app);
-    let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &filter, pages))).await;
+    let got = futures_util::future::join_all(servers.iter().map(|sv| relay_activity(app, sv, heads.get(sv).cloned(), &filter, pages, ROOM / servers.len()))).await;
     let (mut all, mut relays, mut heads_new) = (Vec::new(), Vec::new(), heads.clone());
     for (sv, r) in servers.iter().zip(got) {
         match r {
@@ -485,11 +503,32 @@ mod tests {
 
     #[test]
     fn problems_dropped_records_and_gaps_are_warnings() {
-        let p = json!({"head": "h", "records": [{"event": "dropped", "detail": {"queue_full": 3}}, {"event": "chain-gap", "detail": {"expected": "a", "found": "b"}}, {"event": "summary"}], "problems": [{"day": "2026-11-26", "at": 120, "problem": "prev-mismatch"}, {"day": "2026-08-01", "at": 0, "problem": "starts-after-removed-day"}]});
-        let w = warnings_of("https://r1", &p);
+        let p = json!({"head": "h", "records": [{"event": "dropped", "detail": {"queue_full": 3}}, {"ts": 1795651300, "event": "chain-gap", "detail": {"expected": "a", "found": "b"}}, {"event": "summary"}], "problems": [{"day": "2026-11-26", "at": 120, "problem": "prev-mismatch"}, {"day": "2026-08-01", "at": 0, "problem": "starts-after-removed-day"}]});
+        let w = warnings_of("https://r1", &p, 1_795_651_200); // 2026-11-26
         assert_eq!(w.len(), 3, "{w:?}");
-        assert!(w[0].contains("does not follow") && w[0].contains("2026-11-26"));
-        assert!(w[1].contains("dropped") && w[2].contains("gap"));
+        assert!(w[0].1.contains("does not follow") && w[0].1.contains("2026-11-26"));
+        assert!(w[1].1.contains("dropped") && w[2].1.contains("gap"));
+        // Which of them can mean that a stored record of the period is missing.
+        assert_eq!(w.iter().map(|w| w.0).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(warnings_of("https://r1", &p, 1_795_737_600).iter().map(|w| w.0).collect::<Vec<_>>(), [false; 3], "from before it");
+    }
+
+    /// The monthly report gets the lines as text, the newest as far as they fit into the relay's share.
+    #[test]
+    fn the_report_gets_every_record_that_fits() {
+        let l = chain(&"0".repeat(64), 6_000, 100);
+        let tip = sha256_hex(l[5_999].as_bytes());
+        let (t, all) = (tip.clone(), l.clone());
+        let (big, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&t, &all, false)));
+        let (small, _) = crate::api::tests::fake_relay(move |_, _, _| (200, answer(&sha256_hex(b"{}"), &["{}".to_owned()], false)));
+        let app = app_with("lines", &[&big, &small]);
+        let filter = Filter { since: Some(100), lines: true, ..Default::default() };
+        let out = crate::shell::async_runtime::block_on(activity(&app, filter.clone(), true)).unwrap();
+        assert_eq!((out["records"].clone(), out["relays"][0]["more"].clone()), (json!([]), json!(false)));
+        assert_eq!(out["relays"][0]["records"].as_str().unwrap().lines().collect::<Vec<_>>(), l, "more than 5000, in the log's order");
+        let room = 100 * size(&l[5_999]);
+        let (_, info, _) = crate::shell::async_runtime::block_on(relay_activity(&app, &big, None, &filter, 1, room)).unwrap();
+        assert_eq!((info["records"].as_str().unwrap().lines().collect::<Vec<_>>(), info["more"].clone()), (l[5_900..].iter().map(String::as_str).collect(), json!(true)));
     }
 
     #[test]

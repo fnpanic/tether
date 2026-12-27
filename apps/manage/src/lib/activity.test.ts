@@ -19,6 +19,7 @@ test("the CSV quotes what a spreadsheet would run or split", () => {
   const [head, line] = csv.trimEnd().split("\r\n");
   assert.equal(head, "time (UTC),relay,person,oid,event,target,detail,result,self-reported,ip,key id");
   assert.equal(line, `2026-11-18T11:06:40.000Z,https://r1,"'=cmd|x",,report,,"{""q"":""a,b""}",204,yes,,ab`);
+  assert.ok(activityCsv([rec({ detail: "x;=1+1" })]).includes(`,"x;'=1+1",`));
 });
 
 test("hidden characters (bidi, zero-width) are not shown", () => {

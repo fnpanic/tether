@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ActivityRecord, RelayState } from "./activity.ts";
-import { fileName, gaps, lasted, months, period, records, reportCsv, reportRows, summary, type SessionRecord } from "./report.ts";
+import { fileName, gaps, lasted, months, notes, period, records, reportCsv, reportRows, summary, type SessionRecord } from "./report.ts";
 
 const NOV = period("2026-11");
 const T = new Date(2026, 10, 2).getTime() / 1000;
@@ -45,9 +45,32 @@ test("a session belongs to the month of its first login, with its whole duration
   assert.deepEqual(reportRows(over, [note(NOV.to + 90, { text: "x" })], {}, period("2026-12")), [], "neither it nor its note in the next one");
   assert.equal(rows([ev(NOV.from, "login")]).length, 1);
   assert.equal(rows([ev(NOV.from - 1, "login"), ev(NOV.from + 9, "login", { conn_id: 8 })]).length, 0);
-  assert.deepEqual([NOV.since, NOV.until], [NOV.from - 86_400, NOV.to + 86_400]);
+  assert.deepEqual([NOV.since, NOV.until], [NOV.from - 7 * 86_400, NOV.to + 7 * 86_400]);
   assert.deepEqual(period("2026-12").to, new Date(2027, 0, 1).getTime() / 1000);
   assert.deepEqual(months(new Date(2027, 0, 31)).slice(0, 3), ["2027-01", "2026-12", "2026-11"]);
+});
+
+test("a session far over the end of a month is in one report, with its whole duration", () => {
+  const at = (month: number, day: number, hour: number) => new Date(2026, month - 1, day, hour).getTime() / 1000;
+  // What each month's report reads.
+  const both = (all: SessionRecord[]) =>
+    ["2026-10", "2026-11", "2026-12"].map(period).map((p) => reportRows(all.filter((r) => r.ts >= p.since && r.ts <= p.until), [], {}, p).map(lasted));
+  assert.deepEqual(both([ev(at(11, 30, 10), "login"), ev(at(12, 2, 9), "disconnect")]), [[], ["47 h 0 min"], []]);
+  const again = [ev(at(10, 29, 9), "login"), ev(at(10, 31, 11), "disconnect"), ev(at(11, 2, 9), "login", { conn_id: 8 }), ev(at(11, 2, 11), "disconnect", { conn_id: 8 })];
+  const hours = (again[1].ts - again[0].ts) / 3600 + 2;
+  assert.deepEqual(both(again), [[`${hours} h 0 min`], [], []]);
+});
+
+test("the clocks change within a session and at the month's edge", () => {
+  // The night of the change in Europe; elsewhere an ordinary one.
+  const p = period("2026-10");
+  const night = new Date(2026, 9, 25, 1, 30).getTime() / 1000;
+  assert.deepEqual(reportRows([ev(night, "login"), ev(night + 3 * 3600, "disconnect")], [], {}, p).map(lasted), ["3 h 0 min"]);
+  assert.equal(p.to, period("2026-11").from);
+});
+
+test("two programs on one computer with the same connection number do not disturb each other", () => {
+  assert.deepEqual(times([ev(T, "login"), ev(T + 600, "login", { session_id: "6" }), ev(T + 1200, "disconnect", { session_id: "6" }), ev(T + 3600, "disconnect")]), [[0, "1 h 0 min"], [600, "10 min 0 s"]]);
 });
 
 test("the newest note of each person counts, whenever it was written", () => {
@@ -65,7 +88,7 @@ test("the newest note of each person counts, whenever it was written", () => {
 
 test("a note without a session record is shown with its own time", () => {
   const [r] = rows([], [note(T + 5, { text: "x" }), note(T + 50, { text: "y" })]);
-  assert.deepEqual([r.start, r.id, lasted(r), r.notes[0].text], [T + 5, "111222333", "no session record", "y"]);
+  assert.deepEqual([r.start, r.id, lasted(r), r.notes[0].text], [T + 5, "111222333", "no session record in this month", "y"]);
   // The same number on another computer is another session.
   assert.equal(rows([ev(T, "login")], [note(T, { text: "x" }, { id: "999" })]).length, 2);
 });
@@ -92,6 +115,13 @@ test("the customer: the relay's in the newest note, what was typed there, what t
   assert.deepEqual(of([]), ["", ""]);
 });
 
+test("a note corrected in a later month adds no session there", () => {
+  const late = rows([], [note(T + 5, { text: "x", reference: "INC-2" })]);
+  assert.equal(summary(late), "0 sessions, 0 s in total, 0 without a note; 1 note without a session record in this month");
+  assert.equal(summary([...late, ...rows([ev(T, "login"), ev(T + 60, "disconnect")]), ...late]), "1 session, 1 min 0 s in total, 1 without a note; 2 notes without a session record in this month");
+  assert.ok(reportCsv(late).trimEnd().endsWith('"none in this month"'));
+});
+
 test("the summary", () => {
   const all = [ev(T, "login"), ev(T + 3600, "disconnect"), ev(T + 4000, "login", { session_id: "6" }), ev(T + 4060, "disconnect", { session_id: "6" })];
   assert.equal(summary(rows(all, [note(T, { text: "x" })])), "2 sessions, 1 h 1 min in total, 1 without a note");
@@ -101,12 +131,13 @@ test("the summary", () => {
 test("every reason makes the report incomplete", () => {
   const ok: RelayState = { server: "https://r1", ok: true, warnings: [], more: false, cut: false };
   const r = (g: string[] = []) => ({ relays: [{ server: "https://r1", records: "", gaps: g }], customers: {} });
-  assert.deepEqual(gaps(r(), [ok, { ...ok, server: "This service", ok: false, cut: true, more: true, warnings: ["w"] }]), []);
+  assert.deepEqual(gaps(r(), [ok]), []);
   assert.deepEqual(gaps(r(["is old."]), [ok]), ["r1 is old."]);
-  for (const bad of [{ ok: false, error: "HTTP 500" }, { cut: true }, { more: true }, { warnings: ["https://r1: 2 records of this period are not shown"] }]) {
+  for (const bad of [{ ok: false, error: "HTTP 500" }, { cut: true }, { more: true }, { missing: ["https://r1: 2 records of this period are not shown"] }]) {
     const g = gaps(r(), [{ ...ok, ...bad }]);
     assert.ok(g.length === 1 && g[0].startsWith("r1"), JSON.stringify(g));
   }
+  assert.deepEqual(gaps(r(), [{ ...ok, warnings: ["https://r1: records were dropped"], missing: [] }]), [], "nobody was told that one is stored");
   assert.equal(fileName("2026-11", null, true), "tether-report-2026-11-incomplete.csv");
   assert.equal(fileName("2026-11", "4711", false), "tether-report-2026-11-4711.csv");
   assert.equal(fileName("2026-11", "", false), "tether-report-2026-11-no-customer.csv");
@@ -117,6 +148,13 @@ test("CSV: a byte order mark, formulas defused, hidden characters out, one line 
   const csv = reportCsv(rows([ev(T, "login", { peer_name: "@Anna" }), ev(T + 60, "disconnect")], notes));
   assert.ok(csv.startsWith("\uFEFFstart_local,computer,"));
   const local = "2026-11-02 00:00:00";
-  assert.equal(csv.split("\r\n")[1], `"${local}","111222333","'@Anna","987","'=1+1 | ","Solved | ","Drucker geht\nwieder | b","60","","4711","Anna Berger | Ben","4711","https://r1"`);
+  assert.equal(csv.split("\r\n")[1], `"${local}","111222333","'@Anna","987","'=1+1 | ","Solved | ","Drucker geht\nwieder | b","60","","4711","Anna Berger | Ben","4711","https://r1","yes"`);
   assert.equal(csv.split("\r\n").length, 3);
+});
+
+test("notes come as lines, oldest first, with their relay", () => {
+  const log = (server: string, ...ns: ActivityRecord[]): RelayState => ({ server, ok: true, warnings: [], records: ns.map((x) => JSON.stringify(x) + "\n").join("") });
+  const got = notes([log("a", note(T, { text: "1" }), note(T, { text: "2" })), { server: "b", ok: false, warnings: [] }, log("c", note(T, { text: "3" }))]);
+  assert.deepEqual(got.map((x) => [x.relay, (x.detail as any).text]), [["a", "1"], ["a", "2"], ["c", "3"]]);
+  assert.equal(rows([ev(T, "login")], got.slice(0, 2))[0].notes[0].text, "2", "the later of one second");
 });

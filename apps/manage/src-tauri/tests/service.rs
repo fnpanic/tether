@@ -93,6 +93,11 @@ struct Relays {
 impl Relays {
     /// `None` (nothing is tested) without `TETHER_API`, but on the build server that is a fault.
     fn start(n: usize) -> Option<Relays> {
+        Relays::start_on(n, |_| {})
+    }
+
+    /// `prepare`: puts something into a relay's data folder before it starts.
+    fn start_on(n: usize, prepare: impl Fn(&Path)) -> Option<Relays> {
         let Some(bin) = std::env::var_os("TETHER_API") else {
             assert!(std::env::var_os("CI").is_none(), "TETHER_API is not set");
             eprintln!("NOT TESTED: set TETHER_API to a tether-api program");
@@ -101,6 +106,7 @@ impl Relays {
         let admin = generate_key();
         let one = || {
             let dir = new_dir("relay");
+            prepare(&dir);
             let mut c = Command::new(&bin);
             c.args(["--data", dir.to_str().unwrap(), "--listen", "127.0.0.1:0"]).env("ADMIN_PUB_KEY", key_to_b64(&admin.verifying_key())).env("RELAY_HOST", "127.0.0.1");
             running(c, dir)
@@ -649,14 +655,58 @@ fn the_monthly_report_is_complete() {
     assert_eq!((read(0), read(1)), (sessions as usize * 2, 0));
     let expected: Vec<Value> = relays.urls().iter().map(|u| json!([u, []])).collect();
     assert_eq!(out["relays"].as_array().unwrap().iter().map(|r| json!([r["server"], r["gaps"]])).collect::<Vec<_>>(), expected);
-    let notes = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "limit": 5000}, "deep": true}));
-    let (all, of) = (notes["records"].as_array().unwrap(), notes["relays"].as_array().unwrap());
-    assert_eq!((all.len(), &all[0]["actor"]["name"], &all[0]["detail"]["session"]), (1, &json!("Anna Berger"), &json!(u64::MAX.to_string())));
+    let notes = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "lines": true}, "deep": true}));
+    let of = notes["relays"].as_array().unwrap();
+    let note: Value = serde_json::from_str(of[1]["records"].as_str().unwrap()).unwrap();
+    assert_eq!((&of[0]["records"], &note["actor"]["name"], &note["detail"]["session"]), (&json!(""), &json!("Anna Berger"), &json!(u64::MAX.to_string())));
     assert!(of.iter().all(|r| r["ok"] == true && r["cut"] == false && r["more"] == false && r["warnings"] == json!([])), "{of:?}");
     s.logged(|r| r["event"] == "session-audit-read" && r["actor"]["upn"] == "flo");
     // A relay that no longer keeps the beginning says so.
     let old = f.ok("session_report", json!({"since": day - 200 * 86_400, "until": now()}));
     assert!(old["relays"].as_array().unwrap().iter().all(|r| r["gaps"].to_string().contains("no longer keeps")), "{}", old["relays"][0]["gaps"]);
+}
+
+/// Three relays with more session records and more notes than fit: each gives its newest up to its
+/// share, the answers stay below what the front takes from a worker, and the worker has the memory.
+#[test]
+fn a_full_report_fits_into_a_worker() {
+    use sha2::Digest;
+    let day = (now() / 86_400 - 1) * 86_400;
+    let (logins, notes) = (14_000u64, 4_000u64);
+    let (mut log, mut team, mut prev) = (String::new(), String::new(), "0".repeat(64));
+    for i in 0..logins {
+        let ts = day + i * 80_000 / logins;
+        let of = format!("\"id\":\"123456789\",\"uuid\":\"dXVpZC1vZi1hLWNvbXB1dGVyLTEyMzQ1Njc4OQ==\",\"conn_id\":{i},\"session_id\":\"{}\"", u64::MAX - i);
+        log += &format!("{{\"ts\":{ts},\"kind\":\"conn\",\"action\":\"login\",{of},\"peer_id\":\"987654321\",\"peer_name\":\"{}\",\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-1\"}}\n", "x".repeat(128));
+        log += &format!("{{\"ts\":{ts},\"kind\":\"conn\",\"action\":\"disconnect\",{of},\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-2\"}}\n");
+    }
+    for i in 0..notes {
+        let line = json!({"ts": day + i * 80_000 / notes, "event": "session-note", "actor": {"key_fingerprint": "ab", "name": "Anna"}, "target": {"tether_id": "123456789"}, "detail": {"session": i.to_string(), "text": "\u{1F600}".repeat(500)}, "result": 204, "prev": prev}).to_string();
+        prev = sha2::Sha256::digest(line.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        team += &(line + "\n");
+    }
+    let name = String::from_utf8(Command::new("date").args(["-u", "-d", &format!("@{day}"), "+%F"]).output().unwrap().stdout).unwrap();
+    let Some(mut relays) = Relays::start_on(3, |dir| {
+        for (folder, text) in [("audit", &log), ("team-audit", &team)] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join(format!("{}.jsonl", name.trim())), text).unwrap();
+        }
+    }) else { return };
+    let s = Service::start(&relays, &[], |_| {});
+    let mut flo = Person::enrol(&s, "flo", "192.0.2.6");
+    relays.publish(&[("Flo", &flo.key, &[ManageRole::Auditor])]);
+    let f = flo.open(&s);
+    let sizes = |out: &Value| out["relays"].as_array().unwrap().iter().filter_map(|r| r["records"].as_str()).filter(|r| !r.is_empty()).map(|r| json!(r).to_string().len()).collect::<Vec<_>>();
+    let share = 8 << 20;
+    let full = |sizes: Vec<usize>| assert!(sizes.len() == 3 && sizes.iter().all(|n| *n <= share + 2 && *n > share - 4096), "{sizes:?}");
+    for _ in 0..2 {
+        let out = f.ok("session_report", json!({"since": day, "until": now()}));
+        full(sizes(&out));
+        assert!(out["relays"].as_array().unwrap().iter().all(|r| r["gaps"].to_string().contains("the oldest are missing")), "{}", out["relays"][0]["gaps"]);
+        let out = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "lines": true}, "deep": true}));
+        full(sizes(&out));
+        assert!(out["relays"].as_array().unwrap().iter().all(|r| r["more"] == true && r["missing"] == json!([])), "{:?}", out["relays"][0]["missing"]);
+    }
 }
 
 /// One person cannot push older days out of the log, and neither can wrong passwords.

@@ -105,10 +105,10 @@ const audit = [
 ].sort((x, y) => y.ts - x.ts);
 
 // The monthly report (session_report, and team_activity for the event session-note): five sessions
-// from the second day read, one with a reconnect and a file transfer, one without a note, two of
+// from the second day of the month, one with a reconnect and a file transfer, one without a note, two of
 // one customer; and a note whose session no computer reported.
 const reported = (since: number) => {
-  const t = since + 86_400 * 2;
+  const t = since + 86_400 * 8;
   const at = (ts: number, action: string, id: string, conn_id: number, session_id: string) => ({
     ts, action, id, uuid: `dXVpZC0${id}=`, conn_id, session_id, nonce: `${session_id}-${conn_id}-${action}`, ...(action === "login" && { peer_id: "482019337", peer_name: "Anna Berger" }),
   });
@@ -327,8 +327,8 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     },
     team_check: () => (a.doc.oidc_only && !a.doc.oidc ? (() => { throw new Error("oidc_only needs the oidc part (people sign in with it)"); })() : null),
     team_activity: () => ({
-      records: a.filter?.event === "session-note" ? reported(a.filter.since).notes : activity.filter((r) => (!a.filter?.actor || r.actor?.name.includes(a.filter.actor)) && (!a.filter?.event || r.event === a.filter.event)),
-      relays: servers.map((s) => ({ server: s, ok: true, head: "ab".repeat(32), more: false, broken: s === R2 && new URLSearchParams(location.search).has("rewritten"), chain: s === R2 && new URLSearchParams(location.search).has("rewritten") ? "broken" : "ok", warnings: s === R2 && new URLSearchParams(location.search).has("rewritten") ? [`${s}: the log no longer continues from the point this PC last read (5d41402abc4b…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.`] : [] })),
+      records: activity.filter((r) => (!a.filter?.actor || r.actor?.name.includes(a.filter.actor)) && (!a.filter?.event || r.event === a.filter.event)),
+      relays: servers.map((s, i) => ({ server: s, ok: true, records: a.filter?.lines ? (i ? "" : reported(a.filter.since).notes.map((n) => JSON.stringify(n)).join("\n")) : null, head: "ab".repeat(32), more: false, broken: s === R2 && new URLSearchParams(location.search).has("rewritten"), chain: s === R2 && new URLSearchParams(location.search).has("rewritten") ? "broken" : "ok", warnings: s === R2 && new URLSearchParams(location.search).has("rewritten") ? [`${s}: the log no longer continues from the point this PC last read (5d41402abc4b…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.`] : [] })),
     }),
     team_activity_accept: () => null,
     audit_export: () => null,

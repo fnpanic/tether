@@ -3,8 +3,8 @@ import { Download, RefreshCw } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useApp } from "../App";
 import { inTauri, invoke } from "../lib/ipc";
-import type { ActivityRecord, RelayState } from "../lib/activity";
-import { fileName, gaps, lasted, months, period, records, reportCsv, reportRows, summary, type ReportRow, type SessionReport } from "../lib/report";
+import type { RelayState } from "../lib/activity";
+import { fileName, gaps, lasted, months, notes, period, records, reportCsv, reportRows, summary, type ReportRow, type SessionReport } from "../lib/report";
 import { paginate } from "../lib/paging";
 import { Button, ErrorText, IconButton, Label, Pager, Select, Sub, Table } from "../components/ui";
 
@@ -30,8 +30,8 @@ export function MonthlyReport() {
     (async () => {
       const report = await invoke<SessionReport>("session_report", { since: p.since, until: p.until });
       // To the end of the log: a note may be corrected long after the month.
-      const team = await invoke<{ records: ActivityRecord[]; relays: RelayState[] }>("team_activity", { filter: { since: p.since, event: "session-note", limit: 5000 }, deep: true });
-      if (current) setData({ rows: reportRows(records(report), team.records, report.customers, p), gaps: gaps(report, team.relays) });
+      const team = await invoke<{ relays: RelayState[] }>("team_activity", { filter: { since: p.since, event: "session-note", lines: true }, deep: true });
+      if (current) setData({ rows: reportRows(records(report), notes(team.relays), report.customers, p), gaps: gaps(report, team.relays) });
     })().catch((e) => current && setError(e.message));
     return () => void (current = false);
   }, [month, again]);
@@ -126,7 +126,7 @@ export function MonthlyReport() {
               ))}
               {!r.notes.length && <span className="text-muted">none</span>}
             </td>
-            <td className="whitespace-nowrap">{lasted(r)}</td>
+            <td className={r.seconds === null ? "" : "whitespace-nowrap"}>{lasted(r)}</td>
           </tr>
         ))}
       </Table>
@@ -138,11 +138,15 @@ export function MonthlyReport() {
   );
 }
 
+/** What each person wrote; whose it is as soon as there are several. */
 function Each({ r, show }: { r: ReportRow; show: "reference" | "outcome" }) {
   return (
     <td className="select-text break-words">
-      {r.notes.map((n, i) => (
-        <p key={i}>{n[show]}</p>
+      {r.notes.map((n, i) => n[show] && (
+        <div key={i} className="mb-1 last:mb-0">
+          <p>{n[show]}</p>
+          {r.notes.length > 1 && <Sub>{n.author}</Sub>}
+        </div>
       ))}
     </td>
   );

@@ -128,12 +128,15 @@ export function matches(r: Row, q: string): boolean {
   return [r.id, r.uuid, r.peer_id, r.peer_name, r.ip, r.src, r.path].some((v) => v && v.toLowerCase().replace(/\s+/g, "").includes(t));
 }
 
-/** Spreadsheet-safe cell: quoted, and text a spreadsheet would run as a formula is prefixed with '. */
-export function cell(v: unknown): string {
-  let s = v == null ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-}
+/**
+ * Puts ' before what a spreadsheet would run as a formula: at the start, and inside the text after a
+ * semicolon or line break. Where the list separator is a semicolon (German Windows) a file with
+ * commas is one long cell to Excel, whose quotes no longer protect those.
+ */
+export const defuse = (s: string) => s.replace(/^(?=[\t\r]|[^\S\r\n]*[=+\-@])|[;\r\n](?=[^\S\r\n]*[=+\-@])/g, "$&'");
+
+/** Spreadsheet-safe cell: quoted and defused. */
+export const cell = (v: unknown) => `"${defuse(v == null ? "" : String(v)).replace(/"/g, '""')}"`;
 
 export function toCsv(rows: Row[]): string {
   const head = ["time_utc", "host_id", "host_uuid", "technician_id", "technician_name", "technician_ip", "host_ip", "action", "connection", "path", "files", "duration_s", "relay"];

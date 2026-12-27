@@ -225,6 +225,8 @@ async function run(name) {
   await button(q, "Propose…").click();
   check(tag("proposing says that another one waits"), await seen(sheet(q).getByText(/already waiting, from .*Paul Planner/)));
   if (SHOTS) await q.screenshot({ path: `${SHOTS}/propose-${name}.png` });
+  // "Checking what is live…" is wider than "Propose": a click while it changes misses Cancel.
+  await until(() => button(sheet(q), "Propose").isEnabled());
   await button(sheet(q), "Cancel").click();
   check(tag("somebody else's proposal has no Remove"), !(await button(row, "Remove").count()));
 
@@ -365,8 +367,10 @@ async function run(name) {
   await p.getByRole("radio", { name: "Monthly report" }).click();
   const sum = p.getByTestId("report-summary");
   const rowsShown = p.getByTestId("report-row");
-  check(tag("the monthly report: its sessions, time and missing notes"), await until(async () => (await sum.innerText()) === "5 sessions, at least 57 min 0 s in total, 1 without a note"), await sum.innerText());
+  check(tag("the monthly report: its sessions, time and missing notes"), await until(async () => (await sum.innerText()) === "4 sessions, at least 57 min 0 s in total, 1 without a note; 1 note without a session record in this month"), await sum.innerText());
   const [row1] = await rowsShown.allInnerTexts();
+  const cells = await rowsShown.nth(1).getByRole("cell").allInnerTexts();
+  check(tag("notes of two people: each ticket and outcome with its author"), cells[3].replace(/\s+/g, " ") === "INC-4720 Anna Berger" && cells[4].replace(/\s+/g, " ") === "Follow-up needed Anna Berger Still open Ben Kraus", cells.join(" | "));
   check(tag("a reconnect and a file transfer are one session"), /40 min 0 s/.test(row1) && /INC-4711/.test(row1) && /Solved/.test(row1) && /Test page is fine/.test(row1), row1);
   check(tag("nothing missing: no red line"), !(await p.getByRole("alert").count()));
   const choice = p.getByRole("combobox", { name: "Customer" });
