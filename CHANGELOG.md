@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 0.7.2 (2026-12-26)
+### 0.7.2 (2026-12-27)
 
 Update the relays first, then Tether Manage, then the apps. Publish a policy with `security.user-settings` only
 after that: an older relay or Manage does not accept it. After the update, set a new permanent password on Windows
