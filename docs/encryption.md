@@ -19,11 +19,12 @@ Short version:
   Tether refuses unencrypted sessions.
 - Cases of older versions in which the inner encryption was weak or absent (with non-Tether peers) are
   refused today. They are listed with their status under [Known weaknesses](#11-known-weaknesses).
-- **The viewer learns the host's public key from hbbs, signed with the server key.** Nothing else
-  authenticates the host: there is no key pinning and no host-side display of its own key. Whoever
+- **The viewer learns the host's public key from hbbs, signed with the server key.** From 1.0 it remembers
+  that key at the first login and stops when another one answers ([section 7](#a-known-computer-with-another-key-10)). Nothing else
+  authenticates the host at the first connection. Whoever
   holds the server private key **and** can answer the viewer's rendezvous requests (control of an
-  hbbs node, or a TLS man-in-the-middle on the viewer's WebSocket to hbbs) can impersonate a host
-  and run an active man-in-the-middle on new sessions. This is the main residual risk. See
+  hbbs node, or a TLS man-in-the-middle on the viewer's WebSocket to hbbs) can impersonate a host the viewer
+  does not know yet and run an active man-in-the-middle on that session. This is the main residual risk. See
   [Active attacks with the server key](#active-attacks-with-the-server-key).
 
 ## 1. Keys and identities
@@ -329,14 +330,36 @@ refuses the MITM. The viewer is not protected by it: a MITM can still pretend to
   whitelist). The ID whitelist, the name in the Accept prompt and the audit log entries show what
   the viewer claims, not a proven identity. Access is granted by the password, 2FA and/or the
   Accept click, or by one of the bearer secrets in section 6.
-- **No key pinning.** The viewer does not remember a host's key between sessions. It shows the
+- **The host's key is remembered (1.0),** see below. Viewers before 1.0 do not. The viewer also shows the
   host key's fingerprint (hex of the 32-byte public key, `common.rs:2184-2196`;
   `io_loop.rs:259-260`; shield tooltip and Statistics in `apps/desktop/src/pages/Session.tsx`).
   From 0.7.1 the host shows its own in the same form (Tether: Settings › Security; TetherQS: Help,
   unless the policy hides that page), so two people can compare them over another channel, such as
-  the phone. Nothing makes them do so. A trusted-device token is bound to the host key it was issued under
+  the phone. A trusted-device token is bound to the host key it was issued under
   (`vendor/rustdesk/src/trusted_devices/client.rs:172-213`), so it is not handed to a different
-  key; that is the only place a host key is remembered.
+  key.
+
+### A known computer with another key (1.0)
+
+`vendor/rustdesk/src/client/host_key.rs`, called from `io_loop.rs` before the message loop starts, so before the
+password, the access list's proof or anything else is sent:
+
+- **Stored** after a successful login only: `host_key` in the computer's own file in the technician's
+  profile (`peers/<id>.toml`, beside the saved password). It is not secret. A login never replaces a stored key. Removing the
+  computer from the list removes the key too.
+- **Checked** in every session, file transfer and reconnect, on every route (LAN, WebRTC, relay): all of them get the
+  key from the same signed answer. A different key ends the connection. The host sees one that ends before a login: nobody
+  is asked, no password attempt is counted. The technician's log names both keys.
+- **Let in** only by the first line (16 hex digits, 64 bits) or more of the fingerprint that the computer itself shows.
+  The window does not show the received one, and there is no "connect anyway": people would confirm it without looking.
+  Neither an approval in Tether Manage nor an invitation lets a key in, because the viewer learns of both only from a relay.
+- **Honest causes:** a reinstalled computer, a deleted configuration, unattended access that was removed, and two Windows users
+  who run Tether without unattended access on one PC. An update, a restart, the logon screen and unattended access that is
+  installed later keep the key. TetherQS that takes a new ID is a new computer.
+
+What stays: the first connection to a computer, and the first one after the update to 1.0, trust the key hbbs signed. If that was
+an attacker's key, the real computer causes the stop as soon as the attack ends. Who reads a line out must be somebody the
+technician knows: an attacker who phones can read out the line of the false key.
 
 ## 8. Who can decrypt, who can attack
 
@@ -352,8 +375,9 @@ refuses the MITM. The viewer is not protected by it: a MITM can still pretend to
 
 ### Active attacks with the server key
 
-Can hbbs plus the server private key run a man-in-the-middle? **Yes, and nothing in the code
-detects it.**
+Can hbbs plus the server private key run a man-in-the-middle? **Yes, for a computer the viewer has not logged in to
+before; nothing in the code detects that.** A viewer from 1.0 stops at a computer it knows, before it sends a password
+([section 7](#a-known-computer-with-another-key-10)). The picture shows the first connection, or a viewer before 1.0.
 
 ```mermaid
 sequenceDiagram
@@ -378,7 +402,7 @@ Why it works, from the code:
 
 - The only proof that the host key belongs to the ID is hbbs's signature (step 2 of section 3).
   Whoever has `server_sk` can sign any key for any ID.
-- The viewer pins nothing; only people who compare the fingerprint notice another key (section 7).
+- At the first connection the viewer has no key to compare; only people who compare the fingerprint notice a false one (section 7).
 - The host does not authenticate viewers, so the attacker's second leg is an ordinary connection.
 - Challenge, 2FA code and Accept are relayed as they are.
 
@@ -395,7 +419,7 @@ A shortcut needs neither: whoever can set the `key` and server options on the vi
 (a local administrator, or any user where policy allows `settings.server`) chooses the trusted key
 without stealing anything ([W3](#w3-the-trust-anchor-can-be-changed-locally)).
 
-Weak signals a victim might notice: the viewer's peer fingerprint differs from earlier sessions;
+Weak signals a victim with a viewer before 1.0 might notice: the viewer's peer fingerprint differs from earlier sessions;
 a trusted device is asked for 2FA again because its token is not offered to the new key; the
 host's audit record shows the attacker's address (audit posts are unauthenticated, so the log is
 a hint, not evidence: [W13](#w13-audit-records-can-be-forged)).
@@ -536,10 +560,11 @@ Status: fixed and deployed on both relays (2026-11-07, relay 0.5.23): hbbs/hbbr 
 
 ### W6. Host authenticity rests on hbbs and the server key
 
-No host-key pinning; comparing fingerprints is manual (section 7). Whoever holds the server
-key and can answer rendezvous requests can impersonate hosts and run a MITM. Section 8.
+Whoever holds the server key and can answer rendezvous requests can impersonate hosts that the viewer does not know yet
+and run a MITM. Section 8.
 
-Status: open — by design today. From 1.0 a host with an access list set to "Only listed staff" does not let the MITM in; the technician can still be shown a false host.
+Status: from 1.0 closed for known computers: another key stops the viewer before the login (section 7). Open for the first
+connection to a computer, which rests on hbbs, and for viewers before 1.0. From 1.0 a host with an access list set to "Only listed staff" does not let the MITM in; the technician can still be shown a false host.
 
 ### W7. Connecting by IP address
 

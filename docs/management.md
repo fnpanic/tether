@@ -787,6 +787,11 @@ is named, and **Send to all relays** brings it up to date. "needs the relay upda
 version before 0.7.2. "has no admin key": hbbs on that relay has no `ADMIN_PUB_KEY`, so it ignores
 approvals ([deployment.md](deployment.md#changed-device-keys-host_keys)).
 
+When the device is **Ready** again, ask for the first line of its fingerprint too (Tether: Settings › Security). From 1.0 the
+app of every technician who connected to this computer before stops once and asks for that line
+([encryption.md](encryption.md#a-known-computer-with-another-key-10)). The device shows its fingerprint about half a minute after the
+approval. The code of the device cannot replace the line.
+
 To replace a PC and keep its ID: switch the old one off, install Tether with unattended access on the
 new one, run `Tether.exe --set-id <id>` there as administrator, then allow it here.
 

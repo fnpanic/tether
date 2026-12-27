@@ -186,7 +186,9 @@ Switching to `enforce`:
    `result=unproven`, first those with `client=old`: an app before 0.7.2 that is refused takes a new ID
    without a message. Clear up the causes: two Windows users who run Tether without unattended access
    on one PC, unattended access that was removed, PCs that are reset to an image at every start.
-   `client=quick` can be ignored.
+   `client=quick` can be ignored. The same causes stop technicians from 1.0 at computers they know, with `count` and with
+   `enforce` ([encryption.md](encryption.md#a-known-computer-with-another-key-10)). With `enforce` a changed key nearly always follows
+   an approval, so switch before most technicians have 1.0 if you can.
 3. Set `HOST_KEYS=enforce` on every relay on the same day and restart hbbs.
 
 Back: remove the line and restart hbbs. Before going back to an hbbs older than 0.7.2, allow the

@@ -28,6 +28,15 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
+#### Changed key of a computer
+- Tether remembers the key of every computer you logged in to. If another key answers under the same ID, it stops before it sends
+  a password, in a new session, a file transfer and a reconnect. There is no "connect anyway": type the first line of the
+  fingerprint that the computer itself shows (Tether: Settings > Security, TetherQS: Help). The first connection to a computer
+  after the update is trusted as before.
+- This happens after Tether or the system was reinstalled, a configuration was deleted, unattended access was removed, or when two Windows
+  users run Tether without unattended access on one PC. Updates, restarts and unattended access that is installed later keep the key.
+- Computers and relays need no update for this. After **Allow this device** in Tether Manage, ask for that line too.
+
 #### Policy
 - A typing error in one rule of a Windows or Mac machine policy (a wrong `state`) no longer switches the whole machine
   policy off. That rule is left out and the log names it.
