@@ -21130,7 +21130,7 @@ index f6fb697..b8e4dfb 100644
  
  async fn stopped_service_password_changes() {
 diff --git a/src/ui_cm_interface.rs b/src/ui_cm_interface.rs
-index 64e1370..c72c291 100644
+index 64e1370..acbaf72 100644
 --- a/src/ui_cm_interface.rs
 +++ b/src/ui_cm_interface.rs
 @@ -147,6 +147,8 @@ pub struct Client {
@@ -21142,23 +21142,38 @@ index 64e1370..c72c291 100644
      pub in_voice_call: bool,
      pub incoming_voice_call: bool,
      #[serde(skip)]
-@@ -235,6 +237,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
+@@ -235,8 +237,16 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
          block_input: bool,
          privacy_mode: bool,
          from_switch: bool,
 +        verified: Option<crate::ui::access::Verified>,
          #[cfg(not(any(target_os = "ios")))] tx: mpsc::UnboundedSender<Data>,
      ) {
++        // Tether: a renewed card does not end a voice call.
++        let (in_voice_call, incoming_voice_call) = CLIENTS
++            .read()
++            .unwrap()
++            .get(&id)
++            .filter(|c| !c.disconnected)
++            .map_or((false, false), |c| (c.in_voice_call, c.incoming_voice_call));
          let client = Client {
-@@ -257,6 +260,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
+             id,
+             authorized,
+@@ -257,10 +267,11 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
              block_input,
              privacy_mode,
              from_switch,
 +            verified,
              #[cfg(not(any(target_os = "ios")))]
              tx,
-             in_voice_call: false,
-@@ -554,9 +558,9 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
+-            in_voice_call: false,
+-            incoming_voice_call: false,
++            in_voice_call,
++            incoming_voice_call,
+         };
+         CLIENTS
+             .write()
+@@ -554,14 +565,23 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                          }
                          Ok(Some(data)) => {
                              match data {
@@ -21166,11 +21181,25 @@ index 64e1370..c72c291 100644
 +                                Data::Login{id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, file_transfer_enabled: _file_transfer_enabled, restart, recording, block_input, privacy_mode, from_switch, verified} => {
                                      log::debug!("conn_id: {}", id);
 -                                    self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, self.tx.clone());
++                                    // Tether: the caller this task already shows, for example with another name in the access
++                                    // list: only the card changes. A new round of this task would lose its uploads and the
++                                    // file clipboard; only a caller let in just now needs one. A card sent while the user
++                                    // clicks Accept does not take the click back.
++                                    let shown = CLIENTS.read().unwrap().get(&id).filter(|_| self.conn_id == id).map(|c| c.authorized);
++                                    let authorized = authorized || shown == Some(true);
 +                                    self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, verified, self.tx.clone());
                                      self.conn_id = id;
                                      #[cfg(target_os = "windows")]
                                      {
-@@ -584,6 +588,17 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
+                                         self.file_transfer_enabled = _file_transfer_enabled;
+                                     }
++                                    if shown == Some(authorized) {
++                                        continue;
++                                    }
+                                     self.running = true;
+                                     break;
+                                 }
+@@ -584,6 +604,17 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                  Data::ChatMessage { text } => {
                                      self.cm.new_message(self.conn_id, text);
                                  }
@@ -21188,7 +21217,7 @@ index 64e1370..c72c291 100644
                                  Data::SwitchPermission { name, enabled } => {
                                      // Keep this branch scoped to privacy mode rollback.
                                      // Other CM permission toggles are updated optimistically by the UI itself.
-@@ -873,6 +888,9 @@ pub async fn start_ipc<T: InvokeUiCM>(cm: ConnectionManager<T>) {
+@@ -873,6 +904,9 @@ pub async fn start_ipc<T: InvokeUiCM>(cm: ConnectionManager<T>) {
          }
          Err(err) => {
              log::error!("Failed to start cm ipc server: {}", err);
@@ -21198,7 +21227,7 @@ index 64e1370..c72c291 100644
          }
      }
      quit_cm();
-@@ -908,6 +926,7 @@ pub async fn start_listen<T: InvokeUiCM>(
+@@ -908,6 +942,7 @@ pub async fn start_listen<T: InvokeUiCM>(
                  block_input,
                  privacy_mode,
                  from_switch,
@@ -21206,7 +21235,7 @@ index 64e1370..c72c291 100644
                  ..
              }) => {
                  current_id = id;
-@@ -930,6 +949,7 @@ pub async fn start_listen<T: InvokeUiCM>(
+@@ -930,6 +965,7 @@ pub async fn start_listen<T: InvokeUiCM>(
                      block_input,
                      privacy_mode,
                      from_switch,
@@ -21214,7 +21243,7 @@ index 64e1370..c72c291 100644
                      tx.clone(),
                  );
              }
-@@ -1136,9 +1156,18 @@ async fn handle_fs(
+@@ -1136,9 +1172,18 @@ async fn handle_fs(
                      send_raw(fs::new_error(id, error, file_num), tx);
                      return;
                  }
@@ -21236,7 +21265,7 @@ index 64e1370..c72c291 100644
              }
          }
          ipc::FS::WriteError { id, file_num, err } => {
-@@ -1157,6 +1186,13 @@ async fn handle_fs(
+@@ -1157,6 +1202,13 @@ async fn handle_fs(
                          error
                      );
                  }
@@ -21250,7 +21279,7 @@ index 64e1370..c72c291 100644
                  tx_log.map(|tx| tx.send(serialize_transfer_job(&job, false, false, &err)));
                  send_raw(fs::new_error(job.id(), err, file_num), tx);
              }
-@@ -1178,6 +1214,11 @@ async fn handle_fs(
+@@ -1178,6 +1230,11 @@ async fn handle_fs(
                      })
                      .await
                  {
@@ -21262,7 +21291,7 @@ index 64e1370..c72c291 100644
                      send_raw(fs::new_error(id, err, file_num), &tx);
                  }
              }
-@@ -1191,6 +1232,9 @@ async fn handle_fs(
+@@ -1191,6 +1248,9 @@ async fn handle_fs(
              is_resume,
          } => {
              if let Some(job) = fs::get_job(id, write_jobs) {
@@ -21272,7 +21301,7 @@ index 64e1370..c72c291 100644
                  let mut req = FileTransferSendConfirmRequest {
                      id,
                      file_num,
-@@ -1255,6 +1299,9 @@ async fn handle_fs(
+@@ -1255,6 +1315,9 @@ async fn handle_fs(
          ipc::FS::SendConfirm(bytes) => {
              if let Ok(r) = FileTransferSendConfirmRequest::parse_from_bytes(&bytes) {
                  if let Some(job) = fs::get_job(r.id, write_jobs) {
@@ -21282,7 +21311,7 @@ index 64e1370..c72c291 100644
                      job.confirm(&r).await;
                  }
              }
-@@ -1269,6 +1316,7 @@ async fn handle_fs(
+@@ -1269,6 +1332,7 @@ async fn handle_fs(
              include_hidden,
              conn_id,
              overwrite_detection,
@@ -21290,7 +21319,7 @@ index 64e1370..c72c291 100644
          } => {
              start_read_job(
                  path,
-@@ -1281,6 +1329,9 @@ async fn handle_fs(
+@@ -1281,6 +1345,9 @@ async fn handle_fs(
                  tx,
              )
              .await;
@@ -21300,7 +21329,7 @@ index 64e1370..c72c291 100644
          }
          // Cancel an ongoing read job (file transfer from server to client).
          // Note: This only cancels jobs in `read_jobs`. It does NOT cancel `ReadAllFiles`
-@@ -1469,12 +1520,23 @@ async fn handle_read_jobs_tick(
+@@ -1469,12 +1536,23 @@ async fn handle_read_jobs_tick(
              continue;
          }
  
@@ -21325,7 +21354,7 @@ index 64e1370..c72c291 100644
                  conn_id,
              }) {
                  log::error!("error sending FileReadError via IPC: {}", e);
-@@ -1484,12 +1546,13 @@ async fn handle_read_jobs_tick(
+@@ -1484,12 +1562,13 @@ async fn handle_read_jobs_tick(
          }
  
          // Read a block from the file
@@ -21340,7 +21369,7 @@ index 64e1370..c72c291 100644
                      conn_id,
                  }) {
                      log::error!("error sending FileReadError via IPC: {}", e);
-@@ -1872,6 +1935,132 @@ mod tests {
+@@ -1872,6 +1951,223 @@ mod tests {
          });
      }
  
@@ -21387,6 +21416,97 @@ index 64e1370..c72c291 100644
 +            assert_eq!(left, if goes_on { vec!["a", "c"] } else { vec!["a"] });
 +            fs::remove_dir_all(&dest).unwrap();
 +        }
++    }
++
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    #[derive(Clone)]
++    struct Cards(UnboundedSender<Client>);
++
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    impl InvokeUiCM for Cards {
++        fn add_connection(&self, client: &Client) {
++            self.0.send(client.clone()).ok();
++        }
++        fn remove_connection(&self, _: i32, _: bool) {}
++        fn new_message(&self, _: i32, _: String) {}
++        fn change_theme(&self, _: String) {}
++        fn change_language(&self) {}
++        fn show_elevation(&self, _: bool) {}
++        fn update_voice_call_state(&self, _: &Client) {}
++        fn file_transfer_log(&self, _: &str, _: &str) {}
++    }
++
++    /// Tether: the access list changes a person's name while they copy a file to this computer.
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    #[tokio::test]
++    async fn a_renewed_card_goes_on_with_the_upload_and_the_call() {
++        const ID: i32 = 710_001;
++        let pipe = format!("_cm_card_{}", std::process::id());
++        let mut listener = ipc::new_listener(&pipe).await.unwrap();
++        let (host, window) = tokio::join!(ipc::connect(5_000, &pipe), listener.next());
++        let mut host = host.unwrap();
++        let (tx, mut cards) = unbounded_channel();
++        let task = tokio::spawn(IpcTaskRunner::ipc_task(Connection::new(window.unwrap().unwrap()), ConnectionManager { ui_handler: Cards(tx) }));
++        let dest = std::env::temp_dir().join(format!("tether_cm_card_{}", hbb_common::uuid::Uuid::new_v4()));
++        let login = |name: &str, authorized| Data::Login {
++            id: ID,
++            is_file_transfer: true,
++            is_view_camera: false,
++            is_terminal: false,
++            peer_id: "1".to_owned(),
++            name: name.to_owned(),
++            avatar: String::new(),
++            authorized,
++            port_forward: String::new(),
++            keyboard: false,
++            clipboard: false,
++            audio: false,
++            file: true,
++            file_transfer_enabled: true,
++            restart: false,
++            recording: false,
++            block_input: false,
++            privacy_mode: false,
++            from_switch: false,
++            verified: Some(crate::ui::access::Verified { name: name.to_owned(), org: "Example IT".to_owned(), in_area: true }),
++        };
++        let block = Data::FS(ipc::FS::WriteBlock { id: 1, file_num: 0, data: Default::default(), compressed: false });
++
++        host.send(&login("Anna", true)).await.unwrap();
++        host.send(&Data::StartVoiceCall).await.unwrap();
++        host.send(&Data::FS(ipc::FS::NewWrite {
++            path: dest.to_string_lossy().into_owned(),
++            id: 1,
++            file_num: 0,
++            files: vec![("a".to_owned(), 0)],
++            overwrite_detection: false,
++            total_size: 2,
++            conn_id: ID,
++        }))
++        .await
++        .unwrap();
++        host.send(&block).await.unwrap();
++        host.send_raw(b"x".to_vec().into()).await.unwrap();
++        // Also one that was on its way when the user clicked Accept.
++        host.send(&login("Anna Berg", false)).await.unwrap();
++        host.send(&block).await.unwrap();
++        host.send_raw(b"y".to_vec().into()).await.unwrap();
++        host.send(&Data::FS(ipc::FS::WriteDone { id: 1, file_num: 1 })).await.unwrap();
++        let done = loop {
++            if let Some(Data::RawMessage(bytes)) = host.next_timeout(5_000).await.expect("the upload was lost") {
++                break Message::parse_from_bytes(&bytes).unwrap();
++            }
++        };
++        assert!(done.file_response().has_done());
++        assert_eq!(fs::read(dest.join("a")).unwrap(), b"xy");
++        let first = cards.recv().await.unwrap();
++        let second = cards.recv().await.unwrap();
++        assert_eq!((first.name.as_str(), first.authorized, first.in_voice_call), ("Anna", true, false));
++        assert_eq!((second.name.as_str(), second.authorized, second.in_voice_call), ("Anna Berg", true, true));
++        assert_eq!(second.verified.unwrap().name, "Anna Berg");
++        host.send(&Data::Close).await.unwrap();
++        task.await.unwrap();
++        fs::remove_dir_all(&dest).unwrap();
 +    }
 +
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]

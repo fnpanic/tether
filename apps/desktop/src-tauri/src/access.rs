@@ -13,6 +13,8 @@ use tether_trust::{
 
 struct Held {
     access: Access,
+    /// `access.json` holds that list; else it is only in memory, and a relay's is stored again.
+    stored: bool,
     path: PathBuf,
     keys: Vec<VerifyingKey>,
     profile: &'static str,
@@ -20,24 +22,28 @@ struct Held {
 }
 
 impl Held {
-    fn load(path: PathBuf, keys: Vec<VerifyingKey>, profile: &'static str, group: Option<String>) -> Self {
-        Held { access: access::load(&path, &keys, profile, group.as_deref()), path, keys, profile, group }
+    /// `old`: what this process held until now.
+    fn load(old: Option<Self>, path: PathBuf, keys: Vec<VerifyingKey>, profile: &'static str, group: Option<String>) -> Self {
+        let old = old.filter(|h| h.keys == keys).map(|h| h.access).unwrap_or_default();
+        let (access, stored) = old.reload(&path, &keys, profile, group.as_deref());
+        Held { access, stored, path, keys, profile, group }
     }
 
     /// A list somebody offers: stored and used when it is valid and newer. Whether it changed anything.
     fn offer(&mut self, raw: &[u8]) -> bool {
-        let new = match access::accept(&self.path, raw, &self.keys, self.profile, self.group.as_deref()) {
-            Ok(Some(a)) => a,
+        let (new, stored) = match access::accept(&self.path, raw, &self.keys, self.profile, self.group.as_deref()) {
+            // With both files unreadable `accept` knows no lowest serial; what is held here does.
+            Ok(Some(a)) if a.list.as_ref().map(|l| l.serial) >= self.access.list.as_ref().map(|l| l.serial) => (a, true),
             other => {
                 if let Err(e) = other {
                     log::info!("access list not taken: {e}");
                 }
                 // Another process of this app may have stored it, or only the floor could not be written.
-                access::load(&self.path, &self.keys, self.profile, self.group.as_deref())
+                self.access.reload(&self.path, &self.keys, self.profile, self.group.as_deref())
             }
         };
         let differs = new != self.access;
-        self.access = new;
+        (self.access, self.stored) = (new, stored);
         differs
     }
 
@@ -45,6 +51,10 @@ impl Held {
         let a = &self.access;
         let had = a.list.is_some() || a.mode != access::Mode::Off || self.path.exists();
         had.then(|| (a.list.as_ref().map_or(0, |l| l.serial), a.mode.as_str()))
+    }
+
+    fn serial(&self) -> Option<u64> {
+        self.access.list.as_ref().filter(|_| self.stored).map(|l| l.serial)
     }
 
     fn judge(&self, proof: Option<&Proof>) -> Decision {
@@ -72,8 +82,9 @@ static HELD: RwLock<Option<Held>> = RwLock::new(None);
 /// the list counts here. Picks up what another process of this app stored, too.
 pub fn load(path: PathBuf, keys: Vec<VerifyingKey>, profile: &'static str, group: Option<String>) {
     let mut held = HELD.write().unwrap();
-    let new = Held::load(path, keys, profile, group);
-    let differs = held.as_ref().is_none_or(|h| h.access != new.access);
+    let was = held.as_ref().map(|h| h.access.clone());
+    let new = Held::load(held.take(), path, keys, profile, group);
+    let differs = was.as_ref() != Some(&new.access);
     *held = Some(new);
     drop(held);
     if differs {
@@ -97,9 +108,9 @@ pub fn applied() -> Option<(u64, &'static str)> {
     HELD.read().unwrap().as_ref()?.applied()
 }
 
-/// The serial of the list in force; `None`: a relay's current one is wanted, whatever its serial.
+/// The serial of the stored list; `None`: a relay's current one is wanted, whatever its serial.
 pub fn serial() -> Option<u64> {
-    applied().map(|a| a.0).filter(|s| *s > 0)
+    HELD.read().unwrap().as_ref()?.serial()
 }
 
 /// Where this app's own key may connect to, for its user: `{org, scope}` with group patterns,
@@ -152,7 +163,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("access.json");
         let (admin, anna, ben, stranger) = (generate_key(), generate_key(), generate_key(), generate_key());
-        let load = || Held::load(path.clone(), vec![admin.verifying_key()], "technician", Some("acme".into()));
+        let load = || Held::load(None, path.clone(), vec![admin.verifying_key()], "technician", Some("acme".into()));
         let who = |k: &SigningKey| Some(proof(k, [1; 32], [1; 32]));
 
         let mut h = load();
@@ -180,6 +191,16 @@ mod tests {
         assert!(!h.judge(who(&anna).as_ref()).lets_in(true), "removed");
         assert!(!h.offer(&list(2, &admin, &[(&anna, "*")], access::Mode::Off)), "an older one does not come back");
         assert!(h.judge(who(&ben).as_ref()).lets_in(false));
+        std::fs::write(&path, b"damaged").unwrap();
+        assert!(!h.offer(b"garbage"), "a stranger's list does not make this process forget its own");
+        assert!(h.judge(who(&ben).as_ref()).lets_in(false));
+        assert_eq!((h.applied(), h.serial()), (Some((3, "required")), None), "and any relay's list is stored again");
+        h = Held::load(Some(h), path.clone(), vec![admin.verifying_key()], "technician", Some("acme".into()));
+        assert!(h.judge(who(&ben).as_ref()).lets_in(false), "nor does a policy");
+        let floor = std::fs::read(path.with_extension("floor")).unwrap();
+        std::fs::remove_file(path.with_extension("floor")).unwrap();
+        assert!(!h.offer(&list(2, &admin, &[(&anna, "*")], access::Mode::Off)), "an older one does not use the gap");
+        std::fs::write(path.with_extension("floor"), floor).unwrap();
         std::fs::write(&path, b"damaged").unwrap();
         assert_eq!(load().applied(), Some((0, "required")), "the last mode stays, and any relay's list is wanted");
         let _ = std::fs::remove_dir_all(&dir);

@@ -313,7 +313,7 @@ pub enum Verdict {
 }
 
 /// A computer's access list together with what it means for this computer.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Access {
     /// `None`: no usable list, nobody is listed.
     pub list: Option<AccessList>,
@@ -324,6 +324,21 @@ pub struct Access {
 impl Access {
     fn new(list: AccessList, profile: &str, group: Option<&str>) -> Self {
         Access { mode: list.mode(profile, group), list: Some(list), group: group.map(Into::into) }
+    }
+
+    /// [`load`] for a process that already holds this one, read with the same admin keys: a file
+    /// that is locked, damaged or gone does not take a list away that is in force here. Only one
+    /// that is not older, or a floor above this list, does. Also whether the file holds the result.
+    pub fn reload(&self, path: &Path, admin: &[VerifyingKey], profile: &str, group: Option<&str>) -> (Self, bool) {
+        let new = load(path, admin, profile, group);
+        let min = floor(path, admin).map_or(0, |f| f.serial).max(new.list.as_ref().map_or(0, |l| l.serial));
+        match &self.list {
+            Some(l) if l.serial > min || (l.serial == min && new.list.is_none()) => (Access::new(l.clone(), profile, group), false),
+            _ => {
+                let stored = new.list.is_some();
+                (new, stored)
+            }
+        }
     }
 
     /// Judges a caller's proof for this connection.
@@ -701,5 +716,48 @@ mod tests {
         }
         std::fs::remove_file(&floor).unwrap();
         assert!(closed(&load(&path, &now, T, None), Mode::Required));
+    }
+
+    /// A backup or a virus scanner holds the files for a moment, or somebody deletes them.
+    #[test]
+    fn a_list_in_force_outlasts_its_file() {
+        let (admin, anna) = (generate_key(), generate_key());
+        let trusted = [admin.verifying_key()];
+        let (_dir, path) = Dir::new("reload");
+        let floor = path.with_extension("floor");
+        let doc = |serial, mode| draft(serial, vec![person(&anna, "Anna", &["*"])], vec![rule(T, &["servers"], Mode::Required), rule(T, &["*"], mode)]).sign(&admin).unwrap();
+        let held = accept(&path, &doc(4, Mode::Off), &trusted, T, None).unwrap().unwrap();
+        assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), true));
+        let kept = || {
+            assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), false));
+            assert_eq!(held.reload(&path, &trusted, T, Some("servers")).0.mode, Mode::Required, "the new group counts");
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let hold = |p: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+            let _list = hold(&path);
+            kept();
+            let _floor = hold(&floor);
+            kept();
+        }
+        let old = std::fs::read(&floor).unwrap();
+        std::fs::write(&path, b"damaged").unwrap();
+        kept();
+        std::fs::remove_file(&path).unwrap();
+        kept();
+        // The same list from a relay is stored again.
+        assert!(accept(&path, &doc(4, Mode::Off), &trusted, T, None).unwrap().is_some());
+        // Another process stored a newer one, which this one cannot read: the damaged-file rule.
+        accept(&path, &doc(5, Mode::Accept), &trusted, T, None).unwrap().unwrap();
+        assert_eq!(held.reload(&path, &trusted, T, None).0.list.unwrap().serial, 5);
+        std::fs::write(&path, b"damaged").unwrap();
+        assert_eq!(held.reload(&path, &trusted, T, None), (Access { list: None, mode: Mode::Accept, group: None }, false));
+        // An older one put in its place does not come back while a newer one is held.
+        std::fs::write(&path, doc(3, Mode::Off)).unwrap();
+        std::fs::write(&floor, old).unwrap();
+        assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), false));
+        std::fs::remove_file(&floor).unwrap();
+        assert_eq!(held.reload(&path, &trusted, T, None), (held.clone(), false));
     }
 }
