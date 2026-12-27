@@ -33,6 +33,7 @@ jobs:
       - run: node --test scripts/ci-checks.test.mjs scripts/release-files.test.mjs scripts/version-skew.test.mjs scripts/third-party.test.mjs
       - name: Shell scripts parse
         run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+      - run: bash scripts/test-core-files.sh
       - id: areas
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD; else echo everything; fi >files

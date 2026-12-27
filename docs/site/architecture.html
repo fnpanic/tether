@@ -275,7 +275,8 @@ apps/quick/              TetherQS (portable, Tauri bundling off on Windows)
 apps/manage/             Tether Manage
 crates/tether-trust/     envelope, policy, reqauth, version, release, serverkeys, team, custom (shared types and crypto)
 crates/webrtc-sctp/      the WebRTC stack's SCTP with faster loss detection (patched into apps and core)
-patches/                 rustdesk.patch, hbb_common.patch, rustdesk-server.patch, rustdesk-server-hbb_common.patch
+patches/                 rustdesk.patch, hbb_common.patch, rustdesk-server.patch, rustdesk-server-hbb_common.patch;
+                         rustdesk/, rustdesk-server/ (the files Tether adds, as source)
 scripts/                 bootstrap.sh, build-macos.sh, build-relay.sh, test-relay.sh, make-patches.sh,
                          sign-windows.ps1, deploy-relay-update.sh, release-checks.sh
 server/                  Dockerfile(.static), docker-compose.yml, systemd units, caddy/, nginx/, install.sh,
@@ -285,7 +286,7 @@ tools/                   bench/ (meters, corporate proxy, network audit), macbui
                          turn-bench/, load/, vm/
 docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <h3 id="repo-core">Patched RustDesk core</h3>
-<p><code>scripts/bootstrap.sh</code> fetches RustDesk 1.5.3, <code>hbb_common</code> and <code>rustdesk-server</code> 1.1.16 into <code>vendor/</code> at pinned tags, checks the pinned commits and applies <code>patches/*.patch</code> (pin, taken upstream changes and the review of upstream pull requests: <code>docs/upstream.md</code>). Tether's changes sit behind the <code>tauri</code> cargo feature: the Tauri bridge <code>src/tauri_ui</code> (video passthrough, connection manager events), no insecure fallback, recording consent, 443-only networking and route racing in <code>hbb_common::websocket</code>, LAN-only WebRTC behind a proxy, codec choice on low-memory hosts, exact still pictures, macOS input and launchd fixes, and the <code>fluxrt</code> log lines. The relay patch adds WebSocket host registration, health endpoints, drain, least-loaded and backup relay choice, WebRTC signalling, STUN and TURN. <code>scripts/make-patches.sh</code> regenerates the patches.</p>
+<p><code>scripts/bootstrap.sh</code> fetches RustDesk 1.5.3, <code>hbb_common</code> and <code>rustdesk-server</code> 1.1.16 into <code>vendor/</code> at pinned tags, checks the pinned commits and applies <code>patches/*.patch</code> and copies the files Tether adds from <code>patches/&lt;name&gt;/</code> (pin, taken upstream changes and the review of upstream pull requests: <code>docs/upstream.md</code>). Tether's changes sit behind the <code>tauri</code> cargo feature: the Tauri bridge <code>src/tauri_ui</code> (video passthrough, connection manager events), no insecure fallback, recording consent, 443-only networking and route racing in <code>hbb_common::websocket</code>, LAN-only WebRTC behind a proxy, codec choice on low-memory hosts, exact still pictures, macOS input and launchd fixes, and the <code>fluxrt</code> log lines. The relay patch adds WebSocket host registration, health endpoints, drain, least-loaded and backup relay choice, WebRTC signalling, STUN and TURN. <code>scripts/make-patches.sh</code> regenerates the patches.</p>
 <h3 id="repo-build">Build</h3>
 <div class="tw"><table>
 <thead><tr><th>Target</th><th>How</th></tr></thead>

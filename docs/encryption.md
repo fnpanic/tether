@@ -2,7 +2,7 @@
 
 This page describes what the code does, not what RustDesk's documentation says. Every claim cites
 the source. Paths under `vendor/rustdesk` and `vendor/rustdesk-server` are the upstream sources
-at the pinned tags with `patches/*.patch` applied (`scripts/bootstrap.sh`); line numbers refer to
+at the pinned tags with `patches/` applied (`scripts/bootstrap.sh`); line numbers refer to
 that patched tree at the commit that added this page. `hbb_common` is
 `vendor/rustdesk/libs/hbb_common`. Crypto primitives come from libsodium through `sodiumoxide`
 (`box_`, `secretbox`, `sign`, `generichash`).

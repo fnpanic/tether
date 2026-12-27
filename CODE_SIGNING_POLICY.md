@@ -44,5 +44,5 @@ subnet only, for direct connections) and, if unattended access is chosen, the Wi
 ## Third-party components
 
 Tether is AGPL-3.0 ([LICENSE](LICENSE)) and builds on RustDesk (AGPL-3.0) and other open-source
-libraries; their sources are fetched by `scripts/bootstrap.sh` with the patches in `patches/`.
+libraries; their sources are fetched by `scripts/bootstrap.sh` with the changes in `patches/`.
 Third-party binaries that are not built here (Microsoft WebView2) are not signed by this project.

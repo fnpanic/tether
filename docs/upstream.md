@@ -1,8 +1,8 @@
 # Upstream RustDesk: pin, updates and the pull request review
 
 Tether links the RustDesk core as a library. `scripts/bootstrap.sh` fetches it at a pinned tag
-(checked against a pinned commit) into `vendor/rustdesk` and applies `patches/rustdesk.patch` and
-`patches/hbb_common.patch`. This page records what the pin is, how to move it, and which upstream
+(checked against a pinned commit) into `vendor/rustdesk`, applies `patches/rustdesk.patch` and
+`patches/hbb_common.patch`, and copies Tether's own files from `patches/rustdesk/`. This page records what the pin is, how to move it, and which upstream
 pull requests were looked at and why they were taken or left out.
 
 ## Current pin
@@ -41,6 +41,23 @@ the local security boundary.
 `scripts/check-upstream.sh` lists newer releases and the last month's commits; the workflow `scheduled`
 runs it on the first of every month and fails while a newer release exists ([ci.md](ci.md)).
 
+## Working on the core
+
+| In Git | Holds | In `vendor/` |
+| --- | --- | --- |
+| `patches/<name>.patch` | changes to files upstream has | applied |
+| `patches/<name>/` | files Tether adds, as normal source | copied to the same path |
+
+`<name>` is `rustdesk`, `hbb_common`, `rustdesk-server` or `rustdesk-server-hbb_common`.
+
+- **Edit in `vendor/`**, then run `scripts/make-patches.sh`. It finds new files under `src`, `libs` and
+  `protos` by itself; a stray one shows up in `git status`. Both scripts stop instead of overwriting an
+  edit the other side lacks.
+- **New core code goes into a file of its own;** the upstream file gets only the call. New files merge as
+  normal source. Existing code is not moved.
+- Never merge the `.patch` files by hand when two branches changed the core: merge in `vendor/`.
+- `scripts/test-core-files.sh` tests both scripts with small made-up repositories.
+
 ## Moving the pin
 
 Do it in a separate worktree with its own `vendor/`, so a running build or uncommitted vendor work
@@ -48,7 +65,8 @@ in the main checkout is not disturbed.
 
 1. Clone the new tag into `vendor/rustdesk` (as `bootstrap.sh` does) and fetch the old pinned
    commit into the same clone (`git fetch --depth 1 origin <old commit>`).
-2. Check out the old commit, apply `patches/rustdesk.patch`, commit it locally, check out the new
+2. Check out the old commit, apply `patches/rustdesk.patch`, copy the files of `patches/rustdesk/`
+   over it, commit it all locally, check out the new
    tag and `git cherry-pick -n` that commit. Git merges three-way; resolve the conflicts. From
    1.5.1 to 1.5.3 there were three, all "keep both sides": `Cargo.toml` (a new profile section
    beside our `[patch]`), `src/port_forward.rs` (new return type of `connect_and_login`, our
@@ -61,8 +79,8 @@ in the main checkout is not disturbed.
 5. Compare upstream's `[patch.crates-io]` and git dependencies in `vendor/rustdesk/Cargo.toml`
    with the apps' `Cargo.toml` (patches only apply at the workspace root).
 6. `git reset` in `vendor/rustdesk` (the cherry-pick leaves everything staged, and
-   `make-patches.sh` diffs the working tree against the index), then `scripts/make-patches.sh`.
-   Set tag and commit in `scripts/bootstrap.sh`.
+   `make-patches.sh` diffs the working tree against the index), then `scripts/make-patches.sh`:
+   it sorts by itself which files are ours and which upstream has. Set tag and commit in `scripts/bootstrap.sh`.
 7. Tests: `cargo test` in `apps/desktop/src-tauri`, the local end-to-end tests
    (`apps/desktop/e2e`: `disconnect-e2e`, `connect-once-e2e`, `cm-window-e2e`, `keyboard-e2e`),
    and after a change in `src/platform/windows*` or `src/ipc*` the service checks of
@@ -80,6 +98,13 @@ before connecting. And `vm-svc-setup.ps1` recreates the "Test CDP tech" firewall
 subnet: run `vm-perf-exec.ps1 -Script fwsubnet.ps1` after it.
 
 What was run for 1.5.3 is listed in the CHANGELOG entry "Upstream RustDesk 1.5.3".
+
+### Resolve
+
+**Upstream has our file now** (`bootstrap.sh`: "is part of upstream now", or both sides added the same
+path): take upstream's file and put back only the differences this page lists for it. From then on it is a
+change in the patch, no longer a file of ours. 1.5.5 brings `src/ipc/portable.rs`; the first release after
+it will bring `src/server/portable_service/mapping.rs`.
 
 ## Review of upstream pull requests (2026-11-11)
 

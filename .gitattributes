@@ -4,8 +4,8 @@ server/systemd/* text eol=lf
 server/caddy/* text eol=lf
 server/manage/* text eol=lf
 
-# Patches are applied to LF checkouts of upstream (scripts/bootstrap.sh): keep them LF everywhere.
-patches/*.patch text eol=lf
+# Patches are applied to LF checkouts of upstream (scripts/bootstrap.sh): keep them and Tether's own core files LF everywhere.
+patches/** text eol=lf
 
 # Monitoring config and installer, copied to the Linux nodes as they are.
 deploy/monitoring/** text eol=lf

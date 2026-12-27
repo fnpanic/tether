@@ -136,8 +136,8 @@ If Tether is useful to you, a star helps others find it.
 
 ```
 apps/desktop/            Tauri app (src/ = React UI, src-tauri/ = Rust shell)
-patches/                 Our changes to the pinned upstream sources
-scripts/bootstrap.sh     Fetch vendor/ at pinned tags (checked against pinned commits) and apply patches
+patches/                 Our changes to the pinned upstream sources (*.patch) and the files we add to them (folders)
+scripts/bootstrap.sh     Fetch vendor/ at pinned tags (checked against pinned commits) and apply patches/
 server/                  Relay deployment: Dockerfile, compose, systemd units, install.sh; manage/ = Tether Manage as a service
 docs/                    FluxRT spec, benchmarks
 ```

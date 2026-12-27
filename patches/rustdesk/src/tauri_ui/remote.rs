@@ -1,0 +1,516 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU8, AtomicUsize},
+        Arc, Mutex, RwLock,
+    },
+};
+
+use base::message_proto::*;
+use hbb_common::{log, protobuf::Enum, rendezvous_proto::ConnType};
+use scrap::record::{Recorder, RecorderContext};
+use serde_json::{json, Value};
+
+use super::{emit, encode_video_header, quality_json, sink, PKT_RGBA};
+use crate::{
+    client::QualityStatus,
+    ui_session_interface::{InvokeUiSession, Session},
+};
+
+#[derive(Clone, Default)]
+pub struct TauriHandler {
+    key: Arc<RwLock<String>>,
+    /// Bitmask of codec ids decoded by the webview (see `super::CODEC_*`).
+    pub passthrough: Arc<AtomicU8>,
+    /// Passthrough frames never reach the core's video threads, so they are recorded here.
+    rec: Arc<Mutex<PassthroughRecording>>,
+    /// Waiter for the host's answer about its health agent (`super::agent`).
+    pub(super) agent: super::agent::Waiter,
+}
+
+#[derive(Default)]
+struct PassthroughRecording {
+    on: bool,
+    peer_id: String,
+    /// Display sizes from peer info; the recorder needs them for the container header.
+    sizes: Vec<(usize, usize)>,
+    recorders: HashMap<usize, Recorder>,
+}
+
+impl TauriHandler {
+    pub fn key(&self) -> String {
+        self.key.read().unwrap().clone()
+    }
+
+    pub(super) fn record_passthrough(&self, display: usize, frame: &video_frame::Union) {
+        let mut r = self.rec.lock().unwrap();
+        if !r.on {
+            return;
+        }
+        let (w, h) = r.sizes.get(display).copied().unwrap_or((0, 0));
+        if !r.recorders.contains_key(&display) {
+            let ctx = RecorderContext {
+                server: false,
+                id: r.peer_id.clone(),
+                dir: crate::ui_interface::video_save_directory(false),
+                display_idx: display,
+                camera: false,
+                tx: None,
+            };
+            match Recorder::new(ctx) {
+                Ok(rec) => {
+                    r.recorders.insert(display, rec);
+                }
+                Err(e) => {
+                    log::error!("recorder for display {display}: {e}");
+                    r.on = false;
+                    return;
+                }
+            }
+        }
+        if let Some(rec) = r.recorders.get_mut(&display) {
+            // Frames before the first key frame are rejected; that only skips them.
+            if rec.write_frame(frame, w, h).is_err() {
+                if let Some(e) = rec.take_error() {
+                    r.on = false;
+                    drop(r);
+                    self.record_failed(e);
+                }
+            }
+        }
+    }
+
+    fn emit(&self, name: &str, payload: Value) {
+        emit(&self.key(), name, payload);
+    }
+}
+
+const CODEC: &str = "codec-preference";
+
+pub(super) fn new_session(
+    key: &str,
+    peer_id: &str,
+    password: &str,
+    conn_type: &str,
+    force_relay: bool,
+) -> Session<TauriHandler> {
+    let handler = TauriHandler::default();
+    *handler.key.write().unwrap() = key.to_owned();
+    handler.rec.lock().unwrap().peer_id = peer_id.to_owned();
+    let session: Session<TauriHandler> = Session {
+        password: password.to_owned(),
+        server_keyboard_enabled: Arc::new(RwLock::new(true)),
+        server_file_transfer_enabled: Arc::new(RwLock::new(true)),
+        server_clipboard_enabled: Arc::new(RwLock::new(true)),
+        reconnect_count: Arc::new(AtomicUsize::new(0)),
+        ui_handler: handler,
+        ..Default::default()
+    };
+    session.lc.write().unwrap().initialize(
+        peer_id.to_owned(),
+        super::conn_type_from_str(conn_type),
+        None,
+        force_relay,
+        None,
+        None,
+        None,
+        "", // login method: the default, a password login (not "request approval")
+    );
+    // Up to 0.7.0 one stalled picture chose the codec for good; Tether has no other switch for it.
+    session.lc.write().unwrap().set_option(
+        CODEC.to_owned(),
+        hbb_common::config::UserDefaultConfig::load().get(CODEC),
+    );
+    session
+}
+
+fn display_sizes(displays: &[DisplayInfo]) -> Vec<(usize, usize)> {
+    displays.iter().map(|d| (d.width as usize, d.height as usize)).collect()
+}
+
+fn displays_json(displays: &[DisplayInfo]) -> Value {
+    Value::Array(
+        displays
+            .iter()
+            .map(|d| {
+                json!({
+                    "x": d.x, "y": d.y, "width": d.width, "height": d.height,
+                    "name": d.name, "online": d.online,
+                    "cursor_embedded": d.cursor_embedded, "scale": d.scale,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The host's question which Windows session to show (`sessions` empty: it does not ask) and the
+/// session it runs in (0: a host that does not say). The host is not trusted with sizes.
+fn windows_json(w: &WindowsSessions) -> Value {
+    let list: Vec<Value> = w
+        .sessions
+        .iter()
+        .take(64)
+        .map(|s| json!({ "sid": s.sid, "name": s.name.chars().take(128).collect::<String>() }))
+        .collect();
+    json!({ "sessions": list, "current": w.current_sid })
+}
+
+fn entries_json(entries: &[FileEntry]) -> Value {
+    Value::Array(
+        entries
+            .iter()
+            .map(|e| {
+                json!({
+                    "name": e.name,
+                    "type": e.entry_type.value(),
+                    "is_hidden": e.is_hidden,
+                    "size": e.size,
+                    "modified": e.modified_time,
+                })
+            })
+            .collect(),
+    )
+}
+
+impl InvokeUiSession for TauriHandler {
+    fn set_cursor_data(&self, cd: CursorData) {
+        let colors: Vec<u8> = cd.colors.into();
+        let mut png = Vec::new();
+        if repng::encode(&mut png, cd.width as _, cd.height as _, &colors).is_ok() {
+            use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
+            self.emit(
+                "cursor_data",
+                json!({
+                    "id": cd.id.to_string(), "hotx": cd.hotx, "hoty": cd.hoty,
+                    "width": cd.width, "height": cd.height,
+                    "png": STANDARD.encode(&png),
+                }),
+            );
+        }
+    }
+
+    fn set_cursor_id(&self, id: String) {
+        self.emit("cursor_id", json!({ "id": id }));
+    }
+
+    fn set_cursor_position(&self, cp: CursorPosition) {
+        self.emit("cursor_position", json!({ "x": cp.x, "y": cp.y }));
+    }
+
+    fn set_display(&self, x: i32, y: i32, w: i32, h: i32, cursor_embedded: bool, scale: f64) {
+        self.emit(
+            "display",
+            json!({ "x": x, "y": y, "width": w, "height": h,
+                    "cursor_embedded": cursor_embedded, "scale": scale }),
+        );
+    }
+
+    fn switch_display(&self, d: &SwitchDisplay) {
+        self.emit(
+            "switch_display",
+            json!({ "display": d.display, "x": d.x, "y": d.y, "width": d.width,
+                    "height": d.height, "cursor_embedded": d.cursor_embedded }),
+        );
+    }
+
+    fn set_peer_info(&self, pi: &PeerInfo) {
+        let can_block = serde_json::from_str::<Value>(&pi.platform_additions).is_ok_and(|a| a["tether_block_input"] == true);
+        self.rec.lock().unwrap().sizes = display_sizes(&pi.displays);
+        self.emit(
+            "peer_info",
+            json!({
+                "username": pi.username, "hostname": pi.hostname, "platform": pi.platform,
+                "version": pi.version, "sas_enabled": pi.sas_enabled,
+                "current_display": pi.current_display,
+                "displays": displays_json(&pi.displays),
+                "windows": windows_json(&pi.windows_sessions),
+                "can_block_input": can_block,
+            }),
+        );
+    }
+
+    fn set_displays(&self, displays: &Vec<DisplayInfo>) {
+        self.rec.lock().unwrap().sizes = display_sizes(displays);
+        self.emit("displays", json!({ "displays": displays_json(displays) }));
+    }
+
+    fn set_platform_additions(&self, data: &str) {
+        self.emit("platform_additions", json!({ "data": data }));
+    }
+
+    fn on_connected(&self, conn_type: ConnType) {
+        self.emit("connected", json!({ "conn_type": conn_type.value() }));
+    }
+
+    fn update_privacy_mode(&self) {
+        self.emit("privacy_mode", json!({}));
+    }
+
+    fn set_permission(&self, name: &str, value: bool) {
+        self.emit("permission", json!({ "name": name, "value": value }));
+    }
+
+    fn close_success(&self) {
+        self.emit("close_success", json!({}));
+    }
+
+    fn update_quality_status(&self, qs: QualityStatus) {
+        self.emit("quality", quality_json(&qs));
+    }
+
+    fn set_connection_type(&self, is_secured: bool, direct: bool, stream_type: &str) {
+        self.emit(
+            "connection_type",
+            json!({ "secured": is_secured, "direct": direct, "stream_type": stream_type }),
+        );
+    }
+
+    fn set_fingerprint(&self, fingerprint: String) {
+        self.emit("fingerprint", json!({ "fingerprint": fingerprint }));
+    }
+
+    fn job_error(&self, id: i32, err: String, file_num: i32) {
+        self.emit("job_error", json!({ "id": id, "err": err, "file_num": file_num }));
+    }
+
+    fn job_done(&self, id: i32, file_num: i32) {
+        self.emit("job_done", json!({ "id": id, "file_num": file_num }));
+    }
+
+    fn clear_all_jobs(&self) {
+        self.emit("clear_jobs", json!({}));
+    }
+
+    fn new_message(&self, msg: String) {
+        self.emit("chat", json!({ "text": msg }));
+    }
+
+    fn update_transfer_list(&self) {
+        self.emit("transfer_list", json!({}));
+    }
+
+    fn load_last_job(&self, _cnt: i32, _job_json: &str, _auto_start: bool) {}
+
+    fn update_folder_files(
+        &self,
+        id: i32,
+        entries: &Vec<FileEntry>,
+        path: String,
+        is_local: bool,
+        only_count: bool,
+    ) {
+        let total: u64 = entries.iter().map(|e| e.size).sum();
+        self.emit(
+            "folder_files",
+            json!({
+                "id": id, "path": path, "is_local": is_local, "only_count": only_count,
+                "num_entries": entries.len(), "total_size": total,
+                "entries": if only_count { Value::Null } else { entries_json(entries) },
+            }),
+        );
+    }
+
+    fn confirm_delete_files(&self, id: i32, i: i32, name: String) {
+        self.emit("confirm_delete", json!({ "id": id, "file_num": i, "name": name }));
+    }
+
+    fn override_file_confirm(
+        &self,
+        id: i32,
+        file_num: i32,
+        to: String,
+        is_upload: bool,
+        is_identical: bool,
+    ) {
+        self.emit(
+            "override_file",
+            json!({ "id": id, "file_num": file_num, "to": to,
+                    "is_upload": is_upload, "is_identical": is_identical }),
+        );
+    }
+
+    fn update_block_input_state(&self, on: bool) {
+        self.emit("block_input", json!({ "on": on }));
+    }
+
+    fn job_progress(&self, id: i32, file_num: i32, speed: f64, finished_size: f64) {
+        self.emit(
+            "job_progress",
+            json!({ "id": id, "file_num": file_num, "speed": speed, "finished_size": finished_size }),
+        );
+    }
+
+    fn adapt_size(&self) {}
+
+    fn on_rgba(&self, display: usize, rgba: &mut scrap::ImageRgb) {
+        // Native-decode fallback path: ship the decoded picture to the webview.
+        let Some(sink) = sink() else { return };
+        let bgra = matches!(rgba.fmt, scrap::ImageFormat::ARGB);
+        let mut pkt = encode_video_header(
+            PKT_RGBA,
+            0,
+            if bgra { 2 } else { 0 },
+            display,
+            rgba.w as u32,
+            rgba.h as u32,
+            0,
+            rgba.raw.len(),
+        );
+        pkt.extend_from_slice(&rgba.raw);
+        sink.video(&self.key(), pkt);
+    }
+
+    fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str, retry: bool) {
+        self.emit(
+            "msgbox",
+            json!({ "type": msgtype, "title": title, "text": text, "link": link, "retry": retry }),
+        );
+    }
+
+    fn cancel_msgbox(&self, tag: &str) {
+        self.emit("cancel_msgbox", json!({ "tag": tag }));
+    }
+
+    fn switch_back(&self, id: &str) {
+        self.emit("switch_back", json!({ "id": id }));
+    }
+
+    fn portable_service_running(&self, running: bool) {
+        self.emit("portable_service", json!({ "running": running }));
+    }
+
+    fn on_voice_call_started(&self) {
+        self.emit("voice_call", json!({ "state": "started" }));
+    }
+
+    fn on_voice_call_closed(&self, reason: &str) {
+        self.emit("voice_call", json!({ "state": "closed", "reason": reason }));
+    }
+
+    fn on_voice_call_waiting(&self) {
+        self.emit("voice_call", json!({ "state": "waiting" }));
+    }
+
+    fn on_voice_call_incoming(&self) {
+        self.emit("voice_call", json!({ "state": "incoming" }));
+    }
+
+    fn get_rgba(&self, _display: usize) -> *const u8 {
+        std::ptr::null()
+    }
+
+    fn next_rgba(&self, _display: usize) {}
+
+    /// Part of `peer_info`, so the window never takes the connection for ready in between.
+    fn set_multiple_windows_session(&self, _sessions: Vec<WindowsSession>) {}
+
+    fn set_current_display(&self, disp_idx: i32) {
+        self.emit("current_display", json!({ "display": disp_idx }));
+    }
+
+    fn update_record_status(&self, start: bool) {
+        let mut r = self.rec.lock().unwrap();
+        r.on = start;
+        // Dropping a recorder finalises its file.
+        r.recorders.clear();
+        drop(r);
+        self.emit("record_status", json!({ "start": start }));
+    }
+
+    /// The window says why, then the recording stops like with the Record button.
+    fn record_failed(&self, error: String) {
+        log::error!("recording stopped: {error}");
+        self.emit("record_error", json!({ "text": error }));
+        if let Some(s) = super::session(&self.key()) {
+            s.record_screen(false);
+        }
+    }
+
+    fn printer_request(&self, _id: i32, _path: String) {}
+
+    fn handle_screenshot_resp(&self, _sid: String, _msg: String) {}
+
+    fn handle_terminal_response(&self, _response: TerminalResponse) {}
+
+    fn tether_agent_answer(&self, answer: TetherAgentAnswer) {
+        // Only an asked question is answered, cleaned; an unasked answer is dropped.
+        super::agent::deliver(&self.agent, answer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reconnect_starts_with_everything_allowed() {
+        // Nothing listens there; only the state set before connecting counts.
+        let s = new_session("reconnect-test", "127.0.0.1:1", "", "default", false);
+        let flags = [&s.server_keyboard_enabled, &s.server_file_transfer_enabled, &s.server_clipboard_enabled];
+        flags.iter().for_each(|f| *f.write().unwrap() = false);
+        s.reconnect(false);
+        assert!(flags.iter().all(|f| *f.read().unwrap()));
+    }
+
+    #[test]
+    fn another_codec_lasts_for_the_session_only() {
+        use supported_decoding::PreferCodec::*;
+        let peer = "codec-test-peer";
+        let wanted = |s: &Session<TauriHandler>| s.lc.read().unwrap().get_supported_decoding().prefer.unwrap();
+        let s = new_session("codec-test", peer, "", "default", false);
+        assert_eq!(wanted(&s), Auto);
+        s.prefer_codec("vp9");
+        assert_eq!(wanted(&s), VP9);
+        // The next session, also after a version that saved it.
+        assert_eq!(wanted(&new_session("codec-test", peer, "", "default", false)), Auto);
+        s.lc.write().unwrap().set_option(CODEC.to_owned(), "vp8".to_owned());
+        let next = new_session("codec-test", peer, "", "default", false);
+        hbb_common::config::PeerConfig::remove(peer);
+        assert_eq!(wanted(&next), Auto);
+    }
+
+    #[test]
+    fn a_key_frame_is_asked_for_the_shown_display_only() {
+        let s = new_session("refresh-test", "127.0.0.1:1", "", "default", false);
+        let (tx, mut rx) = hbb_common::tokio::sync::mpsc::unbounded_channel();
+        *s.sender.write().unwrap() = Some(tx);
+        s.lc.write().unwrap().version = hbb_common::get_version_number("1.4.0");
+        s.refresh_video(1);
+        let Ok(crate::client::Data::Message(m)) = rx.try_recv() else { panic!("nothing sent") };
+        assert_eq!(m.misc().refresh_video_display(), 1);
+    }
+
+    #[test]
+    fn a_reloaded_window_hands_over_its_windows_session() {
+        crate::ui::session_start("reload-test", "127.0.0.1:1", "", "default", false, None, Some(3));
+        let chosen = crate::ui::session("reload-test").unwrap().lc.read().unwrap().selected_windows_session_id;
+        crate::ui::session_close("reload-test");
+        assert_eq!(chosen, Some(3));
+    }
+}
+
+/// Used by `client/file_trait.rs` on non-flutter builds.
+pub fn make_fd(id: i32, entries: &Vec<FileEntry>, only_count: bool) -> sciter::Value {
+    let mut m = sciter::Value::map();
+    m.set_item("id", id);
+    let mut n: u64 = 0;
+    let mut a = sciter::Value::array(0);
+    for entry in entries {
+        n += entry.size;
+        if only_count {
+            continue;
+        }
+        let mut e = sciter::Value::map();
+        e.set_item("name", entry.name.to_owned());
+        e.set_item("type", entry.entry_type.value());
+        e.set_item("time", entry.modified_time as f64);
+        e.set_item("size", entry.size as f64);
+        a.push(e);
+    }
+    if !only_count {
+        m.set_item("entries", a);
+    }
+    m.set_item("num_entries", entries.len() as i32);
+    m.set_item("total_size", n as f64);
+    m
+}

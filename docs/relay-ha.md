@@ -277,7 +277,7 @@ estimate below is for a very small VM.
 - `vendor/rustdesk-server/src/rendezvous_server.rs`: WebRTC/IPv6 fields forwarded in
   `PunchHole`/`FetchLocalAddr`/`PunchHoleResponse`, `send_to_tcp_keep`, `relay_ice_candidate`;
   `common.rs`: `stun_binding_response` (unit test `stun_tests`).
-- Patches: `patches/rustdesk-server.patch`, `patches/rustdesk-server-hbb_common.patch` (the
+- Patches: `patches/rustdesk-server.patch`, own files in `patches/rustdesk-server/`, `patches/rustdesk-server-hbb_common.patch` (the
   rendezvous.proto of the client, without `IdPk`, which message.proto defines; regenerate with
   `scripts/make-patches.sh`).
 - Builds and tests: `scripts/build-relay.sh`, `scripts/test-relay.sh` (WSL, static musl; also

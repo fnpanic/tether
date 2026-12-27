@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch pinned upstream sources into vendor/ and apply Tether's patches.
+# Fetch pinned upstream sources into vendor/, apply Tether's patches and add its own files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # A tag can be moved upstream; the commit cannot. When updating a tag, update its commit too.
@@ -43,5 +43,31 @@ apply vendor/rustdesk patches/rustdesk.patch
 apply vendor/rustdesk/libs/hbb_common patches/hbb_common.patch
 apply vendor/rustdesk-server patches/rustdesk-server.patch
 apply vendor/rustdesk-server/libs/hbb_common patches/rustdesk-server-hbb_common.patch
+# The files Tether adds: normal source in patches/<name>/, copied after the patches.
+core_files() { # dir name
+  local f path blob
+  [ -d "patches/$2" ] || return 0
+  while IFS= read -r -d '' f; do
+    path=${f#"patches/$2/"}
+    if git -C "$1" cat-file -e "HEAD:$path" 2>/dev/null; then
+      echo "$1/$path is part of upstream now. Merge it: docs/upstream.md, \"Resolve\"." >&2
+      exit 1
+    elif [ ! -e "$1/$path" ]; then
+      # Written by Git, so the line endings are those of the files the patches touch.
+      blob=$(git -C "$1" hash-object -w --no-filters "$PWD/$f")
+      mkdir -p "$(dirname "$1/$path")"
+      git -C "$1" cat-file --filters --path="$path" "$blob" >"$1/$path.new"
+      mv "$1/$path.new" "$1/$path"
+      echo "added $1/$path"
+    elif ! cmp -s <(tr -d '\r' <"$f") <(tr -d '\r' <"$1/$path"); then
+      echo "$1/$path differs from $f: nothing is overwritten. Run scripts/make-patches.sh to keep the one in vendor/, or remove it there and run $0 again to take the other." >&2
+      exit 1
+    fi
+  done < <(find "patches/$2" -type f ! -name .DS_Store -print0)
+}
+core_files vendor/rustdesk rustdesk
+core_files vendor/rustdesk/libs/hbb_common hbb_common
+core_files vendor/rustdesk-server rustdesk-server
+core_files vendor/rustdesk-server/libs/hbb_common rustdesk-server-hbb_common
 # rustdesk-server's Cargo.toml patches the turn crate from patched/turn (build-relay.sh copies it too).
 rm -rf vendor/rustdesk-server/patched && cp -r server/patched vendor/rustdesk-server/patched

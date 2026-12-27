@@ -25,7 +25,8 @@ as code.
   `cargo test` in its `src-tauri`. What GitHub runs, and how to run it on a PC: [docs/ci.md](docs/ci.md).
 - The browser demo on the website is a build of the desktop UI. After UI changes rebuild it:
   `cd apps/desktop && npx vite build --base=./ --outDir ../../docs/demo --emptyOutDir`.
-- Changes to the RustDesk core go into `patches/` ([docs/upstream.md](docs/upstream.md)).
+- Changes to the RustDesk core go into `patches/`: edit in `vendor/`, then run
+  `scripts/make-patches.sh`. New code gets a file of its own ([docs/upstream.md](docs/upstream.md)).
   If the change would help RustDesk too, please offer it upstream as well.
 - If you change a security control, update [SECURITY.md](SECURITY.md) in the same change.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) under Unreleased.
