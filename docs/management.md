@@ -823,7 +823,7 @@ and 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
 
 ### Monthly report
 
-From 1.0. **Sessions › Monthly report** lists every session of a month with its time, computer, technician, ticket number,
+From 1.0. **Sessions › Monthly report** lists the sessions of a month with time, computer, technician, ticket number,
 outcome, note and duration, for one customer or all, and saves them as CSV. It needs relays from 1.0. The notes come from
 the technicians' apps ([api.md](api.md#session-notes)); until those send notes, every session counts as "without a note".
 
@@ -831,13 +831,18 @@ the technicians' apps ([api.md](api.md#session-notes)); until those send notes, 
   technician typed, else the one the relays know now. Sessions without any stand on top of the list as **No customer**.
 - **A session** is everything under one session number on one computer: reconnects and file transfers beside it are one row.
   It belongs to the month of its first login, in the time of this PC (as a service: of the browser). Attempts that were refused are left out.
+  The report reads a week further on both sides of the month: a session is wrong only when it goes on for longer than that.
 - **Duration** is the time with at least one connection: what ran side by side counts once, breaks do not count. "at least"
-  means that the end of a connection was never reported (the computer was switched off, or the session still runs).
+  means that the end of a connection was not reported (the computer was switched off, or the session still runs or ran for
+  more than a week after the month).
 - **Notes**: per person the newest one counts, also when it was corrected after the month; notes of several people stand
-  below each other. "no session record" means that there is only the note, with its own time: the computer reported to no
-  relay of this list, or the session is from an earlier month and its note was corrected in this one.
-- **The CSV** has one line per session (times of this PC, notes of several people separated by `|`) and also the author of the
-  note, the customer as typed and the relay. The export is recorded on the relays like the one of the log.
+  below each other. "no session record in this month" means that there is only the note, with its own time: the session is
+  from an earlier month and its note was corrected in this one, or the computer reported to no relay of this list. Such a
+  note is not counted as a session; check the earlier report before you bill it.
+- **The CSV** has one line per session or such note (times of this PC, notes of several people separated by `|`) and also the author of the
+  note, the customer as typed, the relay and `session_record` (`yes` or `none in this month`). It is separated by commas: an Excel that expects
+  semicolons (German Windows) shows all in one column when you double-click the file, so open it with **Data › From Text/CSV**. A `'`
+  stands before text that a spreadsheet would run as a formula. The export is recorded on the relays like the one of the log.
 
 **A red line "This report is incomplete: …"** names what is missing, and the file name then ends in `-incomplete`:
 
@@ -845,13 +850,14 @@ the technicians' apps ([api.md](api.md#session-notes)); until those send notes, 
 | --- | --- |
 | A relay did not answer, or broke off | **Refresh** when it is back |
 | "runs a version before 1.0" | Update that relay |
-| "no longer keeps session records / notes from the beginning of this period" | The month is older than the relay's retention, or its log reached its size limit. Export every month once it is over; with 90 days the last full month is there |
-| "more session records … than one report can hold", "… in one second than it can send" | At most 200 000 records per relay (three per session) and about 45 000 sessions in all are read. So many mean that somebody floods the log: see the relay's metrics |
-| "more notes than one report can read" | At most the newest 5000 notes per relay since the beginning of the month, and 500 000 records of the team audit log |
-| A warning of the team audit log (records not shown, the log no longer continues, records were dropped) | Look at [Team activity](#team-activity), which has the buttons for it |
+| "no longer keeps session records / notes from the beginning of this period" | The month is older than the relay's retention, was removed under an earlier, shorter one, or the log was off then. A relay updated from 0.8 or older knows this only from its oldest file on. Export every month once it is over; with 90 days the last full month is there |
+| "refused session records of this period …, or cannot read some" | The log was full or the disk was (`tether_api_audit_refused_total`), or an address had used its share of a day; an empty file `<day>.lost` in the relay's `audit` folder names the day. Or a file there cannot be opened (its owner after a restore), or has a damaged line |
+| "more session records … than one report can hold", "… in one second than it can send" | At most 200 000 records per relay (three per session) and about 45 000 sessions are read; with several relays each has an equal share of the 45 000. So many mean that somebody floods the log: see the relay's metrics. One address is enough to do that within a day, as anyone may post records; it costs only the relay it posts to, whose newest records are still in the report. That relay's part of the month stays incomplete: block the address in front of the relay |
+| "more notes than one report can hold" | About 35 000 ordinary notes since the beginning of the month, each relay with an equal share, and 500 000 records of the team audit log |
+| A warning of the team audit log (records not shown, the log no longer continues) | Look at [Team activity](#team-activity), which has the buttons for it |
 
-What the report cannot know: records a computer could not deliver, or a relay refused because its log was full
-(`tether_api_audit_refused_total`). It is a working list for billing, not proof: times and computers are what the
+What the report cannot know: records a computer could not deliver, and what somebody deleted from a relay's `audit` folder.
+It is a working list for billing, not proof: times and computers are what the
 customers' computers reported, without a signature. It shows how long each technician worked; in Germany the works council
 normally has a say in that.
 

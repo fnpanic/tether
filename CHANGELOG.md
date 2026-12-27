@@ -42,11 +42,14 @@ Update the relays first, then Tether Manage, then the apps.
   `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
 
 #### Session notes and the monthly report
-- Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: every session of a month with time, technician, ticket number,
-  outcome, note and duration, for one customer or all, with CSV export. A red line and the file name say when anything is missing.
+- Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: the sessions of a month with time, technician, ticket number,
+  outcome, note and duration, for one customer or all, with CSV export. A red line and the file name say when a relay lacks
+  records of the month; what a computer could not report to any relay is not known.
+- The CSV exports of Tether Manage also defuse a formula inside a text, after a semicolon or line break.
 - Relay: stores the note a technician writes about a session in the team audit log (`POST /api/team/session-note`), where
   nobody can change or delete it before the log's retention ends; the journal gets only its hash. `GET /api/admin/audit`
-  takes `until`, so a whole period can be read.
+  takes `until`, so a whole period can be read, and says when the relay removed, refused or cannot read records of it. A log
+  line cut by a crash or full disk no longer swallows the next one.
 - The window in Tether in which technicians write the note is not part of this yet. Until it is, the report lists sessions
   without notes.
 

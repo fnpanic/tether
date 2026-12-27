@@ -159,8 +159,9 @@ relays while that one does not answer (from 0.7.0) (`POST /api/audit/conn|file|a
   days within 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB`; `AUDIT_RETENTION_DAYS=0` stores nothing).
   CSV exports leave the relay: handle them like the records. One query answers at most about
   8 MiB of records and sets `X-Audit-Truncated: 1` when it cut; the Sessions page of Tether
-  Manage then names the relay. Its monthly report reads on until it has the whole month, and says in red (and in the
-  name of the CSV file) when anything is missing. Its times and computers are what hosts reported: a
+  Manage then names the relay. Its monthly report reads on within limits (docs/management.md), and says in red (and in the
+  name of the CSV file) when a relay did not answer, removed, refused or cannot read records of the month, or has more than
+  the limits. Records a host could not deliver are missing without a word. Its times and computers are what hosts reported: a
   working list for billing, not proof.
 
 ### Team access
