@@ -787,18 +787,20 @@ fn sessions_and_heads_keep_their_times() {
         assert_eq!((&r["ended"], &b.me()["why"]), (&json!(true), &r["error"]));
         (t.elapsed().as_secs(), r["error"].as_str().unwrap().to_owned())
     };
-    let begun = Instant::now();
+    // The service goes by the time of day, which a virtual machine sets forward by up to three seconds now and then.
+    let begun = now();
     let b = ben.open(&s);
     assert_eq!(b.me()["idle_s"], 6);
     let bens = s.workers();
 
     // A page that only asks, and one somebody uses.
-    let a = anna.open(&s);
-    let (after, why) = over(&a, &|| {
+    let (a, t) = (anna.open(&s), now());
+    let (_, why) = over(&a, &|| {
         call(&a, "0");
         assert_eq!(call(&b, "1").status, 200);
     });
-    assert!((5..=8).contains(&after) && why.contains("15 minutes without use"), "{after} s: {why}");
+    let after = now() - t;
+    assert!((5..=11).contains(&after) && why.contains("15 minutes without use"), "{after} s: {why}");
     let t = Instant::now();
     while s.workers() != bens {
         assert!(t.elapsed() < Duration::from_secs(5), "the worker of an ended session goes on");
@@ -818,19 +820,21 @@ fn sessions_and_heads_keep_their_times() {
         files(&relays.all[0].dir.join("team-audit"), &mut f);
         f.iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|t| t.matches("\"service-log\"").count()).sum::<usize>()
     };
-    std::thread::sleep(Duration::from_secs(2));
+    for _ in 0..4 {
+        call(&b, "1");
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let (before, t) = (heads(), Instant::now());
     while heads() == before {
         assert!(t.elapsed() < Duration::from_secs(8), "no head");
         let r = call(&b, "1");
-        assert_eq!(r.status, 200, "{:?}: {}", begun.elapsed(), String::from_utf8_lossy(&r.body));
+        assert_eq!(r.status, 200, "{} s: {}", now() - begun, String::from_utf8_lossy(&r.body));
         std::thread::sleep(Duration::from_millis(500));
     }
 
     let (_, why) = over(&b, &|| drop(call(&b, "1")));
-    let after = begun.elapsed().as_secs();
-    // The service goes by the time of day, which a virtual machine sets right now and then.
-    assert!((37..=44).contains(&after) && why.contains("at most 10 hours"), "{after} s: {why}");
+    let after = now() - begun;
+    assert!((39..=45).contains(&after) && why.contains("at most 10 hours"), "{after} s: {why}");
 
     // No relay answers: it goes on for a while, then nobody confirms the person any longer.
     relays.publish(&team(4));
