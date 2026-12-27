@@ -215,7 +215,7 @@ fn manage_entry(name: &str, key: &SigningKey, roles: &[&str]) -> Value {
 }
 
 /// Every technician route.
-const TEAM_ROUTES: [(&str, &str, &str); 16] = [
+const TEAM_ROUTES: [(&str, &str, &str); 17] = [
     ("GET", "/api/team/devices", ""),
     ("GET", "/api/team/tags", ""),
     ("PUT", "/api/team/tags", "{}"),
@@ -229,6 +229,7 @@ const TEAM_ROUTES: [(&str, &str, &str); 16] = [
     ("POST", "/api/team/status/dev-9999/allow-claim", ""),
     ("DELETE", "/api/team/status/dev-9999", ""),
     ("POST", "/api/team/audit-event", r#"{"event":"export","what":"hosts","rows":1}"#),
+    ("POST", "/api/team/session-note", r#"{"tether_id":"123456789","session":"7","outcome":"solved"}"#),
     ("GET", "/api/team/invites", ""),
     ("POST", "/api/team/invites", "{}"),
     ("DELETE", "/api/team/invites/0123456789abcdef", ""),
@@ -249,7 +250,7 @@ fn a_key_entry_with_manage_roles() {
     assert_eq!(r.status, 400);
     assert!(r.text().contains("grants no team permissions"), "{}", r.text());
     assert_eq!(s.publish(&admin, &team_doc(&admin, 1, all.clone(), json!({}))).status, 204);
-    assert_eq!(s.me(&ben).json(), json!({"name": "Ben", "write": false, "audit": false, "sbom": false, "agent": false, "customers": [], "service": false, "manage": ["key-holder", "auditor"]}));
+    assert_eq!(s.me(&ben).json(), json!({"name": "Ben", "write": false, "audit": false, "sbom": false, "agent": false, "customers": [], "service": false, "notes": true, "manage": ["key-holder", "auditor"]}));
     assert!(s.me(&tech).json().get("manage").is_none());
     for (method, path, body) in TEAM_ROUTES {
         let r = s.signed(&anna, true, method, path, body.as_bytes());
@@ -298,6 +299,24 @@ fn a_key_entry_with_manage_roles() {
 mod with_the_mock {
     use super::*;
 
+    /// The journal gets the hash of a note, never its text.
+    #[test]
+    fn a_note_of_a_signed_in_person_stays_out_of_the_journal() {
+        let m = mock();
+        let (s, admin) = relay(&m, json!([]), &[]);
+        let k = generate_key();
+        assert_eq!(s.sign_in(&k, &m.token("software@tether.test", None).unwrap()).json()["notes"], true);
+        let note = json!({"tether_id": "123456789", "session": "7", "reference": "INC-4711", "text": "Printer works"});
+        assert_eq!(s.signed(&k, true, "POST", "/api/team/session-note", note.to_string().as_bytes()).status, 204);
+        // The note is the newest line: the head is its hash.
+        let v = s.signed(&admin, false, "GET", "/api/admin/team-audit", b"").json();
+        let r = v["records"].as_array().unwrap().last().unwrap();
+        assert_eq!((&r["event"], &r["actor"]["oid"], &r["detail"]["text"]), (&json!("session-note"), &json!(oid(2)), &json!("Printer works")));
+        assert!(s.journal_has(&format!("team-audit: session-note, hash {}\n", v["head"].as_str().unwrap())), "{}", s.journal());
+        assert!(s.journal_has("team-audit: {") && !s.journal().contains("INC-4711") && !s.journal().contains("Printer"), "{}", s.journal());
+        assert_eq!(v["problems"], json!([]));
+    }
+
     #[test]
     fn a_token_with_roles_gives_a_session_with_their_permissions() {
         let m = mock();
@@ -310,7 +329,7 @@ mod with_the_mock {
         let v = r.json();
         let exp = v["exp"].as_u64().unwrap();
         assert!(exp > now() + 3000 && exp <= now() + 3600, "{exp}");
-        assert_eq!(v, json!({"name": "Software Technician", "write": false, "audit": false, "sbom": true, "agent": false, "customers": ["*"], "service": false, "oid": oid(2), "upn": "software@tether.test", "exp": exp, "roles": ["Tether.Software", "Tether.Technician"]}));
+        assert_eq!(v, json!({"name": "Software Technician", "write": false, "audit": false, "sbom": true, "agent": false, "customers": ["*"], "service": false, "notes": true, "oid": oid(2), "upn": "software@tether.test", "exp": exp, "roles": ["Tether.Software", "Tether.Technician"]}));
         // Every member request of that key now carries the person; `me` answers the same.
         assert_eq!(s.me(&k).json(), v);
         assert_eq!(s.signed(&k, true, "GET", "/api/team/devices", b"").status, 200);

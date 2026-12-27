@@ -1,7 +1,8 @@
 //! Team audit log (design 12.5): every access of support staff to the practices' data on this
 //! relay, reads and refused attempts included: who (name and key id), when, from which address,
 //! the event, which device (uuid, Tether ID, customer) and the HTTP result. Never what was
-//! returned: no report, software list, summary content or search hit. docs/api.md "Team audit log".
+//! returned: no report, software list, summary content or search hit. The one free text is the note
+//! a technician writes after a session ([`note`]). docs/api.md "Team audit log".
 //!
 //! `team-audit/<YYYY-MM-DD>.jsonl` (UTC day, 0600), one JSON line per record, fields in a fixed
 //! order, each with `prev`: the SHA-256 (lower-case hex) of the line before it without its newline
@@ -9,7 +10,7 @@
 //! One writer thread takes records from a bounded queue ([`Log::submit`] never blocks: when the
 //! queue is full the record is dropped and counted, and a `dropped` record in the chain says how
 //! many); each line is appended with one write, the file synced every second, the line copied to
-//! the journal (`team-audit: <line>`) and the head (hash of the last line) kept in `team-audit/head`
+//! the journal (`team-audit: <line>`; of a note only its hash) and the head (hash of the last line) kept in `team-audit/head`
 //! and in the journal every 10 minutes. A restart continues the chain from the newest line; when
 //! the files no longer reach the stored head, a `chain-gap` record says so.
 //!
@@ -44,7 +45,7 @@ const SYNC_EVERY: Duration = Duration::from_secs(1);
 const DROPPED_EVERY: u64 = 10;
 const HEAD_EVERY: u64 = 600;
 const PRUNE_EVERY: u64 = 3600;
-/// A record is well under 2 KiB; of a longer line only this much is looked at (its hash is whole).
+/// A record is well under 2 KiB, one with a note under 4 KiB; of a longer line only this much is looked at (its hash is whole).
 const LINE_MAX: usize = 16 << 10;
 /// Bytes of the previous day read to find its last line.
 const TAIL: u64 = 64 << 10;
@@ -58,6 +59,8 @@ const SCAN_BYTES: u64 = 256 << 20;
 const PROBLEMS_MAX: usize = 100;
 /// Member-reported events per member key and minute.
 pub const POSTED_PER_MIN: u32 = 30;
+/// Notes per member key and minute: long ones, so more could push old days out at TEAM_AUDIT_MAX_MB.
+pub const NOTES_PER_MIN: u32 = 5;
 
 /// Counted since start (`/metrics`).
 #[derive(Default)]
@@ -269,7 +272,6 @@ impl Log {
 
     /// Queues `r` and waits until it is written and synced; false when that failed, for this record
     /// or for another one meanwhile (a Tether Manage service refuses the change then).
-    #[cfg(any(test, tether_service))]
     pub fn record(&self, r: Rec) -> bool {
         let before = self.failures();
         self.submit(r);
@@ -277,7 +279,6 @@ impl Log {
     }
 
     /// Everything counted since start that is not in the log as it should be.
-    #[cfg(any(test, tether_service))]
     pub fn failures(&self) -> u64 {
         let c = &self.counters;
         [&c.queue_full, &c.log_full, &c.write_failed, &c.write_errors].iter().map(|n| n.load(Relaxed)).sum()
@@ -447,7 +448,12 @@ impl Writer {
         self.dirty = true;
         self.counters.written.fetch_add(1, Relaxed);
         if self.journal {
-            eprintln!("team-audit: {}", String::from_utf8_lossy(&line[..line.len() - 1]));
+            // A note's free text stays here: a journal or SIEM keeps it as long as it likes. Its hash
+            // still proves the chain.
+            match rec.event {
+                NOTE => eprintln!("team-audit: {NOTE}, hash {}", self.prev),
+                _ => eprintln!("team-audit: {}", String::from_utf8_lossy(&line[..line.len() - 1])),
+            }
         }
         true
     }
@@ -847,6 +853,45 @@ pub fn posted(body: &[u8]) -> Result<(&'static str, Target, Value), String> {
     Ok((event, Target { uuid: p.uuid, tether_id: p.tether_id, customer: None }, detail))
 }
 
+/// The event of a [`note`].
+pub const NOTE: &str = "session-note";
+
+/// `POST /api/team/session-note`: what a technician writes after a session. Target and detail of its
+/// record; `detail.customer` is what they typed.
+pub fn note(body: &[u8]) -> Result<(Target, Value), String> {
+    #[derive(Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Note {
+        #[serde(skip_serializing)]
+        tether_id: String,
+        session: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        customer: Option<String>,
+    }
+    let n: Note = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("bad {what}")) };
+    let fits = |v: &Option<String>, max: usize, may: &[char]| v.as_ref().is_none_or(|v| !v.trim().is_empty() && v.chars().count() <= max && !v.chars().any(|c| tether_trust::hidden_char(c) && !may.contains(&c)));
+    check(st::valid_tether_id(&n.tether_id), "tether_id")?;
+    // Written as the session log writes it (audit.rs): the two are joined by this text.
+    check(n.session.parse::<u64>().is_ok_and(|s| s != 0 && s.to_string() == n.session), "session")?;
+    check(fits(&n.reference, 64, &[]), "reference")?;
+    check(n.outcome.as_deref().is_none_or(|o| ["solved", "open", "follow-up"].contains(&o)), "outcome")?;
+    // The joiners as in a policy's prose (policy.rs `plain_text`).
+    check(fits(&n.text, 500, &['\n', '\u{200c}', '\u{200d}']), "text")?;
+    check(n.customer.as_deref().is_none_or(st::valid_customer), "customer")?;
+    if n.reference.is_none() && n.outcome.is_none() && n.text.is_none() {
+        return Err("reference, outcome or text required".into());
+    }
+    let detail = serde_json::to_value(&n).map_err(|e| e.to_string())?;
+    Ok((Target { tether_id: Some(n.tether_id), ..Default::default() }, detail))
+}
+
 /// `POST /api/admin/audit-event`: what Tether Manage reports that no relay sees: an export
 /// (`{"event":"export","what":"team-activity"|"sessions"|"devices","rows":n}`), or the newest line of
 /// a Tether Manage service's own log (`{"event":"service-log","key","head","sig"}`: the id of its log
@@ -1191,6 +1236,50 @@ mod tests {
         ] {
             assert!(ok(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_note_is_checked_field_by_field() {
+        let with = |f: &str, v: Value| {
+            let mut b = json!({"tether_id": "123456789", "session": "18446744073709551615", "reference": "INC-4711", "outcome": "solved", "text": "two\nlines", "customer": "4711"});
+            match v {
+                Value::Null => drop(b.as_object_mut().unwrap().remove(f)),
+                v => b[f] = v,
+            }
+            note(b.to_string().as_bytes())
+        };
+        let (target, detail) = with("", Value::Null).unwrap();
+        assert_eq!(target, Target { uuid: None, tether_id: Some("123456789".into()), customer: None });
+        assert_eq!(detail, json!({"session": "18446744073709551615", "reference": "INC-4711", "outcome": "solved", "text": "two\nlines", "customer": "4711"}));
+        for (f, v) in [
+            ("tether_id", Value::Null),
+            ("tether_id", json!("1 2")),
+            ("session", Value::Null),
+            ("session", json!("0")),
+            ("session", json!("007")),
+            ("session", json!("+7")),
+            ("session", json!("18446744073709551616")),
+            ("session", json!(7)),
+            ("reference", json!("")),
+            ("reference", json!("a\nb")),
+            ("reference", json!("a\u{200d}b")),
+            ("reference", json!("x".repeat(65))),
+            ("outcome", json!("done")),
+            ("text", json!(" \n")),
+            ("text", json!("a\tb")),
+            ("text", json!("a\u{202e}b")),
+            ("text", json!("\u{e4}".repeat(501))),
+            ("customer", json!("a b")),
+            ("uuid", json!("dev-0001")),
+        ] {
+            assert!(with(f, v.clone()).is_err(), "{f} {v}");
+        }
+        for (f, v) in [("customer", Value::Null), ("reference", json!("\u{e4}".repeat(64))), ("outcome", json!("follow-up")), ("text", json!("\u{1f469}\u{200d}\u{1f4bb}"))] {
+            assert!(with(f, v.clone()).is_ok(), "{f} {v}");
+        }
+        let least = |b: Value| note(b.to_string().as_bytes());
+        assert!(least(json!({"tether_id": "1", "session": "7", "outcome": "open"})).is_ok());
+        assert!(least(json!({"tether_id": "1", "session": "7", "customer": "4711"})).is_err(), "nothing noted");
     }
 
     fn rss_kb() -> u64 {

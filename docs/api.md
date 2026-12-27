@@ -493,7 +493,7 @@ trust another admin key). The relay is trusted to enforce the permissions it ser
 | `GET /api/team/config` | no signature | The `config` envelope of the signed document as published (`{"payload","sig","key"}`, payload `{"serial","oidc"}`); verify it with the admin key, not the relay. `ETag: "<serial>"`, `304` on `If-None-Match`. `404 no sign-in configured` without a document with `oidc`. |
 | `POST /api/team/session` | `{"access_token":"<JWT>","key":"<std base64 of the member key>","manage_only"?:true}` (≤ 32 KiB), signed with that key, the header naming its `kid` | Staff sign-in ([below](#staff-sign-in-sessions-postdelete-apiteamsession)): `200` the session as `me` answers it; a refusal `{"reason","message"}` |
 | `DELETE /api/team/session` | – | Sign-out: the signing key's session ends (an expired one too), `204`; a roster key without a session: `204`, nothing changes |
-| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`, and for a key entry with Tether Manage roles `"manage":[…]`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
+| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`, from 1.0 `"notes":true` (the relay takes session notes), and for a key entry with Tether Manage roles `"manage":[…]`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"notes":true,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
 | `GET /api/team/devices` | – | `[{uuid,id,profile,version,os,last_seen}]` newest first, from the heartbeats (no IP, no serials); `last_seen`: the newer of the window's and the hosting process's |
 | `GET /api/team/tags` | – | `{"rev":<u64>,"doc":<JSON or null>,"updated_by":"<name>","updated_at":<unix>}`; `rev` 0, `doc` null, `updated_by` "" and `updated_at` 0 when none was stored |
 | `PUT /api/team/tags` | a JSON object (≤ 512 KiB), header `If-Match: <rev>` (decimal, quotes tolerated) | `200 {"rev":<new>}`. Member without `write`: `403`. Missing or bad `If-Match`, body not a JSON object: `400`. `rev` is not the current one: `409` with the current `{"rev","doc","updated_by","updated_at"}`. Too large: `413`. Stored atomically as `team/tags.json` (0600) with `rev + 1`, `updated_by` = the member's roster name. The relay does not look inside the document. |
@@ -506,9 +506,31 @@ trust another admin key). The relay is trusted to enforce the permissions it ser
 | `POST /api/team/status/<uuid>/allow-claim` | – | `204`: clears `no_claim` on this pin; the device's next enrolment or report names its claim again (still only a claim), unless another pin of the same device key is still dismissed: then allow or remove those too. `write` only (`403`); `404` unknown uuid. Journal line. |
 | `DELETE /api/team/status/<uuid>` | – | `204`: as `DELETE /api/admin/status/<uuid>` (pin, link or claim, report, history), journal line `status: pin of <uuid> removed by team member <name>`. `write` only (`403`); `404` unknown uuid. |
 | `POST /api/team/audit-event` | `{"event", …}` (≤ 4 KiB, below) | `204`: the member's desktop reports what it did itself; written to the team audit log marked `self_reported`. Any member; 30 per minute and member key (`429`, refused ones count). `400` for an unknown event or field, a missing or bad value. |
+| `POST /api/team/session-note` (1.0) | `{"tether_id","session","reference"?,"outcome"?,"text"?,"customer"?}` (≤ 4 KiB, [below](#session-notes)) | `204`: the note a technician writes after a session is in the team audit log and synced to disk. `400` for an unknown field or a bad value, or without `reference`, `outcome` and `text`; `403` for a service entry; `429` more than 5 stored notes a minute and member key; `503` it could not be stored: ask another relay or try again. A relay before 1.0: `404`. |
 
 The roster is per relay: publish it to every relay (Tether Manage does). Tags are stored per relay
 too: a client should read and write them on one relay (the first that answers).
+
+### Session notes
+
+`POST /api/team/session-note` stores ticket number, outcome and note of one session under the name of
+the member who signed it, in the [team audit log](#team-audit-log):
+
+| Field | Rule |
+|---|---|
+| `tether_id` | the computer, 1-32 printable ASCII characters; required |
+| `session` | the session number as the session audit log has it (`session_id`): a decimal u64 as text without leading zeros, not 0; required |
+| `reference` | ticket number, 1-64 characters, one line |
+| `outcome` | `solved`, `open` or `follow-up` |
+| `text` | 1-500 characters, line breaks allowed; as UTF-8 it always fits the body limit, with every emoji written as `\uXXXX` pairs it may not (`413`) |
+| `customer` | the customer reference as typed, 1-32 `[A-Za-z0-9._-]` |
+
+`reference` and `text` may hold no invisible characters (`tether_trust::hidden_char`; `text` may have
+U+200C and U+200D) and not only spaces. The relay adds the customer it knows for that Tether ID
+(from the enrolment) as `target.customer`; the answer does not say whether it knows one. It does not
+check that the member was in that session: it cannot know. A correction is a new note; a note cannot
+be changed or deleted before the log's retention ends. Ask for notes only when `GET /api/team/me` or
+the sign-in answer says `"notes": true` (a plain roster's `me` never does).
 
 ### Staff sign-in sessions (`POST`/`DELETE /api/team/session`)
 
@@ -634,7 +656,8 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
 - `target`: the uuid as the request named it (at most 128 bytes); for an answer below `400` also
   the pin's Tether ID and customer. A refused request keeps only what it named, so the record
   confirms nothing about a device the member may not see.
-- Never in a record: report or history content, host names, software lists, summary content.
+- Never in a record: report or history content, host names, software lists, summary content. The only
+  free text about a session is the note a technician writes (`session-note`).
 - Not recorded: requests without a valid member or admin signature (no person to name; only an
   address reaching the failed-signature limit is, as `signature-limit`) or refused by a rate limit,
   and `me` and `tags`. The device lists are recorded like the summary: the heartbeat list
@@ -664,6 +687,7 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
 | `session-audit-read` | `GET /api/team/audit`, `GET /api/admin/audit` | – (`target`: the `device` asked for; digits only: a Tether ID) |
 | `team-audit-read` | `GET /api/admin/team-audit` | the filters given |
 | `export`, `session-start`, `agent-request`, `token-used` | `POST /api/team/audit-event` (`self_reported`) | `{"what":"hosts"\|"failing"\|"sbom","rows":n}`; –; `{"action":"install"\|"remove","outcome"?}`; `{"relay":"<host>"}` (a relay answered `409 token-used` to this person's sign-in) |
+| `session-note` | `POST /api/team/session-note` (`self_reported`) | `{"session","reference"?,"outcome"?,"text"?,"customer"?}` as posted; only stored ones are recorded. `target.customer`: the reference the relay knows for the Tether ID |
 | `invite-create`, `invite-withdraw` | `POST /api/team/invites`, `DELETE /api/team/invites/<id>` | `{"invite":"<id>"}`, on creation also `minutes`. The caller's list is not recorded |
 | `invite-used`, `invite-refused` | `POST /api/invite/claim`: taken; the first other computer refused | `{"invite":"<id>","by":"<technician>"}`, no `actor`; `target.tether_id` as that computer said it (proven for `invite-used`) |
 | `dropped` | the writer | `{"since":<unix>,"queue_full":n,"log_full":n,"write_failed":n}`: records lost since `since` (the previous `dropped` record, or the writer's start) |
@@ -712,12 +736,13 @@ not be written: …`, each at most every 10 s) and a `dropped` record in the log
 that record cannot be written either, its counts go into the next one). A failed write is cut back to
 the file's length before it, so no torn line is left for a reader to report as a break; a line cut by
 a crash is ended at the next start (journal line `team-audit: <day>.jsonl ended in a cut line …`).
-Lines are synced every second; each is also written to the journal as `team-audit: <line>`, and the
+Lines are synced every second; each is also written to the journal as `team-audit: <line>` (a
+`session-note` only as `team-audit: session-note, hash <hash of the line>`, never its text), and the
 head as `team-audit: head <hash>` every 10 minutes. The journal copy is not complete under load:
 journald's rate limit (by default 10 000 messages per 30 s per service) drops lines silently; set
 `LogRateLimitIntervalSec=0` in the unit (`[Service]`) when the journal is the copy a SIEM relies on.
 
-**Fails open.** While running, the relay keeps answering when it cannot write the audit log: support
+**Fails open**, except for a `session-note`, whose answer waits for the disk. While running, the relay keeps answering when it cannot write the audit log: support
 for practices goes on, and the outage is visible as dropped counts in the log itself (the next
 `dropped` record), in the metrics and in the journal. At start it refuses to run (exits with
 `data dir: …`) when the `team-audit` folder cannot be created or written. A record is about 280 bytes (measured); 50 000 records at once raised the

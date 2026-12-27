@@ -2403,6 +2403,11 @@ impl App {
         Ok(log)
     }
 
+    /// The customer of the machine whose verified Tether ID this is.
+    pub(crate) fn customer_of(&self, tether_id: &str) -> Option<String> {
+        self.status.keys.get(self.status.by_tether.get(tether_id)?)?.customer.clone()
+    }
+
     /// `GET /api/team/audit` of a member that does not see every customer: the Tether ID whose
     /// session records it may read for `device` (a Tether ID through its pin's verified link, or a
     /// device uuid whose pin has one), when that pin is in `scope`. A machine without a pin (no
