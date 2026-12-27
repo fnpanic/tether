@@ -294,6 +294,7 @@ const APPS = {
       ["devices-keys-allow-old", "manage", "/?hostkeys&enforce&old", { page: "Devices", act: async (p) => { await btn(p, "Allow this device…"); const d = p.getByRole("dialog"); for (const t of [/--set-id 305662901/, /no admin key there/]) await d.getByText(t).first().waitFor({ timeout: CLICK }); await d.getByRole("button", { name: "Allow this device" }).click({ timeout: CLICK }); for (const t of [/hbbs ignores it/, /still has to take this ID again/]) await d.getByText(t).waitFor({ timeout: CLICK }); } }],
       ["page-devices-many", "manage", "/?many", { page: "Devices" }],
       ["page-sessions-many", "manage", "/?many", { page: "Sessions" }],
+      ["sessions-report", "manage", "/", { page: "Sessions", act: async (p) => { await p.getByRole("radio", { name: "Monthly report" }).click({ timeout: CLICK }); await p.getByTestId("report-row").first().waitFor({ timeout: CLICK }); } }],
       ["policy-not-saved", "manage", "/?nosave", { page: "Policy", act: async (p) => { await p.getByRole("main").getByRole("switch").first().click({ timeout: CLICK }); await sleep(3500); await p.getByRole("alert").getByText(/^Could not save the draft/).waitFor(); } }],
       ["policy-contrast", "manage", "/", { page: "Policy", contrast: true, expect: contrast }],
       ["policy-new-group", "manage", "/", { page: "Policy", act: (p) => btn(p, "New group") }],

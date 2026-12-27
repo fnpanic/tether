@@ -142,11 +142,13 @@ struct Walk {
     keep: Option<Filter>,
     kept: VecDeque<(usize, Value)>,
     matched: Vec<usize>,
+    /// The day the lines begin, when older ones were removed for their age or the log's size.
+    begins: Option<String>,
 }
 
 impl Walk {
     fn new(stored: &Head) -> Walk {
-        Walk { stored: stored.clone(), cur: None, ts: stored.ts, from: None, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new() }
+        Walk { stored: stored.clone(), cur: None, ts: stored.ts, from: None, seen: HashSet::new(), broken: false, n: 0, last: None, breaks: Vec::new(), anchor: None, after: None, keep: None, kept: VecDeque::new(), matched: Vec::new(), begins: None }
     }
 
     /// Records as the relay holds them (the exact line bytes it hashed).
@@ -255,6 +257,9 @@ async fn read_since(app: &App, relay: &str, since: u64, pages: usize, walk: &mut
         let (v, raw): (Value, Raw) = (serde_json::from_slice(&b).map_err(bad)?, serde_json::from_slice(&b).map_err(bad)?);
         walk.feed(&raw.records.iter().map(|r| r.get()).collect::<Vec<_>>());
         warnings.extend(warnings_of(relay, &v));
+        for p in v["problems"].as_array().into_iter().flatten().filter(|p| p["problem"] == "starts-after-removed-day") {
+            walk.begins = walk.begins.take().max(p["day"].as_str().map(str::to_owned));
+        }
         newest = newest.max(newest_ts(&v));
         head = raw.head;
         match v["next"].as_str() {
@@ -320,6 +325,8 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
         Some(Chain::Broken) => (None, "broken"),
     };
     let more = !done || walk.matched.len() > filter.limit();
+    // Whole days (UTC) are removed: lines of this period are gone only when the log begins after its first day.
+    let cut = walk.begins.as_deref() > crate::release::rfc3339(filter.since.unwrap_or(0)).get(..10);
     let records: Vec<Value> = walk
         .kept
         .into_iter()
@@ -329,7 +336,7 @@ async fn relay_activity(app: &App, relay: &str, stored: Option<Head>, filter: &F
             r
         })
         .collect();
-    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "warnings": warnings, "note": note, "chain": state, "broken": state == "broken"});
+    let info = json!({"server": relay, "ok": true, "head": head, "more": more, "cut": cut, "warnings": warnings, "note": note, "chain": state, "broken": state == "broken"});
     Ok((records, info, new))
 }
 
@@ -593,6 +600,21 @@ mod tests {
         let out = crate::shell::async_runtime::block_on(activity(&app, only, false)).unwrap();
         let ts: Vec<u64> = out["records"].as_array().unwrap().iter().map(|r| r["ts"].as_u64().unwrap()).collect();
         assert_eq!((ts, out["relays"][0]["more"].as_bool()), (vec![101], Some(true)));
+    }
+
+    /// Days a relay removed as configured are no alarm, but whoever reports a period must know.
+    #[test]
+    fn a_log_that_begins_within_the_period_is_cut() {
+        const DAY: u64 = 86_400;
+        // It begins on 1970-04-11.
+        let l = chain(&"7".repeat(64), 2, 100 * DAY);
+        let body = format!(r#"{{"head":"{}","records":[{}],"next":null,"problems":[{{"day":"1970-04-11","at":0,"problem":"starts-after-removed-day"}}]}}"#, sha256_hex(l[1].as_bytes()), l.join(","));
+        let (c, _) = crate::api::tests::fake_relay(move |_, _, _| (200, body.clone().into_bytes()));
+        for (since, cut) in [(99 * DAY, true), (100 * DAY + 5, false), (101 * DAY, false)] {
+            let app = app_with("cut", &[&c]);
+            let out = crate::shell::async_runtime::block_on(activity(&app, Filter { since: Some(since), ..Default::default() }, true)).unwrap();
+            assert_eq!((out["relays"][0]["cut"].clone(), out["relays"][0]["warnings"].clone()), (json!(cut), json!([])), "{since}");
+        }
     }
 
     /// A relay that rewrote a record after the stored head is broken (head kept); accepting its

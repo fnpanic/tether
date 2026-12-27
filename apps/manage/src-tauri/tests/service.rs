@@ -420,7 +420,7 @@ fn two_people_work_side_by_side() {
     let ticket = || ("admin", json!({"method": "POST", "path": TICKET, "body": {"note": "n"}}));
     let propose = |kind: &'static str| ("proposal_put", json!({"kind": kind, "doc": if kind == "policy" { doc[0].clone() } else { json!({"channel": "stable", "version": "1.0.0", "files": [{"name": "Tether.exe", "sha256": "a".repeat(64)}]}) }, "note": "", "base": ""}));
     for (role, may, may_not) in [
-        (Auditor, vec![("devices_all", json!({})), ("audit_all", json!({"since": 0, "limit": 10})), ("policy_history", json!({}))], vec![ticket(), propose("policy"), ("team_load", json!({}))]),
+        (Auditor, vec![("devices_all", json!({})), ("audit_all", json!({"since": 0, "limit": 10})), ("session_report", json!({"since": 0, "until": now()})), ("policy_history", json!({}))], vec![ticket(), propose("policy"), ("team_load", json!({}))]),
         (Operator, vec![ticket(), ("diag_list", json!({"archived": false}))], vec![propose("policy"), propose("release")]),
         (Publisher, vec![propose("release"), ("proposals_list", json!({"kind": "release"}))], vec![ticket(), propose("policy")]),
         (PolicyEditor, vec![propose("policy"), ("team_load", json!({}))], vec![ticket(), propose("release")]),
@@ -614,6 +614,49 @@ fn a_full_log_refuses_changes_and_not_reading() {
     second.arg("run").env("PUBLIC_URL", SITE).env("RELAYS", "https://a.example").env("ADMIN_PUB_KEY", B64.encode(relays.admin.verifying_key().as_bytes())).env("LISTEN", "127.0.0.1:0");
     let o = second.output().unwrap();
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Another service"));
+}
+
+/// The monthly report through the service: more records than one answer of a relay holds, and a note
+/// a technician posted; every role may read it.
+#[test]
+fn the_monthly_report_is_complete() {
+    let Some(mut relays) = Relays::start(2) else { return };
+    let (day, sessions) = ((now() / 86_400 - 1) * 86_400, 4_000);
+    let mut log = String::new();
+    for i in 0..sessions {
+        let who = [("connect", "0".to_owned(), ""), ("login", (u64::MAX - i).to_string(), r#","peer_id":"987654321","peer_name":"Anna Berger","conn_type":"remote""#), ("disconnect", (u64::MAX - i).to_string(), "")];
+        for (n, (action, session, more)) in who.into_iter().enumerate() {
+            log += &format!("{{\"ts\":{},\"kind\":\"conn\",\"action\":\"{action}\",\"id\":\"123456789\",\"uuid\":\"dXVpZC1vZi1hLWNvbXB1dGVyLTEyMzQ1Njc4OQ==\",\"conn_id\":{i},\"session_id\":\"{session}\"{more},\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-{n}\",\"src\":\"192.0.2.1\"}}\n", day + i * 86_400 / sessions + n as u64);
+        }
+    }
+    let name = String::from_utf8(Command::new("date").args(["-u", "-d", &format!("@{day}"), "+%F"]).output().unwrap().stdout).unwrap();
+    std::fs::create_dir_all(relays.all[0].dir.join("audit")).unwrap();
+    std::fs::write(relays.all[0].dir.join(format!("audit/{}.jsonl", name.trim())), log).unwrap();
+
+    let s = Service::start(&relays, &[], |_| {});
+    let mut flo = Person::enrol(&s, "flo", "192.0.2.6");
+    let tech = generate_key();
+    relays.publish(&[("Flo", &flo.key, &[ManageRole::Auditor]), ("Anna Berger", &key_to_b64(&tech.verifying_key()), &[])]);
+    let (addr, path) = (&relays.all[1].addr, "/api/team/session-note");
+    let body = json!({"tether_id": "123456789", "session": u64::MAX.to_string(), "reference": "INC-1", "text": "ä".repeat(500)}).to_string();
+    let sig = reqauth::sign_request_for_kid(&tech, &format!("http://{addr}"), "POST", path, body.as_bytes(), now());
+    let r = http(addr, "POST", path, &[("Host", "t"), (reqauth::HEADER, &sig)], body.as_bytes());
+    assert_eq!(r.status, 204, "{}", String::from_utf8_lossy(&r.body));
+
+    let f = flo.open(&s);
+    let out = f.ok("session_report", json!({"since": day, "until": now()}));
+    let read = |n: usize| out["relays"][n]["records"].as_str().unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["nonce"].to_string()).collect::<BTreeSet<_>>().len();
+    assert_eq!((read(0), read(1)), (sessions as usize * 2, 0));
+    let expected: Vec<Value> = relays.urls().iter().map(|u| json!([u, []])).collect();
+    assert_eq!(out["relays"].as_array().unwrap().iter().map(|r| json!([r["server"], r["gaps"]])).collect::<Vec<_>>(), expected);
+    let notes = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "limit": 5000}, "deep": true}));
+    let (all, of) = (notes["records"].as_array().unwrap(), notes["relays"].as_array().unwrap());
+    assert_eq!((all.len(), &all[0]["actor"]["name"], &all[0]["detail"]["session"]), (1, &json!("Anna Berger"), &json!(u64::MAX.to_string())));
+    assert!(of.iter().all(|r| r["ok"] == true && r["cut"] == false && r["more"] == false && r["warnings"] == json!([])), "{of:?}");
+    s.logged(|r| r["event"] == "session-audit-read" && r["actor"]["upn"] == "flo");
+    // A relay that no longer keeps the beginning says so.
+    let old = f.ok("session_report", json!({"since": day - 200 * 86_400, "until": now()}));
+    assert!(old["relays"].as_array().unwrap().iter().all(|r| r["gaps"].to_string().contains("no longer keeps")), "{}", old["relays"][0]["gaps"]);
 }
 
 /// One person cannot push older days out of the log, and neither can wrong passwords.

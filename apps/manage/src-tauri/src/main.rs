@@ -17,6 +17,7 @@ mod proxy;
 #[cfg(test)]
 mod relay_tests;
 mod release;
+mod report;
 #[cfg(any(test, feature = "service"))]
 mod service;
 mod shell;
@@ -745,10 +746,10 @@ async fn audit_all(app: State<'_, App>, since: u64, limit: u32) -> R<Value> {
     let path = format!("/api/admin/audit?since={since}&limit={limit}");
     let key = app.request_key()?;
     // The relay cuts a large answer by size and says so in this header.
-    let got = futures_util::future::join_all(servers.iter().map(|sv| api::admin_quick_flag(sv, &key, &path, "X-Audit-Truncated"))).await;
+    let got = futures_util::future::join_all(servers.iter().map(|sv| api::admin_quick_flags(sv, &key, &path, ["X-Audit-Truncated"]))).await;
     for (sv, r) in servers.iter().zip(got) {
         match r {
-            Ok((b, cut)) => {
+            Ok((b, [cut])) => {
                 answered += 1;
                 if cut {
                     truncated.push(sv.clone());
@@ -3908,6 +3909,7 @@ fn main() {
             host_key_reset,
             host_keys_send,
             audit_all,
+            report::session_report,
             text_save,
             features,
             serverkeys_generate,

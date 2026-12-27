@@ -5,12 +5,41 @@ import { useApp } from "../App";
 import { api, host, inTauri, invoke, type Device } from "../lib/ipc";
 import { actionLabel, alarmLabel, duration, matches, sessions, toCsv, type AuditEvent, type Row } from "../lib/sessions";
 import { paginate } from "../lib/paging";
+import { MonthlyReport } from "./MonthlyReport";
 import { Badge, Button, ErrorText, IconButton, PageHeader, Pager, Segmented, Sub, Table, TextField } from "../components/ui";
 
 type Range = "1" | "7" | "30" | "90";
 const LIMIT = 5000;
 
 export function Sessions() {
+  const [view, setView] = useState<"log" | "report">("log");
+  return (
+    <>
+      <PageHeader
+        title="Sessions"
+        sub={
+          view === "log"
+            ? "Connections and file transfers as the hosts reported them to the relays. Hosts post these records without a device key: treat them as a log, not as proof (SECURITY.md)."
+            : "Every session of a month with its ticket number, outcome and note, for one customer or all. A working list for billing, not proof."
+        }
+      />
+      <div className="mb-4 flex">
+        <Segmented
+          label="View"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "log", label: "Log" },
+            { value: "report", label: "Monthly report" },
+          ]}
+        />
+      </div>
+      {view === "log" ? <Log /> : <MonthlyReport />}
+    </>
+  );
+}
+
+function Log() {
   const { toast } = useApp();
   const [range, setRange] = useState<Range>("7");
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
@@ -67,15 +96,6 @@ export function Sessions() {
 
   return (
     <>
-      <PageHeader title="Sessions" sub="Connections and file transfers as the hosts reported them to the relays. Hosts post these records without a device key: treat them as a log, not as proof (SECURITY.md).">
-        <Button size="sm" onClick={exportCsv} disabled={!rows.length}>
-          <Download size={14} /> Export CSV
-        </Button>
-        <IconButton label="Refresh" onClick={load}>
-          <RefreshCw size={16} />
-        </IconButton>
-      </PageHeader>
-
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <TextField className="max-w-64 rounded-full" placeholder="Host, technician, IP…" title="Host or technician ID, name, IP, path" aria-label="Search sessions" value={q} onChange={(e) => setQ(e.target.value)} />
         <Segmented<Range>
@@ -89,6 +109,14 @@ export function Sessions() {
             { value: "90", label: "90 days" },
           ]}
         />
+        <div className="ml-auto flex items-center gap-2">
+          <Button size="sm" onClick={exportCsv} disabled={!rows.length}>
+            <Download size={14} /> Export CSV
+          </Button>
+          <IconButton label="Refresh" onClick={load}>
+            <RefreshCw size={16} />
+          </IconButton>
+        </div>
       </div>
       <p className="mb-4 text-caption text-muted" data-testid="sessions-summary">
         {events ? (

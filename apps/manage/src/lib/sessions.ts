@@ -34,7 +34,7 @@ export interface Row extends AuditEvent {
 }
 
 /** Same record from several relays (or a client retry) once: by nonce, else device+conn_id+action+ts. */
-export function dedupe(events: AuditEvent[]): AuditEvent[] {
+export function dedupe<T extends Pick<AuditEvent, "nonce" | "uuid" | "conn_id" | "action" | "ts">>(events: T[]): T[] {
   const seen = new Set<string>();
   return events.filter((e) => {
     const k = e.nonce || `${e.uuid}|${e.conn_id}|${e.action}|${e.ts}`;
@@ -87,7 +87,7 @@ export function sessions(events: AuditEvent[]): Row[] {
 }
 
 const ORDER: Record<string, number> = { connect: 0, login: 1, send: 2, receive: 2, disconnect: 3 };
-const order = (e: AuditEvent) => ORDER[e.action] ?? 2;
+export const order = (e: Pick<AuditEvent, "action">) => ORDER[e.action] ?? 2;
 
 const ACTION: Record<string, string> = {
   connect: "Connected",
@@ -129,7 +129,7 @@ export function matches(r: Row, q: string): boolean {
 }
 
 /** Spreadsheet-safe cell: quoted, and text a spreadsheet would run as a formula is prefixed with '. */
-function cell(v: unknown): string {
+export function cell(v: unknown): string {
   let s = v == null ? "" : String(v);
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;

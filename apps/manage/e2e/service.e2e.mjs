@@ -358,6 +358,39 @@ async function run(name) {
   check(tag("with nothing unsent a sign-out does not ask"), (await seen(p.getByRole("heading", { name: "Sign in to Tether Manage" }))) && !asked.length, asked.join());
   await ctx.close();
 
+  // ---- The monthly report, as Auditor: the numbers, one customer, the file, and what is missing.
+  ctx = await context();
+  p = await enter(ctx, "anna");
+  await go(p, "Sessions");
+  await p.getByRole("radio", { name: "Monthly report" }).click();
+  const sum = p.getByTestId("report-summary");
+  const rowsShown = p.getByTestId("report-row");
+  check(tag("the monthly report: its sessions, time and missing notes"), await until(async () => (await sum.innerText()) === "5 sessions, at least 57 min 0 s in total, 1 without a note"), await sum.innerText());
+  const [row1] = await rowsShown.allInnerTexts();
+  check(tag("a reconnect and a file transfer are one session"), /40 min 0 s/.test(row1) && /INC-4711/.test(row1) && /Solved/.test(row1) && /Test page is fine/.test(row1), row1);
+  check(tag("nothing missing: no red line"), !(await p.getByRole("alert").count()));
+  const choice = p.getByRole("combobox", { name: "Customer" });
+  check(tag("sessions without a customer stand on top, with their number"), (await choice.locator("option").allInnerTexts()).join() === "All customers (5),No customer (1),4711 (2),4712 (1),4713 (1)", (await choice.locator("option").allInnerTexts()).join());
+  await choice.selectOption("4711");
+  check(tag("one customer"), (await until(async () => (await rowsShown.count()) === 2)) && (await sum.innerText()).startsWith("2 sessions, 45 min 0 s in total, 1 "), await sum.innerText());
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/report-${name}.png`, fullPage: true });
+  [file, data] = await download(p, button(p, "Export CSV"), readFileSync);
+  const csv = data.toString();
+  check(tag("its CSV has what the page shows"), /^tether-report-\d{4}-\d\d-4711\.csv$/.test(file) && csv.startsWith("\uFEFFstart_local,") && csv.split("\r\n").length === 4 && csv.includes('"INC-4711","Solved","Printer driver installed.\nTest page is fine.","2400"'), `${file} ${csv}`);
+  svc.answer = async (cmd, a) => {
+    if (cmd !== "session_report") return null;
+    const r = await mockInvoke(cmd, a);
+    r.relays[1].gaps = ["runs a version before 1.0, which cannot be read month by month. Update it."];
+    return [200, r];
+  };
+  await button(p, "Refresh").click();
+  check(tag("a relay that is too old: a red line names it"), await seen(p.getByRole("alert").getByText(/^This report is incomplete: .+ runs a version before 1\.0/)));
+  [file] = await download(p, button(p, "Export CSV"), readFileSync);
+  check(tag("and the file name says incomplete"), /-4711-incomplete\.csv$/.test(file), file);
+  svc.answer = () => null;
+  check(tag("the report's exports are recorded"), await until(() => svc.log.filter((r) => r.path === "/api/cmd/audit_export" && r.who === "anna" && r.args.what === "sessions" && r.status === 200).length === 2));
+  await ctx.close();
+
   ctx = await context();
   p = await enter(ctx, "rita");
   await go(p, "Releases");

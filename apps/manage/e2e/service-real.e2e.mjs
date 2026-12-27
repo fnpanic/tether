@@ -130,6 +130,11 @@ async function main() {
   console.log(`memory, 5 people who opened every page: ${memory()}`);
   check("every page of every role opens", !w.problems.length, w.problems.slice(0, 5).join(" | "));
 
+  await go(ben.page, "Sessions");
+  await ben.page.getByRole("radio", { name: "Monthly report" }).click();
+  const report = ben.page.getByTestId("report-summary");
+  check("the monthly report is read from both relays, and nothing is missing", (await until(async () => (await report.innerText()).startsWith("0 sessions"))) && !(await ben.page.getByRole("alert").count()), `${await report.innerText()} ${await ben.page.getByRole("alert").allInnerTexts()}`);
+
   // ---- Separate drafts, a proposal, a colleague who builds on it.
   await go(anna.page, "Policy");
   await addGroup(anna.page, "Night shift");

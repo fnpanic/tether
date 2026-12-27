@@ -25,6 +25,8 @@ export interface RelayState {
   error?: string;
   head?: string;
   more?: boolean;
+  /** The log begins after the first day asked for: older days were removed. */
+  cut?: boolean;
   broken?: boolean;
   /** The chain check since this PC's stored head (activity.rs): first, ok, partly, undecided, broken. */
   chain?: string;

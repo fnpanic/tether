@@ -38,6 +38,7 @@ pub const COMMANDS: &[(&str, Logged, &str)] = &[
     ("relays_check", No, ""),
     ("devices_all", Folded, "device-list"),
     ("audit_all", Folded, "session-audit-read"),
+    ("session_report", Folded, "session-audit-read"),
     ("policy_draft", No, ""),
     ("policy_save_draft", Draft, "draft-saved"),
     ("policy_check", No, ""),

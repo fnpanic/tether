@@ -62,7 +62,7 @@ const COOKIE: &str = "__Host-tether-manage";
 /// A saved draft is a record of its own when the log was last known to be writable longer ago than this.
 const WRITABLE: u64 = 10;
 /// Reads of whole logs: one at a time in the whole service.
-const HEAVY: [&str; 3] = ["audit_all", "team_activity", "team_activity_accept"];
+const HEAVY: [&str; 4] = ["audit_all", "session_report", "team_activity", "team_activity_accept"];
 
 const LOG_DOWN: &str = "The service's own log cannot be written, so sign-ins and changes are refused until the server's administrator has repaired that. Reading still works.";
 const NO_LANDLOCK: &str = "This server's kernel does not offer Landlock: the people signed in here are kept apart in memory, but not in their files. Use a newer kernel.";

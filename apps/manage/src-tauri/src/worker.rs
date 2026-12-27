@@ -257,6 +257,7 @@ async fn command(app: &App, cmd: &str, args: &Value) -> R<Value> {
         "relays_check" => run!(crate::relays_check),
         "devices_all" => run!(crate::devices_all),
         "audit_all" => run!(crate::audit_all, "since", "limit"),
+        "session_report" => run!(crate::report::session_report, "since", "until"),
         "policy_draft" => run!(crate::policy_draft, "live"),
         "policy_save_draft" => j(crate::policy_save_draft(State(app), a(args, "bundle")?, a(args, "base")?)?),
         "policy_check" => j(crate::policy_check(State(app), a(args, "bundle")?)?),

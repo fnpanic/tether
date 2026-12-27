@@ -104,6 +104,35 @@ const audit = [
   { ts: now - 86400 * 2, kind: "alarm", action: "alarm", id: "305 662 950", uuid: "dXVpZC0zMDU2NjI5NTA=", conn_id: 0, typ: 0, info: '{"ip":"203.0.113.9"}', src: "91.4.77.9", relay: R1, nonce: "alarm-1" },
 ].sort((x, y) => y.ts - x.ts);
 
+// The monthly report (session_report, and team_activity for the event session-note): five sessions
+// from the second day read, one with a reconnect and a file transfer, one without a note, two of
+// one customer; and a note whose session no computer reported.
+const reported = (since: number) => {
+  const t = since + 86_400 * 2;
+  const at = (ts: number, action: string, id: string, conn_id: number, session_id: string) => ({
+    ts, action, id, uuid: `dXVpZC0${id}=`, conn_id, session_id, nonce: `${session_id}-${conn_id}-${action}`, ...(action === "login" && { peer_id: "482019337", peer_name: "Anna Berger" }),
+  });
+  const [one, two, three, four] = ["17212879163948211", "9007199254740993", "9007199254740995", "12"];
+  const recs = [
+    at(t, "login", "305662901", 3, one), at(t + 600, "login", "305662901", 4, one), at(t + 900, "disconnect", "305662901", 4, one), at(t + 1800, "disconnect", "305662901", 3, one),
+    at(t + 1900, "login", "305662901", 5, one), at(t + 2500, "disconnect", "305662901", 5, one),
+    at(t + 90_000, "login", "611093448", 1, two), at(t + 90_720, "disconnect", "611093448", 1, two),
+    at(t + 180_000, "login", "305662901", 9, three), at(t + 180_300, "disconnect", "305662901", 9, three),
+    at(t + 190_000, "login", "120554902", 2, four),
+  ];
+  const note = (ts: number, tether_id: string, session: string, detail: Record<string, unknown>, customer?: string, name = "Anna Berger") => ({
+    ts, event: "session-note", actor: { key_fingerprint: name.length + "a2b3c4d5e6f7a8b", name }, target: { tether_id, customer }, detail: { session, ...detail }, result: 204, self_reported: true, relay: R1,
+  });
+  const notes = [
+    note(t + 2600, "305662901", one, { reference: "INC-4711", outcome: "solved", text: "Printer driver installed.\nTest page is fine." }, "4711"),
+    note(t + 90_800, "611093448", two, { reference: "INC-4720", outcome: "follow-up", text: "New screen needed.", customer: "4712" }),
+    note(t + 91_000, "611093448", two, { outcome: "open", text: "Screen ordered." }, undefined, "Ben Kraus"),
+    note(t + 190_900, "120554902", four, { reference: "=INC-4731" }),
+    note(t + 200_000, "771204118", "77", { text: "Help on the phone.", customer: "4713" }),
+  ];
+  return { recs, notes };
+};
+
 // `?silent` in the browser preview: the first relay does not answer (publish sheets, clean-up).
 const silent = typeof location !== "undefined" && new URLSearchParams(location.search).has("silent");
 const NO_ANSWER = "No answer from the server in time.";
@@ -298,7 +327,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     },
     team_check: () => (a.doc.oidc_only && !a.doc.oidc ? (() => { throw new Error("oidc_only needs the oidc part (people sign in with it)"); })() : null),
     team_activity: () => ({
-      records: activity.filter((r) => (!a.filter?.actor || r.actor?.name.includes(a.filter.actor)) && (!a.filter?.event || r.event === a.filter.event)),
+      records: a.filter?.event === "session-note" ? reported(a.filter.since).notes : activity.filter((r) => (!a.filter?.actor || r.actor?.name.includes(a.filter.actor)) && (!a.filter?.event || r.event === a.filter.event)),
       relays: servers.map((s) => ({ server: s, ok: true, head: "ab".repeat(32), more: false, broken: s === R2 && new URLSearchParams(location.search).has("rewritten"), chain: s === R2 && new URLSearchParams(location.search).has("rewritten") ? "broken" : "ok", warnings: s === R2 && new URLSearchParams(location.search).has("rewritten") ? [`${s}: the log no longer continues from the point this PC last read (5d41402abc4b…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.`] : [] })),
     }),
     team_activity_accept: () => null,
@@ -332,6 +361,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       return hostKeys.map((r) => ok(r.server, null));
     },
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
+    session_report: () => ({ relays: servers.map((server, i) => ({ server, gaps: [], records: i ? "" : reported(a.since).recs.map((r) => JSON.stringify(r)).join("\n") })), customers: { "305662901": "4711" } }),
     text_save: () => null,
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
     features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
