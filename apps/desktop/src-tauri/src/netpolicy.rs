@@ -15,15 +15,21 @@
 //!   two peers is unchanged, the relay and any TLS-inspecting proxy only see ciphertext.
 //! - The system proxy (env, Windows static/PAC/WPAD, macOS) is detected (proxy.rs) and used automatically;
 //!   a proxy configured explicitly by the user still wins.
+//!
+//! Shared: TetherQS includes this file with `#[path]`; `apply`'s arguments and `FIREWALL_RULE` are the app's.
 
 use hbb_common::config::{DEFAULT_SETTINGS, OVERWRITE_LOCAL_SETTINGS, OVERWRITE_SETTINGS};
 
-use crate::proxy::{self, Found};
+use crate::{
+    proxy::{self, Found},
+    FIREWALL_RULE,
+};
 
 /// Relay host compiled into this build (also used by hbb_common for the rendezvous server).
 const RELAY: Option<&str> = option_env!("TETHER_SERVER");
 
-pub fn apply() {
+/// `target`: the address the system proxy is looked up for. `root`: this process is the service.
+pub fn apply(target: fn() -> String, root: bool) {
     let mut o = OVERWRITE_SETTINGS.write().unwrap();
     for (k, v) in enforced(RELAY) {
         o.insert(k, v);
@@ -37,15 +43,8 @@ pub fn apply() {
         l.insert(k.to_owned(), "N".to_owned());
     }
     drop(l);
-    let target = || {
-        let host = crate::policy::primary_host();
-        format!("https://{}/", if host.is_empty() { "example.com" } else { host })
-    };
-    proxy::watch(target, librustdesk::platform::is_root(), proxy_failing, set_system_proxy);
+    proxy::watch(target, root, proxy_failing, set_system_proxy);
 }
-
-/// Windows firewall rule the installer creates for the direct listener (hooks.nsh).
-const FIREWALL_RULE: &str = crate::APP_NAME;
 
 /// Policy `network.direct`: `auto` races direct paths (LAN) beside the relay, `off` keeps every
 /// session on the relay. The host side listens only where that raises no firewall prompt.
@@ -167,14 +166,6 @@ pub const PROXY_NOTICE: &str = "tether-proxy-notice";
 mod tests {
     use super::*;
     use std::collections::HashMap;
-
-    #[test]
-    fn firewall_rule_is_the_app_name() {
-        assert_eq!(FIREWALL_RULE, crate::APP_NAME);
-        if env!("TETHER_INSTANCE").is_empty() {
-            assert_eq!(FIREWALL_RULE, "Tether");
-        }
-    }
 
     #[test]
     fn stun_on_own_servers_only() {

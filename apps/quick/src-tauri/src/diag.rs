@@ -14,6 +14,9 @@ use crate::{
     policy,
 };
 
+/// Also for the shared netpolicy.rs.
+pub(crate) use crate::commands::without_credentials;
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
 }
