@@ -116,6 +116,15 @@ three bytes in it. Compare it with the same file of the last version.
 | – | Tether_0.7.2_x64-setup.exe (`df0fb357673e01e7`), 2026-12-27, sign-in deleted by Tether itself instead of `cmdkey` | Microsoft clean on VirusTotal, but `Trojan:Win32/Bearfoos.B!ml` in the VM; Sophos `Generic ML PUA` | not published |
 | – | Tether_0.7.2_x64-setup.exe (`7a64042d9f246a4d`), 2026-12-27, the next build | Sophos `Generic ML PUA` (VirusTotal); Microsoft clean there, in the VM (up to half an hour after the first start) and on the build PC | test build, not published |
 | – | TetherQS-0.7.2.exe (`5cd5a365d30118da` and `3131569e568cc895`), 2026-12-27, the same source as `8795a51079d51ea1`, which Microsoft passes | Microsoft `Trojan:Win32/Wacatac.C!ml`, Trapmine `malicious.moderate.ml.score` (VirusTotal); the VM and the build PC are clean | not published |
+| – | Tether_0.8.0_x64-setup.exe (`b08510590ad727c1`) and TetherQS-0.8.0.exe (`b80f4bb8a9135417`), 2026-12-27 | Microsoft `Trojan:Win32/Wacatac.C!ml` (VirusTotal), on TetherQS also Trapmine `malicious.moderate.ml.score`; Defender on the build PC, and in the VM with cloud protection after that scan (installed and started there), is clean | to be reported to Microsoft before publishing |
+
+Real sessions with the 0.8.0 files, 2026-12-27 (build `f4fe31c`): `release-check.mjs` passed, 11 of 11, in the test VM;
+two Windows users at the same time passed; `vm-block-e2e.mjs` passed, also with a technician's program that hangs; the
+test of the Windows service (update from 0.7.2) passed, 66 of 66. The relay tests and those of Tether Manage as a service
+passed (build `c193954`, the same server code), and both relays run 0.8.0. VirusTotal: see the table for the setup and TetherQS;
+Trapmine `suspicious.low.ml.score` on `Tether Manage 0.8.0.exe`; the three Mac files are clean. Known failure: one core
+test about folder permissions (`protected_directory_enforces_creator_permissions`), as before. Not checked: the finished Mac apps were
+not started on a Mac.
 
 Real sessions with the 0.7.2 files, 2026-12-27 (build `0105362`): `release-check.mjs` passed, 10 of 10, in the test
 VM; two Windows users at the same time and TetherQS next to Tether on one PC passed; the test of the Windows service
