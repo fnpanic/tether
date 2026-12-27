@@ -90,9 +90,10 @@ try {
       Add-Content "$File.customer" ((Invoke-AsUser 'customer' 'powershell.exe' $list) -join "`n")
     }
     'restore' {
-      # The test's own entry only; the customer signs in by itself after a start.
+      # The test's own entries only; the customer signs in by itself after a start.
       if (Invoke-Command -VMName $vm -Credential $cred { Test-Path 'C:\service-test-saved\complete' }) {
         Invoke-AsUser 'customer' 'powershell.exe' "cmd /c 'cmdkey /delete:`"refresh-token vmtest 0.Tether sign-in`"'" | Out-Null
+        Invoke-Command -VMName $vm -Credential $cred { cmd /c 'cmdkey /delete:"refresh-token vmtest 0.Tether sign-in"' } | Out-Null
         $now = Invoke-AsUser 'customer' 'powershell.exe' $list
       }
       $r = Invoke-Command -VMName $vm -Credential $cred -FilePath $undo -ArgumentList 'undo' -ErrorAction Stop

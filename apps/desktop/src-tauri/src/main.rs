@@ -60,6 +60,11 @@ fn system_dlls_only() {
 fn main() -> ExitCode {
     #[cfg(windows)]
     system_dlls_only();
+    // Before anything writes a log or settings: the uninstaller deletes this account's data next.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(oidc::FORGET_ARG) {
+        return if oidc::forget_all() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
     // Release builds abort on panic (0xc0000409, no message anywhere): log it first.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

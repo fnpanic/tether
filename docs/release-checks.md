@@ -78,6 +78,17 @@ remote-access tools, which company PCs with a higher cloud block level enforce a
 (the browser then reports missing permissions). The checks show such a verdict before users see it.
 Code signing with a trusted certificate is the lasting remedy against these ML verdicts.
 
+An `!ml` verdict changes from file to file. Measured on 2026-12-26 with 0.7.2: the same source built twice
+gave one `tether.exe` flagged by Microsoft and one not, and of seven setups with the same content, which
+differ only in a file time, three were flagged. So one scan does not show that a code change caused or
+cured a detection. Compare several builds. Do not build again until one passes: Defender with cloud
+protection let one setup install twice, quarantined the same file about 10 minutes after its first start
+(2026-12-27, 00:17:47), and then removed it 3 of 3 times from `C:\Users\Public`, under the two names tried
+(00:25 to 00:31). At 04:18, with newer signatures, the VM took that file again.
+So look at the file in the VM again some time after its first start. The `tether.exe` to scan is the one in the setup
+(`7z e Tether_<v>_x64-setup.exe tether.exe`), not `target/release/tether.exe`: the bundler changes
+three bytes in it. Compare it with the same file of the last version.
+
 ### False-positive reports
 
 | Date | File | Vendor / detection | Status |
@@ -99,6 +110,10 @@ Code signing with a trusted certificate is the lasting remedy against these ML v
 | – | Tether_0.6.5_x64-setup.exe (`8083ac3c73c83eba`) | Sophos `Generic ML PUA` (VirusTotal, 1/70), same as 0.6.4 | not reported (see 0.5.31); Defender clean |
 | – | Tether Manage 0.6.5.exe (`7e3eb5e25f657ab6`) | Trapmine `suspicious.low.ml.score` (VirusTotal, 1/70), same as 0.6.4 | not reported (minor engine); not published to devices |
 | – | Tether_0.7.2_x64-setup.exe (`2e7e6e5bc4a28b1c`), a test build of 2026-12-26 | Microsoft `Trojan:Win32/Bearfoos.B!ml` (Defender in the test VM, after the file had been installed there several times), a machine-learning verdict like for 0.5.14 and 0.5.30; the `tether.exe` in it is not flagged, Defender on the build PC is clean, and an hour later the VM took the same file again | not published; the release build needs its own check |
+| – | Tether_0.7.2_x64-setup.exe (`80b845d921341f94`) and `tether.exe` (`637a62af76bf133f`), build `6e0c5aa` | Microsoft `Trojan:Win32/Wacatac.C!ml` (VirusTotal), Sophos and Trapmine as before; Defender in the VM: setup `Bearfoos.A!ml` | not published |
+| – | Tether_0.7.2_x64-setup.exe (`df0fb357673e01e7`), 2026-12-27, sign-in deleted by Tether itself instead of `cmdkey` | Microsoft clean on VirusTotal, but `Trojan:Win32/Bearfoos.B!ml` in the VM; Sophos `Generic ML PUA` | not published |
+| – | Tether_0.7.2_x64-setup.exe (`7a64042d9f246a4d`), 2026-12-27, the next build | Sophos `Generic ML PUA` (VirusTotal); Microsoft clean there, in the VM (up to half an hour after the first start) and on the build PC | test build, not published |
+| – | TetherQS-0.7.2.exe (`5cd5a365d30118da` and `3131569e568cc895`), 2026-12-27, the same source as `8795a51079d51ea1`, which Microsoft passes | Microsoft `Trojan:Win32/Wacatac.C!ml`, Trapmine `malicious.moderate.ml.score` (VirusTotal); the VM and the build PC are clean | not published |
 
 Real sessions with the 0.7.1 files, 2026-12-25 (build `9d0c522`): `release-check.mjs --windows` passed, 8 of 8
 scripts, in the test VM. A double click on **Allow admin access** gives one administrator prompt, and the

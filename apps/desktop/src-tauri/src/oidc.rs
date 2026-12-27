@@ -282,6 +282,37 @@ mod secret {
         }
     }
 
+    /// Is this Windows target, `<user>.<service>` (keyring's form), one of this program's entries?
+    #[cfg(all(windows, not(tether_manage)))]
+    pub(super) fn own(target: &str) -> bool {
+        target.starts_with("refresh-token ") && target.strip_suffix(SERVICE).is_some_and(|u| u.ends_with('.'))
+    }
+
+    /// Deletes this program's entries of the current account, whichever client ids they name. False: some may be left.
+    #[cfg(all(windows, not(tether_manage)))]
+    pub fn delete_all() -> bool {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
+        use windows_sys::Win32::Security::Credentials::{CredDeleteW, CredEnumerateW, CredFree};
+        let filter: Vec<u16> = "refresh-token *".encode_utf16().chain([0]).collect();
+        let (mut n, mut list) = (0u32, std::ptr::null_mut());
+        let mut ok = true;
+        // SAFETY: on success `list` holds `n` valid credentials until CredFree, each with a NUL-terminated target.
+        unsafe {
+            if CredEnumerateW(filter.as_ptr(), 0, &mut n, &mut list) == 0 {
+                return GetLastError() == ERROR_NOT_FOUND;
+            }
+            for c in std::slice::from_raw_parts(list, n as usize) {
+                let name = (**c).TargetName;
+                let len = (0..).take_while(|&i| *name.add(i) != 0).count();
+                if own(&String::from_utf16_lossy(std::slice::from_raw_parts(name, len))) {
+                    ok &= CredDeleteW(name, (**c).Type, 0) != 0;
+                }
+            }
+            CredFree(list as _);
+        }
+        ok
+    }
+
     #[cfg(not(test))]
     fn entry(user: &str) -> Option<keyring::Entry> {
         keyring::Entry::new(SERVICE, user).ok()
@@ -759,6 +790,12 @@ fn keep(client_id: &str, refresh: &str) -> R<()> {
     secret::store(client_id, refresh)
 }
 
+/// The uninstaller's "Delete the application data" (hooks.nsh) starts Tether with this, once per account.
+#[cfg(all(windows, not(tether_manage)))]
+pub const FORGET_ARG: &str = "--forget-sign-in";
+#[cfg(all(windows, not(tether_manage)))]
+pub use secret::delete_all as forget_all;
+
 /// Deletes the stored refresh token of `client_id` and of the last client id stored.
 fn forget(client_id: Option<&str>) {
     for id in client_id.map(str::to_owned).into_iter().chain(std::fs::read_to_string(client_path()).ok()) {
@@ -1223,6 +1260,15 @@ pub(crate) mod tests {
         secret::TEST.lock().unwrap().remove(&part(1));
         assert_eq!(secret::load(id), None);
         assert!(!secret::TEST.lock().unwrap().keys().any(|k| k.contains(id)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_uninstaller_deletes_only_this_programs_entries() {
+        assert!(secret::own("refresh-token some-id 0.Tether sign-in"));
+        for other in ["refresh-token some-id 0.Tether Manage sign-in", "refresh-token some-id 0.Tether-north sign-in", "refresh-token some-id 0.Other", "git:https://x.Tether sign-in", "Tether sign-in"] {
+            assert!(!secret::own(other), "{other}");
+        }
     }
 
     #[test]
