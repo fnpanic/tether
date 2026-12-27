@@ -88,6 +88,7 @@ mod tests {
     #[test]
     fn a_known_computer_with_another_key_is_stopped_until_its_line_is_typed() {
         crate::ui::set_sink(Arc::new(Shown));
+        crate::trusted_devices::tests::initialize_config(); // other tests change the configuration folder, once
         let id = &format!("host-key-{}", uuid::Uuid::new_v4());
         let stored = || PeerConfig::load(id).host_key;
         let (old, new) = ([0x1a; 32], [0x2b; 32]);
@@ -150,6 +151,7 @@ mod tests {
     /// The file as 0.8.0 wrote it: known without a key, stored by the next login.
     #[test]
     fn a_computer_known_to_an_older_version_is_not_stopped() {
+        crate::trusted_devices::tests::initialize_config();
         let id = &format!("host-key-{}", uuid::Uuid::new_v4());
         let path = Config::path(format!("peers/{id}.toml"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
