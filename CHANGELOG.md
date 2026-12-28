@@ -95,6 +95,8 @@ update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.
 - Only the technician's Tether has to be 1.0. The remote computer needs no update ([docs/getting-started.md](docs/getting-started.md#two-monitors)).
 - A recording has one file per monitor. A remote computer can no longer make Tether write files, or start decoders, for monitors that it
   does not have.
+- A click arrives at the pixel that was meant. On a Windows computer it was one pixel to the left and above everywhere, so at the edge of
+  a monitor it could land on the one beside it. The remote computer needs 1.0 for this.
 
 #### Session notes and the monthly report
 - Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: the sessions of a month with time, technician, ticket number,

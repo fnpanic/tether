@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { adminCall, app, call, check, close, installHost, inVm, ip, nobodySignedIn, noListener, only, open, openWindow, pagesOf, policy, prepareHost, ps, put, PW, redial, removeAll, run, runSetup, says, sleep, startRelay, test, toLogonScreen, until, vm, WAYS, work } from "./vm-programs.mjs";
+import { adminCall, app, call, check, close, installHost, inVm, ip, nobodySignedIn, noListener, only, open, openWindow, pagesOf, policy, prepareHost, ps, put, PW, redial, removeAll, run, runSetup, says, secondUser as user, sleep, startRelay, test, toLogonScreen, until, vm, WAYS, work } from "./vm-programs.mjs";
 
 const { NEW_SETUP, TECH_EXE, KEYS, TEST_INDEX, RDP } = process.env;
 if (![NEW_SETUP, TECH_EXE, TEST_INDEX, RDP].every(Boolean)) throw new Error("NEW_SETUP, TECH_EXE, TEST_INDEX and RDP are needed");
@@ -119,11 +119,6 @@ async function card() {
 }
 /** Whose connection window it is: the user of the Windows session. */
 const cardOf = () => inVm("(Get-Tether '--cm' | ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User }) -join ','");
-const user = async (...a) => {
-  const out = await ps(["-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-second-user.ps1", "-Action", ...a]);
-  if (!/^RESULT/m.test(out)) throw new Error(`vm-second-user ${a[0]}: ${out.slice(-300)}`);
-  return out.slice(out.indexOf("RESULT") + 6).trim();
-};
 /** The user "second", signed in over Remote Desktop; the first one stays signed in, without a screen. */
 async function signSecondIn() {
   const password = (await user("setup")).split(/\s/)[0];

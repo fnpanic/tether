@@ -1,5 +1,5 @@
 // For tests with an installed Tether in the test VM and the relay in WSL on this PC (vm-access-e2e.mjs,
-// vm-key-change-e2e.mjs, vm-machine-policy-e2e.mjs, vm-terminal-e2e.mjs, vm-relay.mjs). Builds with debug assertions and
+// vm-key-change-e2e.mjs, vm-machine-policy-e2e.mjs, vm-terminal-e2e.mjs, vm-two-monitors-e2e.mjs, vm-relay.mjs). Builds with debug assertions and
 // test keys: Defender in the VM takes a plain debug setup for malware, one with the Cargo profile "profiling" not. The log
 // files, which some checks read, need hbb_common without debug assertions:
 //   npx tauri build --bundles nsis --config '{"version":"1.0.0"}' -- --profile profiling --config profile.profiling.package.hbb_common.debug-assertions=false
@@ -70,15 +70,20 @@ const AUTO_LOGON = String.raw`Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows
 const TUNNEL_CS = String.raw`using System; using System.Collections.Concurrent; using System.Net; using System.Net.Sockets; using System.Threading;
 public static class Tunnel {
   static BlockingCollection<Socket> idle = new BlockingCollection<Socket>();
+  // The line's speed. What it does not take waits at the sender, but for 100 ms at 2 Mbit/s here (as in a router).
+  static int kbps; static double free; static readonly object line = new object(); static readonly System.Diagnostics.Stopwatch now = System.Diagnostics.Stopwatch.StartNew();
+  // 30 ms may be caught up: Sleep takes up to 16 ms more than asked for.
+  static void Pace(int n) { double wait; lock (line) { free = Math.Max(free, now.Elapsed.TotalMilliseconds - 30) + n * 8.0 / kbps; wait = free - now.Elapsed.TotalMilliseconds; } if (wait >= 1) Thread.Sleep((int)wait); }
   // Asked after 3 s, then every second: after an unplugged cable the idle ones are dead without saying so.
-  static void Listen(IPAddress a, int port, Action<Socket> f) { var l = new TcpListener(a, port); l.Start(); new Thread(() => { while (true) { var s = l.AcceptSocket(); s.NoDelay = true; s.IOControl(IOControlCode.KeepAliveValues, new byte[] { 1, 0, 0, 0, 184, 11, 0, 0, 232, 3, 0, 0 }, null); f(s); } }).Start(); }
-  static void Pump(Socket a, Socket b) { var buf = new byte[65536]; try { int n; while ((n = a.Receive(buf)) > 0) b.Send(buf, n, SocketFlags.None); b.Shutdown(SocketShutdown.Send); } catch { a.Close(); b.Close(); } }
+  static void Listen(IPAddress a, int port, Action<Socket> f) { var l = new TcpListener(a, port); if (kbps > 0) l.Server.ReceiveBufferSize = 25000; l.Start(); new Thread(() => { while (true) { var s = l.AcceptSocket(); s.NoDelay = true; s.IOControl(IOControlCode.KeepAliveValues, new byte[] { 1, 0, 0, 0, 184, 11, 0, 0, 232, 3, 0, 0 }, null); f(s); } }).Start(); }
+  static void Pump(Socket a, Socket b, bool up) { var buf = new byte[65536]; try { int n; while ((n = a.Receive(buf, up && kbps > 0 ? 1400 : buf.Length, SocketFlags.None)) > 0) { if (up && kbps > 0) Pace(n); b.Send(buf, n, SocketFlags.None); } b.Shutdown(SocketShutdown.Send); } catch { a.Close(); b.Close(); } }
   static void Join(Socket s, int port) {
     Socket t; do { if (!idle.TryTake(out t, 10000)) { s.Close(); return; } } while (t.Poll(0, SelectMode.SelectRead)); // readable: closed, the PC never speaks first
     try { t.Send(new[] { (byte)(port >> 8), (byte)port }); } catch { s.Close(); return; }
-    var back = new Thread(() => Pump(t, s)); back.Start(); Pump(s, t); back.Join(); s.Close(); t.Close();
+    var back = new Thread(() => Pump(t, s, false)); back.Start(); Pump(s, t, true); back.Join(); s.Close(); t.Close();
   }
-  public static void Run(int from, int[] ports) {
+  public static void Run(int from, int[] ports, int speed) {
+    kbps = speed;
     Listen(IPAddress.Any, from, idle.Add);
     foreach (var p in ports) { var port = p; Listen(IPAddress.Loopback, port, s => new Thread(() => Join(s, port)).Start()); }
     Thread.Sleep(-1);
@@ -87,6 +92,18 @@ public static class Tunnel {
 let ip;
 const lines = new Set(); // connections to the VM
 let tunnelled = true;
+/** A slow line for the VM: what it sends to the relay in kbit/s, and milliseconds each way (0: as it is). */
+const wire = { delay: 0, sent: 0 }; // sent: bytes that came from the VM since `slowLine`
+async function slowLine(kbps, delay) {
+  Object.assign(wire, { delay, sent: 0 });
+  await inVm(`Set-Content C:\\Users\\Public\\tether-access\\kbps ${kbps}; Stop-ScheduledTask access-tunnel; Start-Sleep 2; Start-ScheduledTask access-tunnel; Wait-For { Get-NetTCPConnection -State Listen -LocalPort ${TUNNEL} -ErrorAction SilentlyContinue }`);
+  redial();
+}
+/** Like `pipe`, every piece `wire.delay` later. */
+function late(from, to) {
+  from.on("data", (d) => void setTimeout(() => to.write(d), wire.delay));
+  from.on("end", () => setTimeout(() => to.end(), wire.delay));
+}
 /** Idle connections to the VM; each one becomes a connection the VM makes to this PC's relay. */
 function dial() {
   if (!tunnelled) return;
@@ -105,7 +122,9 @@ function dial() {
     o.on("error", () => s.destroy());
     s.on("close", () => o.destroy());
     if (d.length > 2) o.write(d.subarray(2));
-    s.pipe(o).pipe(s);
+    s.on("data", (d) => (wire.sent += d.length));
+    if (wire.delay) late(s, o), late(o, s);
+    else s.pipe(o).pipe(s);
   });
 }
 /** The connections from before a restart of the VM are dead without saying so. */
@@ -119,7 +138,7 @@ async function openTunnel() {
 Add-Type -TypeDefinition @"
 ${TUNNEL_CS}
 "@
-[Tunnel]::Run(${TUNNEL}, @(${[PORT - 1, PORT, PORT + 1, PORT + 2, PORT + 3, PROXY]}))
+[Tunnel]::Run(${TUNNEL}, @(${[PORT - 1, PORT, PORT + 1, PORT + 2, PORT + 3, PROXY]}), [int](Get-Content $PSScriptRoot\kbps -ErrorAction SilentlyContinue))
 '@
     # As SYSTEM and at every start: at the logon screen nobody is signed in who could run it.
     Register-ScheduledTask access-tunnel -Trigger (New-ScheduledTaskTrigger -AtStartup) -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $d\tunnel.ps1") -Principal (New-ScheduledTaskPrincipal -UserId SYSTEM -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries) | Out-Null
@@ -327,6 +346,13 @@ async function getsIn(t, host, what, { way, first, keep } = {}) {
   return s;
 }
 
+/** The VM's second Windows user, see tools/vm/vm-second-user.ps1. */
+async function secondUser(...a) {
+  const out = await ps(["-File", join(import.meta.dirname, "../../../tools/vm/vm-run.ps1"), "vm-second-user.ps1", "-Action", ...a]);
+  if (!/^RESULT/m.test(out)) throw new Error(`vm-second-user ${a[0]}: ${out.slice(-300)}`);
+  return out.slice(out.indexOf("RESULT") + 6).trim();
+}
+
 /** At the logon screen with nobody signed in, after a restart; the next start signs somebody in again. */
 async function toLogonScreen() {
   await inVm(`${AUTO_LOGON} '0'; shutdown /r /t 1 | Out-Null`);
@@ -376,4 +402,4 @@ async function test(main) {
   console.log(`${passed}/${passed + failures} passed`);
   process.exit(failures ? 1 : 0);
 }
-export { BASE, PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, sleep, startRelay, storePolicy, test, toLogonScreen, until, viaOk, vm, work, wsl };
+export { BASE, PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, secondUser, sleep, slowLine, startRelay, storePolicy, test, toLogonScreen, until, viaOk, vm, wire, work, wsl, wslPath };

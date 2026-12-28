@@ -1052,7 +1052,26 @@ its own capture and encoder on the remote computer. A still monitor sends almost
   run (`CaptureDisplays.set`; `sub` would mean "keep only these").
 - Statistics describe the first window's picture. Only "Bitrate" can be either monitor's: the host keeps one number.
 
-CPU and delay with two monitors have not been measured yet.
+Measured on 2026-12-28 with `vm-two-monitors-e2e.mjs`: the installed Windows service in the test VM, its second user signed
+in by Remote Desktop with two monitors (1280x800 and 1024x768), software encoder. One run; CPU in percent of one core.
+
+| Picture | Monitors | Pictures/s each | Median age | CPU host | CPU technician |
+|---|---|---|---|---|---|
+| Small motion | 1 | 20.0 | - | 5 | 112 |
+| Small motion | 2 | 14.3 | - | 3 | 118 |
+| Scrolling text | 1 | 19.9 | 48 ms | 61 | 39 |
+| Scrolling text | 2 | 16.4 and 15.9 | about 50 ms | 134 | 56 |
+
+- A line of 2 Mbit/s (1.8 to 1.9 measured) with 50 ms delay, scrolling text, three runs: with two monitors the age of the
+  pictures is below 500 ms again after 9 to 11 s, with one after about 4 s. After that the median is 208 to 347 ms with two and
+  24 to 38 ms with one; waves up to about 600 ms remain. Dividing the lower limit by the number of monitors was tried and
+  left out: 237 to 573 ms, no gain.
+- About 0.7 Mbit/s is too little for two moving monitors: about 1 picture/s, 5 to 6 s old (one monitor: about 2 s).
+- Opening and closing the second window leaves no gap over 220 ms in the first picture. The first opening after Tether's
+  start can: the decoder fell 25 pictures behind for about a second. A monitor that is plugged in or unplugged on the remote computer
+  stops the first picture for about 2.2 s, a changed resolution for up to 0.7 s.
+
+Not measured: two physical monitors, hardware encoders, Macs.
 
 # Slow viewers (0.7.1)
 
