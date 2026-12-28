@@ -2129,6 +2129,50 @@ index f9aebb5..4e0fe61 100644
  mod macos_impl;
  
  pub mod keycodes;
+diff --git a/libs/enigo/src/win/win_impl.rs b/libs/enigo/src/win/win_impl.rs
+index 414ca9a..fc95a78 100644
+--- a/libs/enigo/src/win/win_impl.rs
++++ b/libs/enigo/src/win/win_impl.rs
+@@ -41,12 +41,15 @@ fn mouse_event(flags: u32, data: u32, dx: i32, dy: i32) -> DWORD {
+ 
+ // `v` comes from the remote peer unchecked, so scale in i64 to avoid overflow, and clamp to
+ // the 0..=65535 range MOUSEEVENTF_ABSOLUTE takes.
++// Rounded up: Windows takes `abs * extent / 65536` and drops the rest, so anything less is the pixel
++// before, at the left or upper edge of a monitor one on its neighbour.
+ // `extent` is 0 when the virtual screen metrics are unavailable.
+ fn to_absolute(v: i32, origin: i32, extent: i32) -> Option<i32> {
+     if extent <= 0 {
+         return None;
+     }
+-    let abs = (v as i64 - origin as i64) * 65535 / extent as i64;
++    let extent = extent as i64;
++    let abs = ((v as i64 - origin as i64) * 65536 + extent - 1).div_euclid(extent);
+     Some(abs.clamp(0, 65535) as i32)
+ }
+ 
+@@ -508,3 +511,22 @@ impl Enigo {
+         unsafe { VkKeyScanExW(chr as _, LAYOUT) as _ }
+     }
+ }
++
++#[cfg(test)]
++mod tether_tests {
++    use super::to_absolute;
++
++    #[test]
++    fn every_pixel_of_the_virtual_screen_is_hit() {
++        // (origin, extent): one monitor, a second one to the left, above, two of 4K.
++        for (origin, extent) in [(0, 1920), (-1024, 2304), (-900, 1700), (0, 7680)] {
++            for v in origin..origin + extent {
++                let abs = to_absolute(v, origin, extent).unwrap();
++                assert_eq!(abs * extent / 65536 + origin, v, "{origin} {extent}");
++            }
++        }
++        assert_eq!(to_absolute(-5, 0, 1920), Some(0));
++        assert_eq!(to_absolute(i32::MAX, i32::MIN, 1), Some(65535));
++        assert_eq!(to_absolute(5, 0, 0), None);
++    }
++}
 diff --git a/libs/scrap/Cargo.toml b/libs/scrap/Cargo.toml
 index bfb0929..b46f14a 100644
 --- a/libs/scrap/Cargo.toml
