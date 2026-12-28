@@ -121,7 +121,7 @@ and policy.
 | Forced | Release `forced`, or a required update with policy `update.force = Y` | "Tether will update", countdown of `update.restart-seconds`, then install and restart. **While a session runs**: "Will update after this session"; the countdown starts when it ends (decision D7) | Blocked only if also required |
 
 A running session is never ended by an update decision: blocking applies to new sessions, and a
-forced install waits until no session (incoming or outgoing, file transfer included) is open.
+forced install waits until no session (incoming or outgoing, file transfer included) and no window for a session note is open.
 
 ### Blocking is enforced in the backend
 

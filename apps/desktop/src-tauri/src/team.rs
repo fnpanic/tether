@@ -233,8 +233,8 @@ fn answer(r: reqwest::blocking::Response, limit: usize, want: &str) -> R<(u16, O
     Ok((code, etag, raw))
 }
 
-/// A signed request about invitations to one relay (`invites.rs`).
-pub(crate) fn invites_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
+/// A signed request to one relay (`invites.rs`, `note.rs`).
+pub(crate) fn relay_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
     call_via(Some(&[relay.to_owned()]), method, path, body, &[], limit).map(|(c, _, b)| (c, b))
 }
 
@@ -277,8 +277,17 @@ fn learn_me_with(fetch: impl FnOnce() -> R<Value>) {
 /// signed-in person's, else the roster entry's last answer; a permission an older relay does not
 /// name (`agent`, `sbom`) is allowed, as the relay's defaults (docs/api.md). Without team access: allowed.
 pub fn allows(perm: &str) -> bool {
+    said(perm).unwrap_or(true)
+}
+
+/// Whether the relay takes session notes (1.0): only when it says so, unlike [`allows`].
+pub fn notes() -> bool {
+    said("notes") == Some(true)
+}
+
+fn said(field: &str) -> Option<bool> {
     let me = crate::oidc::me().or_else(|| ME.lock().unwrap().clone());
-    me.and_then(|m| m.get(perm).and_then(Value::as_bool)).unwrap_or(true)
+    me.and_then(|m| m.get(field).and_then(Value::as_bool))
 }
 
 /// `{signed_in, agent, sbom, write, audit}` for a session window.
@@ -998,10 +1007,13 @@ mod tests {
         let set = |v: Option<Value>| *ME.lock().unwrap() = v;
         // No team access: nothing hidden (today's behaviour).
         set(None);
-        assert!(allows("agent") && allows("sbom") && allows("write"));
+        assert!(allows("agent") && allows("sbom") && allows("write") && !notes());
         // A plain roster's answer names write and audit only: sbom and agent stay allowed.
         set(Some(serde_json::json!({"name": "Anna", "write": false, "audit": true})));
         assert!(allows("agent") && allows("sbom") && !allows("write") && allows("audit"));
+        assert!(!notes(), "a relay that does not say so takes no session notes");
+        set(Some(serde_json::json!({"name": "Anna", "notes": true})));
+        assert!(notes());
         set(Some(serde_json::json!({"name": "Anna", "write": true, "audit": false, "sbom": false, "agent": false, "customers": ["47*"], "service": false})));
         assert!(!allows("agent") && !allows("sbom") && allows("write") && !allows("audit"));
         assert_eq!(permissions(), serde_json::json!({"signed_in": false, "agent": false, "sbom": false, "write": true, "audit": false}));

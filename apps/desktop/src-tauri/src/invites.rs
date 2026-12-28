@@ -188,7 +188,7 @@ pub fn create(minutes: u64) -> R<Row> {
     check_enabled()?;
     let relays = crate::policy::relay_bases();
     let (i, code, v) = create_on(&relays, minutes, &crate::policy::install_uuid(), |relay, body| {
-        let (c, b) = crate::team::invites_call(relay, "POST", PATH, Some(body.as_bytes()), 4096)?;
+        let (c, b) = crate::team::relay_call(relay, "POST", PATH, Some(body.as_bytes()), 4096)?;
         Ok((c, String::from_utf8_lossy(&b).into_owned()))
     })?;
     let (relay, base) = &relays[i];
@@ -226,7 +226,7 @@ fn drop_row(relay: &str, id: &str) {
 
 /// What `relay` lists, or why not; the flag: ask it again (it may have some).
 fn get(relay: &str) -> Result<Vec<Row>, (bool, String)> {
-    let (c, b) = crate::team::invites_call(relay, "GET", PATH, None, LIST_MAX).map_err(|e| (true, e))?;
+    let (c, b) = crate::team::relay_call(relay, "GET", PATH, None, LIST_MAX).map_err(|e| (true, e))?;
     let text = String::from_utf8_lossy(&b);
     match c {
         200 => {}
@@ -311,7 +311,7 @@ pub fn list(all: bool) -> R<List> {
 }
 
 fn remove(relay: &str, id: &str) -> R<()> {
-    let (c, b) = crate::team::invites_call(relay, "DELETE", &format!("{PATH}/{id}"), None, 4096)?;
+    let (c, b) = crate::team::relay_call(relay, "DELETE", &format!("{PATH}/{id}"), None, 4096)?;
     match c {
         // 404 of the relay that holds it: gone already.
         204 | 404 => Ok(()),

@@ -19,6 +19,7 @@ mod keys;
 mod lang;
 mod mac_menu;
 mod netpolicy;
+mod note;
 mod oidc;
 mod policy;
 mod proxy;

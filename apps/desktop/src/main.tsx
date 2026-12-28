@@ -5,6 +5,7 @@ import { applyTheme } from "./lib/theme";
 import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
 import { ConnectionManager } from "./pages/ConnectionManager";
+import { Note } from "./pages/Note";
 import { inTauri, invoke } from "./lib/ipc";
 import { lang, t } from "./lib/lang";
 import { useMode } from "./lib/mode";
@@ -68,6 +69,7 @@ function route() {
   }
   if (path === "/hosts") return lazyHosts;
   if (path === "/cm") return <ConnectionManager />;
+  if (path === "/note") return <Note params={params} />;
   return <Main />;
 }
 

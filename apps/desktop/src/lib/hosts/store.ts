@@ -24,8 +24,8 @@ export interface Identity {
 export interface TeamInfo {
   identity?: Identity;
   /** `GET /api/team/me`: the signed-in person's or the roster entry's permissions (`sbom`, `agent`
-   *  and `customers` only from relays with a signed team document). */
-  me?: { name: string; write: boolean; audit: boolean; sbom?: boolean; agent?: boolean; customers?: string[] } | null;
+   *  and `customers` only from relays with a signed team document; `notes`: it takes session notes). */
+  me?: { name: string; write: boolean; audit: boolean; sbom?: boolean; agent?: boolean; customers?: string[]; notes?: boolean } | null;
   signin?: SignIn;
   error?: string;
   syncing?: boolean;

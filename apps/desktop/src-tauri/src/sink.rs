@@ -120,6 +120,10 @@ impl UiSink for TauriSink {
             }
             return;
         }
+        // Sent after a login only.
+        if name == "peer_info" {
+            crate::note::logged_in(session);
+        }
         // Own thread: it can wait for the recordings folder.
         if name == "record_status" && payload["start"] == true {
             std::thread::spawn(crate::recording::started);
