@@ -79,7 +79,7 @@ in the main checkout is not disturbed.
 7. **Both apps' `Cargo.lock`**: `cargo update -p <name>` for each Git dependency that upstream's lock moved, with
    `--precise <commit>` when the branch is further on than upstream's lock (1.5.5: `nokhwa`), and
    `cargo update -p <name> --precise <version>` for each registry package that it moved (1.5.5: `rustls`,
-   `webpki-roots`). Where the lock has a package twice, name the version: `tao@0.25.0`. cargo may change
+   `webpki-roots@1.0.11`). Where the lock has a package twice, name the version (`tao@0.25.0`). cargo may change
    other packages' picks inside a version range at the same time (1.5.5: `windows-sys`, `windows-core`, `libloading`):
    put those `dependencies` lines back by hand; `cargo metadata --locked` then says whether the file still fits.
    `[patch.crates-io]` of `vendor/rustdesk/Cargo.toml` and of the apps must agree (patches only apply at the
