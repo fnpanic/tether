@@ -42,6 +42,11 @@ impl TauriHandler {
         self.key.read().unwrap().clone()
     }
 
+    /// The host lists this monitor.
+    pub(super) fn lists(&self, display: i32) -> bool {
+        usize::try_from(display).is_ok_and(|d| d < self.rec.lock().unwrap().sizes.len())
+    }
+
     pub(super) fn record_passthrough(&self, display: usize, frame: &video_frame::Union) {
         let mut r = self.rec.lock().unwrap();
         if !r.on {
@@ -124,8 +129,22 @@ pub(crate) fn new_session(
     session
 }
 
+/// The host is not trusted with the length of its list.
 fn display_sizes(displays: &[DisplayInfo]) -> Vec<(usize, usize)> {
-    displays.iter().map(|d| (d.width as usize, d.height as usize)).collect()
+    displays.iter().take(64).map(|d| (d.width as usize, d.height as usize)).collect()
+}
+
+/// Debug builds: TETHER_DEV_SECOND_MONITOR lists the host's last monitor once more, to the right of it, for tests
+/// of the second window at a computer with one monitor. No picture of it ever comes.
+fn dev_displays(displays: &[DisplayInfo]) -> Vec<DisplayInfo> {
+    let mut all = displays.to_vec();
+    if cfg!(debug_assertions) && std::env::var_os("TETHER_DEV_SECOND_MONITOR").is_some() {
+        if let Some(mut d) = all.last().cloned() {
+            d.x += d.width;
+            all.push(d);
+        }
+    }
+    all
 }
 
 fn displays_json(displays: &[DisplayInfo]) -> Value {
@@ -215,14 +234,15 @@ impl InvokeUiSession for TauriHandler {
 
     fn set_peer_info(&self, pi: &PeerInfo) {
         let can_block = serde_json::from_str::<Value>(&pi.platform_additions).is_ok_and(|a| a["tether_block_input"] == true);
-        self.rec.lock().unwrap().sizes = display_sizes(&pi.displays);
+        let displays = dev_displays(&pi.displays);
+        self.rec.lock().unwrap().sizes = display_sizes(&displays);
         self.emit(
             "peer_info",
             json!({
                 "username": pi.username, "hostname": pi.hostname, "platform": pi.platform,
                 "version": pi.version, "sas_enabled": pi.sas_enabled,
                 "current_display": pi.current_display,
-                "displays": displays_json(&pi.displays),
+                "displays": displays_json(&displays),
                 "windows": windows_json(&pi.windows_sessions),
                 "can_block_input": can_block,
             }),
@@ -230,8 +250,9 @@ impl InvokeUiSession for TauriHandler {
     }
 
     fn set_displays(&self, displays: &Vec<DisplayInfo>) {
-        self.rec.lock().unwrap().sizes = display_sizes(displays);
-        self.emit("displays", json!({ "displays": displays_json(displays) }));
+        let displays = dev_displays(displays);
+        self.rec.lock().unwrap().sizes = display_sizes(&displays);
+        self.emit("displays", json!({ "displays": displays_json(&displays) }));
     }
 
     fn set_platform_additions(&self, data: &str) {
@@ -482,6 +503,37 @@ mod tests {
         s.refresh_video(1);
         let Ok(crate::client::Data::Message(m)) = rx.try_recv() else { panic!("nothing sent") };
         assert_eq!(m.misc().refresh_video_display(), 1);
+    }
+
+    #[test]
+    fn two_monitors_are_asked_for_in_one_message() {
+        let s = new_session("two-test", "127.0.0.1:1", "", "default", false);
+        let (tx, mut rx) = hbb_common::tokio::sync::mpsc::unbounded_channel();
+        *s.sender.write().unwrap() = Some(tx);
+        crate::ui::SESSIONS.write().unwrap().insert("two-test".to_owned(), s.clone());
+        let show = |second| crate::ui::session_show("two-test", 0, second);
+        let mut sent = || match rx.try_recv() {
+            Ok(crate::client::Data::Message(m)) => Some(m.misc().clone()),
+            _ => None,
+        };
+        s.ui_handler.set_displays(&vec![DisplayInfo::new(), DisplayInfo::new()]);
+        // A computer before 1.2.4 drops the first monitor for the second.
+        s.lc.write().unwrap().version = hbb_common::get_version_number("1.2.3");
+        assert!(show(Some(1)).unwrap_err().contains("version"));
+        s.lc.write().unwrap().version = hbb_common::get_version_number("1.2.4");
+        for gone in [2, -1] {
+            assert!(show(Some(gone)).unwrap_err().contains("no longer"));
+        }
+        assert!(sent().is_none(), "a refusal sends nothing");
+        for (second, set) in [(Some(1), vec![0, 1]), (None, vec![0])] {
+            show(second).unwrap();
+            assert_eq!(sent().unwrap().switch_display().display, 0);
+            let m = sent().unwrap();
+            let c = m.capture_displays();
+            assert_eq!((&c.set, c.add.len(), c.sub.len()), (&set, 0, 0));
+            assert!(sent().is_none());
+        }
+        crate::ui::SESSIONS.write().unwrap().remove("two-test");
     }
 
     #[test]

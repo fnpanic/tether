@@ -105,6 +105,12 @@ fn codec_bit(codec: u8) -> u8 {
     1 << codec
 }
 
+/// A frame of a monitor that the host does not list. It is dropped before each number gets its own decoder and,
+/// while a recording runs, its own file: the host is not trusted with numbers.
+pub fn unlisted_display<T: InvokeUiSession>(handler: &T, vf: &VideoFrame) -> bool {
+    (handler as &dyn std::any::Any).downcast_ref::<TauriHandler>().is_some_and(|h| !h.lists(vf.display))
+}
+
 /// An exact strip of a still picture (`VideoFrame.exact`): its rows go to the webview as RGBA.
 /// Returns `true` when `vf` was such a strip (it is never a picture to decode).
 pub fn exact_passthrough<T: InvokeUiSession>(handler: &T, vf: &VideoFrame) -> bool {
@@ -278,6 +284,28 @@ pub fn session_windows_held(key: &str, held: bool) {
     if let Some(s) = session(key) {
         s.send(crate::client::Data::WindowsHeld(held));
     }
+}
+
+/// Whether the session's computer can show `display` beside another one.
+pub fn session_can_show(key: &str, display: i32) -> Result<(), String> {
+    let Some(s) = session(key) else { return Err("Not connected to the remote device.".to_owned()) };
+    if !crate::common::is_support_multi_ui_session_num(s.lc.read().unwrap().version) {
+        return Err("The remote computer's version cannot show two displays at once.".to_owned());
+    }
+    if !s.ui_handler.lists(display) {
+        return Err("The remote computer no longer has this display.".to_owned());
+    }
+    Ok(())
+}
+
+/// Shows `display` in the session's first window and keeps `second` running beside it.
+pub fn session_show(key: &str, display: i32, second: Option<i32>) -> Result<(), String> {
+    if let Some(d) = second {
+        session_can_show(key, d)?;
+    }
+    let Some(s) = session(key) else { return Err("Not connected to the remote device.".to_owned()) };
+    s.show_displays(display, std::iter::once(display).chain(second).collect());
+    Ok(())
 }
 
 /// Mark the session as the one receiving keyboard focus.
