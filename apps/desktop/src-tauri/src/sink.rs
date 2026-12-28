@@ -28,8 +28,8 @@ pub struct TauriSink {
     pending_passwords: Mutex<HashMap<String, String>>,
     /// New session key -> live session key whose login it reuses, consumed by `session_start`.
     pending_logins: Mutex<HashMap<String, String>>,
-    /// Session key -> when the last natively decoded (RGBA) picture was sent and not yet drawn.
-    rgba_in_flight: Mutex<HashMap<String, Instant>>,
+    /// Session key and monitor -> when the last natively decoded (RGBA) picture was sent and not yet drawn.
+    rgba_in_flight: Mutex<HashMap<(String, u8), Instant>>,
 }
 
 static SINK: OnceLock<Arc<TauriSink>> = OnceLock::new();
@@ -66,12 +66,21 @@ impl TauriSink {
 
     pub fn detach_video(&self, key: &str) {
         self.video.lock().unwrap().remove(key);
-        self.rgba_in_flight.lock().unwrap().remove(key);
+        self.rgba_in_flight.lock().unwrap().retain(|(k, _), _| k != key);
     }
 
-    /// The webview drew the last RGBA picture of this session: the next one may be sent.
-    pub fn rgba_drawn(&self, key: &str) {
-        self.rgba_in_flight.lock().unwrap().remove(key);
+    /// The webview drew the last RGBA picture of this monitor: the next one may be sent.
+    pub fn rgba_drawn(&self, key: &str, display: u8) {
+        self.rgba_in_flight.lock().unwrap().remove(&(key.to_owned(), display));
+    }
+
+    pub fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    /// A `session` event for one window.
+    pub fn tell(&self, label: &str, name: &str, payload: Value) {
+        let _ = self.app.emit_to(EventTarget::webview_window(label), "session", Evt { name, payload });
     }
 
     pub fn set_pending_password(&self, key: &str, pw: String) {
@@ -128,29 +137,24 @@ impl UiSink for TauriSink {
         if name == "record_status" && payload["start"] == true {
             std::thread::spawn(crate::recording::started);
         }
-        let _ = self.app.emit_to(
-            EventTarget::webview_window(session_label(session)),
-            "session",
-            Evt { name, payload },
-        );
+        for label in crate::second::windows(session, name, &payload) {
+            self.tell(&label, name, payload.clone());
+        }
     }
 
     fn video(&self, session: &str, packet: Vec<u8>) {
+        let first = self.video.lock().unwrap().get(session).cloned();
+        let Some(ch) = crate::second::channel(session, packet.get(3), first) else { return };
         // A native picture is several MB and the IPC channel has no backpressure: send it only
         // when the webview drew the previous one, else the queue (and the delay) grows without
         // bound. Encoded packets always pass: the decoder needs every one of them.
         if packet.first() == Some(&librustdesk::ui::PKT_RGBA) {
-            let mut f = self.rgba_in_flight.lock().unwrap();
-            let now = Instant::now();
-            if !admit_rgba(f.get(session).copied(), now) {
+            let monitor = (session.to_owned(), packet.get(3).copied().unwrap_or_default());
+            if !admit_rgba(&mut self.rgba_in_flight.lock().unwrap(), monitor, Instant::now()) {
                 return;
             }
-            f.insert(session.to_owned(), now);
         }
-        let ch = self.video.lock().unwrap().get(session).cloned();
-        if let Some(ch) = ch {
-            let _ = ch.send(InvokeResponseBody::Raw(packet));
-        }
+        let _ = ch.send(InvokeResponseBody::Raw(packet));
     }
 
     fn password_changed(&self) {
@@ -414,8 +418,12 @@ mod tests {
 /// acknowledgement must not freeze the picture).
 const RGBA_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
-fn admit_rgba(in_flight_since: Option<Instant>, now: Instant) -> bool {
-    in_flight_since.map_or(true, |t| now.duration_since(t) >= RGBA_ACK_TIMEOUT)
+fn admit_rgba(in_flight: &mut HashMap<(String, u8), Instant>, monitor: (String, u8), now: Instant) -> bool {
+    let free = in_flight.get(&monitor).map_or(true, |t| now.duration_since(*t) >= RGBA_ACK_TIMEOUT);
+    if free {
+        in_flight.insert(monitor, now);
+    }
+    free
 }
 
 #[cfg(test)]
@@ -424,10 +432,12 @@ mod rgba_tests {
 
     #[test]
     fn native_pictures_wait_for_the_previous_one() {
-        let t = Instant::now();
-        assert!(admit_rgba(None, t));
-        assert!(!admit_rgba(Some(t), t + Duration::from_millis(200)));
-        assert!(admit_rgba(Some(t), t + RGBA_ACK_TIMEOUT));
+        let (t, mut f) = (Instant::now(), HashMap::new());
+        let mut admit = |display, at| admit_rgba(&mut f, ("k".to_owned(), display), at);
+        assert!(admit(0, t));
+        assert!(!admit(0, t + Duration::from_millis(200)));
+        assert!(admit(1, t + Duration::from_millis(200)), "the monitor in the other window does not wait for this one");
+        assert!(admit(0, t + RGBA_ACK_TIMEOUT));
     }
 }
 

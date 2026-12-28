@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { routeLabel } from "../lib/route";
 import {
   Activity,
+  AppWindow,
   Check,
   ChevronDown,
   Expand,
@@ -25,12 +26,12 @@ import {
   X,
   SquareTerminal,
 } from "lucide-react";
-import { api, closeWindow, formatId, inTauri, invoke, subscribe, videoChannel } from "../lib/ipc";
+import { api, closeWindow, formatId, inTauri, invoke, subscribe, tellSecond, videoChannel } from "../lib/ipc";
 import { decimal, fromCore, lang, t, TEXTS } from "../lib/lang";
 import { probeCodecs } from "../lib/video";
 import { SHARPEN_MODES, type SharpenMode } from "../lib/sharpen";
 import { Button, Fingerprint, IconButton, Logo, TitleBar, useToast } from "../components/ui";
-import { BarHandle, Picture, useAutoHide, usePicture, usePictureInput, useSharpening, type Display, type Fit } from "../components/picture";
+import { BarHandle, Picture, toggleFullscreen, useAutoHide, usePicture, usePictureInput, useSharpening, type Display, type Fit } from "../components/picture";
 import { RecordingSaved } from "../components/RecordingSaved";
 import { CodeForm } from "../components/CodeForm";
 import { KeyForm } from "../components/KeyForm";
@@ -69,6 +70,18 @@ interface Quality {
   target_bitrate?: number;
   codec?: string;
   speed?: string;
+}
+
+/** What the first window tells the second one (event `main`). `live`: there is a picture to work on. */
+export interface MainState {
+  live: boolean;
+  name: string;
+  displays: Display[];
+  /** The monitor in the first window. */
+  display: number;
+  viewOnly: boolean;
+  pointer: boolean;
+  sharpen: SharpenMode;
 }
 
 type Phase =
@@ -171,8 +184,18 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const elevRequested = useRef(false);
   const [imageQuality, setImageQuality] = useState("balanced");
   const picture = usePicture(key);
-  const { canvasRef, stageRef, pipeRef, setDisplay, displayIdx, setDisplayIdx, displayIdxRef, frameSize, vstats, cursorEvent, sharpen, setSharpen, localKeys, blank, askFpsAgain, open } = picture;
+  const { canvasRef, stageRef, pipeRef, setDisplay, displayIdx, setDisplayIdx, displayIdxRef, frameSize, vstats, cursors, cursorEvent, sharpen, setSharpen, localKeys, blank, open } = picture;
   const [fullscreen, setFullscreen] = useState(false);
+  // The second window (SecondView): its monitor, null once it was closed. Every request to the host names the
+  // monitor shown here; the backend adds the other one (second.rs).
+  const [second, setSecondState] = useState<{ display: number | null } | null>(null);
+  const secondRef = useRef(second);
+  /** The second window the host was last asked about. */
+  const askedFor = useRef(second);
+  const askDisplay = () => {
+    askedFor.current = secondRef.current;
+    act(invoke("session_switch_display", { key, display: pipeRef.current!.display }));
+  };
   // Reconnect: the running series, its timer and the policy limit (event handlers read refs).
   const series = useRef<Series | null>(null);
   const retryTimer = useRef(0);
@@ -189,7 +212,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     if (ask) return setPhase({ kind: "windows-sessions", q: ask });
     if (gate.held) return setPhase({ kind: "connecting", text: t("windows.switching") });
     setPhase({ kind: "connected" });
-    if (monitor.current !== null) act(invoke("session_switch_display", { key, display: monitor.current }));
+    if (monitor.current !== null || secondRef.current?.display != null) askDisplay();
     monitor.current = null;
     // Policy "always": ask right away; the host user still has to allow it.
     if (recModeRef.current === "always" && recRef.current.state === "idle") startRecording();
@@ -228,7 +251,6 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const [local, setLocal] = useState(false);
   const enterLocal = () => {
     setLocal(true);
-    invoke("session_keyboard", { key, pause: true }).catch(() => {});
     toast.show(t("bar.local.toast"));
   };
   /** `by`: the key that ended it and is still down (its release is not the remote's). */
@@ -293,7 +315,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           setBlocked(false);
           readToggles();
           setWindowTitle(`${p.hostname || formatId(peer)} — Tether`);
-          invoke("session_apply_fluxrt", { key }).then(askFpsAgain, () => {});
+          invoke("session_apply_fluxrt", { key }).catch(() => {});
           if (p.displays?.length) {
             const current = Math.min(p.current_display ?? 0, p.displays.length - 1);
             // Reconnected: the host starts with its main monitor again; back to the one watched before.
@@ -320,7 +342,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           if (p.start) {
             setRec({ state: "on", since: Date.now() });
             // A recording file has to start with a key frame.
-            invoke("session_refresh", { key, display: displayIdxRef.current });
+            for (const display of [displayIdxRef.current, secondRef.current?.display]) if (display != null) invoke("session_refresh", { key, display }).catch(() => {});
           } else recordingStopped();
           break;
         case "record_error": // record_status (stopped) follows
@@ -342,6 +364,12 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           break;
         case "displays":
           setInfo((i) => (i ? { ...i, displays: p.displays } : i));
+          if ((secondRef.current?.display ?? -1) >= p.displays.length) invoke("session_second_close", { key }).catch(() => {});
+          break;
+        // The second window started (also after a reload), shows another monitor, or was closed (null).
+        case "second":
+          setSecondState((secondRef.current = p));
+          if (p.display !== null) for (const c of cursors.current.values()) tellSecond(key, "cursor_data", c);
           break;
         case "switch_display":
           setDisplayIdx(p.display);
@@ -546,22 +574,6 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
   const handle = useAutoHide(barRef, pinned || local || phase.kind !== "connected", setToolbar);
 
-  const toggleFullscreen = () =>
-    act(
-      (async () => {
-        if (!inTauri) {
-          // Browser (mock): the page's own full screen.
-          const f = !document.fullscreenElement;
-          await (f ? document.documentElement.requestFullscreen() : document.exitFullscreen());
-          return setFullscreen(f);
-        }
-        const w = (await import("@tauri-apps/api/window")).getCurrentWindow();
-        const f = !(await w.isFullscreen());
-        await w.setFullscreen(f);
-        setFullscreen(f);
-      })(),
-    );
-
   // Leave full screen first: a window minimized from full screen does not restore cleanly (and
   // macOS cannot minimize one at all). It goes back to full screen when it is restored.
   const refullscreen = useRef(false);
@@ -609,11 +621,19 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 
   const setQ = (v: string) => {
     setImageQuality(v);
-    act(invoke("session_quality", { key, quality: v }).then(askFpsAgain));
+    act(invoke("session_quality", { key, quality: v }));
   };
 
   const name = info?.hostname || formatId(peer);
   const connected = phase.kind === "connected";
+  const pointer = viewOnly || !!toggles["show-remote-cursor"];
+  useEffect(() => {
+    if (second && connected && askedFor.current !== second) askDisplay();
+    if (second && second.display !== null) tellSecond(key, "main", { live: connected, name, displays: info?.displays ?? [], display: displayIdx, viewOnly, pointer, sharpen } satisfies MainState);
+  }, [second, connected, name, info, displayIdx, viewOnly, pointer, sharpen]);
+  /** A monitor that is not shown here, for the second window. */
+  const next = info && info.displays.length > 1 ? (displayIdx + 1) % info.displays.length : null;
+  const openSecond = (display: number) => act(invoke("session_second_open", { key, display }));
   const agentAllowed = usePerms((p) => p.agent);
   const agentBuild = useAgentBuild();
   useEffect(() => {
@@ -627,7 +647,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
     <div className="dark relative flex h-full flex-col bg-black text-white">
       {/* stage */}
       <div ref={stageRef} className={`relative min-h-0 flex-1 ${fit === "original" ? "overflow-auto" : "overflow-hidden"} grid place-items-center`}>
-        <Picture picture={picture} fit={fit} connected={connected} dim={phase.kind === "reconnecting"} viewOnly={viewOnly} pointer={viewOnly || !!toggles["show-remote-cursor"]} />
+        <Picture picture={picture} fit={fit} connected={connected} dim={phase.kind === "reconnecting"} viewOnly={viewOnly} pointer={pointer} />
         {phase.kind === "reconnecting" ? (
           <ReconnectOverlay attempt={phase.attempt} text={phase.text} />
         ) : phase.kind !== "connected" || !frameSize.w ? (
@@ -698,13 +718,25 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             )}
           </div>
           <Sep />
-          {info && info.displays.length > 1 && (
+          {info && next !== null && (
             <>
-              {info.displays.map((_, i) => (
-                <TB key={i} label={t("display", { n: i + 1 })} active={i === displayIdx} onClick={() => switchDisplay(i)}>
-                  <span className="text-caption font-semibold">{i + 1}</span>
+              {info.displays.map((_, i) => {
+                const other = i === second?.display;
+                return (
+                  <TB key={i} label={t(other ? "second.front" : "display", { n: i + 1 })} active={i === displayIdx} onClick={() => (other ? openSecond(i) : switchDisplay(i))}>
+                    <span className="text-caption font-semibold">{i + 1}</span>
+                  </TB>
+                );
+              })}
+              {second && second.display !== null ? (
+                <TB label={t("second.close")} active onClick={() => act(invoke("session_second_close", { key }))}>
+                  <AppWindow size={17} />
                 </TB>
-              ))}
+              ) : (
+                <TB label={t("second.open", { n: next + 1 })} active={false} onClick={() => openSecond(next)}>
+                  <AppWindow size={17} />
+                </TB>
+              )}
               <Sep />
             </>
           )}
@@ -769,7 +801,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             onAgent={() => (setAsk(null), setAgentOpen(true))}
           />
           <Sep />
-          <TB label={fullscreen ? t("full.exit") : t("full")} onClick={toggleFullscreen}>
+          <TB label={fullscreen ? t("full.exit") : t("full")} onClick={() => act(toggleFullscreen().then(setFullscreen))}>
             {fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
           </TB>
           <TB label={t("minimize")} onClick={minimize}>
@@ -849,7 +881,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
 /** The sharpening the pipeline reports (`auto 0.35`, `unavailable (2D canvas)`): its first word is the mode. */
 const sharpenStat = (s: string) => decimal(s.replace(/^\w+/, (m) => (`stat.sharpen.${m}` in TEXTS ? t(`stat.sharpen.${m}` as "stat.sharpen.off") : m)));
 
-async function setWindowTitle(title: string) {
+export async function setWindowTitle(title: string) {
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().setTitle(title);
@@ -863,7 +895,7 @@ function Sep() {
 }
 
 /** `expanded`: this button opens a menu (the local keyboard's Escape closes the open one). */
-function TB({ label, active, expanded, children, onClick }: { label: string; active?: boolean; expanded?: boolean; children: React.ReactNode; onClick?: () => void }) {
+export function TB({ label, active, expanded, children, onClick }: { label: string; active?: boolean; expanded?: boolean; children: React.ReactNode; onClick?: () => void }) {
   return (
     <button
       aria-label={label}

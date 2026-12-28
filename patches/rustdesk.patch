@@ -4594,7 +4594,7 @@ index f66099d..eac4c46 100644
 +    }
 +}
 diff --git a/src/client/io_loop.rs b/src/client/io_loop.rs
-index 5fb8699..5187185 100644
+index 5fb8699..bffedc1 100644
 --- a/src/client/io_loop.rs
 +++ b/src/client/io_loop.rs
 @@ -14,6 +14,9 @@ use crate::{
@@ -5035,12 +5035,14 @@ index 5fb8699..5187185 100644
              match msg_in.union {
                  Some(message::Union::VideoFrame(vf)) => {
                      if !self.first_frame {
-@@ -1725,8 +1930,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1725,8 +1930,18 @@ impl<T: InvokeUiSession> Remote<T> {
                          self.send_toggle_virtual_display_msg(peer).await;
                          self.send_toggle_privacy_mode_msg(peer).await;
                      }
 +                    #[cfg(feature = "tauri")]
-+                    if crate::ui::exact_passthrough(&self.handler.ui_handler, &vf) {
++                    if crate::ui::unlisted_display(&self.handler.ui_handler, &vf)
++                        || crate::ui::exact_passthrough(&self.handler.ui_handler, &vf)
++                    {
 +                        return true;
 +                    }
                      self.video_format = CodecFormat::from(&vf);
@@ -5052,7 +5054,7 @@ index 5fb8699..5187185 100644
                      let display = vf.display as usize;
                      if !self.video_threads.contains_key(&display) {
                          self.new_video_thread(display);
-@@ -1879,7 +2092,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1879,7 +2094,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::Clipboard(cb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -5063,7 +5065,7 @@ index 5fb8699..5187185 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1917,7 +2132,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1917,7 +2134,9 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::MultiClipboards(_mcb)) => {
                      let clipboard_allowed = {
                          let lc = self.handler.lc.read().unwrap();
@@ -5074,7 +5076,7 @@ index 5fb8699..5187185 100644
                      };
                      if clipboard_allowed {
                          #[cfg(all(
-@@ -1965,7 +2182,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -1965,7 +2184,7 @@ impl<T: InvokeUiSession> Remote<T> {
                  Some(message::Union::FileResponse(fr)) => {
                      match fr.union {
                          Some(file_response::Union::EmptyDirs(res)) => {
@@ -5083,7 +5085,7 @@ index 5fb8699..5187185 100644
                          }
                          Some(file_response::Union::Dir(fd)) => {
                              #[cfg(windows)]
-@@ -2036,11 +2253,17 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2036,11 +2255,17 @@ impl<T: InvokeUiSession> Remote<T> {
                                              let mut overwrite_strategy =
                                                  job.default_overwrite_strategy();
                                              let mut offset = 0;
@@ -5106,7 +5108,7 @@ index 5fb8699..5187185 100644
                                              }
                                              if let Some(overwrite) = overwrite_strategy {
                                                  let req = FileTransferSendConfirmRequest {
-@@ -2064,7 +2287,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2064,7 +2289,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      digest.file_num,
                                                      read_path,
                                                      true,
@@ -5115,7 +5117,7 @@ index 5fb8699..5187185 100644
                                                  );
                                              }
                                          }
-@@ -2072,6 +2295,7 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2072,6 +2297,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              } else {
                                  if let Some(job) = fs::get_job(digest.id, &mut self.write_jobs) {
@@ -5123,7 +5125,7 @@ index 5fb8699..5187185 100644
                                      if let Some(file) = job.files().get(digest.file_num as usize) {
                                          if let fs::DataSource::FilePath(p) = &job.data_source {
                                              let write_path =
-@@ -2123,7 +2347,16 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2123,7 +2349,16 @@ impl<T: InvokeUiSession> Remote<T> {
                                                              && digest.transferred_size > 0
                                                          {
                                                              overwrite_strategy = Some(true);
@@ -5141,7 +5143,7 @@ index 5fb8699..5187185 100644
                                                          }
                                                          if let Some(overwrite) = overwrite_strategy
                                                          {
-@@ -2164,11 +2397,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2164,11 +2399,12 @@ impl<T: InvokeUiSession> Remote<T> {
                                                      }
                                                  },
                                                  Err(err) => {
@@ -5155,7 +5157,7 @@ index 5fb8699..5187185 100644
                                                      );
                                                      return true;
                                                  }
-@@ -2179,12 +2413,13 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2179,12 +2415,13 @@ impl<T: InvokeUiSession> Remote<T> {
                              }
                          }
                          Some(file_response::Union::Block(block)) => {
@@ -5171,7 +5173,7 @@ index 5fb8699..5187185 100644
                                      self.update_jobs_status();
                                  }
                              }
-@@ -2197,14 +2432,12 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2197,14 +2434,12 @@ impl<T: InvokeUiSession> Remote<T> {
                              let mut err: Option<String> = None;
                              let mut job_type = fs::JobType::Generic;
                              let mut printer_data = None;
@@ -5192,7 +5194,7 @@ index 5fb8699..5187185 100644
                                  #[cfg(target_os = "android")]
                                  if let Err(error) = job.finish_document().await {
                                      err = Some(error.to_string());
-@@ -2255,7 +2488,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2255,7 +2490,20 @@ impl<T: InvokeUiSession> Remote<T> {
                                  }
                              }
                          }
@@ -5214,7 +5216,7 @@ index 5fb8699..5187185 100644
                              #[cfg(target_os = "android")]
                              if let Some(job) = fs::get_job(e.id, &mut self.write_jobs) {
                                  if let Err(error) = job.cancel_document().await {
-@@ -2496,6 +2742,10 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2496,6 +2744,10 @@ impl<T: InvokeUiSession> Remote<T> {
                      Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
                          self.handler.set_current_display(d_idx);
                      }
@@ -5225,7 +5227,7 @@ index 5fb8699..5187185 100644
                      _ => {}
                  },
                  Some(message::Union::TestDelay(t)) => {
-@@ -2597,7 +2847,9 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2597,7 +2849,9 @@ impl<T: InvokeUiSession> Remote<T> {
                          .handle_screenshot_resp(response.sid, response.msg);
                  }
                  Some(message::Union::TerminalResponse(response)) => {
@@ -5235,7 +5237,7 @@ index 5fb8699..5187185 100644
                      if let Some(Union::Opened(opened)) = &response.union {
                          if opened.success && !opened.service_id.is_empty() {
                              let mut lc = self.handler.lc.write().unwrap();
-@@ -2827,6 +3079,20 @@ impl<T: InvokeUiSession> Remote<T> {
+@@ -2827,6 +3081,20 @@ impl<T: InvokeUiSession> Remote<T> {
              log::debug!("Discarding incoming file clipboard message before login");
              return;
          }
@@ -5256,7 +5258,7 @@ index 5fb8699..5187185 100644
          log::debug!("handling cliprdr msg from server peer");
          #[cfg(feature = "flutter")]
          if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
-@@ -3126,6 +3392,30 @@ impl CursorDedupe {
+@@ -3126,6 +3394,30 @@ impl CursorDedupe {
      }
  }
  
@@ -5287,7 +5289,7 @@ index 5fb8699..5187185 100644
  struct RemoveJob {
      files: Vec<FileEntry>,
      path: String,
-@@ -3173,6 +3463,241 @@ struct VideoThread {
+@@ -3173,6 +3465,241 @@ struct VideoThread {
      fps_control: FpsControl,
  }
  
@@ -5529,6 +5531,45 @@ index 5fb8699..5187185 100644
  impl Drop for VideoThread {
      fn drop(&mut self) {
          // since channels are buffered, messages sent before the disconnect will still be properly received.
+@@ -3287,6 +3814,38 @@ mod tests {
+     }
+ }
+ 
++#[cfg(all(test, feature = "tauri"))]
++mod unlisted_display_tests {
++    use super::*;
++    use crate::ui::TauriHandler;
++
++    #[tokio::test]
++    async fn only_listed_displays_get_a_decoder_and_a_file() {
++        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
++            .await
++            .unwrap();
++        let addr = listener.local_addr().unwrap().to_string();
++        let mut peer = hbb_common::socket_client::connect_tcp(addr, 3000)
++            .await
++            .unwrap();
++        let (sender, receiver) = mpsc::unbounded_channel::<Data>();
++        let mut remote = Remote::new(Session::<TauriHandler>::default(), receiver, sender);
++        let two = vec![DisplayInfo::new(), DisplayInfo::new()];
++        remote.handler.ui_handler.set_displays(&two);
++        for display in [1, 2, 200, -1] {
++            let mut msg = Message::new();
++            msg.set_video_frame(VideoFrame {
++                display,
++                union: Some(video_frame::Union::Vp9s(EncodedVideoFrames::new())),
++                ..Default::default()
++            });
++            let bytes = msg.write_to_bytes().unwrap();
++            assert!(remote.handle_msg_from_peer(&bytes, &mut peer).await);
++        }
++        assert_eq!(remote.video_threads.keys().collect::<Vec<_>>(), [&1]);
++    }
++}
++
+ #[cfg(test)]
+ mod cursor_dedupe_tests {
+     use super::*;
 diff --git a/src/clipboard.rs b/src/clipboard.rs
 index 78136a8..61c8667 100644
 --- a/src/clipboard.rs
@@ -9261,7 +9302,7 @@ index 1b07201..0249df9 100644
 +    Config::set_option("tether-release-hint".to_owned(), value);
 +}
 diff --git a/src/server.rs b/src/server.rs
-index a25c9cb..5359b67 100644
+index a25c9cb..be6d455 100644
 --- a/src/server.rs
 +++ b/src/server.rs
 @@ -71,6 +71,10 @@ pub mod input_service {
@@ -9495,10 +9536,65 @@ index a25c9cb..5359b67 100644
                  } else {
                      log::info!("try start server");
                      std::thread::spawn(|| start_server(true, false));
-@@ -1069,3 +1137,23 @@ mod windows_gui_startup_tests {
+@@ -1069,3 +1137,78 @@ mod windows_gui_startup_tests {
          );
      }
  }
++
++#[cfg(test)]
++mod capture_displays_tests {
++    use super::*;
++
++    #[derive(Clone, Default)]
++    struct Fake(usize, Arc<Mutex<(bool, Vec<bool>)>>);
++    impl Service for Fake {
++        fn name(&self) -> String {
++            video_service::get_service_name(VideoSource::Monitor, self.0)
++        }
++        fn on_subscribe(&self, _: ConnInner) {
++            let mut s = self.1.lock().unwrap();
++            s.0 = true;
++            s.1.push(true);
++        }
++        fn on_unsubscribe(&self, _: i32) {
++            let mut s = self.1.lock().unwrap();
++            s.0 = false;
++            s.1.push(false);
++        }
++        fn is_subed(&self, _: i32) -> bool {
++            self.1.lock().unwrap().0
++        }
++        fn join(&self) {}
++        fn get_option(&self, _: &str) -> Option<String> {
++            None
++        }
++        fn set_option(&self, _: &str, _: &str) -> Option<String> {
++            None
++        }
++        fn ok(&self) -> bool {
++            self.is_subed(0)
++        }
++    }
++
++    /// What Tether's second window relies on, also at computers with an older version.
++    #[test]
++    fn a_second_monitor_leaves_the_first_one_running() {
++        let fakes = [Fake::default(), Fake(1, Default::default())];
++        let server = new_for_test();
++        let mut server = server.write().unwrap();
++        fakes.iter().for_each(|f| server.add_service(Box::new(f.clone())));
++        // As `Connection::capture_displays`: `set` includes and excludes, `sub` only excludes.
++        let mut ask = |list: &[usize], include| {
++            server.capture_displays(ConnInner::default(), VideoSource::Monitor, list, include, true);
++            [0, 1].map(|i: usize| std::mem::take(&mut fakes[i].1.lock().unwrap().1))
++        };
++        assert_eq!(ask(&[0], true), [vec![true], vec![]]);
++        assert_eq!(ask(&[0, 1], true), [vec![], vec![true]], "set [0, 1] restarts nothing");
++        assert_eq!(ask(&[0], true), [vec![], vec![false]], "set [0] ends the second");
++        ask(&[0, 1], true);
++        assert_eq!(ask(&[1], false), [vec![false], vec![]], "sub [1] means: keep only 1");
++    }
++}
 +
 +#[cfg(test)]
 +mod kx_pick_tests {
@@ -17659,7 +17755,7 @@ index 4f3a5ef..2f370fa 100644
      fn validate_service_video_save_directory() {
          let absolute = if cfg!(windows) {
 diff --git a/src/ui_session_interface.rs b/src/ui_session_interface.rs
-index d9146f2..64b5ba5 100644
+index d9146f2..b590b91 100644
 --- a/src/ui_session_interface.rs
 +++ b/src/ui_session_interface.rs
 @@ -439,7 +439,7 @@ impl<T: InvokeUiSession> Session<T> {
@@ -17705,7 +17801,29 @@ index d9146f2..64b5ba5 100644
      pub fn get_remember(&self) -> bool {
          self.lc.read().unwrap().remember
      }
-@@ -1337,6 +1347,17 @@ impl<T: InvokeUiSession> Session<T> {
+@@ -856,6 +866,12 @@ impl<T: InvokeUiSession> Session<T> {
+     }
+ 
+     pub fn switch_display(&self, display: i32) {
++        self.show_displays(display, vec![display]);
++    }
++
++    /// Tether: `display` is the one shown, `set` all that the host is to send. In one message: a monitor
++    /// that leaves the list and comes back starts anew (and `sub` means "keep only these").
++    pub fn show_displays(&self, display: i32, set: Vec<i32>) {
+         let (w, h) = match self.lc.read().unwrap().get_custom_resolution(display) {
+             Some((w, h)) => (w, h),
+             None => (0, 0),
+@@ -873,7 +889,7 @@ impl<T: InvokeUiSession> Session<T> {
+         self.send(Data::Message(msg_out));
+ 
+         if !use_texture_render() {
+-            self.capture_displays(vec![], vec![], vec![display]);
++            self.capture_displays(vec![], vec![], set);
+         }
+     }
+ 
+@@ -1337,6 +1353,17 @@ impl<T: InvokeUiSession> Session<T> {
              lc.peer_relay = true;
          }
          self.lc.write().unwrap().peer_info = None;
@@ -17723,7 +17841,7 @@ index d9146f2..64b5ba5 100644
          self.reconnect_count.fetch_add(1, Ordering::SeqCst);
          let mut lock = self.thread.lock().unwrap();
          // No need to join the previous thread, because it will exit automatically.
-@@ -1763,10 +1784,16 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
+@@ -1763,10 +1790,16 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
      #[cfg(feature = "flutter")]
      fn is_multi_ui_session(&self) -> bool;
      fn update_record_status(&self, start: bool);
@@ -17740,7 +17858,7 @@ index d9146f2..64b5ba5 100644
  }
  
  impl<T: InvokeUiSession> Deref for Session<T> {
-@@ -1884,6 +1911,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
+@@ -1884,6 +1917,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                  crate::platform::windows::add_recent_document(&path);
              }
          }

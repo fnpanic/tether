@@ -1037,6 +1037,23 @@ Host: a Tether host profile on the development PC (the VM was off); viewer on an
   `video.test.ts` (5 minutes without frames after a live picture: no action).
 - A real silently failing decoder (the failure was forced); macOS WebKit.
 
+# Two monitors at once (1.0.0)
+
+The second window ([getting-started.md](getting-started.md#two-monitors)) is a second stream over the same connection, with
+its own capture and encoder on the remote computer. A still monitor sends almost nothing after its first picture.
+
+- The host has one controller for all monitors: quality and frame rate are common, and a line that is too slow for both
+  lowers both. The lower limit of about 1 Mbit/s counts per monitor, so two moving ones do not go below about 2 Mbit/s
+  (calculated from `FLOOR_KBPS` in `video_qos.rs`, not measured).
+- Each window says which frame rate it keeps up with; the host gets the lower one. After closing the second window
+  the first one's counts again.
+- A decoder that fails in one window switches the codec to native decoding for the session, in both windows.
+- Opening and closing the second window does not restart the first picture: one message names all monitors that are to
+  run (`CaptureDisplays.set`; `sub` would mean "keep only these").
+- Statistics describe the first window's picture. Only "Bitrate" can be either monitor's: the host keeps one number.
+
+CPU and delay with two monitors have not been measured yet.
+
 # Slow viewers (0.7.1)
 
 A viewer that decodes more slowly than the host sends used to fall 24 frames behind, drop them, ask for a key
@@ -1053,6 +1070,6 @@ frame, and start again. Now (`Pace` in `apps/desktop/src/lib/video.ts`):
 - A viewer that manages fewer than 5 pictures a second still drops frames and asks for key frames.
 - The request is the frame rate option hosts have had all along (`session_fps`), so older hosts follow
   it too. It is not saved. With several viewers the host sends the lowest rate asked for, as before.
-- A key frame is asked for the shown display only, so the host does not restart the capture of the others.
+- A key frame is asked for one display only, so the host does not restart the capture of the others.
 
 Checked with unit tests (`video.test.ts`), not with a slow PC in a real session.

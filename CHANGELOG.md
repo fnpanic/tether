@@ -87,6 +87,14 @@ update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
   `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
 
+#### Two monitors at once
+- A remote computer with several monitors: a new button in the session toolbar shows another monitor in a second window.
+  Both windows are live, take mouse and keyboard and belong to the same session: one password, one Accept, one log entry.
+  Closing the second one ends only its picture, closing the first one the session.
+- Only the technician's Tether has to be 1.0. The remote computer needs no update ([docs/getting-started.md](docs/getting-started.md#two-monitors)).
+- A recording has one file per monitor. A remote computer can no longer make Tether write files, or start decoders, for monitors that it
+  does not have.
+
 #### Session notes and the monthly report
 - Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: the sessions of a month with time, technician, ticket number,
   outcome, note and duration, for one customer or all, with CSV export. A red line and the file name say when a relay lacks

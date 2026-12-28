@@ -117,11 +117,12 @@ or without the hook):
 - An open question (lock, restart, health monitoring agent) has the keys too, without the chord:
   **Tab** and **Enter** work its buttons, **Escape** cancels it, and nothing goes to the remote
   computer until it is answered. Opening the chat puts the keys into its field.
+- The [second window](getting-started.md#two-monitors) of a session has no toolbar: there the chord brings the first window to the front.
 - **Escape** closes an open confirmation (lock, restart) first, then an open menu, then gives the
   keyboard back to the remote computer. A click into the picture gives it back too.
 - With **Send system keys** on (Windows) the hook swallows the chord, so the page never sees it:
-  the hook tells that session window through the `session` event `local_escape`
-  (`LOCAL_ESCAPE_EVENT` in `keys.rs`, handled in `Session.tsx`). Without the hook the page sees
+  the hook tells the first window of that session through the `session` event `local_escape`
+  (`second.rs`, handled in `Session.tsx`). Without the hook the page sees
   the chord itself.
 
 ## Session options
@@ -147,6 +148,8 @@ that modifier as "auto-repeat". Now:
 
 - when the session window loses the focus, every key still held is released on the remote side
   (also when a text field takes the focus);
+- the same when it goes from one window of a session to the [other](getting-started.md#two-monitors). Settings and
+  held keys belong to the session, the focus to the window, whatever order Windows reports it in;
 - the keys that caused it (Win, Alt+Space…) no longer leave the window while system keys are on;
 - with the hook, typing does not depend on the webview having the keyboard focus inside the
   window (a click on the title bar or a restore from the taskbar is enough).

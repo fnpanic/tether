@@ -212,6 +212,11 @@ export const TEXTS = {
   "encrypted": { en: "End-to-end encrypted", de: "Ende-zu-Ende-verschlüsselt" },
   "encrypted.fingerprint": { en: "End-to-end encrypted\nPeer fingerprint: {v}", de: "Ende-zu-Ende-verschlüsselt\nFingerabdruck der Gegenseite: {v}" },
   "display": { en: "Display {n}", de: "Bildschirm {n}" },
+  "second.open": { en: "Show display {n} in a second window", de: "Bildschirm {n} in einem zweiten Fenster zeigen" },
+  "second.close": { en: "Close the second window", de: "Zweites Fenster schließen" },
+  "second.front": { en: "Display {n}: bring the second window to the front", de: "Bildschirm {n}: zweites Fenster nach vorn holen" },
+  "second.main": { en: "Display {n}: shown in the first window", de: "Bildschirm {n}: wird im ersten Fenster gezeigt" },
+  "second.wait": { en: "No picture at the moment. The first window of this session says why.", de: "Zurzeit kein Bild. Den Grund zeigt das erste Fenster dieser Sitzung." },
   "fit.original": { en: "Original size", de: "Originalgröße" },
   "fit.window": { en: "Fit to window", de: "An Fenster anpassen" },
   "statistics": { en: "Statistics", de: "Statistik" },
@@ -1563,6 +1568,8 @@ export const TEXTS = {
   // older version). They arrive as text; the whole English sentence is the key (`fromCore`), so it
   // must be the one in the source (tests in lang.rs). One line each.
   "core.gone": { en: "Not connected to the remote device.", de: "Keine Verbindung zum entfernten Computer." },
+  "core.second.old": { en: "The remote computer's version cannot show two displays at once.", de: "Die Version auf dem entfernten Computer kann nicht zwei Bildschirme gleichzeitig zeigen." },
+  "core.second.gone": { en: "The remote computer no longer has this display.", de: "Diesen Bildschirm gibt es am entfernten Computer nicht mehr." },
   "core.reload": { en: "The session has ended; connect again.", de: "Die Sitzung ist beendet; verbinden Sie sich neu." },
   "core.chat.long": { en: "message too long", de: "Die Nachricht ist zu lang." },
   "core.password.long": { en: "password too long", de: "Das Passwort ist zu lang." },

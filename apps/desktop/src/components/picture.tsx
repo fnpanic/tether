@@ -2,7 +2,7 @@
 // work one monitor. The connection, the questions and the toolbar's actions are pages/Session.tsx.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
-import { invoke, subscribe } from "../lib/ipc";
+import { inTauri, invoke, subscribe } from "../lib/ipc";
 import { t } from "../lib/lang";
 import { CODEC, FPS_MAX, Pace, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
 import { loadSharpen, saveSharpen, type SharpenMode } from "../lib/sharpen";
@@ -19,6 +19,13 @@ export interface Display {
 
 export type Fit = "fit" | "original";
 
+interface CursorShape {
+  id: string;
+  png: string;
+  hotx: number;
+  hoty: number;
+}
+
 /** Text fields (chat) get the keys: the system-key hook pauses and held keys are released. */
 const isText = (e: EventTarget | null) => e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement;
 
@@ -29,9 +36,9 @@ export function usePicture(key: string) {
   const stageRef = useRef<HTMLDivElement>(null);
   const pipeRef = useRef<VideoPipeline | null>(null);
   const pace = useRef(new Pace());
-  /** The frame rate this viewer keeps up with; `reset`: the host was just told the full one again. */
-  const askFps = (fps: number | null, reset = false) => {
-    if (fps !== null && !(reset && fps === FPS_MAX)) invoke("session_fps", { key, fps }).catch(() => {});
+  /** The frame rate this window keeps up with. */
+  const askFps = (fps: number | null) => {
+    if (fps !== null) invoke("session_fps", { key, fps }).catch(() => {});
   };
   const [display, setDisplay] = useState<Display>({ x: 0, y: 0, width: 1920, height: 1080 });
   const [displayIdx, setDisplayIdx] = useState(0);
@@ -43,7 +50,8 @@ export function usePicture(key: string) {
   const [glFailed, setGlFailed] = useState(false);
   const useGl = sharpen !== "off" && !glFailed;
   const glRef = useRef({ sharpen, useGl });
-  const cursors = useRef(new Map<string, string>());
+  /** The host sends every shape once; the last is the one shown (`cursor_id` moves it there). */
+  const cursors = useRef(new Map<string, CursorShape>());
   const displayRef = useRef(display);
   displayRef.current = display;
   // The host's display size sizes the picture when the decoder reports a wrong visible rect.
@@ -66,18 +74,17 @@ export function usePicture(key: string) {
     pipeRef.current?.blank();
     setFrameSize({ w: 0, h: 0 });
   };
-  /** The host was just told the full frame rate: tell it again what this viewer keeps up with. */
-  const askFpsAgain = () => askFps(pace.current.fps, true);
   const setSharpen = (m: SharpenMode) => {
     setSharpenState(m);
     saveSharpen(m);
   };
   /** `cursor_data` (a new shape) and `cursor_id` (one sent before). */
-  const cursorEvent = (name: "cursor_data" | "cursor_id", p: { id: string; png: string; hotx: number; hoty: number }) => {
-    if (name === "cursor_id") return setCursor(cursors.current.get(p.id) ?? "default");
-    const css = `url(data:image/png;base64,${p.png}) ${p.hotx} ${p.hoty}, default`;
-    cursors.current.set(p.id, css);
-    setCursor(css);
+  const cursorEvent = (name: "cursor_data" | "cursor_id", p: CursorShape) => {
+    const shape = name === "cursor_data" ? p : cursors.current.get(p.id);
+    if (!shape) return setCursor("default");
+    cursors.current.delete(p.id);
+    cursors.current.set(p.id, shape);
+    setCursor(`url(data:image/png;base64,${shape.png}) ${shape.hotx} ${shape.hoty}, default`);
   };
   /** The pipeline of a new connection. `run` starts its work of every second and returns what ends it;
    *  `live`: a picture must be there. The caller closes `pipe`. */
@@ -90,7 +97,7 @@ export function usePicture(key: string) {
       },
       onNeedKey: (d) => invoke("session_refresh", { key, display: d }).catch(() => {}),
       onSize: (w, h) => setFrameSize({ w, h }),
-      onRgbaDrawn: () => invoke("session_frame_drawn", { key }).catch(() => {}),
+      onRgbaDrawn: () => invoke("session_frame_drawn", { key, display: pipe.display }).catch(() => {}),
       onGlLost: () => setGlFailed(true),
       onBehind: (drawn) => askFps(pace.current.behind(drawn, performance.now())),
       onDecoder: () => {
@@ -126,7 +133,7 @@ export function usePicture(key: string) {
   };
   return {
     key, canvasRef, stageRef, pipeRef, display, setDisplay, displayIdx, setDisplayIdx, displayRef, displayIdxRef, frameSize, stage,
-    vstats, cursor, cursorEvent, sharpen, setSharpen, setGlFailed, useGl, localKeys, blank, askFpsAgain, open,
+    vstats, cursor, cursors, cursorEvent, sharpen, setSharpen, setGlFailed, useGl, localKeys, blank, open,
   };
 }
 type PictureState = ReturnType<typeof usePicture>;
@@ -144,10 +151,11 @@ export function useSharpening({ pipeRef, canvasRef, sharpen, useGl, setGlFailed 
 
 /** Mouse and keyboard of the picture. `local`: the keys work this window; `dialog`: a question of this
  *  window is open. `onChord`: Ctrl+Alt+Home; `onEscape`: Escape while the keys are this window's;
- *  `onPress`: a click into the picture. The callbacks are those of the last change of `fresh`. */
+ *  `onPress`: a click into the picture. The callbacks are those of the last change of `fresh`.
+ *  `second`: the second window of a session, which must not touch the keys while the first is in front. */
 export function usePictureInput(
   { key, canvasRef, displayRef, useGl, localKeys }: PictureState,
-  { connected, viewOnly, local, dialog, onChord, onEscape, onPress, fresh }: {
+  { connected, viewOnly, local, dialog, onChord, onEscape, onPress, fresh, second = false }: {
     connected: boolean;
     viewOnly: boolean;
     local: boolean;
@@ -156,6 +164,7 @@ export function usePictureInput(
     onEscape: (code: string) => void;
     onPress: () => void;
     fresh: [unknown, unknown, unknown];
+    second?: boolean;
   },
 ) {
   const toRemote = useCallback((e: { clientX: number; clientY: number }) => {
@@ -281,15 +290,41 @@ export function usePictureInput(
   const live = connected && !dialog;
   const localRef = useRef(local);
   localRef.current = local;
+  const pause = (pause: boolean) => {
+    if (!second || document.hasFocus()) invoke("session_keyboard", { key, pause }).catch(() => {});
+  };
   useEffect(() => {
     if (live) return;
-    invoke("session_keyboard", { key, pause: true }).catch(() => {});
+    pause(true);
     return () => {
       if (localRef.current || isText(document.activeElement)) return;
       canvasRef.current?.focus();
-      invoke("session_keyboard", { key, pause: false }).catch(() => {});
+      pause(false);
     };
   }, [live, key]);
+  useEffect(() => {
+    if (local) pause(true);
+  }, [local]);
+  // The backend knows this per session, not per window: of two windows the one in front says it.
+  useEffect(() => {
+    const report = () => pause(!live || localRef.current || isText(document.activeElement));
+    window.addEventListener("focus", report);
+    return () => window.removeEventListener("focus", report);
+  }, [live, key]);
+}
+
+/** Switches this window's full screen; resolves to whether it is on now. */
+export async function toggleFullscreen(): Promise<boolean> {
+  if (!inTauri) {
+    // Browser (mock): the page's own full screen.
+    const f = !document.fullscreenElement;
+    await (f ? document.documentElement.requestFullscreen() : document.exitFullscreen());
+    return f;
+  }
+  const w = (await import("@tauri-apps/api/window")).getCurrentWindow();
+  const f = !(await w.isFullscreen());
+  await w.setFullscreen(f);
+  return f;
 }
 
 /** The bar at the top (toolbar), which hides by itself unless it has to `stay`.

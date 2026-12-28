@@ -204,6 +204,13 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_second_window_leaves_the_question_to_the_first() {
+        logged_in("two-notes");
+        crate::second::gone("two-notes");
+        assert!(LOGGED_IN.lock().unwrap().remove("two-notes"), "`ended` asks only for a session that had a login");
+    }
+
+    #[test]
     fn a_login_without_a_picture_counts() {
         let s = TauriSession::default();
         s.lc.write().unwrap().session_id = 71;
