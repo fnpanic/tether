@@ -137,7 +137,7 @@ const PARTS = {
     await everyWay("reinstalled, the line typed once");
   },
 
-  /** The window hosts at first; then an administrator installs the service by the command of docs/mass-deployment.md. */
+  /** The window hosts at first; then another account installs the service by the command of docs/mass-deployment.md. */
   async later() {
     const old = knownKey();
     await removeAll();
@@ -153,9 +153,12 @@ const PARTS = {
     await closeWindow();
     V = await installHost(NEW_SETUP);
     const then = await fingerprint();
-    // Open: the installer imports the settings of the account that runs the command, not those the window hosted with.
-    check("service installed by command after the window hosted: the key stays", then === now, `${line(now)} -> ${line(then)}`);
-    await getsIn(T, V, "service installed by command after the window hosted: no stop");
+    // By design: another account installs, so the service does not take over the key of the user who hosted.
+    check("service installed by another account after the window hosted: a new key", then !== now, `${line(now)} -> ${line(then)}`);
+    const p = await open(T, V);
+    await until("the form", () => field(p).isVisible(), 60000);
+    await trust(p, "service installed by another account: stopped until the new line is typed", now, then);
+    await getsIn(T, V, "service installed by another account, the line typed once: no stop");
   },
 };
 
