@@ -94,7 +94,12 @@ async function main() {
     execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(ROOT, "tools/bench/topmost.ps1"), "-Title", "Tether probe"]).toString().trim();
   await until("probe window", () => pin() === "ok", 10000, 300);
 
-  // 2. Host A and viewer B.
+  // 2. Host A and viewer B. Every profile on one PC derives the same ID, and B does not connect to its own.
+  for (const p of ["Tether-e2e-a", "Tether-e2e-b"]) {
+    const dir = join(process.env.APPDATA, p, "config");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${p}.toml`), `id = '${600000000 + Math.floor(Math.random() * 99999999)}'\n`);
+  }
   launch(EXE, [], { TETHER_PROFILE: "e2e-a", TETHER_DEV_PASSWORD: PW, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" });
   const a = await page(await cdp(9222), "index.html");
   const st = await until("host online", async () => {
