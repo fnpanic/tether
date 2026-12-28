@@ -14009,6 +14009,988 @@ index dac9754..ca2fdcb 100644
      pub fn send_to_others(&self, msg: Message, id: i32) {
          let msg = Arc::new(msg);
          let mut lock = self.0.write().unwrap();
+diff --git a/src/server/terminal_helper.rs b/src/server/terminal_helper.rs
+index fd85d2a..43a468e 100644
+--- a/src/server/terminal_helper.rs
++++ b/src/server/terminal_helper.rs
+@@ -296,7 +296,7 @@ pub fn encode_resize_message(rows: u16, cols: u16) -> Vec<u8> {
+ pub fn get_default_shell() -> String {
+     // Try PowerShell Core first (absolute paths only)
+     let pwsh_paths = [
+-        "pwsh.exe",
++        // Tether: without a bare "pwsh.exe", which would be looked for in the current folder.
+         r"C:\Program Files\PowerShell\7\pwsh.exe",
+         r"C:\Program Files\PowerShell\6\pwsh.exe",
+     ];
+@@ -711,10 +711,15 @@ pub fn launch_terminal_helper_with_token(
+     let exe_path =
+         std::env::current_exe().map_err(|e| anyhow!("Failed to get current exe path: {}", e))?;
+ 
++    #[cfg(test)]
++    let test_args = format!("{} --exact --ignored --nocapture -- ", tests::HELPER);
++    #[cfg(not(test))]
++    let test_args = "";
++
+     // Build command line arguments (without exe path to avoid escaping issues)
+     // lpApplicationName will contain the exe path separately
+     let cmd_args = format!(
+-        "--terminal-helper {} {} {} {} {}",
++        "{test_args}--terminal-helper {} {} {} {} {}",
+         input_pipe_name, output_pipe_name, rows, cols, terminal_id
+     );
+ 
+@@ -884,7 +889,9 @@ pub fn run_terminal_helper(args: &[String]) -> Result<()> {
+         .context("Failed to get PTY reader")?;
+ 
+     // Wrap pty_pair.master in Arc<Mutex> for sharing with input thread (for resize).
+-    let pty_master: Arc<Mutex<Box<dyn MasterPty + Send>>> = Arc::new(Mutex::new(pty_pair.master));
++    // Tether: taken out to close the console once the shell has ended.
++    let pty_master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>> =
++        Arc::new(Mutex::new(Some(pty_pair.master)));
+ 
+     let exiting = Arc::new(AtomicBool::new(false));
+ 
+@@ -966,7 +973,7 @@ pub fn run_terminal_helper(args: &[String]) -> Result<()> {
+                         let rows = u16::from_le_bytes([payload_buf[0], payload_buf[1]]);
+                         let cols = u16::from_le_bytes([payload_buf[2], payload_buf[3]]);
+                         log::debug!("Resize: {}x{}", cols, rows);
+-                        if let Ok(master) = pty_master_clone.lock() {
++                        if let Some(master) = pty_master_clone.lock().unwrap().as_ref() {
+                             let _ = master.resize(PtySize {
+                                 rows,
+                                 cols,
+@@ -987,14 +994,10 @@ pub fn run_terminal_helper(args: &[String]) -> Result<()> {
+     });
+ 
+     // Thread: Read from PTY, write to output pipe
+-    let exiting_clone = exiting.clone();
+     let output_thread = thread::spawn(move || {
+         let mut output_pipe = output_pipe;
+         let mut buf = vec![0u8; 4096];
+         loop {
+-            if exiting_clone.load(Ordering::SeqCst) {
+-                break;
+-            }
+             match pty_reader.read(&mut buf) {
+                 Ok(0) => {
+                     log::debug!("PTY EOF");
+@@ -1028,12 +1031,12 @@ pub fn run_terminal_helper(args: &[String]) -> Result<()> {
+ 
+     exiting.store(true, Ordering::SeqCst);
+ 
+-    // Wait for threads
+-    let _ = input_thread.join();
++    // Tether: closing the console ends its reader after the last output. The input thread waits for
++    // the service, which waits for the end of this process: it ends with the process.
++    let console = pty_master.lock().unwrap().take();
++    drop(console);
+     let _ = output_thread.join();
+-
+-    // pty_master will be dropped here, releasing PTY resources
+-    drop(pty_master);
++    drop(input_thread);
+ 
+     log::info!("Terminal helper exiting");
+     Ok(())
+@@ -1090,3 +1093,18 @@ fn open_pipe(pipe_name: &str, for_read: bool) -> Result<File> {
+         )),
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    pub const HELPER: &str = "server::terminal_helper::tests::helper";
++
++    /// `tether --terminal-helper` in the test program, which `launch_terminal_helper_with_token` starts.
++    #[test]
++    #[ignore = "started by the terminal tests"]
++    fn helper() {
++        let args: Vec<_> = std::env::args().skip_while(|a| a != "--terminal-helper").skip(1).collect();
++        if !args.is_empty() {
++            super::run_terminal_helper(&args).unwrap();
++        }
++    }
++}
+diff --git a/src/server/terminal_service.rs b/src/server/terminal_service.rs
+index 761b63e..6cad702 100644
+--- a/src/server/terminal_service.rs
++++ b/src/server/terminal_service.rs
+@@ -11,7 +11,7 @@ use std::{
+     sync::{
+         atomic::{AtomicBool, Ordering},
+         mpsc::{self, Receiver, SyncSender},
+-        Arc, Mutex,
++        Arc, Mutex, Weak,
+     },
+     thread,
+     time::{Duration, Instant},
+@@ -199,7 +199,7 @@ fn get_or_create_service(
+ }
+ 
+ /// Remove a service from the global registry
+-fn remove_service(service_id: &str) {
++pub(super) fn remove_service(service_id: &str) {
+     let mut services = TERMINAL_SERVICES.lock().unwrap();
+     if let Some(service) = services.remove(service_id) {
+         log::info!("Removed service: {}", service_id);
+@@ -405,13 +405,18 @@ pub fn new(
+ }
+ 
+ fn run(sp: TerminalService, service_id: String) -> ResultType<()> {
++    // Tether: what the connection has not sent yet; it holds a message until then.
++    let mut unsent: Vec<Weak<Message>> = Vec::new();
+     while sp.ok() {
++        unsent.retain(|m| m.strong_count() > 0);
+         let responses = TerminalServiceProxy::new(service_id.clone(), None, sp.user_token.clone())
+-            .read_outputs();
++            .read_outputs(MAX_UNSENT.saturating_sub(unsent.len()));
+         for response in responses {
+             let mut msg_out = Message::new();
+             msg_out.set_terminal_response(response);
+-            sp.send(msg_out);
++            let msg_out = Arc::new(msg_out);
++            unsent.push(Arc::downgrade(&msg_out));
++            sp.send_shared(msg_out);
+         }
+ 
+         thread::sleep(Duration::from_millis(30)); // Read at ~33fps for responsive terminal
+@@ -673,53 +678,71 @@ impl Utf8ChunkAccumulator {
+     }
+ }
+ 
+-/// Try to send data through the output channel with rate-limited drop logging.
+-/// Returns `true` if the caller should break out of the read loop (channel disconnected).
+-fn try_send_output(
+-    output_tx: &mpsc::SyncSender<Vec<u8>>,
+-    data: Vec<u8>,
++/// Tether: most messages with output the connection may still have to send. More stay in the
++/// program, which waits as in every terminal over a slow line.
++const MAX_UNSENT: usize = 64;
++
++/// Tether: how long `stop()` waits for the shell's reader and writer once it was killed. A program left in the
++/// background can keep the terminal open for longer; then they end with it.
++const STOP_WAIT: Duration = Duration::from_secs(1);
++
++/// Tether: the shell has ended, but a program it left in the background keeps the terminal open:
++/// how long its last output is waited for.
++const LAST_OUTPUT_WAIT: Duration = Duration::from_secs(1);
++
++/// The program does not read its input and nothing more fits. The viewer's window has it in its own
++/// language (lang.ts, `core.terminal.input`).
++pub const INPUT_REFUSED: &str = "The program on the remote computer is not taking any input.";
++
++/// Tether: passes on all a shell writes. A full channel makes the program wait: nothing is lost, and
++/// `stop()` drops the receiver first, so nothing waits here for good.
++fn read_shell(
++    mut reader: impl Read,
++    output_tx: SyncSender<Vec<u8>>,
++    exiting: Arc<AtomicBool>,
+     terminal_id: i32,
+-    label: &str,
+-    drop_count: &mut u64,
+-    last_drop_warn: &mut Instant,
+-) -> bool {
+-    match output_tx.try_send(data) {
+-        Ok(_) => {
+-            if *drop_count > 0 {
+-                log::trace!(
+-                    "Terminal {}{} output channel recovered, dropped {} chunks since last report",
+-                    terminal_id,
+-                    label,
+-                    *drop_count
+-                );
+-                *drop_count = 0;
++) {
++    let mut buf = vec![0u8; 4096];
++    let mut utf8_chunks = Utf8ChunkAccumulator::default();
++    let mut dropped = false;
++    loop {
++        match reader.read(&mut buf) {
++            Ok(0) => break,
++            Ok(n) => {
++                if !dropped && !exiting.load(Ordering::SeqCst) {
++                    let data = utf8_chunks.push_chunk(buf[..n].to_vec());
++                    dropped = data.is_some_and(|data| output_tx.send(data).is_err());
++                    continue;
++                }
++                // Windows: closing the console waits until all of its output has been read.
++                if !cfg!(windows) {
++                    return;
++                }
+             }
+-            false
+-        }
+-        Err(mpsc::TrySendError::Full(_)) => {
+-            *drop_count += 1;
+-            if last_drop_warn.elapsed() >= Duration::from_secs(5) {
+-                log::trace!(
+-                    "Terminal {}{} output channel full, dropped {} chunks in last {:?}",
+-                    terminal_id,
+-                    label,
+-                    *drop_count,
+-                    last_drop_warn.elapsed()
+-                );
+-                *drop_count = 0;
+-                *last_drop_warn = Instant::now();
++            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
++                if exiting.load(Ordering::SeqCst) {
++                    return;
++                }
++                thread::sleep(Duration::from_millis(10));
++            }
++            // Also the normal end, as a closed pipe or terminal.
++            Err(e) => {
++                log::debug!("Terminal {} read: {}", terminal_id, e);
++                break;
+             }
+-            false
+-        }
+-        Err(mpsc::TrySendError::Disconnected(_)) => {
+-            log::debug!(
+-                "Terminal {}{} output channel disconnected",
+-                terminal_id,
+-                label
+-            );
+-            true
+         }
+     }
++    if let Some(data) = utf8_chunks.finish() {
++        let _ = output_tx.send(data);
++    }
++    log::debug!("Terminal {} reader thread exiting", terminal_id);
++}
++
++/// Tether: closing a Windows console waits for its reader, which can wait for whoever closes it.
++fn close_pty(pty_pair: Option<portable_pty::PtyPair>) {
++    if let Some(p) = pty_pair {
++        thread::spawn(move || drop(p));
++    }
+ }
+ 
+ pub struct TerminalSession {
+@@ -727,6 +750,8 @@ pub struct TerminalSession {
+     last_activity: Instant,
+     pty_pair: Option<portable_pty::PtyPair>,
+     child: Option<Box<dyn Child + std::marker::Send + Sync>>,
++    // Tether: since when the shell is known to have ended, and with which code.
++    ended: Option<(Instant, i32)>,
+     // Channel for sending input to the writer thread
+     input_tx: Option<SyncSender<Vec<u8>>>,
+     // Channel for receiving output from the reader thread
+@@ -759,6 +784,7 @@ impl TerminalSession {
+             last_activity: Instant::now(),
+             pty_pair: None,
+             child: None,
++            ended: None,
+             input_tx: None,
+             output_rx: None,
+             exiting: Arc::new(AtomicBool::new(false)),
+@@ -782,8 +808,8 @@ impl TerminalSession {
+         self.last_activity = Instant::now();
+     }
+ 
+-    // This helper function is to ensure that the threads are joined before the child process is dropped.
+-    // Though this is not strictly necessary on macOS.
++    /// Tether: ends the shell first and waits only a bounded time for the threads: neither a silent
++    /// program nor one in the background keeps this connection or the shell.
+     fn stop(&mut self) {
+         self.state = SessionState::Closed;
+         self.exiting.store(true, Ordering::SeqCst);
+@@ -802,8 +828,8 @@ impl TerminalSession {
+             #[cfg(not(target_os = "windows"))]
+             let final_msg = b"\r\n".to_vec();
+ 
+-            if let Err(e) = input_tx.send(final_msg) {
+-                log::warn!("Failed to send final newline to the terminal: {}", e);
++            if let Err(e) = input_tx.try_send(final_msg) {
++                log::debug!("Failed to send final newline to the terminal: {}", e);
+             }
+             drop(input_tx);
+         }
+@@ -844,40 +870,23 @@ impl TerminalSession {
+             }
+         }
+ 
+-        // 1. Windows (non-helper mode)
+-        //    `pty_pair` uses pipe. https://github.com/rustdesk-org/wezterm/blob/80174f8009f41565f0fa8c66dab90d4f9211ae16/pty/src/win/conpty.rs#L16
+-        //     `read()` may stuck at https://github.com/rustdesk-org/wezterm/blob/80174f8009f41565f0fa8c66dab90d4f9211ae16/filedescriptor/src/windows.rs#L345
+-        //     We can close the pipe to signal the reader thread to exit.
+-        //     After https://github.com/rustdesk-org/wezterm/blob/80174f8009f41565f0fa8c66dab90d4f9211ae16/pty/src/win/psuedocon.rs#L86, the reader reads `[27, 91, 63, 57, 48, 48, 49, 108, 27, 91, 63, 49, 48, 48, 52, 108]` in my tests.
+-        // 2. Linux
+-        //    `pty_pair` uses `libc::openpty`. https://github.com/rustdesk-org/wezterm/blob/80174f8009f41565f0fa8c66dab90d4f9211ae16/pty/src/unix.rs#L32
+-        //    We can also call the drop method first. https://github.com/rustdesk-org/wezterm/blob/80174f8009f41565f0fa8c66dab90d4f9211ae16/pty/src/unix.rs#L352
+-        //    The reader will get [13, 10] after dropping the `pty_pair`.
+-        // 3. macOS
+-        //    No stuck cases have been found so far, more testing is needed.
+-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+-        {
+-            self.pty_pair = None;
+-        }
+-
+-        // Wait for threads to finish
+-        // The reader thread should join before the writer thread on Windows.
+-        if let Some(reader_thread) = self.reader_thread.take() {
+-            let _ = reader_thread.join();
+-        }
+-
+-        // The read can read the last "\r\n" after the writer thread (not the child process) exits
+-        // on Linux in my tests.
+-        // But we still send "\r\n" to the writer thread and let the reader thread exit first for safety.
+-        if let Some(writer_thread) = self.writer_thread.take() {
+-            let _ = writer_thread.join();
+-        }
+-
+         if let Some(mut child) = self.child.take() {
+-            // Kill the process
+             let _ = child.kill();
+             add_to_reaper(child);
+         }
++        close_pty(self.pty_pair.take());
++
++        let until = Instant::now() + STOP_WAIT;
++        for t in [self.reader_thread.take(), self.writer_thread.take()].into_iter().flatten() {
++            while !t.is_finished() && Instant::now() < until {
++                thread::sleep(Duration::from_millis(5));
++            }
++            if t.is_finished() {
++                let _ = t.join();
++            } else {
++                log::debug!("A program in the background keeps the terminal open");
++            }
++        }
+     }
+ }
+ 
+@@ -1151,6 +1160,11 @@ impl TerminalServiceProxy {
+             return Ok(Some(response));
+         }
+ 
++        // Tether: one shell per connection, so one record and one line in the connection window.
++        if !service.sessions.is_empty() {
++            return Err(anyhow!("only one terminal per connection"));
++        }
++
+         // Windows with user_token: use helper process to run shell as the logged-in user
+         // This solves the ConPTY + CreateProcessAsUserW incompatibility issue where
+         // vim, Claude Code, and other TUI applications hang when ConPTY is created
+@@ -1264,70 +1278,7 @@ impl TerminalServiceProxy {
+         // Spawn reader thread
+         let terminal_id = open.terminal_id;
+         let reader_thread = thread::spawn(move || {
+-            let mut reader = reader;
+-            let mut buf = vec![0u8; 4096];
+-            let mut utf8_chunks = Utf8ChunkAccumulator::default();
+-            let mut drop_count: u64 = 0;
+-            // Initialize to > 5s ago so the first drop triggers a warning immediately.
+-            let mut last_drop_warn = Instant::now() - Duration::from_secs(6);
+-            loop {
+-                match reader.read(&mut buf) {
+-                    Ok(0) => {
+-                        // EOF
+-                        // This branch can be reached when the child process exits on macOS.
+-                        // But not on Linux and Windows in my tests.
+-                        if let Some(data) = utf8_chunks.finish() {
+-                            let _ = try_send_output(
+-                                &output_tx,
+-                                data,
+-                                terminal_id,
+-                                "",
+-                                &mut drop_count,
+-                                &mut last_drop_warn,
+-                            );
+-                        }
+-                        break;
+-                    }
+-                    Ok(n) => {
+-                        if exiting.load(Ordering::SeqCst) {
+-                            break;
+-                        }
+-                        let Some(data) = utf8_chunks.push_chunk(buf[..n].to_vec()) else {
+-                            continue;
+-                        };
+-                        // Use try_send to avoid blocking the reader thread when channel is full.
+-                        // During disconnect, the run loop (sp.ok()) stops and read_outputs() is
+-                        // no longer called, so the channel won't be drained. Blocking send would
+-                        // deadlock the reader thread in that case.
+-                        // Note: data produced during disconnect may be lost if channel fills up,
+-                        // since output_buffer is only updated in read_outputs(). The buffer will
+-                        // contain history from before the disconnect, not data produced after it.
+-                        if try_send_output(
+-                            &output_tx,
+-                            data,
+-                            terminal_id,
+-                            "",
+-                            &mut drop_count,
+-                            &mut last_drop_warn,
+-                        ) {
+-                            break;
+-                        }
+-                    }
+-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+-                        // This branch is not reached in my tests, but we still add `exiting` check to ensure we can exit.
+-                        if exiting.load(Ordering::SeqCst) {
+-                            break;
+-                        }
+-                        // For non-blocking I/O, sleep briefly
+-                        thread::sleep(Duration::from_millis(10));
+-                    }
+-                    Err(e) => {
+-                        log::error!("Terminal {} read error: {}", terminal_id, e);
+-                        break;
+-                    }
+-                }
+-            }
+-            log::debug!("Terminal {} reader thread exiting", terminal_id);
++            read_shell(reader, output_tx, exiting, terminal_id)
+         });
+ 
+         session.pty_pair = Some(pty_pair);
+@@ -1445,7 +1396,7 @@ impl TerminalServiceProxy {
+             &input_pipe_name,
+             PIPE_CONNECTION_TIMEOUT_MS,
+         )?;
+-        let mut output_pipe = wait_for_pipe_connection(
++        let output_pipe = wait_for_pipe_connection(
+             output_pipe_handle,
+             &output_pipe_name,
+             PIPE_CONNECTION_TIMEOUT_MS,
+@@ -1493,73 +1444,10 @@ impl TerminalServiceProxy {
+         });
+ 
+         // Spawn reader thread: reads from output pipe, sends to channel
+-        // Note: The output pipe was created with FILE_FLAG_OVERLAPPED for timeout support
+-        // during ConnectNamedPipe. However, once converted to a File handle, reads are
+-        // performed synchronously. The WouldBlock handling below is defensive but may
+-        // not be triggered in practice since File::read() blocks until data is available.
+         let exiting = session.exiting.clone();
+         let terminal_id = open.terminal_id;
+-        let reader_thread = thread::spawn(move || {
+-            let mut buf = vec![0u8; 4096];
+-            let mut utf8_chunks = Utf8ChunkAccumulator::default();
+-            let mut drop_count: u64 = 0;
+-            // Initialize to > 5s ago so the first drop triggers a warning immediately.
+-            let mut last_drop_warn = Instant::now() - Duration::from_secs(6);
+-            loop {
+-                match output_pipe.read(&mut buf) {
+-                    Ok(0) => {
+-                        if let Some(data) = utf8_chunks.finish() {
+-                            let _ = try_send_output(
+-                                &output_tx,
+-                                data,
+-                                terminal_id,
+-                                " (helper)",
+-                                &mut drop_count,
+-                                &mut last_drop_warn,
+-                            );
+-                        }
+-                        // EOF - helper process exited
+-                        log::debug!("Terminal {} helper output EOF", terminal_id);
+-                        break;
+-                    }
+-                    Ok(n) => {
+-                        if exiting.load(Ordering::SeqCst) {
+-                            break;
+-                        }
+-                        let Some(data) = utf8_chunks.push_chunk(buf[..n].to_vec()) else {
+-                            continue;
+-                        };
+-                        // Use try_send to avoid blocking the reader thread (same as direct PTY mode)
+-                        if try_send_output(
+-                            &output_tx,
+-                            data,
+-                            terminal_id,
+-                            " (helper)",
+-                            &mut drop_count,
+-                            &mut last_drop_warn,
+-                        ) {
+-                            break;
+-                        }
+-                    }
+-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+-                        // Defensive: WouldBlock is unlikely with synchronous File::read(),
+-                        // but handle it gracefully just in case.
+-                        if exiting.load(Ordering::SeqCst) {
+-                            break;
+-                        }
+-                        thread::sleep(Duration::from_millis(10));
+-                    }
+-                    Err(e) => {
+-                        log::error!("Terminal {} pipe read error: {}", terminal_id, e);
+-                        break;
+-                    }
+-                }
+-            }
+-            log::debug!(
+-                "Terminal {} reader thread (helper mode) exiting",
+-                terminal_id
+-            );
+-        });
++        let reader_thread =
++            thread::spawn(move || read_shell(output_pipe, output_tx, exiting, terminal_id));
+ 
+         // In helper mode, we don't have pty_pair or child - helper manages those
+         session.pty_pair = None;
+@@ -1625,8 +1513,9 @@ impl TerminalServiceProxy {
+                     // Helper mode: send resize command via message protocol
+                     if let Some(input_tx) = &session.input_tx {
+                         let msg = encode_resize_message(resize.rows as u16, resize.cols as u16);
+-                        if let Err(e) = input_tx.send(msg) {
+-                            log::error!("Failed to send resize to helper: {}", e);
++                        // Tether: never wait here; the next change brings the size.
++                        if let Err(e) = input_tx.try_send(msg) {
++                            log::warn!("Failed to send resize to helper: {}", e);
+                         }
+                     } else {
+                         log::warn!(
+@@ -1689,13 +1578,20 @@ impl TerminalServiceProxy {
+             };
+ 
+             if let Some((input_tx, msg)) = input {
+-                // Send outside the session lock; SyncSender::send can block when full.
+-                if let Err(e) = input_tx.send(msg) {
+-                    log::error!(
++                // Tether: never wait: this is the connection's own task, which also ends the session.
++                if let Err(e) = input_tx.try_send(msg) {
++                    log::warn!(
+                         "Failed to send data to terminal {}: {}",
+                         data.terminal_id,
+                         e
+                     );
++                    let mut response = TerminalResponse::new();
++                    response.set_error(TerminalError {
++                        terminal_id: data.terminal_id,
++                        message: INPUT_REFUSED.to_owned(),
++                        ..Default::default()
++                    });
++                    return Ok(Some(response));
+                 }
+             }
+         }
+@@ -1713,9 +1609,8 @@ impl TerminalServiceProxy {
+         // Always close and remove the terminal
+         if let Some(session_arc) = service.sessions.remove(&close.terminal_id) {
+             let mut session = session_arc.lock().unwrap();
+-            let exit_code = if let Some(mut child) = session.child.take() {
+-                child.kill()?;
+-                add_to_reaper(child);
++            let exit_code = if session.child.is_some() {
++                session.stop();
+                 -1 // -1 indicates forced termination
+             } else {
+                 0
+@@ -1841,7 +1736,8 @@ impl TerminalServiceProxy {
+         response
+     }
+ 
+-    pub fn read_outputs(&self) -> Vec<TerminalResponse> {
++    /// Tether: at most `max` pieces of output; the end is told after the last one.
++    pub fn read_outputs(&self, max: usize) -> Vec<TerminalResponse> {
+         let service = match get_service(&self.service_id) {
+             Some(s) => s,
+             None => {
+@@ -1865,41 +1761,6 @@ impl TerminalServiceProxy {
+         // Process each session with its own lock
+         for (terminal_id, session_arc) in sessions {
+             if let Ok(mut session) = session_arc.try_lock() {
+-                // Check if the session has ended (reader thread finished or child exited).
+-                // On Linux, the PTY reader thread may not return EOF when the shell exits
+-                // (the cloned master fd keeps the read side open), so we also poll the child
+-                // process via try_wait() as a fallback detection mechanism.
+-                let mut should_send_closed = false;
+-                if !session.closed_message_sent {
+-                    if let Some(thread) = &session.reader_thread {
+-                        if thread.is_finished() {
+-                            should_send_closed = true;
+-                        }
+-                    }
+-                    if !should_send_closed {
+-                        if let Some(child) = &mut session.child {
+-                            match child.try_wait() {
+-                                Ok(Some(_)) => {
+-                                    should_send_closed = true;
+-                                }
+-                                Ok(None) => {} // still running
+-                                Err(e) => {
+-                                    log::warn!("Terminal {} child wait error: {}", terminal_id, e);
+-                                }
+-                            }
+-                        }
+-                    }
+-                    if should_send_closed {
+-                        session.closed_message_sent = true;
+-                    }
+-                }
+-                // It's Ok to put the closed message here.
+-                // Because the `reader_thread` is joined in `stop()`,
+-                // and `stop()` is called before the session is dropped.
+-                if should_send_closed {
+-                    closed_terminals.push(terminal_id);
+-                }
+-
+                 // Always drain the output channel regardless of session state.
+                 // When Active: data is sent to client. When Closed (within the same
+                 // connection): data is buffered in output_buffer for reconnection replay.
+@@ -1908,13 +1769,38 @@ impl TerminalServiceProxy {
+                 let mut has_activity = false;
+                 let mut received_data = Vec::new();
+                 if let Some(output_rx) = &session.output_rx {
+-                    // Try to read all available data
+-                    while let Ok(data) = output_rx.try_recv() {
++                    while received_data.len() < max {
++                        let Ok(data) = output_rx.try_recv() else {
++                            break;
++                        };
+                         has_activity = true;
+                         received_data.push(data);
+                     }
+                 }
+ 
++                // The shell has ended. A Windows console stays open until it is closed, so its
++                // reader would never end.
++                if session.ended.is_none() {
++                    if let Some(child) = &mut session.child {
++                        if let Ok(Some(status)) = child.try_wait() {
++                            session.ended = Some((Instant::now(), status.exit_code() as i32));
++                            close_pty(session.pty_pair.take());
++                        }
++                    }
++                }
++                // Read before the look at the channel: the last output is in there by then.
++                let read_all = session.reader_thread.as_ref().map_or(true, |t| t.is_finished())
++                    || session.ended.is_some_and(|(at, _)| at.elapsed() > LAST_OUTPUT_WAIT);
++                if read_all && received_data.len() < max && !session.closed_message_sent {
++                    match session.output_rx.as_ref().map(|rx| rx.try_recv()) {
++                        Some(Ok(data)) => received_data.push(data),
++                        _ => {
++                            session.closed_message_sent = true;
++                            closed_terminals.push(terminal_id);
++                        }
++                    }
++                }
++
+                 // Update buffer (always buffer for reconnection support)
+                 for data in &received_data {
+                     session.output_buffer.append(data);
+@@ -2034,14 +1920,8 @@ impl TerminalServiceProxy {
+                     if let Some(session_arc) = sessions.remove(&terminal_id) {
+                         service.lock().unwrap().sessions.remove(&terminal_id);
+                         let mut session = session_arc.lock().unwrap();
+-                        // Take the child and add to zombie reaper
+-                        if let Some(mut child) = session.child.take() {
+-                            // Try to get exit code if available
+-                            if let Ok(Some(status)) = child.try_wait() {
+-                                exit_code = status.exit_code() as i32;
+-                            }
+-                            add_to_reaper(child);
+-                        }
++                        exit_code = session.ended.map_or(0, |(_, code)| code);
++                        session.stop();
+                     }
+                 } else {
+                     // For persistent sessions, clear the child reference and remove the session
+@@ -2146,3 +2026,302 @@ mod tests {
+         assert_eq!(buffer.get_recent(4), b"TAIL");
+     }
+ }
++
++/// Tether: real shells, as the connection starts them. Windows: in this process (full rights) and
++/// through the helper process (the signed-in user), here with this process's own account.
++#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
++mod shell_tests {
++    use super::*;
++
++    const ID: i32 = 1;
++
++    #[cfg(windows)]
++    fn own_token() -> UserToken {
++        use windows::Win32::{Foundation::HANDLE, Security::TOKEN_ALL_ACCESS, System::Threading::{GetCurrentProcess, OpenProcessToken}};
++        let mut token = HANDLE::default();
++        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token).unwrap() };
++        UserToken::new(token.0 as usize)
++    }
++
++    fn accounts() -> Vec<Option<UserToken>> {
++        #[cfg(windows)]
++        return vec![None, Some(own_token())];
++        #[cfg(not(windows))]
++        vec![None]
++    }
++
++    struct Shell {
++        id: String,
++        token: Option<UserToken>,
++        shown: Vec<u8>,
++    }
++
++    impl Shell {
++        fn proxy(&self) -> TerminalServiceProxy {
++            TerminalServiceProxy::new(self.id.clone(), Some(false), self.token)
++        }
++
++        fn act(&self, f: impl FnOnce(&mut TerminalAction)) -> Option<TerminalResponse> {
++            let mut a = TerminalAction::new();
++            f(&mut a);
++            self.proxy().handle_action(&a).unwrap()
++        }
++
++        /// Without a program in it.
++        fn empty(token: Option<UserToken>) -> Self {
++            let id = generate_service_id();
++            get_or_create_service(id.clone(), false, token.is_some()).unwrap();
++            Shell { id, token, shown: vec![] }
++        }
++
++        fn open(token: Option<UserToken>) -> Self {
++            let s = Self::empty(token);
++            let r = s.act(|a| a.set_open(OpenTerminal { terminal_id: ID, rows: 30, cols: 120, ..Default::default() })).unwrap();
++            assert!(r.opened().success);
++            s
++        }
++
++        fn insert(&self, session: TerminalSession) {
++            get_service(&self.id).unwrap().lock().unwrap().sessions.insert(ID, Arc::new(Mutex::new(session)));
++        }
++
++        fn line(&self, line: &str) {
++            let data = format!("{line}\r").into_bytes().into();
++            assert!(self.act(|a| a.set_data(TerminalData { terminal_id: ID, data, ..Default::default() })).is_none());
++        }
++
++        /// Reads until `f` finds something in all that was shown.
++        fn until<T>(&mut self, what: &str, f: impl Fn(&str) -> Option<T>) -> T {
++            let end = Instant::now() + Duration::from_secs(60);
++            while Instant::now() < end {
++                for r in self.proxy().read_outputs(MAX_UNSENT) {
++                    if r.has_data() {
++                        self.shown.extend(content(&r));
++                    }
++                }
++                if let Some(t) = f(&String::from_utf8_lossy(&self.shown)) {
++                    return t;
++                }
++                thread::sleep(Duration::from_millis(20));
++            }
++            panic!("{what}: {}", String::from_utf8_lossy(&self.shown));
++        }
++
++        /// The shell's process id, once it takes commands.
++        fn pid(&mut self) -> u32 {
++            self.line(if cfg!(windows) { "\"pid=\" + $PID + \";\"" } else { "echo pid=$$\\;" });
++            self.until("the shell answers", |t| t.rsplit("pid=").find_map(|p| p.split_once(';')?.0.parse().ok()))
++        }
++
++        fn stop(self, what: &str) {
++            let start = Instant::now();
++            remove_service(&self.id);
++            assert!(start.elapsed() < Duration::from_secs(2), "{what}: {:?}", start.elapsed());
++        }
++    }
++
++    fn content(r: &TerminalResponse) -> Vec<u8> {
++        let d = r.data();
++        if d.compressed { compress::decompress(&d.data) } else { d.data.to_vec() }
++    }
++
++    fn runs(pid: u32) -> bool {
++        #[cfg(windows)]
++        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output();
++        #[cfg(not(windows))]
++        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output();
++        let out = String::from_utf8_lossy(&out.unwrap().stdout).into_owned();
++        if cfg!(windows) { out.contains(&format!(" {pid} ")) } else { !out.trim().is_empty() && !out.contains('Z') }
++    }
++
++    fn gone(pid: u32, what: &str) {
++        let end = Instant::now() + Duration::from_secs(2);
++        while runs(pid) {
++            assert!(Instant::now() < end, "{what}: still runs");
++        }
++    }
++
++    #[test]
++    fn the_end_ends_a_silent_program_and_an_endless_one() {
++        let (silent, endless) = if cfg!(windows) {
++            ("Start-Sleep 600", "while (1) { 'x' * 100 }")
++        } else {
++            ("sleep 600", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done")
++        };
++        for token in accounts() {
++            for (what, line) in [("silent", silent), ("endless", endless)] {
++                let what = format!("{what} {token:?}");
++                let mut s = Shell::open(token);
++                let pid = s.pid();
++                assert!(runs(pid));
++                s.line(line);
++                thread::sleep(Duration::from_millis(500));
++                s.stop(&what);
++                gone(pid, &what);
++            }
++        }
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn a_program_in_the_background_does_not_hold_the_end() {
++        let mut s = Shell::open(None);
++        let pid = s.pid();
++        s.line("nohup sleep 20 &");
++        thread::sleep(Duration::from_millis(500));
++        s.stop("a program in the background");
++        gone(pid, "the shell");
++    }
++
++    /// `exit`: the last output comes first, then the end, and a new shell may start.
++    #[test]
++    fn a_shell_that_ends_by_itself_is_told_after_its_last_output() {
++        for token in accounts() {
++            let mut s = Shell::open(token);
++            s.pid();
++            s.line(if cfg!(windows) { "'la' + 'st'; exit" } else { "echo la''st; exit" });
++            let end = Instant::now() + Duration::from_secs(10);
++            'read: loop {
++                assert!(Instant::now() < end, "{token:?}: no end: {}", String::from_utf8_lossy(&s.shown));
++                for r in s.proxy().read_outputs(1) {
++                    if r.has_closed() {
++                        break 'read;
++                    }
++                    s.shown.extend(content(&r));
++                }
++                thread::sleep(Duration::from_millis(5));
++            }
++            let shown = String::from_utf8_lossy(&s.shown).into_owned();
++            assert!(shown.contains("last"), "{token:?}: {shown}");
++            let r = s.act(|a| a.set_open(OpenTerminal { terminal_id: 2, rows: 30, cols: 120, ..Default::default() }));
++            assert!(r.unwrap().opened().success);
++            s.stop("the second one");
++        }
++    }
++
++    #[test]
++    fn one_shell_per_connection() {
++        let s = Shell::open(None);
++        let mut a = TerminalAction::new();
++        a.set_open(OpenTerminal { terminal_id: 2, rows: 30, cols: 120, ..Default::default() });
++        assert!(s.proxy().handle_action(&a).is_err());
++        s.stop("one shell");
++    }
++
++    /// Nothing takes the input any more: the connection is told and goes on.
++    #[test]
++    fn a_full_input_queue_never_waits() {
++        let s = Shell::empty(None);
++        let mut session = TerminalSession::new(ID, 30, 120);
++        let (input_tx, _input_rx) = mpsc::sync_channel(1);
++        session.input_tx = Some(input_tx);
++        #[cfg(windows)]
++        {
++            session.is_helper_mode = true;
++        }
++        s.insert(session);
++        let start = Instant::now();
++        let data = || TerminalData { terminal_id: ID, data: b"x".to_vec().into(), ..Default::default() };
++        assert!(s.act(|a| a.set_data(data())).is_none());
++        assert_eq!(s.act(|a| a.set_data(data())).unwrap().error().message, INPUT_REFUSED);
++        assert!(s.act(|a| a.set_resize(ResizeTerminal { terminal_id: ID, rows: 40, cols: 100, ..Default::default() })).is_none());
++        s.stop("a full queue");
++        assert!(start.elapsed() < Duration::from_secs(1));
++    }
++
++    /// Writes `left` numbered lines of 100 bytes.
++    struct Lines {
++        next: usize,
++        left: usize,
++        rest: Vec<u8>,
++    }
++    impl Read for Lines {
++        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++            if self.rest.is_empty() && self.left > 0 {
++                self.rest = format!("{:099}\n", self.next).into_bytes();
++                (self.next, self.left) = (self.next + 1, self.left - 1);
++            }
++            let n = self.rest.len().min(buf.len());
++            buf[..n].copy_from_slice(&self.rest[..n]);
++            self.rest.drain(..n);
++            Ok(n)
++        }
++    }
++
++    /// A connection that sends slowly gets everything, and little waits for it.
++    #[test]
++    fn much_output_arrives_complete_with_little_memory() {
++        const LINES: usize = 500_000; // 50 MB
++        let id = generate_service_id();
++        let svc = new(id.clone(), false, None);
++        let (tx, mut rx) = hbb_common::tokio::sync::mpsc::unbounded_channel();
++        let conn = ConnInner::new(1, Some(tx), None);
++        svc.on_subscribe(conn);
++        let mut session = TerminalSession::new(ID, 30, 120);
++        let (output_tx, output_rx) = mpsc::sync_channel(CHANNEL_BUFFER_SIZE);
++        let exiting = session.exiting.clone();
++        // In pieces as a terminal gives them.
++        let lines = std::io::BufReader::with_capacity(4000, Lines { next: 0, left: LINES, rest: vec![] });
++        session.reader_thread = Some(thread::spawn(move || read_shell(Whole(lines), output_tx, exiting, ID)));
++        session.output_rx = Some(output_rx);
++        session.state = SessionState::Active { pending_buffer: None, sigwinch: SigwinchPhase::Idle };
++        get_service(&id).unwrap().lock().unwrap().sessions.insert(ID, Arc::new(Mutex::new(session)));
++
++        let (mut got, mut most, mut n) = (0usize, 0, 0usize);
++        let mut line = Vec::new();
++        'all: loop {
++            let (_, msg) = rx.blocking_recv().expect("the end is told first");
++            n += 1;
++            if n % 200 == 0 {
++                thread::sleep(Duration::from_millis(40)); // the line is slow at times
++            }
++            most = most.max(rx.len());
++            let r = msg.terminal_response();
++            if r.has_closed() {
++                break 'all;
++            }
++            for b in content(r) {
++                line.push(b);
++                if b == b'\n' {
++                    assert_eq!(String::from_utf8_lossy(&line), format!("{got:099}\n"));
++                    line.clear();
++                    got += 1;
++                }
++            }
++        }
++        svc.join();
++        assert_eq!(got, LINES);
++        assert!(most <= MAX_UNSENT, "{most} messages waited");
++    }
++
++    /// Reads as much as fits.
++    struct Whole<R>(R);
++    impl<R: Read> Read for Whole<R> {
++        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++            let mut n = 0;
++            while n < buf.len() {
++                match self.0.read(&mut buf[n..])? {
++                    0 => break,
++                    m => n += m,
++                }
++            }
++            Ok(n)
++        }
++    }
++
++    /// The same with a real shell: every line of its output is there.
++    #[test]
++    fn a_real_shell_loses_no_line() {
++        for token in accounts() {
++            let mut s = Shell::open(token);
++            s.pid();
++            s.shown.clear();
++            s.line(if cfg!(windows) { "1..3000 | % { \"n$_;\" }; 'en' + 'd'" } else { "i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo \"n$i;\"; done; echo en''d" });
++            s.until("the end", |t| t.contains("end").then_some(()));
++            let shown = String::from_utf8_lossy(&s.shown).into_owned();
++            let missing: Vec<_> = (1..=3000).filter(|i| !shown.contains(&format!("n{i};"))).take(5).collect();
++            assert!(missing.is_empty(), "{token:?}: {missing:?}");
++            s.stop("after much output");
++        }
++    }
++}
 diff --git a/src/server/video_qos.rs b/src/server/video_qos.rs
 index 96ffa63..bbb6a6c 100644
 --- a/src/server/video_qos.rs
