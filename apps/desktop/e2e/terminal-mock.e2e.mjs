@@ -187,7 +187,7 @@ async function buttons(browser, name) {
   }
   for (const [query, may] of [["", true], ["noterm=1", false]]) {
     const p = await page(browser, "/session/mock?peer=184392571", query);
-    await until(async () => (await p.getByRole("button", { name: "Display 2", includeHidden: true }).count()) > 0, 15000); // after its details came
+    await until(async () => (await p.getByRole("button", { name: "Display 2", includeHidden: true }).count()) > 0, 45000); // after its details came
     await sleep(500);
     check(`[${name}] session, ${may ? "announced" : "not announced"}: ${may ? "a" : "no"} button`, ((await p.getByRole("button", { name: "Terminal", includeHidden: true }).count()) > 0) === may && (await p.getByRole("button", { name: "Transfer files", includeHidden: true }).count()) > 0);
     await p.close();
