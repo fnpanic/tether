@@ -14,7 +14,9 @@
   pick another one (**Change…**, **Use default**) unless policy locks it, and shows the recording mode,
   upload target and retention that policy sets.
 - **File names** read `2026-11-05_14-03-22_<device name>_<ID>.webm` (start date and time, the remote
-  device's name, its Tether ID). A second monitor adds `_display1`. They are standard WebM (VP8/VP9/AV1)
+  device's name, its Tether ID). The second monitor adds `_display1`: each monitor that is shown while a
+  recording runs has a file of its own, also in a [second window](getting-started.md#two-monitors). Only monitors that the
+  remote computer lists are recorded. They are standard WebM (VP8/VP9/AV1)
   or MP4 (H.264/H.265) files that any player opens. Files from older versions keep the core's name
   `outgoing_<ID>_<time>_display0_<codec>.webm` and are listed too.
 - **During recording** the session shows a red "● REC 00:42" pill at the top left and the camera button
