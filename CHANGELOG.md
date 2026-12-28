@@ -65,6 +65,12 @@ The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes s
 - File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
 - Nothing new is on by itself: camera, terminal, privacy mode and TCP tunnels stay refused.
 
+Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
+(372; `protected_directory_enforces_creator_permissions` fails there as before); `disconnect-e2e`, `connect-once-e2e`,
+`cm-window-e2e`, `keyboard-e2e`, `access-e2e`, `key-change-e2e` and `keyrot-e2e`; with 0.8.0 in both directions password, Accept,
+reconnect and file transfer; a clean checkout gives the same `vendor/`. Not checked yet: the Mac, the Windows service and
+update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.0, and speed.
+
 #### Source code
 - The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
