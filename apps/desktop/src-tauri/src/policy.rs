@@ -278,8 +278,8 @@ fn apply(bundle: Option<Bundle>) -> bool {
     // Servers first: apply_direct points STUN at every server.
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
-    if changed && !eff.rejected.is_empty() {
-        log::warn!("policy rules not applied: {}", eff.rejected.join("; "));
+    if changed {
+        log_rejected(&eff);
     }
     let group = eff.group.clone();
     st.eff = eff;
@@ -297,6 +297,12 @@ fn apply(bundle: Option<Bundle>) -> bool {
         crate::app::emit("policy", state_json());
     }
     changed
+}
+
+fn log_rejected(eff: &Effective) {
+    if !eff.rejected.is_empty() {
+        log::warn!("policy rules not applied: {}", eff.rejected.join("; "));
+    }
 }
 
 /// `security.user-settings`, which a group can turn off but not on: the uuid that selects the group
@@ -703,6 +709,13 @@ pub fn start(ui: bool) {
     IS_UI.store(ui, Ordering::Relaxed);
     #[cfg(windows)]
     store_service_uuid();
+    // `init` applied the policy before this process had a log: what it left out is named now.
+    std::thread::spawn(|| {
+        let no_log = || log::max_level() == log::LevelFilter::Off;
+        (0..100).take_while(|_| no_log()).for_each(|_| std::thread::sleep(Duration::from_millis(100)));
+        machine_layer();
+        log_rejected(&effective());
+    });
     let mut uuid_asked = false;
     let (mut failed, mut full) = (0, None::<Instant>);
     std::thread::spawn(move || loop {

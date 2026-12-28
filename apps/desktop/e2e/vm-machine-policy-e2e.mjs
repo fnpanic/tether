@@ -45,7 +45,6 @@ await test(async () => {
   check("one wrong rule: the technician gets no files", r.files !== "files", r.files);
   check("one wrong rule: the rules beside it are locked in the window, the wrong one is not", r.locked("permission.file-transfer") && r.locked("permission.restart") && !r.locked("connect.outgoing"));
   check("one wrong rule: the service's log names it", /machine policy: rule "connect\.outgoing" left out: unknown variant `of`/.test(r.log), r.log);
-  // Open: policy::init applies the policy before the log exists, and a later apply without a change says nothing.
   check("a rule nobody knows: the service's log names it", /not applied: .*no\.such\.rule/.test(r.log), r.log);
   await getsIn(T, V, "one wrong rule: a session still opens");
   r = await with_({ ...WRONG, "connect.outgoing": { state: "off" } });
