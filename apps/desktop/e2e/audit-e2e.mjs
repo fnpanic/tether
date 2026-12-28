@@ -39,6 +39,7 @@ const button = (p, ...names) => p.evaluate((n) => [...document.querySelectorAll(
 /** The way out of a session window: the toolbar's red button, or the X while there is no picture. */
 const leave = (p) => button(p, "Disconnect", "Close");
 const focused = (p) => T.call(p, "plugin:window|is_focused");
+const quiet = (p) => p.evaluate(() => location.hash.includes("&quiet=1"));
 const gone = (find) => until("the window to close", () => !find(), 15000).then(() => true, () => false);
 
 /** The computer's monitoring agent: enrolled with a token that names the customer, one report. */
@@ -198,7 +199,7 @@ async function main() {
   check("the program stayed for the note", true, `asked ${asked} times, ${Date.now() - t3} ms`);
   relay.before = async () => {};
   await until("its form", async () => (await says(n3)).includes("has ended"));
-  check("nothing else is in use: the note window has the focus", await until("the focus", () => focused(n3), 5000).catch(() => false));
+  check("nothing else is in use: the note window has the focus", await until("the focus", () => focused(n3), 5000).catch(() => false) && !await quiet(n3));
   await button(n3, "Close without a note");
   check("closed without a note: the program ends by itself", await until("the end", async () => !(await T.runs()), 20000).then(() => true, () => false));
 
@@ -266,8 +267,9 @@ async function main() {
   const n4 = await until("the note window", () => noteOf(H), 20000);
   await until("its form", async () => (await says(n4)).includes("has ended"));
   await sleep(2000);
-  const has = [await T.call(n4, "plugin:window|is_visible"), await focused(n4), await focused(five)];
-  check("the note window is there and leaves the focus to the session in use", has.join() === "true,false,true", has.join());
+  // On the hidden desktop no new window takes the focus from another, so the program's own decision is checked too.
+  const has = [await T.call(n4, "plugin:window|is_visible"), await focused(n4), await focused(five), await quiet(n4)];
+  check("the note window is there and leaves the focus to the session in use", has.join() === "true,false,true,true", has.join());
   await button(n4, "Close without a note");
   await gone(() => noteOf(H));
 
