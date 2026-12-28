@@ -12,6 +12,15 @@ export function mouseMask(type: number, domButton: number): number {
   return type | (buttonBits(domButton) << 3);
 }
 
+/**
+ * A mouse position (one axis) on the remote desktop. `start`, `size`: the picture in this window; `from`, `length`: its
+ * monitor there. At the picture's edge rounding must not reach the monitor beside it; a drag goes on beyond the edge.
+ */
+export function remotePos(at: number, start: number, size: number, from: number, length: number): number {
+  const v = Math.round(from + ((at - start) / size) * length);
+  return at > start - 1 && at < start + size + 1 ? Math.min(Math.max(v, from), from + length - 1) : v;
+}
+
 const LINE_PX = 40;
 const STEP_PX = 100;
 

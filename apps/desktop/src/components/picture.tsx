@@ -6,7 +6,7 @@ import { inTauri, invoke, subscribe } from "../lib/ipc";
 import { t } from "../lib/lang";
 import { CODEC, FPS_MAX, Pace, VideoPipeline, watchdog, watchNative, WATCH0, type VideoStats } from "../lib/video";
 import { loadSharpen, saveSharpen, type SharpenMode } from "../lib/sharpen";
-import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey } from "../lib/input";
+import { mouseMask, MOUSE, wheelSteps, lockModes, remoteKey, remotePos } from "../lib/input";
 
 export interface Display {
   x: number;
@@ -172,9 +172,7 @@ export function usePictureInput(
     const c = canvasRef.current!;
     const r = c.getBoundingClientRect();
     const d = displayRef.current;
-    const x = d.x + ((e.clientX - r.left) / r.width) * d.width;
-    const y = d.y + ((e.clientY - r.top) / r.height) * d.height;
-    return { x: Math.round(x), y: Math.round(y) };
+    return { x: remotePos(e.clientX, r.left, r.width, d.x, d.width), y: remotePos(e.clientY, r.top, r.height, d.y, d.height) };
   }, []);
 
   /** Buttons held on the remote computer, by pointer, and where that pointer was last. */

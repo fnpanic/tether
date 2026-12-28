@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lockModes, mouseMask, MOUSE, remoteKey, wheelSteps } from "./input";
+import { lockModes, mouseMask, MOUSE, remoteKey, remotePos, wheelSteps } from "./input";
 import { formatId } from "./ipc";
 
 describe("remoteKey (keyboard local to the session toolbar)", () => {
@@ -32,6 +32,20 @@ describe("remoteKey (keyboard local to the session toolbar)", () => {
   });
 });
 import { parsePacket, renderSize, widenTo } from "./video";
+
+describe("remotePos", () => {
+  it("stays on its monitor at the picture's edges", () => {
+    // Shown twice as large; the picture starts between two pixels.
+    expect(remotePos(2559, 0, 2560, 0, 1280)).toBe(1279);
+    expect(remotePos(48, 48.6, 600, -900, 900)).toBe(-900);
+    expect(remotePos(648.9, 48.6, 600, -900, 900)).toBe(-1);
+    expect(remotePos(348.6, 48.6, 600, -900, 900)).toBe(-450);
+  });
+  it("a drag goes on beyond the picture", () => {
+    expect(remotePos(-100, 0, 640, 0, 1280)).toBe(-200);
+    expect(remotePos(740, 0, 640, 0, 1280)).toBe(1480);
+  });
+});
 
 describe("input encoding", () => {
   it("encodes buttons as type | bits << 3", () => {
