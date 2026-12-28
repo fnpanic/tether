@@ -195,6 +195,7 @@ const APPS = {
           ["terminal-lost", "session", terminal, { act: async (p) => { await shell(p); await m({ type: "error", text: "Reset by the peer" })(p); } }],
           ["terminal-refused", "session", terminal, { act: async (p) => { await shell(p); await m({ type: "error", title: "Login Error", text: "You may not open a terminal on this computer. Ask your administrator." })(p); } }],
           ["session", "session", session()],
+          ["session-second", "session", `/?monitors=3#/session/mock/2${tr("", "?lang=de")}`],
           ["session-keyboard", "session", session(), { act: (p) => btn(p, tr("Keyboard", "Tastatur")) }],
           ["session-options", "session", session(), { act: (p) => btn(p, tr("Session options", "Sitzungsoptionen")) }],
           ["session-blocked", "session", session(), { act: async (p) => { await emitMock("session", "block_input", { on: true })(p); await emitMock("session", "permission", { name: "audio", value: false })(p); await btn(p, tr("Session options", "Sitzungsoptionen")); } }],

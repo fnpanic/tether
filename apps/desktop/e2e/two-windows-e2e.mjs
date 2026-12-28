@@ -3,7 +3,8 @@
 // the last one once more. The computer refuses that number (its log says so, which shows what was asked for), so the second
 // window stays without a picture; everything else is real. Pictures from two monitors: docs/performance.md. Takes 4 minutes.
 //   node e2e/two-windows-e2e.mjs
-// Env: as in real-programs.mjs.
+// Env: as in real-programs.mjs; TECH_EXE has to write log files, which a debug build only does when it is made with
+// `npx tauri build --debug … -- --config profile.dev.package.hbb_common.debug-assertions=false`.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, open, picture, put, putPolicy, relayGap, says, setUp, signed, sleep, T, test, typePassword, until } from "./real-programs.mjs";
