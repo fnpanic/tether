@@ -29,7 +29,8 @@ function keyHolder(ask) {
 /** An authenticator app: a code not used before, once the service takes it. */
 async function code(who) {
   const step = () => Math.floor(Date.now() / 30_000);
-  who.step = Math.max(who.step + 1, step() - 1);
+  // The previous period's code saves waiting, but not within the last 10 s: it could be too old on arrival.
+  who.step = Math.max(who.step + 1, Math.floor((Date.now() + 10_000) / 30_000) - 1);
   while (who.step > step() + 1) await sleep(200);
   const bits = [...who.secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
   const raw = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
