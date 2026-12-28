@@ -220,7 +220,8 @@ async function main() {
   // 4. Click-to-accept: the request restores the window, Accept minimizes it.
   await ipc(cm, "plugin:window|minimize", { label: "cm" });
   killAll("-and $_.CommandLine -like '*--connect*'");
-  await until("session gone", async () => !(await text(cm)).includes("Session active"), 30000);
+  // A killed program says nothing: over a direct (UDP) connection the host notices after 30 to 31 s without data.
+  await until("session gone", async () => !(await text(cm)).includes("Session active"), 45000);
   const back = await until("main back on the taskbar", () => {
     const x = win32(MAIN);
     return x?.visible ? x : null;
