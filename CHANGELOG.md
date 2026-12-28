@@ -54,6 +54,22 @@ Update the relays first, then Tether Manage, then the apps.
   same source is refused ([docs/release-checks.md](docs/release-checks.md#malware-scanners)).
 - `node scripts/release-files.mjs version <x.y.z>` sets the version in all 14 places, and the check on GitHub compares all.
 
+#### Upstream RustDesk 1.5.5
+The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes stays: [docs/upstream.md](docs/upstream.md).
+- The controlled computer waits up to 10 seconds for the last message to arrive, so the reason for a disconnect, also
+  by the access list, gets through on slow connections; the session itself ends at once.
+- Windows: the navigation, Windows and menu keys also work in VM consoles and games.
+- Mac: the service accepts settings only from the program that runs as this user's Tether, and Tether's own channel only
+  the same program (installed app).
+- File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
+- Nothing new is on by itself: camera, terminal, privacy mode and TCP tunnels stay refused.
+
+Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
+(372; `protected_directory_enforces_creator_permissions` fails there as before); `disconnect-e2e`, `connect-once-e2e`,
+`cm-window-e2e`, `keyboard-e2e`, `access-e2e`, `key-change-e2e` and `keyrot-e2e`; with 0.8.0 in both directions password, Accept,
+reconnect and file transfer; a clean checkout gives the same `vendor/`. Not checked yet: the Mac, the Windows service and
+update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.0, and speed.
+
 #### Source code
 - The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the

@@ -2,6 +2,7 @@
 //! The service answers for the whole PC, so changes and secrets need an administrator there.
 
 use super::{Data, PASSWORD_ADMIN, PASSWORD_LOCKED};
+use base::config::keys::IPC_PRESERVED_KEYS;
 use hbb_common::config::{self, Config, Socks5Server};
 use std::collections::HashMap;
 
@@ -107,6 +108,10 @@ pub(super) fn merge_options(
         if incoming.get(key).is_some_and(|v| v == MARKER) {
             keep(current, &mut incoming, key);
         }
+    }
+    // The host's own record of a display change: never sent to a window, so never missing by its wish.
+    for key in IPC_PRESERVED_KEYS {
+        keep(current, &mut incoming, key);
     }
     if privileged {
         return (incoming, false);
@@ -300,6 +305,20 @@ mod tests {
                 merge_options(&current, own, false, false),
                 (current, false)
             );
+        }
+    }
+
+    #[test]
+    fn the_hosts_display_record_is_no_change_by_the_user() {
+        let host = map(&[("reg_recovery", "record"), ("audio-input", "a")]);
+        // The answer to a window leaves it out (`remove_preserved_keys`).
+        for shown in [map(&[("audio-input", "a")]), map(&[("audio-input", "a"), ("reg_recovery", "x")])] {
+            for (privileged, may_change) in [(false, false), (false, true), (true, false)] {
+                assert_eq!(
+                    merge_options(&host, shown.clone(), privileged, may_change),
+                    (host.clone(), false)
+                );
+            }
         }
     }
 
