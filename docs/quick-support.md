@@ -9,7 +9,7 @@ It runs the same RustDesk core as the technician app (`vendor/rustdesk`, Tauri b
 `src/tauri_ui`) with a different, minimal UI. It only receives sessions
 (`HARD_SETTINGS["conn-type"]="incoming"`, `disable-installation=Y`) and never connects out.
 It refuses a camera view and a remote terminal (`enable-camera` and `enable-terminal` forced to
-`N` in `security.rs`, as in the technician app).
+`N` in `security.rs`), also when a policy allows terminals and the technician has the right.
 
 ## How customers use it
 

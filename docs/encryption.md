@@ -306,6 +306,10 @@ and the Accept click are all things a MITM can pass through, and it learns the `
 [access list](#7-what-each-side-knows-about-the-other) (from 1.0) cannot be passed through: a host set to "Only listed staff"
 refuses the MITM. The viewer is not protected by it: a MITM can still pretend to be the host towards the technician.
 
+**Windows administrator for a terminal** (1.0): name and password go to the host as they are, inside the encrypted session, because
+Windows has to check them. A MITM of a **first** connection would read them, so compare the fingerprint before you type them at a
+computer this Tether has not connected to before.
+
 ## 7. What each side knows about the other
 
 - The viewer verifies the host (sections 3 and 5) but only as far as hbbs vouches for the host's

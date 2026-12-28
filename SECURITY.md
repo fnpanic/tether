@@ -45,7 +45,7 @@ is left.
 | Actor | Can | Cannot (mitigation) | Residual risk |
 | --- | --- | --- | --- |
 | Remote attacker (internet, knows or guesses an ID) | Request sessions; try passwords; flood rendezvous | Get in without password/Accept; guess the 50-bit one-time password (per-IP throttling and blocking, rotation after 10 wrong attempts, [Authentication](#authentication)); downgrade to plaintext (refused on both sides) | Weak permanent passwords if policy allows them; social engineering of the Accept click; the viewer's ID and name in the prompt are self-reported |
-| Malicious technician (legitimate session) | Everything the session permissions allow, as the logged-in user | Click or type into Tether's own windows (`own_ui_guard`); read or change Tether's config/install folders via file transfer; use Tether's own recorder without the host user's consent; change host settings remotely (this build has no remote path for that); open the camera view or the remote terminal (`enable-camera`, `enable-terminal` forced `N`) | Full control of the OS as that user by design: start programs (a command prompt included), files outside the guarded folders, admin rights if UAC is approved. Windows Mouse Keys and the On-Screen Keyboard still reach a Tether window ([below](#tethers-own-windows-are-for-the-local-user-only-056), W18). Recording with any other tool (screen recorder, modified viewer) is not prevented: the consent gate is enforced by the honest viewer. Where the host's policy `health.agent` is `on-request` or `install` and Tether's service runs, the session (any approval, control on) can have the organisation's signed health monitoring agent installed as a LocalSystem service even when the signed-in user is no administrator, or removed; visible in the connection window and the session audit log, blocked by machine policy `manual` ([Device status](#device-status-health-reports)) |
+| Malicious technician (legitimate session) | Everything the session permissions allow, as the logged-in user | Click or type into Tether's own windows (`own_ui_guard`); read or change Tether's config/install folders via file transfer; use Tether's own recorder without the host user's consent; change host settings remotely (this build has no remote path for that); open the camera view (`enable-camera` forced `N`); open a terminal without the signed right, or where the policy does not allow it ([Terminal](#terminal-10)) | Full control of the OS as that user by design: start programs (a command prompt included), files outside the guarded folders, admin rights if UAC is approved. Windows Mouse Keys and the On-Screen Keyboard still reach a Tether window ([below](#tethers-own-windows-are-for-the-local-user-only-056), W18). Recording with any other tool (screen recorder, modified viewer) is not prevented: the consent gate is enforced by the honest viewer. Where the host's policy `health.agent` is `on-request` or `install` and Tether's service runs, the session (any approval, control on) can have the organisation's signed health monitoring agent installed as a LocalSystem service even when the signed-in user is no administrator, or removed; visible in the connection window and the session audit log, blocked by machine policy `manual` ([Device status](#device-status-health-reports)) |
 | Malicious customer (host side) | Show fake content; record their own screen; keep what the technician sends (files, clipboard); put content into the technician's clipboard while clipboard sync is on; read files the technician copies while file copy is on | Inject keyboard or mouse input into the technician's PC (input messages flow from viewer to host only); read files the technician does not send | The host is the trusted endpoint for what it shows; treat files and clipboard from a host as untrusted |
 | Compromised relay host **without** the server key (hbbr only, Caddy, TURN) | See IPs, timing, sizes, host IDs; drop or delay traffic; serve stale downloads | Decrypt or alter session content (session keys are sealed to the host's ephemeral key; [docs/encryption.md §8](docs/encryption.md#8-who-can-decrypt-who-can-attack)); forge policies, key lists or updates (admin/updater signatures) | Denial of service; metadata; legacy TCP tunnels (W2) and version-0 sessions with non-Tether peers (W1) are readable |
 | Compromised tether-api (or the relay's data folder) | Withhold or falsify what it serves: policy, release and monitor indexes it can only withhold or replay within their signed validity; refuse or accept enrolments, link or unlink devices in its own store and show false health; with control of its hbbs lookup answer, make any Tether proof pass there, so an attacker's agent shows on a host row that has no agent yet; admit anyone as a team member on itself; replay a staff sign-in token it received at another relay of the deployment within the token's lifetime ([Team access](#team-access)) | Give anyone team rights at another relay (the team document is admin-signed); make a client install or run anything not in an admin-signed index and signed with the updater key; start an agent install where the signed policy does not ask for it; forge or replay the session message (it is end to end in the session) | False health on its own rows; denial of service ([Device status](#device-status-health-reports)) |
@@ -336,6 +336,48 @@ What it does not do:
   who keeps copies sees when an entry came, changed or went. The encrypted name is as long as the name plus 16 bytes. A
   computer that knows a technician's key can look up that person's whole area, with the names of other customers' groups.
   Use numbers instead of customer names for groups if that matters.
+
+### Terminal (1.0)
+
+A technician can open a command line on a computer without anybody seeing its contents there. It is off for every person and
+every computer. Two signed switches have to be on, and the host checks both itself, whatever the viewer or a relay says:
+
+- **the person**: the tick **Terminal** in the access list, for a computer in the person's area
+  ([management.md](docs/management.md#who-may-connect-to-which-computer)). Without an access list nobody has it;
+- **the computer**: the policy feature `permission.terminal`, off by default, and unattended access: the Windows service, or
+  both launchd entries on a Mac. Tether without them, TetherQS and Linux hosts refuse always.
+
+This holds in every mode of the access list, also "everybody, as before". A password, a click on Accept and the login of a
+running session are needed in addition and replace neither. The host looks at both switches before it asks or tells anything,
+again directly before the session starts, and about once a second while it runs: a shell ends when one of them is gone.
+
+- **Account:** the user who is signed in to the Windows session that shows the card, without elevation; on a Mac the signed-in
+  user, and nobody at the login window. SYSTEM only after name and password of a Windows administrator of that computer. The
+  password travels in the encrypted session, is stored on neither side, and wrong ones are slowed down and
+  reported as an alarm.
+- **The user's say:** the card and the connection window name the command line, and full rights before Accept. End session ends
+  it. Who switched the technician's keyboard off in a running session closes that technician's terminals with it, and a
+  new one has to be accepted; where nobody is asked (password only) it is refused.
+- **One shell for one connection.** It ends with the connection, and the programs in it are ended. What the viewer sends about
+  persistent shells or shells of others is ignored.
+- **Record:** start, end, person and account (`user` or `system`) are in the session audit log; the name is the one of the
+  access list, not the one the app sent. Commands and output are **not** recorded: they would contain passwords. If you need
+  them, switch on PowerShell script block logging by group policy (*Administrative Templates > Windows Components > Windows
+  PowerShell*); it covers PowerShell only.
+- **At the technician** the output of the other computer is only text: links in it are not clickable, and codes for the clipboard,
+  the window title or the window size do nothing. Pasting several lines asks first, unless the program there announces that it takes a paste as text.
+
+What remains:
+
+- **Never type an administrator password into a shell that runs as the user** (`sudo`, `runas`): programs of that user, such as
+  a changed profile script, can read it. For full rights use **Open with full rights** in Tether's window.
+- Who holds a SYSTEM shell controls the computer: also Tether, its stored access list and later records there. The record of the
+  start is on the relay by then, if one was reachable.
+- A program that detaches itself from the shell can outlive it, as at the keyboard.
+- The user's own programs can change what a shell under that account does or shows, and a hostile computer can show the
+  technician a false password prompt.
+- An administrator of the computer can switch the policy on locally; that gives no person the right.
+- Without this right a technician with keyboard control can still open a command prompt on the visible screen.
 
 ### Tether Manage as a service (0.8.0)
 
@@ -760,9 +802,11 @@ in `apps/desktop/src-tauri/src` and `apps/quick/src-tauri/src`):
 
 - `allow-remote-config-modification = N`: set as a precaution. No code in this build reads the
   option, and the build has no remote path that changes a host's settings.
-- `enable-camera = N`, `enable-terminal = N`, `enable-tunnel = N`: no camera view, no remote
-  terminal and no TCP tunnel on any Tether host. The policy feature `permission.tunnel` only
-  concerns hosts before 0.8.0.
+- `enable-camera = N`, `enable-tunnel = N`: no camera view and no TCP tunnel on any Tether host. The policy feature
+  `permission.tunnel` only concerns hosts before 0.8.0.
+- `enable-terminal`: always `N` in TetherQS. In Tether `N` too, except in the unattended host's own process (the Windows
+  service, the Mac's launchd agent) while policy `permission.terminal` is on ([Terminal](#terminal-10)). No setting and no
+  `--option` changes it.
 - `enable-lan-discovery = N`: the device is not discoverable on the local network.
 - `enable-check-update = N`, `allow-auto-update = N`: no requests to third-party update servers.
 - `allow-insecure-tls-fallback = N`: HTTPS never downgrades.
@@ -841,8 +885,8 @@ What this does **not** stop (the technician still controls the computer as its u
   also talk to Tether's local IPC the way its own windows do.
 - A junction inside an allowed folder that points into Tether's configuration is followed by a
   recursive download of that folder.
-- File transfer outside the protected folders is full access by design. (The remote terminal is
-  off on every Tether host: `enable-terminal = N` is forced.)
+- File transfer outside the protected folders is full access by design. A terminal has a right
+  of its own ([Terminal](#terminal-10)).
 - Windows Mouse Keys: with it on, a key press becomes a click at the pointer, also while another
   window is in front, so it can click a Tether window the pointer rests on (W18).
 - The Windows On-Screen Keyboard: clicks on its window type into a Tether window that has the

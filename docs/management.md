@@ -1098,7 +1098,7 @@ sign the list; the [service](manage-service.md) shows it.
   Someone who only signs in with the organisation's account needs a key entry too: add one with every right off.
 - **Terminal**, a tick in the same dialog, off for everybody: the person may open a command line on the computers of their
   area where the policy allows it (`permission.terminal`, off). The review names it as security-relevant when you give it, and
-  when the area of somebody who has it grows.
+  when the area of somebody who has it grows. The other half is [below](#allow-a-terminal).
 - **Who gets in**, for computers with Tether and with TetherQS, with an own line for groups. The first line that fits counts:
 
 | Setting | Listed, computer in their area | Everybody else |
@@ -1136,6 +1136,24 @@ a relay, and warns after 90 days. Taking keys away is always possible: with fewe
 **If everybody is locked out**, publish a list with **Everybody, as before**. Computers fetch it over HTTPS, nobody has to
 connect to them. A policy set on the computer itself (Group Policy) cannot change the list. If the admin key is lost
 without a second one built into the apps, no new list can be signed; people who are listed keep their access.
+
+### Allow a terminal
+
+From 1.0. Nobody can open a terminal on any computer until both are published:
+
+1. **Team > Who may connect**: publish an access list, with the tick **Terminal** for the people who need it. **Everybody, as
+   before** is enough as setting.
+2. **Policy**: switch `permission.terminal` on for a group of computers, such as `servers`. It works only where Tether runs with
+   unattended access: the Windows service, on a Mac both launchd entries. TetherQS always refuses.
+
+So "a terminal only on the servers" is one tick and one group. Everybody with the tick can then do in the background what the user signed in
+there can do; with a Windows administrator's name and password, everything. Give it to few people.
+
+- To take it away, remove the tick or switch the policy off. Open terminals end about a second after the computer has the change
+  (next policy check, normally within 15 minutes).
+- **Sessions** shows who opened a terminal, where, how long, and whether with **full rights**. Commands and output are not
+  recorded. For that, switch on PowerShell script block logging on the computers by group policy.
+- What remains possible: [SECURITY.md](../SECURITY.md#terminal-10).
 
 ## Releases
 

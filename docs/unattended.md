@@ -329,6 +329,12 @@ standard error and still exits 0. On a Mac *Install as service* still needs a pe
 for the administrator prompt; `sudo tether --set-password` works afterwards.
 Run as SYSTEM in the test VM (2026-12-25), the session 0 of such a script keeps no Tether window.
 
+## Terminal
+
+From 1.0 the unattended host is also the only one that can open a terminal for a technician, if the policy and the person's
+right allow it ([management.md](management.md#allow-a-terminal)). On Windows Tether has to run as the service; an
+installation without it refuses. On a Mac both launchd entries are needed, and at the login window it is refused.
+
 ## Open
 
 - Console windows (Command Prompt, PowerShell, Windows Terminal) get typed text as key presses since 0.7.1; what is

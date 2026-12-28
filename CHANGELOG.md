@@ -28,6 +28,18 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
+#### Terminal
+- A technician can open a command line on a computer with unattended access (Windows service, Mac). Off for everybody: it needs
+  the tick **Terminal** in the access list for the person and the policy `permission.terminal` for the computer, in every
+  mode of the list, also with the right password or after Accept. TetherQS always refuses.
+- It runs as the user who is signed in there; with name and password of a Windows administrator of that computer with full rights
+  (SYSTEM). At the login window of a Mac it is refused.
+- The card and the connection window say that a command line was asked for or is open, and whether with full rights. It ends with
+  the connection, End session, the right or the policy, and when the user switches the technician's keyboard off.
+- The session log names the person as in the access list and the account; commands and output are not recorded.
+- Tether: button **Terminal** in a session and in Advanced mode, `tether --terminal <id>`. Links, titles and clipboard codes sent
+  by the other computer do nothing; pasting several lines asks first ([docs/advanced.md](docs/advanced.md#terminal)).
+
 #### Changed key of a computer
 - Tether remembers the key of every computer you connect to, from its first answer on. If another key answers under the same ID, it stops before it sends
   a password, in a new session, a file transfer and a reconnect. There is no "connect anyway": type the first line of the
@@ -62,7 +74,7 @@ The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes s
 - Mac: the service accepts settings only from the program that runs as this user's Tether, and Tether's own channel only
   the same program (installed app).
 - File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
-- Nothing new is on by itself: camera, terminal, privacy mode and TCP tunnels stay refused.
+- Nothing new is on by itself: camera, privacy mode and TCP tunnels stay refused, a terminal without right and policy too.
 
 Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
 (372; `protected_directory_enforces_creator_permissions` fails there as before); `disconnect-e2e`, `connect-once-e2e`,

@@ -58,7 +58,7 @@ Tether Manage stays the administrator's tool: it holds the admin key; the techni
 | Tags | Many per host, namespaced (`site:berlin`, `customer:acme`, `env:prod`, `site:berlin:lab`), lower-case, at most 32 per host and 64 characters each. A colour per tag or per namespace (shown as a dot; chips stay neutral, see DESIGN.md). Bulk add/remove on a selection with "n of N" counts. |
 | Tag rules | "Hosts matching *search* get *tag*": e.g. `os:mac` → `platform:mac`, `host:BER-` → `site:berlin`, `ver:<0.5.21 is:org` → `update:needed`. Rule tags show as dashed chips, are searchable like any tag, and follow the hosts as they change. Rules see stored tags only (no chains, no loops). |
 | Per host | Name, private notes (only on this PC), pin, session history from this app, and with the Team audit flag the organisation's session log of that host (last 90 days). From 1.0, with policy `session.note`, your own sessions there have **Note…** ([management.md](management.md#notes-after-a-session)). |
-| Actions | Connect, Transfer files, View only (from the panel, the keyboard, the palette or a double click); Copy ID; remove (store entry and the core's recent entry). With Team on and write permission, removing takes the names and tags away for the whole team; the dialog says so and starts on **Cancel**. **Remove from recents** on the Simple home page can be undone for 10 s. |
+| Actions | Connect, Transfer files, View only, and Terminal if the access list gives you that right (from the panel, the keyboard, the palette or a double click); Copy ID; remove (store entry and the core's recent entry). With Team on and write permission, removing takes the names and tags away for the whole team; the dialog says so and starts on **Cancel**. **Remove from recents** on the Simple home page can be undone for 10 s. |
 | Open sessions | Every session window of the app: bring to front; for remote-control sessions send Ctrl+Alt+Del, lock the screen, restart (lock and restart ask first). |
 | Import / export | JSON (everything: names, tags, pins, colours, rules, saved searches) or CSV (`id,name,tags,pinned[,notes]`, `,` or `;`). Notes only when you tick "Include notes". Import adds tags, replaces names and notes present in the file, skips invalid IDs with a reason. |
 | Team | Share tags, names, rules and saved searches; see the organisation's devices. See [Team sync](#team-sync). |
@@ -74,8 +74,24 @@ Tether Manage stays the administrator's tool: it holds the admin key; the techni
 - **Live thumbnails.** Every session window decodes its own video in its own webview; a second
   decode for a dashboard is not cheap. The sessions panel lists and controls them instead.
 - **Wake-on-LAN.** Upstream sends it only to peers found by LAN discovery (with their MAC), which
-  Tether's 443-only networking turns off. **Terminal** sessions: not supported by the session
-  window, and every Tether host refuses them (`enable-terminal` is forced to `N`).
+  Tether's 443-only networking turns off.
+
+### Terminal
+
+From 1.0 a technician can open a command line on an unattended computer: button **Terminal** in the session toolbar, in the
+computer's details and in the command palette, or [`tether --terminal <id>`](cli.md). The buttons appear only for people whose
+entry in the access list has the right, and in a session only if the computer allows it. How to allow it:
+[management.md](management.md#allow-a-terminal); what it can and cannot do: [SECURITY.md](../SECURITY.md#terminal-10).
+
+- It runs as the user who is signed in there. **Open with full rights** (Windows) asks for name and password of a Windows
+  administrator of that computer and then runs as SYSTEM; this is also the way in when nobody is signed in. Microsoft accounts
+  do not work. Never type an administrator password into a shell that runs as the user.
+- One shell for each window: PowerShell 7, else Windows PowerShell, else `cmd`; on a Mac the user's shell.
+- It ends with its window or connection, with the programs in it. After a lost connection the window keeps the text and
+  offers a new one; it never reconnects by itself, so start long jobs in a way that outlives the line.
+- Select and Ctrl+Shift+C copies (Mac: ⌘C), Ctrl+V or Shift+Insert pastes (Mac: ⌘V). Several lines are asked about
+  first, because each may run at once.
+- With policy `session.note`, a terminal opened from a session belongs to that session: one question for a note.
 
 ## Keyboard
 
