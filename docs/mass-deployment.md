@@ -63,6 +63,12 @@ What the exit code of `--set-password` means for the deployment tool ([cli.md](c
 **Check the result:** `tether.exe --get-id` prints the ID, and the computer is in Tether Manage under
 **Devices** a few minutes later. Give it to a group there; the group's rules apply at its next check.
 
+**The key.** Without an earlier service the new one takes ID and key from the profile of the account that runs
+`--install-service`. Run by a deployment tool or by another administrator, it does not know the key of a user who had Tether
+open before: the computer gets a new one, and technicians who know the old key are stopped until they have typed the new
+fingerprint ([SECURITY.md](../SECURITY.md)). So install the service before anybody uses Tether there, or confirm the installation
+in that user's own window (Settings > *Install as service*).
+
 **Detection rule** for Intune or SCCM: the file `%ProgramFiles%\Tether\tether.exe` with its version, and the
 service `Tether`.
 
