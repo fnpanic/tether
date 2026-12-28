@@ -55,26 +55,38 @@ runs it on the first of every month and fails while a newer release exists ([ci.
 Do it in a separate worktree with its own `vendor/`, so a running build or uncommitted vendor work
 in the main checkout is not disturbed.
 
-1. **Nothing unsaved.** `scripts/make-patches.sh` in the old `vendor/` leaves `git status` clean. A `vendor/` of
+1. **Nothing unsaved.** A fresh worktree has no `vendor/`: run `scripts/bootstrap.sh` there first, still with the
+   old pin. `scripts/make-patches.sh` in the old `vendor/` leaves `git status` clean. A `vendor/` of
    an older commit is compared with the patches of that commit, then moved away; `scripts/bootstrap.sh` makes a
    new one.
-2. **Our state as a commit**, in `vendor/rustdesk/libs/hbb_common` and in `vendor/rustdesk`:
-   `git add -A src libs protos Cargo.toml Cargo.lock build.rs`, then `git commit`, local only. `git add -A` skips
-   what upstream's `.gitignore` hides: compare `git status --ignored`. Leave `core.autocrlf` alone: with
-   another value than `bootstrap.sh` had, whole files of hbb_common conflict (it has no `.gitattributes`).
+2. **Our state as a commit**, in `vendor/rustdesk/libs/hbb_common` (`git add -A src protos Cargo.toml build.rs`)
+   and in `vendor/rustdesk` (`git add -A src libs Cargo.toml Cargo.lock build.rs`), then `git commit`, local only.
+   `git add` adds nothing at all when one of the paths does not exist, and it skips what upstream's `.gitignore`
+   hides: compare `git status --ignored`. Leave `core.autocrlf` alone: with another value than `bootstrap.sh` had,
+   whole files of hbb_common conflict (it has no `.gitattributes`).
 3. **The new tag**: `git fetch --depth 1 origin tag <tag>` and the submodule's commit
    (`git ls-tree <tag> libs/hbb_common`), check both out.
-4. **`git cherry-pick -n <our commit>`** in both. Git merges three-way. See "Resolve" below.
+4. **`git cherry-pick -n <our commit>`** in both. Git merges three-way. See "Resolve" below. The
+   conflict in the submodule `libs/hbb_common` itself needs nothing: `git reset -q` in step 8 clears it.
 5. **Compare Tether's changed lines before and after**, file by file: `git diff <old tag> <our commit> -- <file>`
    against `git diff <new tag> -- <file>`, only the lines with + and -. Each line that is missing must be
-   upstream's own now. This also finds what Git merged without a conflict and wrongly.
+   upstream's own now. hbb_common has no tags: use the two submodule commits.
+   This does not show where upstream changed the code *around* Tether's lines. So for each file Tether changes, also
+   read upstream's own change around Tether's places (`git diff <old tag> <new tag> -- <file>`), and search all of
+   Tether's files, also those only Tether has (`patches/<name>/`), for what upstream's new fields, constants and
+   functions concern. See "No conflict, but wrong" below.
 6. **`Cargo.lock` of the core**: take upstream's, `cargo metadata` adds ours.
-7. **Both apps' `Cargo.lock`**: `cargo update -p` for each Git dependency that upstream's lock moved; pin with
-   `--precise` when the branch is further on than upstream's lock. cargo may change
-   other packages' picks inside a version range at the same time (`windows-sys`): put those lines back.
+7. **Both apps' `Cargo.lock`**: `cargo update -p <name>` for each Git dependency that upstream's lock moved, with
+   `--precise <commit>` when the branch is further on than upstream's lock (1.5.5: `nokhwa`), and
+   `cargo update -p <name> --precise <version>` for each registry package that it moved (1.5.5: `rustls`,
+   `webpki-roots`). Where the lock has a package twice, name the version: `tao@0.25.0`. cargo may change
+   other packages' picks inside a version range at the same time (1.5.5: `windows-sys`, `windows-core`, `libloading`):
+   put those `dependencies` lines back by hand; `cargo metadata --locked` then says whether the file still fits.
    `[patch.crates-io]` of `vendor/rustdesk/Cargo.toml` and of the apps must agree (patches only apply at the
    workspace root).
-8. **The pin**: tag and commit in `scripts/bootstrap.sh`, `git reset -q` in both trees, `scripts/make-patches.sh`.
+8. **The pin**: `cargo check --locked --tests` in both apps, then tag and commit in `scripts/bootstrap.sh`,
+   `git reset -q` in both trees, `scripts/make-patches.sh`. The version also stands in "Current pin" above and twice in
+   `docs/site/architecture.html`. After every later fix in `vendor/`, run `scripts/make-patches.sh` again.
 9. **vcpkg**: compare `vcpkg.json` (`baseline`) and `res/vcpkg` of both tags with the commit in
    `scripts/build-macos.sh` and `.github/workflows/desktop.yml`.
 10. **Options**: each option that is new in `libs/base/src/config/keys.rs`: is it on by itself, and does
@@ -107,16 +119,17 @@ them goes. From 1.5.3 to 1.5.5 this was:
 
 | File | What stays |
 | --- | --- |
-| `src/ipc.rs` | upstream's check of the caller (Unix) first, then the gate `handle(…, privileged)`; upstream's `remove_preserved_keys` and our `gate::redact_options` in the answer |
-| `src/server/connection.rs` | upstream's split into `start` and `_start` (the transport drains after the session's cleanup), with our `access_binding`; our `subscribable()`, which includes "authorized" |
+| `src/ipc.rs` | upstream's check of the caller (Unix) first, then the gate `handle(…, privileged)`; upstream's `remove_preserved_keys` and our `gate::redact_options` in the answer; our `store_options`, which ends in upstream's `cache_ipc_options` instead of `Config::set_options` (or the window's own configuration loses the record that restores the display), and only for what the host answered |
+| `src/server/connection.rs` | upstream's split into `start` and `_start` (the transport drains after the session's cleanup), with our `access_binding`; `own_meta` keeps `is_kcp`, which upstream put into the `ConnectionMeta` that Tether empties (a server must not grant permissions): without it the last message of a session over KCP can get lost; our `subscribable()`, which includes "authorized" |
 | `src/server/portable_service.rs` | ours everywhere: the named mapping |
 | `src/common.rs`, `libs/base/src/config/keys.rs` | the stricter `init_sodium`; both sides' options |
 
-**No conflict, but wrong**: these two showed only in step 5. (A missing import, `bail` in hbb_common's
-`websocket.rs`, shows at the first `cargo check`.)
+**No conflict, but wrong**: only reading upstream's own change (step 5) shows these. (A missing import, `bail` in
+hbb_common's `websocket.rs`, shows at the `cargo check` of step 8.)
 
-- Upstream put the transport (`is_kcp`) into `ConnectionMeta`, which Tether empties, because a server must not
-  grant permissions. `own_meta` keeps `is_kcp`; without it the last message of a session over KCP can get lost.
+- Upstream waits for the last message of a connection to arrive. Tether's own last messages have to take part: they
+  go out with `send_before_close` or `send_close_reason_no_retry` instead of `send` (`NO_WINDOWS_SESSION_SWITCH`), and
+  a session that the access list ends sets `manual_disconnect`, without which TCP and WebSocket do not wait.
 - Upstream keeps some options against every caller (`IPC_PRESERVED_KEYS`: the record that restores
   the display after privacy mode) and leaves them out of the answer. Tether's gate saw that as a change by the
   user and refused harmless settings. `gate::merge_options` puts the computer's own value back first.

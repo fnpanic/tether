@@ -56,10 +56,9 @@ Update the relays first, then Tether Manage, then the apps.
 
 #### Upstream RustDesk 1.5.5
 The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes stays: [docs/upstream.md](docs/upstream.md).
-- The controlled computer waits up to 10 seconds for the last message to arrive, so the reason for a disconnect gets
-  through on slow connections; the session itself ends at once.
-- Windows: the navigation, Windows and menu keys also work in VM consoles and games. Two answers to a request for a copied
-  file no longer get mixed up.
+- The controlled computer waits up to 10 seconds for the last message to arrive, so the reason for a disconnect, also
+  by the access list, gets through on slow connections; the session itself ends at once.
+- Windows: the navigation, Windows and menu keys also work in VM consoles and games.
 - Mac: the service accepts settings only from the program that runs as this user's Tether, and Tether's own channel only
   the same program (installed app).
 - File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
