@@ -67,7 +67,8 @@ const AUTO_LOGON = String.raw`Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows
 const TUNNEL_CS = String.raw`using System; using System.Collections.Concurrent; using System.Net; using System.Net.Sockets; using System.Threading;
 public static class Tunnel {
   static BlockingCollection<Socket> idle = new BlockingCollection<Socket>();
-  static void Listen(IPAddress a, int port, Action<Socket> f) { var l = new TcpListener(a, port); l.Start(); new Thread(() => { while (true) { var s = l.AcceptSocket(); s.NoDelay = true; f(s); } }).Start(); }
+  // Asked after 3 s, then every second: after an unplugged cable the idle ones are dead without saying so.
+  static void Listen(IPAddress a, int port, Action<Socket> f) { var l = new TcpListener(a, port); l.Start(); new Thread(() => { while (true) { var s = l.AcceptSocket(); s.NoDelay = true; s.IOControl(IOControlCode.KeepAliveValues, new byte[] { 1, 0, 0, 0, 184, 11, 0, 0, 232, 3, 0, 0 }, null); f(s); } }).Start(); }
   static void Pump(Socket a, Socket b) { var buf = new byte[65536]; try { int n; while ((n = a.Receive(buf)) > 0) b.Send(buf, n, SocketFlags.None); b.Shutdown(SocketShutdown.Send); } catch { a.Close(); b.Close(); } }
   static void Join(Socket s, int port) {
     Socket t; do { if (!idle.TryTake(out t, 10000)) { s.Close(); return; } } while (t.Poll(0, SelectMode.SelectRead)); // readable: closed, the PC never speaks first
@@ -362,4 +363,4 @@ async function test(main) {
   console.log(`${passed}/${passed + failures} passed`);
   process.exit(failures ? 1 : 0);
 }
-export { PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, sleep, startRelay, test, toLogonScreen, until, viaOk, vm, work, wsl };
+export { BASE, PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, sleep, startRelay, test, toLogonScreen, until, viaOk, vm, work, wsl };

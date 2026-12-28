@@ -130,6 +130,7 @@ if ($Do -eq 'undo') {
   }
   foreach ($k in Get-Keys) { if (Test-Path (Get-Reg $k)) { Remove-Item (Get-Reg $k) -Recurse -Force } }
   foreach ($k in $saved.keys) { Invoke-Tool reg import "$keep\$($k.n).reg" | Out-Null }
+  [Environment]::SetEnvironmentVariable('TETHER_DEV_API', $null, 'Machine') # vm-relay.mjs
   foreach ($v in $saved.values) { Set-ItemProperty $v.k $v.n $v.v }
   Invoke-Tool auditpol /restore "/file:$keep\audit.csv" | Out-Null
   Invoke-Tool netsh advfirewall import "$keep\firewall.wfw" | Out-Null

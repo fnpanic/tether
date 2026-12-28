@@ -4,6 +4,7 @@
 // Env: OLD_SETUP, NEW_SETUP (Tether_x.y.z_x64-setup.exe), OLD_EXE, TECH_EXE (tether.exe of both versions).
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 process.env.TETHER_LANG ??= "en"; // the texts looked for here
@@ -53,6 +54,8 @@ async function connect(name, exe, id) {
   }
 }
 let mine = false;
+// The computer is installed anew in each run: with a new key the known one of the last run would stop the technician.
+rmSync(join(process.env.APPDATA, "Tether-host-tech/config/peers"), { recursive: true, force: true });
 try {
   if (host("state").version) throw new Error("Tether is already installed in the VM; uninstall it first");
   mine = true;
