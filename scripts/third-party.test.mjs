@@ -55,6 +55,19 @@ test("npm packages without the development ones, native libraries by their copyr
   assert.deepEqual(vcpkg(join(dir, "installed")).map((p) => [p.name, p.texts]), [["libvpx", ["vpx text"]]]);
 });
 
+test("the notices on top of a package's program are kept: its licence file can lack them", (t) => {
+  const top = "/* Copyright (c) A */\n// Copyright (c) B";
+  const dir = folder(t, {
+    "package-lock.json": JSON.stringify({ packages: { "node_modules/x": { version: "1.0.0" }, "node_modules/y": { version: "1.0.0" } } }),
+    "node_modules/x/LICENSE": "A's text",
+    "node_modules/x/package.json": JSON.stringify({ main: "cjs", module: "x.mjs" }),
+    "node_modules/x/x.mjs": `${top}\nvar a; /* Copyright inside */`,
+    "node_modules/y/package.json": JSON.stringify({ main: "y.js" }),
+    "node_modules/y/y.js": "/* nothing */ var b;",
+  });
+  assert.deepEqual(npm(dir).map((p) => p.texts), [["A's text", top], []]);
+});
+
 test("the same text is printed once, a package without one keeps its author, HTML is escaped", () => {
   const p = (name, texts) => ({ name, license: "MIT", by: "A. Author", url: "https://example.com", texts });
   const text = render([p("b 1", ["same <text>"]), p("a 1", ["same <text>"]), p("c 1", [])]);
