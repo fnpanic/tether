@@ -7,7 +7,7 @@
 // are at the relay.
 //   node e2e/vm-terminal-e2e.mjs [switches,account,ends,full,locked,logon,two,elevated,noservice]
 // Env: NEW_SETUP and TECH_EXE (its tether.exe), debug builds, KEYS, TEST_INDEX, BIN as for invite-real-e2e.mjs; RDP as for
-// vm-service-e2e.mjs; START_STATE and how the VM and the relay are used: see vm-programs.mjs. Takes about 40 minutes.
+// vm-service-e2e.mjs; START_STATE and how the VM and the relay are used: see vm-programs.mjs. Takes about 25 minutes.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -48,8 +48,8 @@ const allow = async (right, allowed) => (await switches(right, allowed), await a
 /** What the shell has printed. */
 const printed = (p) => p.evaluate(() => document.querySelector(".xterm-rows")?.innerText.replaceAll("\u00a0", " ") ?? "");
 const isOpen = (p) => p.getByTestId("term-account").isVisible().then(async (v) => v && !/was closed/.test(await says(p)));
-/** The words of a terminal that does not open. */
-const answer = (p) => until("an answer", () => p.getByRole("alert").innerText({ timeout: 500 }), 60000).catch(() => says(p));
+/** The words of a terminal that does not open; in a window that had a shell they stand above its output. */
+const answer = (p) => until("an answer", () => p.locator("[role=alert], [role=status]:has(button)").innerText({ timeout: 500 }), 60000).catch(() => says(p));
 /** A terminal's window once it asks for nothing more: open, or with the reason why not. Tether's password is typed once. */
 async function terminal(t = T, host = V) {
   const p = await open(t, host, "terminal");
@@ -82,7 +82,7 @@ async function busy(p) {
   await until("the program in the shell", async () => (await printed(p)).match(/(bytes|Bytes)=32/), 30000);
 }
 /** Shells, their helper and the program from `busy` that still run in the VM. */
-const left = (...pids) => inVm(`(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -in @(${pids.join(",") || 0}) -or $_.CommandLine -match '127\\.0\\.0\\.77|terminal-helper' -or ($_.Name -match '^(powershell|pwsh|cmd)' -and $_.ParentProcessId -in @(Get-Tether '--server').ProcessId -and $_.CommandLine -notmatch 'findstr') } | ForEach-Object { "$($_.ProcessId) $($_.Name)" }) -join ', '`);
+const left = (...pids) => inVm(`(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -in @(${pids.join(",")}) -or $_.CommandLine -match '127\\.0\\.0\\.77|terminal-helper' -or ($_.Name -match '^(powershell|pwsh|cmd)' -and $_.ParentProcessId -in @(Get-Tether '--server').ProcessId -and $_.CommandLine -notmatch 'findstr') } | ForEach-Object { "$($_.ProcessId) $($_.Name)" }) -join ', '`);
 const gone = async (what, limit, ...pids) => {
   const t = Date.now(), over = await until("no shell", async () => (await left(...pids)) === "", limit * 1000, 1000).catch(() => false);
   check(`${what}: no shell and no program of it is left`, over, over ? `after ${Math.round((Date.now() - t) / 1000)} s` : await left(...pids));
@@ -139,7 +139,7 @@ async function recorded(what, account, person = "Anna Berg") {
   const got = await until("the record", async () => {
     const all = await audit(), login = all.filter((r) => r.conn_type === "terminal" && r.account).at(-1);
     const of = (action) => all.some((r) => r.conn_id === login.conn_id && r.action === action);
-    return login?.account === account && of("new") && of("close") && login;
+    return login?.account === account && of("connect") && of("disconnect") && login;
   }, 60000, 2000).catch(async () => (await audit()).slice(-4));
   check(`${what}: start, end, person and account (${account}) are at the relay`, got.account === account && JSON.stringify(got).includes(person), JSON.stringify(got));
 }
@@ -279,9 +279,9 @@ const RUN = {
       const said = await answer(p);
       check("the right password of somebody who is no administrator: refused, no shell", said.includes(LOGIN) && !(await left(w.pid)), line(said));
       await close(T);
-      rdp.kill();
-      // The first one at the screen again, the second still signed in. Only SYSTEM may do that without the password.
-      await inVm(String.raw`query user | Select-String '^\s*customer\s' | ForEach-Object { if ("$_" -match '\s(\d+)\s+Disc') {
+      // The first one at the screen again, the second still signed in, its Remote Desktop ended over there: ending the
+      // client here ends only the shell around it. Only SYSTEM may take the screen without the password.
+      await inVm(String.raw`query user | Select-String '^\s*second\s' | ForEach-Object { if ("$_" -match '\s(\d+)\s+Active') { tsdiscon $Matches[1] } }; Start-Sleep 3; query user | Select-String '^\s*customer\s' | ForEach-Object { if ("$_" -match '\s(\d+)\s+Disc') {
         Register-ScheduledTask -TaskName con1 -User SYSTEM -Action (New-ScheduledTaskAction -Execute tscon.exe -Argument "$($Matches[1]) /dest:console") -Force | Out-Null
         Start-ScheduledTask con1; Start-Sleep 5; Unregister-ScheduledTask con1 -Confirm:$false } }`);
       await until("both signed in, the first at the screen", async () => { const s = await user("state"); return /customer\s+console\s.*Active/.test(s) && /second\s.*Disc/.test(s); }, 30000, 3000);

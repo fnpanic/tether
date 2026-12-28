@@ -1,5 +1,8 @@
 // For tests with an installed Tether in the test VM and the relay in WSL on this PC (vm-access-e2e.mjs,
-// vm-key-change-e2e.mjs, vm-machine-policy-e2e.mjs, vm-relay.mjs). Debug builds with test keys.
+// vm-key-change-e2e.mjs, vm-machine-policy-e2e.mjs, vm-terminal-e2e.mjs, vm-relay.mjs). Builds with debug assertions and
+// test keys: Defender in the VM takes a plain debug setup for malware, one with the Cargo profile "profiling" not. The log
+// files, which some checks read, need hbb_common without debug assertions:
+//   npx tauri build --bundles nsis --config '{"version":"1.0.0"}' -- --profile profiling --config profile.profiling.package.hbb_common.debug-assertions=false
 // The VM must be off: the start state is saved, put back and compared at the end (vm-service.ps1 -NoCheckpoint).
 // The VM reaches the relay as 127.0.0.1 through connections this PC opens to the VM, so nothing on this PC listens
 // for the network. Env: NEW_SETUP, KEYS, BIN as for invite-real-e2e.mjs; START_STATE as for vm-service-e2e.mjs;
