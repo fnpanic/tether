@@ -233,8 +233,8 @@ fn answer(r: reqwest::blocking::Response, limit: usize, want: &str) -> R<(u16, O
     Ok((code, etag, raw))
 }
 
-/// A signed request about invitations to one relay (`invites.rs`).
-pub(crate) fn invites_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
+/// A signed request to one relay (`invites.rs`, `note.rs`).
+pub(crate) fn relay_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
     call_via(Some(&[relay.to_owned()]), method, path, body, &[], limit).map(|(c, _, b)| (c, b))
 }
 
@@ -252,9 +252,13 @@ fn json_ok(code: u16, raw: &[u8]) -> R<Value> {
 /// The last `GET /api/team/me` answer of this run (the session's or the roster entry's permissions).
 pub(crate) static ME: Mutex<Option<Value>> = Mutex::new(None);
 
-pub fn me() -> R<Value> {
+fn fetch_me() -> R<Value> {
     let (c, b) = call("GET", "/api/team/me", None, &[], 4096)?;
-    let r = json_ok(c, &b);
+    json_ok(c, &b)
+}
+
+pub fn me() -> R<Value> {
+    let r = fetch_me();
     *ME.lock().unwrap() = r.as_ref().ok().cloned();
     r
 }
@@ -279,6 +283,23 @@ fn learn_me_with(fetch: impl FnOnce() -> R<Value>) {
 pub fn allows(perm: &str) -> bool {
     let me = crate::oidc::me().or_else(|| ME.lock().unwrap().clone());
     me.and_then(|m| m.get(perm).and_then(Value::as_bool)).unwrap_or(true)
+}
+
+/// Whether the relay takes session notes (1.0): only when it says so, unlike [`allows`].
+/// Blocking: asks once more when no answer so far says so, as the relay's update or the signed team document can
+/// be newer than that answer. A failure changes nothing.
+pub fn ask_notes() -> bool {
+    ask_notes_with(fetch_me)
+}
+
+fn ask_notes_with(fetch: impl FnOnce() -> R<Value>) -> bool {
+    let said = || [crate::oidc::me(), ME.lock().unwrap().clone()].iter().flatten().any(|m| m["notes"] == true);
+    if !said() {
+        if let Ok(m) = fetch() {
+            *ME.lock().unwrap() = Some(m);
+        }
+    }
+    said()
 }
 
 /// `{signed_in, agent, sbom, write, audit}` for a session window.
@@ -1022,6 +1043,14 @@ mod tests {
         set(None);
         learn_me_with(|| Err("401 unknown member".into()));
         assert!(allows("agent") && ME.lock().unwrap().is_none());
+
+        // Session notes: only when the relay says so. An answer from before its update is not the last word.
+        set(Some(serde_json::json!({"name": "Anna", "agent": false})));
+        assert!(!ask_notes_with(|| Err("offline: x".into())) && !allows("agent"), "a failure forgets nothing");
+        assert!(!ask_notes_with(|| Ok(serde_json::json!({"name": "Anna"}))));
+        assert!(ask_notes_with(|| Ok(serde_json::json!({"name": "Anna", "notes": true}))));
+        assert!(ask_notes_with(|| panic!("asked again")));
+        set(None);
     }
 
     #[test]

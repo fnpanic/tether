@@ -1024,6 +1024,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         team_tags_get,
         team_tags_put,
         team_audit,
+        session_note,
+        note_open,
         team_status,
         team_status_host,
         team_status_sbom,
@@ -1189,6 +1191,22 @@ async fn team_tags_put(window: tauri::WebviewWindow, relay: String, rev: u64, do
 #[tauri::command]
 async fn team_audit(device: String, since: u64) -> R<Value> {
     blocking(move || team::audit(&device, since)).await?
+}
+
+/// The note window's Save: Ok when a relay has the note on its disk.
+#[tauri::command]
+async fn session_note(note: crate::note::Note) -> R<()> {
+    blocking(move || crate::note::save(&note)).await?
+}
+
+/// "Note…" at one's own login in the organisation log of a computer. Async: it opens a window.
+#[tauri::command]
+async fn note_open(app: AppHandle, window: tauri::WebviewWindow, peer: String, session: String, name: String) -> R<()> {
+    main_only(&window)?;
+    crate::policy::require(crate::note::FEATURE, "Your organisation does not allow this.")?;
+    security::check_peer_id(&peer)?;
+    let session = session.parse().ok().filter(|s| *s != 0).ok_or("invalid session number")?;
+    crate::note::open(&app, session, &peer, &name, true).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -830,7 +830,7 @@ and 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
 
 From 1.0. **Sessions › Monthly report** lists the sessions of a month with time, computer, technician, ticket number,
 outcome, note and duration, for one customer or all, and saves them as CSV. It needs relays from 1.0. The notes come from
-the technicians' apps ([api.md](api.md#session-notes)); until those send notes, every session counts as "without a note".
+the technicians' apps ([Notes after a session](#notes-after-a-session)); without them every session counts as "without a note".
 
 - **Customer** is the customer reference: the one the relay knew for the computer when the note was written, else what the
   technician typed, else the one the relays know now. Sessions without any stand on top of the list as **No customer**.
@@ -865,6 +865,31 @@ What the report cannot know: records a computer could not deliver, and what some
 It is a working list for billing, not proof: times and computers are what the
 customers' computers reported, without a signature. It shows how long each technician worked; in Germany the works council
 normally has a say in that.
+
+### Notes after a session
+
+From 1.0, off until you switch it on. After a session Tether opens a small window for the technician: ticket number, outcome (Solved, Still
+open, Follow-up needed), note and customer. **Save** stores the note on a relay under the technician's name; **Close without a
+note** and the X leave the session without one, which the report shows. The session itself has already ended by then: closing its window
+ends it at once, whatever happens to the note.
+
+To switch it on: update the relays, every Tether Manage and the apps, publish a [signed team document](api.md#team-technician-endpoints)
+(a plain roster is not enough), then set the policy `session.note` for technicians, for everybody or first for one group.
+Tell your technicians before: administrators read these notes, and nobody can delete one before the log's retention ends.
+Agree on it with the works council or the data protection officer where that is required.
+
+- **Customer**: shown when Tether has loaded a health list in which the computer has a customer reference. Else the technician types it, and
+  Tether suggests it again for the same computer on that PC. Letters, digits, dot, hyphen and underscore, at most 32.
+- **One question per session**: a file transfer beside it is not asked about, nor is a connection without a login.
+- **Not saved**: the window stays open with the text and the reason. Tether tries every relay before it says so. Nothing is kept on the PC.
+- **Later, or to correct**: open the computer in Advanced mode, **Load organisation log**, **Note…** at your own session. The new note
+  replaces your earlier one in the report. This needs the right to read session history; others can write only when the session ends.
+- After quitting Tether, or a crash, no window comes. A forced update waits while a note window is open. Closing the window, quitting
+  Tether from its menu and installing an update by hand do not wait: text that is not saved is gone.
+- The window does not take the keyboard while another session or note is in use; its taskbar button flashes instead. Only the **Save**
+  button saves, not Enter.
+- **Connected by IP address or host name** instead of ID: the report finds the session by its number, the computer's ID included. The relay
+  does not know the customer then, so the technician types it.
 
 ## Team activity
 

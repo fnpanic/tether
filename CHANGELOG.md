@@ -68,8 +68,14 @@ Update the relays first, then Tether Manage, then the apps.
   nobody can change or delete it before the log's retention ends; the journal gets only its hash. `GET /api/admin/audit`
   takes `until`, so a whole period can be read, and says when the relay removed, refused or cannot read records of it. A log
   line cut by a crash or full disk no longer swallows the next one.
-- The window in Tether in which technicians write the note is not part of this yet. Until it is, the report lists sessions
-  without notes.
+- Tether: when a session ends, a small window asks for ticket number, outcome, note and customer. Off until the policy
+  `session.note` is on; it needs relays from 1.0 and a signed team document. The session ends at once when its window
+  closes, before the question. A note that no relay could store stays in the window with the reason.
+- Tether, Advanced mode: **Note…** at your own sessions in a computer's organisation log adds a forgotten note or replaces one
+  ([docs/management.md](docs/management.md#notes-after-a-session)).
+
+#### Invitation links
+- Choosing how long an invitation is valid no longer creates one at once.
 
 ### 0.8.0 (2026-12-27)
 

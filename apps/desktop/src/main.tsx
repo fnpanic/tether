@@ -5,6 +5,7 @@ import { applyTheme } from "./lib/theme";
 import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
 import { ConnectionManager } from "./pages/ConnectionManager";
+import { Note } from "./pages/Note";
 import { inTauri, invoke } from "./lib/ipc";
 import { lang, t } from "./lib/lang";
 import { useMode } from "./lib/mode";
@@ -68,6 +69,7 @@ function route() {
   }
   if (path === "/hosts") return lazyHosts;
   if (path === "/cm") return <ConnectionManager />;
+  if (path === "/note") return <Note params={params} />;
   return <Main />;
 }
 
@@ -123,6 +125,8 @@ if (inTauri) {
     // The CM window may already be minimized by a session that started before the first paint.
     if (await w.isMinimized()) return;
     await fitScreen(w).catch(() => {});
+    // On screen already, without the focus: somebody types in another window (note.rs).
+    if (/^#\/note\?.*&quiet=1/.test(location.hash)) return;
     await w.show();
     await w.setFocus();
   };

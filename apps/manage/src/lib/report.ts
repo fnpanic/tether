@@ -102,8 +102,15 @@ export function reportRows(all: SessionRecord[], team: ActivityRecord[], custome
       live.delete(conn);
     }
   }
+  // A session opened by address instead of ID: its note names the address, only the (random) number says which it is.
+  const byNumber = new Map<string, string[]>();
+  for (const key of sessions.keys()) push(byNumber, key.split("|")[0], key);
   const written = new Map<string, ActivityRecord[]>();
-  for (const n of [...team].sort((a, b) => a.ts - b.ts)) push(written, `${(n.detail as any)?.session}|${id(n.target?.tether_id)}`, n);
+  for (const n of [...team].sort((a, b) => a.ts - b.ts)) {
+    const [number, device] = [String((n.detail as any)?.session), id(n.target?.tether_id)];
+    const same = /[.:]/.test(device) ? (byNumber.get(number) ?? []) : [];
+    push(written, same.length === 1 ? same[0] : `${number}|${device}`, n);
+  }
 
   const rows = [...new Set([...sessions.keys(), ...written.keys()])].map((key): ReportRow => {
     const [s, own] = [sessions.get(key), written.get(key) ?? []];

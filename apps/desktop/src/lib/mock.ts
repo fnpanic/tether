@@ -211,6 +211,8 @@ export const mock = {
         const ui = new URLSearchParams(location.search).get("ui");
         // `?invites=locked|off`: policy connect.invitations.
         if (q("invites")) return { profile: "technician", serial: 1, group: null, values: { "connect.invitations": invites.on() ? "Y" : "N" }, locked: ["connect.invitations"], hidden: [], sources: ["profile"] } as T;
+        // `?note=1` (or `none`: a relay before 1.0): policy session.note.
+        if (q("note")) return { profile: "technician", serial: 1, group: null, values: { "session.note": "Y" }, locked: [], hidden: [], sources: ["profile"] } as T;
         return (ui ? { profile: "technician", serial: 1, group: null, values: { "ui.advanced": ui }, locked: ["ui.advanced"], hidden: [], sources: ["profile"] } : undefined) as T;
       }
       case "language":
@@ -279,7 +281,7 @@ export const mock = {
         if (signin.signed) return { name: "Software Technician", ...perms(), customers: ["*"], service: false } as T;
         if (new URLSearchParams(location.search).get("team") === "none") throw "not-member: This app is not in your organisation's team. Send its key to your administrator.";
         // `?team=ro`: a member without write permission.
-        return { name: "Anna (Helpdesk)", write: new URLSearchParams(location.search).get("team") !== "ro", audit: true, ...(q("perm") === null ? {} : { sbom: perms().sbom, agent: perms().agent }) } as T;
+        return { name: "Anna (Helpdesk)", write: new URLSearchParams(location.search).get("team") !== "ro", audit: true, ...(q("perm") === null ? {} : { sbom: perms().sbom, agent: perms().agent }), ...(q("note") === "1" && { notes: true }) } as T;
       case "team_permissions":
         return { signed_in: signin.signed, ...perms() } as T;
       case "team_audit_export":
@@ -339,12 +341,19 @@ export const mock = {
         if (q("auditdown") !== null) return { rows: [], missing: ["relay.example.com"] } as T;
         const t = Math.floor(Date.now() / 1000);
         const rows = [
-          { ts: t - 3600, action: "login", id: a.device, peer_id: "731204986", peer_name: "anna", conn_type: "remote", ip: "198.51.100.7" },
+          { ts: t - 3600, action: "login", id: a.device, session_id: "17212879163948211", peer_id: "731204986", peer_name: "anna", conn_type: "remote", ip: "198.51.100.7" },
           { ts: t - 2400, action: "disconnect", id: a.device },
-          { ts: t - 86400 * 3, action: "login", id: a.device, peer_id: "402118736", peer_name: "ben", conn_type: "file_transfer", ip: "203.0.113.20" },
+          { ts: t - 86400 * 3, action: "login", id: a.device, session_id: "9007199254740993", peer_id: "402118736", peer_name: "ben", conn_type: "file_transfer", ip: "203.0.113.20" },
         ];
         return { rows, missing: [] } as T;
       }
+      // `?notefail=<text>` until the address changes: no relay stored it. `?noteslow=<ms>`: it takes that long.
+      case "session_note":
+        if (q("noteslow")) await new Promise((r) => setTimeout(r, Number(q("noteslow"))));
+        if (q("notefail")) throw q("notefail");
+        return undefined as T;
+      case "note_open":
+        return undefined as T;
       // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
       case "health_agent_build":
         return (q("agentbuild") === "1") as T;

@@ -104,6 +104,16 @@ test("a record two relays have counts once", () => {
   assert.equal(records({ relays: [{ server: "a", gaps: [], records: `${r}\n` }, { server: "b", gaps: [], records: `${r}\n` }, { server: "c", gaps: [], records: "" }], customers: {} }).length, 1);
 });
 
+test("a session opened by address: the note finds it by its number alone, another ID's note does not", () => {
+  const s = [ev(T, "login"), ev(T + 60, "disconnect")];
+  for (const address of ["192.168.1.20", "pc-7.example.com:21118", "[fe80::1]:21118"]) {
+    const got = rows(s, [note(T + 70, { reference: "INC-1" }, { id: address }), note(T + 90, { reference: "INC-2" })]);
+    assert.deepEqual(got.map((r) => [r.id, r.seconds, r.notes.map((x) => x.reference)]), [["111222333", 60, ["INC-2"]]], address);
+  }
+  assert.equal(rows(s, [note(T + 70, { text: "x" }, { id: "999888777" })]).length, 2);
+  assert.equal(rows([...s, ev(T, "login", { id: "444" })], [note(T + 70, { text: "x" }, { id: "192.168.1.20" })]).length, 3, "two computers report the number: no guess");
+});
+
 test("the customer: the relay's in the newest note, what was typed there, what the relay knows now, none", () => {
   const s = [ev(T, "login")];
   const known = { "111222333": "now" };
