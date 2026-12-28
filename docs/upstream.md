@@ -112,7 +112,8 @@ them goes. From 1.5.3 to 1.5.5 this was:
 | `src/server/portable_service.rs` | ours everywhere: the named mapping |
 | `src/common.rs`, `libs/base/src/config/keys.rs` | the stricter `init_sodium`; both sides' options |
 
-**No conflict, but wrong**: these two showed only in step 5.
+**No conflict, but wrong**: these two showed only in step 5. (A missing import, `bail` in hbb_common's
+`websocket.rs`, shows at the first `cargo check`.)
 
 - Upstream put the transport (`is_kcp`) into `ConnectionMeta`, which Tether empties, because a server must not
   grant permissions. `own_meta` keeps `is_kcp`; without it the last message of a session over KCP can get lost.
