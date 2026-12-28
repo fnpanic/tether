@@ -74,7 +74,7 @@ fn summary_cache_bytes() -> u64 {
     SUMMARY_CACHE_BYTES
 }
 
-/// Tests only ([`crate::TEST_HOOKS`]): a summary build waits while the file `TETHER_TEST_SUMMARY_HOLD`
+/// Tests only ([`crate::TEST_HOOKS`]): a summary build waits after a chunk while the file `TETHER_TEST_SUMMARY_HOLD`
 /// is there, at most 15 s, so what other requests get meanwhile does not depend on the machine's load.
 fn summary_hold() {
     #[cfg(any(debug_assertions, feature = "test-hooks"))]
@@ -1590,6 +1590,7 @@ fn build_summary(app: &Mutex<App>, tmp: &Path, t: u64, scope: &Permissions) -> i
         Some((u.clone(), p.and_then(|p| p.tether_id.clone()), p.and_then(|p| p.claimed_id.clone()), p.and_then(|p| p.linked_at), p.is_some_and(|p| p.no_claim), p.is_some_and(|p| p.linked_proof), p.and_then(|p| p.customer.clone()), s.last_seen, s.next, s.entry.clone()?, sbom))
     };
     chunks(app, dev_map, copy, |buf| {
+        summary_hold();
         // The head is built by the relay from fixed-size fields (`sbom`: a number and 16 hex
         // digits) and is outside the entry's 2 KiB cap, which bounds only the device-supplied part.
         for (u, tid, claimed, linked_at, no_claim, linked_proof, customer, last_seen, next, entry, sbom) in buf.drain(..) {
@@ -1633,7 +1634,6 @@ fn build_summary(app: &Mutex<App>, tmp: &Path, t: u64, scope: &Permissions) -> i
 /// under the lock (a file opened under it always matches the ETag sent with it) and answers.
 fn summary_build(app: &Mutex<App>, key: &str, scope: &Permissions, tmp: PathBuf, t: u64, inm: Option<String>, gzip: bool) -> Result<Resp, Resp> {
     let started = std::time::Instant::now();
-    summary_hold();
     let built = build_summary(app, &tmp, t, scope);
     let us = started.elapsed().as_micros() as u64;
     SUMMARY_BUILDS.fetch_add(1, Ordering::Relaxed);

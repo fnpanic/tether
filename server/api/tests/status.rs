@@ -3430,9 +3430,9 @@ fn prep_many(dir: &Path, n: usize, customers: usize) {
 
 /// Scopes that evict each other (a byte bound of 1: only the newest file stays) and poll at once,
 /// while the build is held: one builds, 4 wait for it, every other one gets `503 status summary not
-/// ready` at once, and so does a heartbeat its answer. No waiter comes later than the end of the
-/// first build here: each one that is done makes room for another, so without the hold a slow
-/// machine answers more than 5.
+/// ready` at once, and so does a heartbeat its answer: the build is held in its middle, where it must
+/// not have the state's lock. No waiter comes later than the end of the first build here: each one
+/// that is done makes room for another, so without the hold a slow machine answers more than 5.
 #[test]
 fn at_most_four_requests_wait_for_a_summary_build() {
     let (admin, dir) = (generate_key(), new_dir());
