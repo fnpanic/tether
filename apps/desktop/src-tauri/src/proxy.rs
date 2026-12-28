@@ -835,7 +835,10 @@ mod tests {
 
     #[test]
     fn a_dead_proxy_gives_way_to_its_backup() {
-        let gone = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+        // Bound but not listening: nobody else gets the port while this runs.
+        let nobody = hbb_common::tokio::net::TcpSocket::new_v4().unwrap();
+        nobody.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let gone = format!("http://{}", nobody.local_addr().unwrap());
         let (works, seen) = stand_in(|_| OK.into());
         let (refuses, _) = stand_in(|_| "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into());
         let (asks, _) = stand_in(|_| wants("Proxy-Authenticate: Basic realm=\"x\"\r\n"));
