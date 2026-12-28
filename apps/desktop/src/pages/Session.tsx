@@ -686,7 +686,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           role="toolbar"
           aria-label={t("bar")}
           data-testid="toolbar"
-          className="drag pointer-events-auto relative mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float max-[800px]:gap-0"
+          className="drag pointer-events-auto relative mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float max-[1060px]:gap-0"
           data-tauri-drag-region
           // Local keyboard: arrows move along the toolbar and through an open menu.
           onKeyDown={(e) => {
@@ -700,7 +700,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           <div className="flex items-center gap-2 pl-2 pr-3" data-tauri-drag-region>
             <span className={`h-2 w-2 rounded-full ${connected ? latencyColor : "bg-warn"}`} />
             {/* Narrow window: the name gives way so the toolbar fits (the window title has it too). */}
-            <span className="max-w-[180px] truncate text-caption font-normal max-[800px]:hidden" title={name}>
+            <span className="max-w-[180px] truncate text-caption font-normal max-[1060px]:hidden" title={name}>
               {name}
             </span>
             {secured && (
@@ -903,7 +903,7 @@ export function TB({ label, active, expanded, children, onClick }: { label: stri
       aria-expanded={expanded}
       aria-pressed={expanded === undefined ? active : undefined}
       onClick={onClick}
-      className={`no-drag relative grid h-9 min-w-9 place-items-center rounded-full px-2 transition ${active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
+      className={`no-drag relative grid h-9 min-w-9 place-items-center rounded-full px-2 transition max-[900px]:min-w-7 max-[900px]:px-1 ${active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
     >
       {children}
     </button>

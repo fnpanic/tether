@@ -1,16 +1,17 @@
 // Another monitor in a second window (src-tauri/src/second.rs) with the real programs, everything on this PC, see
 // real-programs.mjs. This PC may have one monitor: TETHER_DEV_SECOND_MONITOR makes the technician's debug build list
 // the last one once more. The computer refuses that number (its log says so, which shows what was asked for), so the second
-// window stays without a picture; everything else is real. Pictures from two monitors: docs/performance.md. Takes 3 minutes.
+// window stays without a picture; everything else is real. Pictures from two monitors: docs/performance.md. Takes 4 minutes.
 //   node e2e/two-windows-e2e.mjs
 // Env: as in real-programs.mjs.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, open, picture, put, putPolicy, relayGap, says, session, setUp, signed, sleep, T, test, typePassword, until } from "./real-programs.mjs";
+import { check, open, picture, put, putPolicy, relayGap, says, setUp, signed, sleep, T, test, typePassword, until } from "./real-programs.mjs";
 
 process.env.TETHER_DEV_SECOND_MONITOR = "1";
 const second = () => T.pages().find((p) => /\/session\/[0-9a-f]+\/2/.test(p.url()));
-const first = () => T.pages().find((p) => /\/session\/[0-9a-f]+\?/.test(p.url()));
+const first = () => T.pages().find((p) => /\/session\/[0-9a-f]+\?.*conn=default/.test(p.url()));
+const terminal = () => T.pages().find((p) => p.url().includes("conn=terminal"));
 const note = () => T.pages().filter((p) => p.url().includes("/note?")).length;
 const focused = (p) => T.call(p, "plugin:window|is_focused");
 const button = (p, name) => p.evaluate((n) => [...document.querySelectorAll("button")].find((b) => b.ariaLabel === n).click(), name);
@@ -86,9 +87,20 @@ await test(async () => {
   check("a monitor that is not there is refused", (await T.call(first(), "session_second_open", { key: id, display: 2 }).catch((e) => e.message)).includes("no longer has this display"));
 
   check("and once more", await show());
+  // A terminal beside both. This computer refuses it (terminal-e2e.mjs), its window stays all the same.
+  await T.ipc("open_session", { peer: H.id, conn: "terminal", from: id });
+  const term = await until("the terminal's window", terminal);
+  await until("the refusal", async () => (await says(term)).includes("This computer does not allow a terminal."), 60000);
+  check("a terminal opened from the session: a session of its own, both windows go on", (await T.ipc("sessions_open")).length === 2 && (await clients()) === 1 && !!(await picture(first())) && (await says(second())).includes(READY));
+  await T.call(term, "plugin:window|set_focus");
+  await until("its focus", () => focused(term), 10000);
   await button(first(), "Disconnect");
-  check("the first window closed: both are gone, the session has ended", await until("the end", async () => !second() && !session() && !(await clients()), 20000).then(() => true, () => false));
-  await until("the note window", () => note(), 20000).catch(() => {});
+  check("the first window closed: the second is gone, the session has ended, the terminal's window stays", (await until("the end", async () => !second() && !first() && !(await clients()), 20000).then(() => true, () => false)) && !!terminal());
+  const asks = await until("the note window", () => T.pages().find((p) => p.url().includes("/note?")), 20000);
   await sleep(4000);
-  check("one question for a note", note() === 1, `${note()}`);
+  check("one question for a note, which leaves the keyboard to the terminal", note() === 1 && asks.url().includes("quiet=1") && (await focused(term)), `${note()} ${asks.url().includes("quiet=1")}`);
+  await T.call(term, "plugin:window|close").catch(() => {});
+  await until("the terminal's window to close", () => !terminal(), 20000);
+  await sleep(4000);
+  check("the terminal closed: no second question", note() === 1 && !(await T.ipc("sessions_open")).length, `${note()}`);
 });

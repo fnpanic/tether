@@ -176,7 +176,8 @@ button after them shows another monitor in a **second window**, on another monit
 are live and take mouse and keyboard, and both belong to the one session: one password, one Accept, one entry in the
 log. The customer is not told separately, as with switching.
 
-- Closing the second window ends only its picture. Closing the first one ends the session and both windows.
+- Closing the second window ends only its picture. Closing the first one ends the session and both windows. File transfer and
+  terminal windows opened from it stay.
 - Toolbar, chat, recording and questions stay in the first window. While that has no connection, the second is dark.
 - With three or more monitors the second window has the numbers too. More than two at once are not possible.
 - Keys go to whatever has the focus on the remote computer, whichever of the two windows is in front.

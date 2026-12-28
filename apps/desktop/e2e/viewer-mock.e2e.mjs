@@ -148,14 +148,18 @@ async function twoWindows(browser, name) {
   check(tag("but after it"), order === "session_select_windows_session,session_switch_display", order);
   await p.close();
 
-  // ---- the toolbar still fits the smallest window, in the longer language
+  // ---- the toolbar still fits narrow windows, in the longer language
   ({ p, calls, emit } = await start("#/session/mock?peer=184392571&lang=de"));
   await until(async () => (await calls("session_frame_drawn")).length > 0);
   await p.setViewportSize({ width: 640, height: 400 });
-  await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS, current_display: 0, can_block_input: true });
+  await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS, current_display: 0, can_block_input: true, can_terminal: true });
   await p.getByRole("button", { name: "Bildschirm 2 in einem zweiten Fenster zeigen" }).waitFor();
-  const bar = await p.getByTestId("toolbar").boundingBox();
-  check(tag("the toolbar fits a window of 640"), bar.x >= 0 && bar.x + bar.width <= 640, JSON.stringify(bar));
+  // Also at the widths where it gives something up.
+  for (const width of [640, 800, 900, 1060]) {
+    await p.setViewportSize({ width, height: 400 });
+    const bar = await p.getByTestId("toolbar").boundingBox();
+    check(tag(`the toolbar fits a window of ${width}`), bar.x >= 0 && bar.x + bar.width <= width, JSON.stringify(bar));
+  }
   await p.close();
 
   // ---- the second window
