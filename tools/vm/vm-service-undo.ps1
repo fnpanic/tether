@@ -80,7 +80,8 @@ if ($Do -eq 'save') {
   if (Test-Path $keep) { throw 'an earlier test did not finish: -Action restore first' }
   if ((Get-Service Tether -ErrorAction SilentlyContinue) -or (Test-Path "$app\tether.exe")) { throw 'Tether is installed in the VM: this test needs a VM without it' }
   if (Get-LocalUser second -ErrorAction SilentlyContinue) { throw 'the user "second" exists' }
-  Start-Sleep 15 # the VM starts a TetherQS at the sign-in
+  # The VM starts a TetherQS at the sign-in, on a busy PC later than any fixed time.
+  for ($i = 0; $i -lt 90 -and -not (Get-Process TetherQS -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
   Stop-Apps
   Get-State
   New-Item -ItemType Directory $keep | Out-Null
