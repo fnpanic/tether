@@ -4,6 +4,7 @@ import "./styles.css";
 import { applyTheme } from "./lib/theme";
 import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
+import { SecondView } from "./pages/SecondView";
 import { ConnectionManager } from "./pages/ConnectionManager";
 import { Note } from "./pages/Note";
 import { inTauri, invoke } from "./lib/ipc";
@@ -64,6 +65,7 @@ function route() {
   const hash = window.location.hash.replace(/^#/, "") || "/";
   const [path, query = ""] = hash.split("?");
   const params = new URLSearchParams(query);
+  if (path.startsWith("/session/") && path.endsWith("/2")) return <SecondView sessionKey={path.slice("/session/".length, -2)} />;
   if (path.startsWith("/session/")) {
     return <Session sessionKey={path.slice("/session/".length)} peer={params.get("peer") ?? ""} conn={params.get("conn") ?? "default"} viewOnly={params.get("view_only") === "1"} />;
   }

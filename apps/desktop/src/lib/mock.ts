@@ -55,10 +55,11 @@ export function emit(event: string, name: string, payload: unknown) {
   for (const cb of listeners[event] ?? []) cb({ name, payload });
 }
 
-function rgbaFrame(w: number, h: number): ArrayBuffer {
+function rgbaFrame(w: number, h: number, display = 0): ArrayBuffer {
   const buf = new ArrayBuffer(16 + w * h * 4);
   const v = new DataView(buf);
   v.setUint8(0, 1); // PKT_RGBA
+  v.setUint8(3, display);
   v.setUint32(4, w, true);
   v.setUint32(8, h, true);
   new Uint8Array(buf, 16).fill(90);
@@ -192,6 +193,19 @@ export const mock = {
         setTimeout(() => (a.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180)), 700);
         setTimeout(() => emit("session", "quality", { fps: { 0: 60 }, delay: 14, target_bitrate: 3800, codec: "H264", speed: "4.2MB/s" }), 900);
         return undefined as T;
+      // The second window (`#/session/mock/2`) is a tab of its own: here the first one learns of it, there it lives alone.
+      case "session_second_open":
+        emit("session", "second", { display: a.display });
+        return undefined as T;
+      case "session_second_close":
+        emit("session", "second", { display: null });
+        return undefined as T;
+      case "session_second_start": {
+        const displays = [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }, { x: -1280, y: 0, width: 1280, height: 720 }].slice(0, Number(q("monitors") ?? 2));
+        setTimeout(() => emit("session", "main", { live: true, name: "Design-Studio", displays, display: 0, viewOnly: false, pointer: false, sharpen: "off" }), 100);
+        setTimeout(() => (a.video as { onmessage?: (b: ArrayBuffer) => void }).onmessage?.(rgbaFrame(320, 180, 1)), 200);
+        return 1 as T;
+      }
       case "recordings_list":
         return {
           folder: "C:\\Users\\demo\\Videos\\Tether",

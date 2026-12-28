@@ -24,6 +24,7 @@ mod oidc;
 mod policy;
 mod proxy;
 mod recording;
+mod second;
 mod security;
 mod sink;
 mod team;

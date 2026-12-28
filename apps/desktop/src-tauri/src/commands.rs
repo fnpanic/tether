@@ -280,6 +280,7 @@ fn session_start(
         }
         login_from = s.take_pending_login(&key);
     }
+    crate::second::first_started(&key);
     core::session_start(
         &key,
         &peer,
@@ -452,8 +453,8 @@ fn session_elevate(key: String) -> R<()> {
 }
 
 #[tauri::command]
-fn session_switch_display(key: String, display: i32) -> R<()> {
-    with_session(&key, |s| s.switch_display(display))
+fn session_switch_display(app: AppHandle, key: String, display: i32) -> R<()> {
+    crate::second::show(&app, &key, display)
 }
 
 /// The answer to `windows_sessions`: which Windows session of the host to show.
@@ -486,20 +487,29 @@ fn session_quality(key: String, quality: String) -> R<()> {
     with_session(&key, |s| {
         s.save_image_quality(quality);
         // The quality message resets the host's fps ceiling; restore FluxRT's.
-        s.set_custom_fps(fluxrt::session_fps());
+        full_fps(&key, s);
     })
+}
+
+/// The full frame rate, then again what the windows keep up with.
+fn full_fps(key: &str, s: &core::TauriSession) {
+    let (full, fps) = (fluxrt::session_fps(), crate::second::fps(key));
+    s.set_custom_fps(full);
+    if fps < full {
+        s.limit_fps(fps);
+    }
 }
 
 /// Applies FluxRT streaming parameters once the peer is connected.
 #[tauri::command]
 fn session_apply_fluxrt(key: String) -> R<()> {
-    with_session(&key, |s| s.set_custom_fps(fluxrt::session_fps()))
+    with_session(&key, |s| full_fps(&key, s))
 }
 
-/// The frame rate a slow viewer keeps up with (lib/video.ts `Pace`), for this session only.
+/// The frame rate this window keeps up with (lib/video.ts `Pace`), for this session only.
 #[tauri::command]
-fn session_fps(key: String, fps: i32) -> R<()> {
-    with_session(&key, |s| s.limit_fps(fps.min(fluxrt::session_fps())))
+fn session_fps(window: tauri::WebviewWindow, key: String, fps: i32) -> R<()> {
+    with_session(&key, |s| crate::second::limit_fps(s, window.label(), &key, fps))
 }
 
 #[tauri::command]
@@ -663,9 +673,9 @@ fn health_agent_consent_answer(window: tauri::WebviewWindow, id: u64, yes: bool)
 
 /// The webview drew a natively decoded picture (see `TauriSink::video`).
 #[tauri::command]
-fn session_frame_drawn(key: String) {
+fn session_frame_drawn(key: String, display: u8) {
     if let Some(s) = sink::get() {
-        s.rgba_drawn(&key);
+        s.rgba_drawn(&key, display);
     }
 }
 
@@ -676,6 +686,10 @@ fn session_webcodecs_failed(key: String, codec: u8, display: i32) -> R<()> {
         return Err("unknown codec".to_owned());
     }
     core::session_webcodecs_failed(&key, codec, display);
+    // The codec is decoded natively for the whole session: the other window needs a key frame for that too.
+    if let (Some(d), Some(s)) = (crate::second::other(&key, display), core::session(&key)) {
+        s.refresh_video(d);
+    }
     Ok(())
 }
 
@@ -947,6 +961,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_lock_screen,
         session_elevate,
         session_switch_display,
+        crate::second::session_second_open,
+        crate::second::session_second_start,
+        crate::second::session_second_close,
+        crate::second::session_local_escape,
         session_select_windows_session,
         session_windows_held,
         session_refresh,

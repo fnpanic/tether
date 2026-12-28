@@ -696,7 +696,11 @@ pub fn open_sessions() -> Vec<(String, String, String)> {
 
 /// Bring a session window to the front; false if it is gone.
 pub fn focus_session(app: &AppHandle, key: &str) -> bool {
-    match app.get_webview_window(&sink::session_label(key)) {
+    to_front(app, &sink::session_label(key))
+}
+
+pub fn to_front(app: &AppHandle, label: &str) -> bool {
+    match app.get_webview_window(label) {
         Some(w) => {
             let _ = w.unminimize();
             let _ = w.show();
@@ -767,6 +771,7 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
             if let Some(s) = sink::get() {
                 s.detach_video(&k);
             }
+            crate::second::first_gone(&a, &k);
             crate::keys::forget(&k);
             note::ended(&a, &k, &conn);
             librustdesk::ui::session_close(&k);
@@ -774,7 +779,7 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
             if *f {
                 librustdesk::ui::session_focus(&k);
             }
-            crate::keys::focus(&k, *f);
+            crate::keys::focus(&k, &label, *f);
         }
     });
     Ok(key)
