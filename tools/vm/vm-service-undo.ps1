@@ -31,7 +31,7 @@ function Get-Keys {
   Get-Hives | ForEach-Object { "HKU\$_\SOFTWARE\tether"; "HKU\$_\SOFTWARE\Classes\tether"; "HKU\$_\SOFTWARE\Policies\Tether" }
 }
 # Single values of Windows that the test changes.
-$values = @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; n = 'ConsentPromptBehaviorAdmin' }, @{ k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; n = 'fDenyTSConnections' },
+$values = @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; n = 'ConsentPromptBehaviorAdmin' }, @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; n = 'EnableLUA' }, @{ k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; n = 'fDenyTSConnections' },
   @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'; n = 'AutoAdminLogon' }
 function Get-Reg($k) { "Registry::$($k -replace '^HKLM', 'HKEY_LOCAL_MACHINE' -replace '^HKU', 'HKEY_USERS')" }
 function Invoke-Tool($exe) { $ErrorActionPreference = 'Continue'; $o = & $exe @args 2>&1 | Out-String; if ($LASTEXITCODE) { throw "$exe ${args}: $LASTEXITCODE $o" }; $o }
