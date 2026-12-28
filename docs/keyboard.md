@@ -1,8 +1,8 @@
 # Keyboard (technician app)
 
 How keys typed in a session window reach the remote computer. Code:
-`apps/desktop/src-tauri/src/keys.rs` (mapping, hook, release), `apps/desktop/src/pages/Session.tsx`
-(webview key events, **Keyboard** menu in the session toolbar). The core sends keys in RustDesk's
+`apps/desktop/src-tauri/src/keys.rs` (mapping, hook, release), `apps/desktop/src/components/picture.tsx`
+(webview key events), `apps/desktop/src/pages/Session.tsx` (**Keyboard** menu in the session toolbar). The core sends keys in RustDesk's
 *map* mode: the physical key position travels, the remote computer's own layout decides the
 character.
 

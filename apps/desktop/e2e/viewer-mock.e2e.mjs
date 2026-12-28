@@ -782,7 +782,7 @@ async function run(name) {
   const bar = p.getByRole("button", { name: "Disconnect" });
   const mouse = async () => p.evaluate(() => window.__mockCalls.filter((c) => c.cmd === "session_mouse").map((c) => c.args));
   const clear = () => p.evaluate(() => (window.__mockCalls.length = 0));
-  /** Where a page point lands on the remote display (same formula as Session.tsx toRemote). */
+  /** Where a page point lands on the remote display (same formula as components/picture.tsx toRemote). */
   const remote = (x, y) =>
     p.evaluate(([x, y, d]) => {
       const r = document.querySelector("canvas").getBoundingClientRect();
