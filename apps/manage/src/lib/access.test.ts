@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accessChanges, alike, alsoPublished, area, draftOf, keysForAll, matches, passwordsLeft, patternProblem, publishAll, reported, toPublish, type AccessView } from "./access.ts";
+import { accessChanges, alike, alsoPublished, area, comparedWith, draftOf, keysForAll, matches, passwordsLeft, patternProblem, publishAll, reported, toPublish, type AccessLoaded, type AccessView } from "./access.ts";
 import type { Device } from "./ipc";
 
 const members = [{ name: "Anna Berg", key: "a" }, { name: "Ben Kraus", key: "b" }];
@@ -55,6 +55,22 @@ test("the terminal right: nobody has it unasked, given or widened it is security
   assert.deepEqual(show(has, draftOf(has), []), [["Anna Berg, key `FP-a`, may no longer connect with this key", false, false]]);
   assert.deepEqual(alsoPublished(has, members, ["a"], String), []);
   assert.deepEqual(toPublish(draftOf(has), []).staff, []);
+});
+
+test("an entry that only the draft's team brings back is new to review, with its area and terminal right", () => {
+  const from: AccessView = { ...list(), staff: [list().staff[0], { k: "kx", key: "x", name: "Xaver", scope: ["*"], terminal: true }] };
+  const team = [...members, { name: "Xaver", key: "x" }];
+  const changes = accessChanges(from, draftOf(from), team, (k) => `FP-${k}`, ["a", "b"]);
+  assert.deepEqual(changes.map((c) => [c.text, c.risk, !!c.newKey]), [["Xaver, key `FP-x`, may connect to: Everything", true, true], ["Xaver may open a command line on every computer", true, false]]);
+  assert.deepEqual(accessChanges(from, draftOf(from), team, String, ["a", "b", "x"]), [], "in the live team document: nothing new");
+});
+
+test("what a review compares with: nothing when no relay has a list or a previous key signed it", () => {
+  const l = (x: Partial<AccessLoaded>) => comparedWith({ list: list(), reviewed: [[3, "h"]], previous_key: false, rolled_back: null, ...x } as AccessLoaded);
+  assert.deepEqual(l({}), list());
+  assert.deepEqual(l({ rolled_back: "an older one" }), list());
+  assert.equal(l({ rolled_back: "none", reviewed: [] }), null);
+  assert.equal(l({ previous_key: true }), null);
 });
 
 test("another key under the same name, a new name for a key, the organisation and the rules are flagged", () => {

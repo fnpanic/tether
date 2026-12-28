@@ -107,8 +107,13 @@ const rulesText = (rs: AccessRule[]) => (rs.length ? rs.map(ruleText).join("; ")
 
 const v = (s: string) => `\`${s}\``;
 
-/** What publishing changes against `from` (null: everything is new), security-relevant changes first. `fp`: a key as people compare it. */
-export function accessChanges(from: AccessView | null, to: AccessDraft, members: Pick<DocMember, "key" | "name">[], fp: (key: string) => string): TeamChange[] {
+/** What the review compares with; null: every entry is listed, as nothing vouches for them: signed with a previous
+ *  admin key, or no relay has a list and this PC's copy goes back. */
+export const comparedWith = (a: AccessLoaded) => (a.previous_key || !a.reviewed.length ? null : a.list);
+
+/** What publishing changes against `from` (null: everything is new), security-relevant changes first. `fp`: a key as people
+ *  compare it. `team`: the keys of the live team document: an entry of another key would be dropped without the draft, so it is new. */
+export function accessChanges(from: AccessView | null, to: AccessDraft, members: Pick<DocMember, "key" | "name">[], fp: (key: string) => string, team = (from?.staff ?? []).map((s) => s.key)): TeamChange[] {
   const out: TeamChange[] = [];
   const add = (text: string, risk = false, newKey = false) => out.push({ text, risk, confirm: false, ...(newKey && { newKey }) });
   const next = toPublish(to, members);
@@ -116,7 +121,7 @@ export function accessChanges(from: AccessView | null, to: AccessDraft, members:
   if (JSON.stringify(next.rules) !== JSON.stringify(from?.rules ?? [])) add(`Who gets in: ${from ? `${rulesText(from.rules)} → ` : ""}${rulesText(next.rules)}`, true);
   const old = new Map((from?.staff ?? []).flatMap((s) => (s.key ? [[s.key, s]] : [])));
   for (const s of next.staff) {
-    const was = old.get(s.key);
+    const was = team.includes(s.key) ? old.get(s.key) : undefined;
     old.delete(s.key);
     const more = s.scope.filter((p) => !was?.scope.includes(p) && !was?.scope.includes("*"));
     if (!was) add(`${s.name}, key ${v(fp(s.key))}, may connect to: ${areaText(s.scope)}`, true, true);

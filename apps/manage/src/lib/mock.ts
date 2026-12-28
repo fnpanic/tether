@@ -81,7 +81,7 @@ const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
     ]
   : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
-// The access list (access_load; `?access=ahead`: a computer reports a newer one, `=partial`: one relay's devices are missing, two know different keys for a computer): `?access` a live one with a key no entry has, computers of 1.0 that
+// The access list (access_load; `?access=ahead`: a computer reports a newer one, `=partial`: one relay's devices are missing, two know different keys for a computer, `=lost`: no relay has it any more, this PC's copy goes back, `=slow`: reading it again takes 4 s): `?access` a live one with a key no entry has, computers of 1.0 that
 // report it, and a second relay older than 1.0; without it there is none.
 const withAccess = mockQuery.has("access");
 let accessList: any = null;
@@ -260,6 +260,9 @@ let customSynced = false;
 
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
+/** Of the entry nobody in the team has: known once a team document lists it again. */
+const TEAM_GONE = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=";
+let accessRead = 0;
 const TEAM_B = { name: "Ben Kraus", key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=", write: false, audit: false };
 
 // Server key rotation: relay 2 still serves the previous list.
@@ -302,7 +305,7 @@ const activity = [
 const templates: Record<string, string> = {};
 
 export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, cmd === "access_load" && accessRead++ && mockQuery.get("access") === "slow" ? 4000 : 120));
   const out: Record<string, () => unknown> = {
     state: () => ({
       exists: true, unlocked,
@@ -535,7 +538,16 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       teamSigned = true;
       return { serial: teamDoc.serial, relays: servers.map((s) => ok(s)) };
     },
-    access_load: () => ({ list: accessList, base: `access-${accessList?.serial ?? 0}`, reviewed: accessList ? [[accessList.serial, `access-${accessList.serial}`]] : [], differ: withAccess && accessList?.serial === 2 ? [R2] : [], split: [], failed: [], rolled_back: null, previous_key: false, newer: null }),
+    access_load: () => {
+      const lost = mockQuery.get("access") === "lost" && accessList.serial === 2;
+      return {
+        list: accessList && { ...accessList, staff: accessList.staff.map((s: any) => (s.key || !a.keys.includes(TEAM_GONE) ? s : { ...s, key: TEAM_GONE, name: "Xaver Old" })) },
+        base: `access-${accessList?.serial ?? 0}`,
+        reviewed: accessList && !lost ? [[accessList.serial, `access-${accessList.serial}`]] : [],
+        differ: lost ? [R1, R2] : withAccess && accessList?.serial === 2 ? [R2] : [],
+        split: [], failed: [], rolled_back: lost ? "The relays serve no access list but this PC published access list serial 2." : null, previous_key: false, newer: null,
+      };
+    },
     access_check: () => {
       const strict = (rules: any[]) => ["required", "accept"].find((m) => rules.some((r) => r.mode === m)) ?? "off";
       return { size: 900, attached: 96 << 10, raised: strict(a.draft.rules) === strict(a.rules) ? "off" : strict(a.draft.rules) };

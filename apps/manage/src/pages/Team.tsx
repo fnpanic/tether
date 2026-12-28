@@ -5,7 +5,7 @@ import { useApp, type Proposal } from "../App";
 import { api, host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type Device } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
-import { accessChanges, draftOf, keysForAll, publishAll, toPublish, type AccessDraft, type AccessLoaded, type Mode, type Part } from "../lib/access";
+import { accessChanges, comparedWith, draftOf, keysForAll, publishAll, toPublish, type AccessDraft, type AccessLoaded, type Mode, type Part } from "../lib/access";
 import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { isMe, ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
@@ -275,6 +275,8 @@ export function Team() {
   const reloadAll = async () => {
     if ((dirty || accessDraft) && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
+    // At once: an edit made while the relays are read must not start from what was just discarded.
+    setAccessDraft(null);
     load(true);
   };
   const edit = (f: (d: TeamDoc) => TeamDoc) => setTeamDraft((t) => t && { ...t, doc: f(t.doc) });
@@ -290,15 +292,16 @@ export function Team() {
   // The access list: with the members and names of the draft above, so who leaves the team leaves the list too.
   const accessDoc = accessDraft?.doc ?? (access?.list ? draftOf(access.list) : null);
   const inAccess = !!(access && accessDoc && draft && !SERVICE);
+  const teamKeys = reviewed.flatMap((d) => d.members.map((m) => m.key));
   const accessNow: TeamChange[] = inAccess
     ? [
         ...(!access.list ? [{ text: "First access list. Computers from 1.0 show who is verified; how strict they are is listed here", risk: true, confirm: false }] : []),
         ...(access.rolled_back ? [{ text: "This PC's last published access list goes back to the relays, which serve an older one or none", risk: true, confirm: false }] : []),
         ...(access.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: false }] : []),
-        ...accessChanges(access.previous_key ? null : access.list, accessDoc, draft.members, fp),
+        ...accessChanges(comparedWith(access), accessDoc, draft.members, fp, teamKeys),
       ]
     : [];
-  const accessSplit = inAccess ? access.split.map((s) => ({ server: s.server, serial: s.list.serial, changes: accessChanges(s.list, accessDoc, draft.members, fp) })) : [];
+  const accessSplit = inAccess ? access.split.map((s) => ({ server: s.server, serial: s.list.serial, changes: accessChanges(s.list, accessDoc, draft.members, fp, teamKeys) })) : [];
   const accessDirty = accessNow.length > 0 || !!(inAccess && access.differ.length);
   const accessStale = !!(access && accessDraft && accessNow.length && accessDraft.base !== access.base);
   const mustCompareAccess = [accessNow, ...accessSplit.map((s) => s.changes)].flat().some((c) => c.newKey);
