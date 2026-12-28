@@ -36,6 +36,11 @@ $values = @{ k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Syste
 function Get-Reg($k) { "Registry::$($k -replace '^HKLM', 'HKEY_LOCAL_MACHINE' -replace '^HKU', 'HKEY_USERS')" }
 function Invoke-Tool($exe) { $ErrorActionPreference = 'Continue'; $o = & $exe @args 2>&1 | Out-String; if ($LASTEXITCODE) { throw "$exe ${args}: $LASTEXITCODE $o" }; $o }
 function Copy-Tree { $ErrorActionPreference = 'Continue'; $o = & robocopy.exe @args /COPYALL /DCOPY:DAT /IS /IT /B /R:3 /W:2 /NP /NFL /NDL /NJH 2>&1 | Out-String; if ($LASTEXITCODE -ge 8) { throw "robocopy ${args}: $LASTEXITCODE $o" } }
+# The VM starts a TetherQS at the sign-in, on a busy PC later than any fixed time.
+function Wait-SignIn {
+  if ((Get-CimInstance Win32_OperatingSystem).LastBootUpTime -lt (Get-Date).AddMinutes(-10)) { return }
+  for ($i = 0; $i -lt 90 -and -not (Get-Process TetherQS -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+}
 function Stop-Apps {
   # Quiet for 10 seconds: the TetherQS of the sign-in may still be on its way.
   for ($i = $quiet = 0; $i -lt 40; $i++) {
@@ -80,8 +85,7 @@ if ($Do -eq 'save') {
   if (Test-Path $keep) { throw 'an earlier test did not finish: -Action restore first' }
   if ((Get-Service Tether -ErrorAction SilentlyContinue) -or (Test-Path "$app\tether.exe")) { throw 'Tether is installed in the VM: this test needs a VM without it' }
   if (Get-LocalUser second -ErrorAction SilentlyContinue) { throw 'the user "second" exists' }
-  # The VM starts a TetherQS at the sign-in, on a busy PC later than any fixed time.
-  for ($i = 0; $i -lt 90 -and -not (Get-Process TetherQS -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+  Wait-SignIn
   Stop-Apps
   Get-State
   New-Item -ItemType Directory $keep | Out-Null
@@ -106,6 +110,7 @@ if ($Do -eq 'undo') {
   # Without the mark the copy itself was interrupted: nothing had been changed yet.
   if (-not (Test-Path "$keep\complete")) { Remove-Item $keep -Recurse -Force; 'nothing to undo'; return }
   $saved = Get-Content "$keep\list.json" -Raw | ConvertFrom-Json
+  Wait-SignIn
   if (Test-Path "$app\tether.real.exe") { Stop-Apps; Move-Item "$app\tether.real.exe" "$app\tether.exe" -Force }
   if (Test-Path "$app\uninstall.exe") { Start-Process "$app\uninstall.exe" '/S' -Wait; for ($i = 0; $i -lt 60 -and (Test-Path "$app\tether.exe"); $i++) { Start-Sleep 1 } }
   if (Get-Service Tether -ErrorAction SilentlyContinue) { Stop-Service Tether -Force -ErrorAction SilentlyContinue; Invoke-Tool sc.exe delete Tether | Out-Null }

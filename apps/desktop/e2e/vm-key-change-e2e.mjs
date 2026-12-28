@@ -151,6 +151,7 @@ const PARTS = {
     await closeWindow();
     V = await installHost(NEW_SETUP);
     const then = await fingerprint();
+    // Open: the installer imports the settings of the account that runs the command, not those the window hosted with.
     check("service installed by command after the window hosted: the key stays", then === now, `${line(now)} -> ${line(then)}`);
     await getsIn(T, V, "service installed by command after the window hosted: no stop");
   },
