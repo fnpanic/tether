@@ -347,8 +347,9 @@ export const mock = {
         ];
         return { rows, missing: [] } as T;
       }
-      // `?notefail=<text>` until the address changes: no relay stored it.
+      // `?notefail=<text>` until the address changes: no relay stored it. `?noteslow=<ms>`: it takes that long.
       case "session_note":
+        if (q("noteslow")) await new Promise((r) => setTimeout(r, Number(q("noteslow"))));
         if (q("notefail")) throw q("notefail");
         return undefined as T;
       case "note_open":

@@ -125,6 +125,8 @@ if (inTauri) {
     // The CM window may already be minimized by a session that started before the first paint.
     if (await w.isMinimized()) return;
     await fitScreen(w).catch(() => {});
+    // On screen already, without the focus: somebody types in another window (note.rs).
+    if (/^#\/note\?.*&quiet=1/.test(location.hash)) return;
     await w.show();
     await w.setFocus();
   };

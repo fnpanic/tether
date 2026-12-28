@@ -252,9 +252,13 @@ fn json_ok(code: u16, raw: &[u8]) -> R<Value> {
 /// The last `GET /api/team/me` answer of this run (the session's or the roster entry's permissions).
 pub(crate) static ME: Mutex<Option<Value>> = Mutex::new(None);
 
-pub fn me() -> R<Value> {
+fn fetch_me() -> R<Value> {
     let (c, b) = call("GET", "/api/team/me", None, &[], 4096)?;
-    let r = json_ok(c, &b);
+    json_ok(c, &b)
+}
+
+pub fn me() -> R<Value> {
+    let r = fetch_me();
     *ME.lock().unwrap() = r.as_ref().ok().cloned();
     r
 }
@@ -277,17 +281,25 @@ fn learn_me_with(fetch: impl FnOnce() -> R<Value>) {
 /// signed-in person's, else the roster entry's last answer; a permission an older relay does not
 /// name (`agent`, `sbom`) is allowed, as the relay's defaults (docs/api.md). Without team access: allowed.
 pub fn allows(perm: &str) -> bool {
-    said(perm).unwrap_or(true)
+    let me = crate::oidc::me().or_else(|| ME.lock().unwrap().clone());
+    me.and_then(|m| m.get(perm).and_then(Value::as_bool)).unwrap_or(true)
 }
 
 /// Whether the relay takes session notes (1.0): only when it says so, unlike [`allows`].
-pub fn notes() -> bool {
-    said("notes") == Some(true)
+/// Blocking: asks once more when no answer so far says so, as the relay's update or the signed team document can
+/// be newer than that answer. A failure changes nothing.
+pub fn ask_notes() -> bool {
+    ask_notes_with(fetch_me)
 }
 
-fn said(field: &str) -> Option<bool> {
-    let me = crate::oidc::me().or_else(|| ME.lock().unwrap().clone());
-    me.and_then(|m| m.get(field).and_then(Value::as_bool))
+fn ask_notes_with(fetch: impl FnOnce() -> R<Value>) -> bool {
+    let said = || [crate::oidc::me(), ME.lock().unwrap().clone()].iter().flatten().any(|m| m["notes"] == true);
+    if !said() {
+        if let Ok(m) = fetch() {
+            *ME.lock().unwrap() = Some(m);
+        }
+    }
+    said()
 }
 
 /// `{signed_in, agent, sbom, write, audit}` for a session window.
@@ -1007,13 +1019,10 @@ mod tests {
         let set = |v: Option<Value>| *ME.lock().unwrap() = v;
         // No team access: nothing hidden (today's behaviour).
         set(None);
-        assert!(allows("agent") && allows("sbom") && allows("write") && !notes());
+        assert!(allows("agent") && allows("sbom") && allows("write"));
         // A plain roster's answer names write and audit only: sbom and agent stay allowed.
         set(Some(serde_json::json!({"name": "Anna", "write": false, "audit": true})));
         assert!(allows("agent") && allows("sbom") && !allows("write") && allows("audit"));
-        assert!(!notes(), "a relay that does not say so takes no session notes");
-        set(Some(serde_json::json!({"name": "Anna", "notes": true})));
-        assert!(notes());
         set(Some(serde_json::json!({"name": "Anna", "write": true, "audit": false, "sbom": false, "agent": false, "customers": ["47*"], "service": false})));
         assert!(!allows("agent") && !allows("sbom") && allows("write") && !allows("audit"));
         assert_eq!(permissions(), serde_json::json!({"signed_in": false, "agent": false, "sbom": false, "write": true, "audit": false}));
@@ -1034,6 +1043,14 @@ mod tests {
         set(None);
         learn_me_with(|| Err("401 unknown member".into()));
         assert!(allows("agent") && ME.lock().unwrap().is_none());
+
+        // Session notes: only when the relay says so. An answer from before its update is not the last word.
+        set(Some(serde_json::json!({"name": "Anna", "agent": false})));
+        assert!(!ask_notes_with(|| Err("offline: x".into())) && !allows("agent"), "a failure forgets nothing");
+        assert!(!ask_notes_with(|| Ok(serde_json::json!({"name": "Anna"}))));
+        assert!(ask_notes_with(|| Ok(serde_json::json!({"name": "Anna", "notes": true}))));
+        assert!(ask_notes_with(|| panic!("asked again")));
+        set(None);
     }
 
     #[test]

@@ -259,7 +259,7 @@ export function Detail({
                   </span>
                   <span className="shrink-0 text-muted">
                     {mayNote && r.action === "login" && r.peer_id === ownId && Number(r.session_id) > 0 && (
-                      <button className="mr-2 text-accent underline-offset-2 hover:underline" onClick={() => invoke("note_open", { peer: h.id, session: r.session_id, name: label(h) }).catch((e) => onToast(errorText(e)))}>
+                      <button aria-label={`${t("note.write")} ${ago(r.ts)}`} className="mr-2 text-accent underline-offset-2 hover:underline" onClick={() => invoke("note_open", { peer: h.id, session: r.session_id, name: label(h) }).catch((e) => onToast(errorText(e)))}>
                         {t("note.write")}
                       </button>
                     )}

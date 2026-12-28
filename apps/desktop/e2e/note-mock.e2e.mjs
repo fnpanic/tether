@@ -39,11 +39,14 @@ async function run(name) {
     await p.goto(`http://localhost:${PORT}/?${query}#/note?id=184392571&session=${S}&${hash}`, { timeout: 120000 });
     await p.locator("form").waitFor({ timeout: 60000 });
   };
+  /** The window closes: here its page then loads the home page, and a step in the middle of that fails. */
+  const closes = (act) => Promise.all([p.waitForEvent("load"), act()]);
   const save = p.getByRole("button", { name: "Save", exact: true });
   const customer = p.getByLabel("Customer", { exact: true });
 
   await open("name=Design-Studio&customer=");
   check(tag("names the computer and its ID"), /Session with Design-Studio has ended\s*184 392 571/.test(await p.locator("form").innerText()));
+  check(tag("a screen reader is told which computer the form is about"), await p.getByRole("form", { name: "Session with Design-Studio has ended 184 392 571" }).count() === 1);
   check(tag("an empty form cannot be saved"), await save.isDisabled());
   // Keyboard only; Tab reaches buttons in WebKit with Alt, as in Safari.
   const tab = name === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
@@ -60,12 +63,22 @@ async function run(name) {
   check(tag("a wrong customer number cannot be saved"), (await save.isDisabled()) && (await customer.getAttribute("aria-invalid")) === "true");
   await customer.fill("4712");
   await customer.press("Enter");
-  await p.waitForFunction(() => window.__closed || !location.hash.includes("note"));
+  await p.getByLabel("Ticket number").press("Enter");
+  await p.waitForTimeout(300);
+  check(tag("Enter in a field sends nothing"), (await calls()).length === 0 && (await save.isEnabled()));
+  await closes(() => save.press("Enter"));
   check(tag("what was sent"), JSON.stringify((await calls()).at(-1)?.args.note) === JSON.stringify({ tether_id: "184392571", session: S, reference: "INC-4711", outcome: "open", text: "one\ntwo", customer: "4712" }), JSON.stringify(await calls()));
 
   await open("name=184392571&customer=");
   check(tag("without a name: the ID; the customer typed last is there"), (await p.locator("h1").innerText()) === "Session with 184 392 571 has ended" && (await customer.inputValue()) === "4712");
   check(tag("a customer alone is no note"), await save.isDisabled());
+  // Pasted: a zero-width space, as from a web page.
+  await customer.fill("\u200b4711");
+  await p.getByLabel("Ticket number").fill("\u200b");
+  check(tag("invisible characters alone are no ticket number"), (await save.isDisabled()) && (await customer.getAttribute("aria-invalid")) === "false");
+  await p.getByLabel("Ticket number").fill("INC-1");
+  await closes(() => save.click());
+  check(tag("invisible characters in the customer number do not count"), (await calls()).at(-1)?.args.note.customer === "4711", JSON.stringify((await calls()).at(-1)));
   await open("name=X&customer=4711&again=1");
   const again = await p.locator("form").innerText();
   check(tag("a customer the relay knows is not asked for; a later note says what it does"), /Customer 4711/.test(again) && !(await customer.count()) && /Replaces your earlier note/.test(again));
@@ -76,6 +89,13 @@ async function run(name) {
   await p.getByLabel("Note", { exact: true }).fill("Long text");
   await save.click();
   check(tag("a failed save keeps the text and says why"), (await p.getByRole("alert").innerText()) === "The note was not saved: The server could not store it. Try again, or copy the text." && (await p.getByLabel("Note", { exact: true }).inputValue()) === "Long text" && (await save.isEnabled()) && !(await p.evaluate(() => window.__closed)) && (await calls()).length === sent + 1);
+
+  // A relay takes its time.
+  await open("name=X&customer=", "noteslow=1500");
+  await p.getByLabel("Note", { exact: true }).fill("Long text");
+  await save.click();
+  const off = await p.locator("form").locator("input, textarea, button").evaluateAll((all) => all.map((x) => x.matches(":disabled")));
+  check(tag("nothing can be typed or closed while it is being saved"), off.length === 8 && off.every(Boolean), JSON.stringify(off));
 
   await open("name=X&customer=&lang=de", "notefail=" + encodeURIComponent("This server is too old for session notes."));
   await p.getByRole("radio", { name: "Folgetermin nötig" }).click();
@@ -99,6 +119,7 @@ async function run(name) {
   await note.first().waitFor({ timeout: 5000 }).catch(() => {});
   const row = await p.getByRole("listitem").filter({ has: p.getByRole("button", { name: "Note…" }) }).allInnerTexts();
   check(tag("Note… only at the own login"), row.length === 1 && row[0].startsWith("anna"), JSON.stringify(row));
+  check(tag("its name says which session"), /^Note… \S/.test((await note.getAttribute("aria-label")) ?? ""), await note.getAttribute("aria-label"));
   await note.click();
   const o = (await calls()).at(-1);
   check(tag("Note… opens the window for that session"), o?.cmd === "note_open" && o.args.session === S && !!o.args.peer && !!o.args.name, JSON.stringify(o));

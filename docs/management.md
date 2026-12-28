@@ -884,8 +884,12 @@ Agree on it with the works council or the data protection officer where that is 
 - **Not saved**: the window stays open with the text and the reason. Tether tries every relay before it says so. Nothing is kept on the PC.
 - **Later, or to correct**: open the computer in Advanced mode, **Load organisation log**, **Note…** at your own session. The new note
   replaces your earlier one in the report. This needs the right to read session history; others can write only when the session ends.
-- After quitting Tether, or a crash, no window comes. A forced update waits while a note window is open.
-- **Connected by IP address** instead of ID: the note does not find its session and stands in the report on its own.
+- After quitting Tether, or a crash, no window comes. A forced update waits while a note window is open. Closing the window, quitting
+  Tether from its menu and installing an update by hand do not wait: text that is not saved is gone.
+- The window does not take the keyboard while another session or note is in use; its taskbar button flashes instead. Only the **Save**
+  button saves, not Enter.
+- **Connected by IP address or host name** instead of ID: the report finds the session by its number, the computer's ID included. The relay
+  does not know the customer then, so the technician types it.
 
 ## Team activity
 

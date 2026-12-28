@@ -133,6 +133,10 @@ async function app(exe, prefix, name, more = {}) {
   /** WebView2 ends with a program's last window and starts anew with its next one. */
   a.attach = async () => { if (!a.b.isConnected()) a.b = await a.b.again(); };
   a.runs = async () => !!(await ours(`${name}.exe`)).length;
+  /** Quit in its tray menu. */
+  a.quit = async () => {
+    for (const id of await ours(`${name}.exe`)) await ps(`& '${join(import.meta.dirname, "hidden-run.ps1")}' -Exe "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Desktop tether-e2e -Args '-NoProfile -ExecutionPolicy Bypass -File "${join(import.meta.dirname, "win-msg.ps1")}" -Id ${id} -What quit'`);
+  };
   /** Ended the hard way, with its browser. */
   a.stop = async () => {
     for (const id of await ours(`${name}.exe`)) await run("taskkill", ["/PID", id, "/T", "/F"]).catch(() => {});

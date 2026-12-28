@@ -3,7 +3,8 @@
 // knows from an enrolment; TetherQS for 4712, whom the technician types) and Tether Manage with a new vault. Three sessions:
 // one with a file transfer and two broken connections, one beside it, one from `--connect` without a note. The
 // report for each customer shows them with their times and the CSV says the same as the screen. Each session ends at
-// once when its window closes, whatever the note window or the relay does. Takes about 6 minutes.
+// once when its window closes, whatever the note window or the relay does. Then: the note window leaves the focus to a
+// session in use, the policy off, Quit from the tray. Takes about 8 minutes.
 //   node e2e/audit-e2e.mjs
 // Env: as in real-programs.mjs, and MANAGE_EXE (a debug build).
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
@@ -37,6 +38,7 @@ async function ends(host, click) {
 const button = (p, ...names) => p.evaluate((n) => [...document.querySelectorAll("button")].filter((b) => n.includes(b.ariaLabel) || n.includes(b.innerText)).at(-1).click(), names);
 /** The way out of a session window: the toolbar's red button, or the X while there is no picture. */
 const leave = (p) => button(p, "Disconnect", "Close");
+const focused = (p) => T.call(p, "plugin:window|is_focused");
 const gone = (find) => until("the window to close", () => !find(), 15000).then(() => true, () => false);
 
 /** The computer's monitoring agent: enrolled with a token that names the customer, one report. */
@@ -73,11 +75,12 @@ async function report(m, customer) {
   await m.p.getByRole("button", { name: "Refresh" }).click();
   await until("the report", async () => /in total/.test(await m.p.getByTestId("report-summary").innerText()), 60000);
   await m.p.getByLabel("Customer").selectOption(customer);
-  const rows = await m.p.getByTestId("report-row").evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText)));
   const file = join(work, `report-${Date.now()}.csv`);
   await m.p.evaluate((f) => (window.__file = f), file);
   await m.p.getByRole("button", { name: "Export CSV" }).click();
   await until("the CSV", () => existsSync(file));
+  // Read after it: until the relays have answered there are no rows, and the button waits.
+  const rows = await m.p.getByTestId("report-row").evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText)));
   const [head, ...lines] = readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim().split("\r\n").map((l) => [...l.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map((x) => x[1]?.replaceAll('""', '"') ?? x[2]));
   return { rows, csv: lines.map((l) => Object.fromEntries(head.map((h, i) => [h, l[i]]))), summary: await m.p.getByTestId("report-summary").innerText(), alarm: await m.p.getByRole("alert").allInnerTexts() };
 }
@@ -173,11 +176,13 @@ async function main() {
 
   // A window without a login.
   const none = await open(Q);
-  await none.locator("#pw").waitFor({ timeout: 60000 });
+  await none.locator("#pw").fill("not-the-password", { timeout: 60000 });
+  await none.locator("#pw").press("Enter");
+  await until("the refusal", async () => (await says(none)).includes("Wrong password, try again"), 60000);
   await leave(none);
   await gone(() => windowOf(Q));
   await sleep(4000);
-  check("no login, no question", !noteOf(Q));
+  check("a wrong password, no login: no question", !noteOf(Q));
 
   // ---- 3: started with --connect, so the session window is the program's last one. The relay is slow with the
   // question whether it takes notes: the session does not wait for that.
@@ -193,6 +198,7 @@ async function main() {
   check("the program stayed for the note", true, `asked ${asked} times, ${Date.now() - t3} ms`);
   relay.before = async () => {};
   await until("its form", async () => (await says(n3)).includes("has ended"));
+  check("nothing else is in use: the note window has the focus", await until("the focus", () => focused(n3), 5000).catch(() => false));
   await button(n3, "Close without a note");
   check("closed without a note: the program ends by itself", await until("the end", async () => !(await T.runs()), 20000).then(() => true, () => false));
 
@@ -220,15 +226,15 @@ async function main() {
   check("4711: its two sessions, the one with the note and the one without", r.csv.length === 2 && a.computer === H.id && a.ticket === "INC-4711" && a.outcome === "Solved" && a.note_author === "Anna Berg" && a.note.startsWith("Drucker geht wieder") && b.computer === H.id && !b.ticket && !b.note, JSON.stringify(r.csv));
   const first = all.filter((e) => e.session_id === number), t = first.map((e) => e.ts);
   const whole = Math.max(...t) - Math.min(...first.filter((e) => e.action === "login").map((e) => e.ts));
-  check("4711: the breaks do not count, the file transfer beside it neither twice", +a.duration_s >= 15 && +a.duration_s <= whole - 2 && !a.duration_is_minimum, `${a.duration_s} of ${whole} s`);
+  check("4711: the breaks do not count, the file transfer beside it neither twice", +a.duration_s >= whole / 2 && +a.duration_s <= whole - 2 && !a.duration_is_minimum, `${a.duration_s} of ${whole} s`);
   const alone = all.filter((e) => e.id === H.id && e.session_id !== number && e.session_id !== "0"), of = (x) => alone.find((e) => e.action === x)?.ts;
   check("4711: the time of the third session", +b.duration_s === of("disconnect") - of("login"), `${b.duration_s} s`);
   check("4711: the CSV says the same as the screen, nothing is missing", same(r) && !r.alarm.length && r.summary.startsWith("2 sessions, ") && r.summary.includes("1 without a note"), `${r.summary} ${r.alarm} ${JSON.stringify(r.rows)}`);
   r = await report(m, "4712");
   check("4712: the one session, its customer as typed", r.csv.length === 1 && r.csv[0].computer === Q.id && r.csv[0].ticket === "INC-4712" && r.csv[0].outcome === "Follow-up needed" && r.csv[0].customer_typed === "4712" && +r.csv[0].duration_s > 0, JSON.stringify(r.csv));
-  check("4712: the CSV says the same as the screen, nothing is missing", same(r) && !r.alarm.length && r.summary.includes("0 without a note"), r.summary);
+  check("4712: the CSV says the same as the screen, nothing is missing", same(r) && !r.alarm.length && r.summary.includes("0 without a note"), `${r.summary} ${r.alarm} ${JSON.stringify(r.rows)}`);
   const everything = await report(m, "*");
-  check("all customers: three sessions", everything.csv.length === 3 && same(everything), everything.summary);
+  check("all customers: three sessions", everything.csv.length === 3 && same(everything), `${everything.summary} ${JSON.stringify(everything.rows)}`);
 
   // ---- Later: the forgotten note, from the organisation log; one of the same person replaces an earlier one.
   await T.start();
@@ -244,12 +250,54 @@ async function main() {
     await gone(() => noteOf(H));
   }
   r = await report(m, "4711");
-  check("the report has the newest one", r.csv.length === 2 && r.csv[1].ticket === "INC-2" && r.summary.includes("0 without a note") && same(r), JSON.stringify(r.csv[1]));
+  check("the report has the newest one", r.csv.length === 2 && r.csv[1].ticket === "INC-2" && r.summary.includes("0 without a note") && same(r), JSON.stringify([r.csv[1], r.rows]));
+
+  // ---- A note window comes while the technician works in another session.
+  const four = await open(H);
+  await typePassword(four, H);
+  await seesPicture(four, "session 4 shows a picture");
+  await T.ipc("open_session", { peer: Q.id });
+  const five = await until("the second window", () => windowOf(Q));
+  await typePassword(five, Q);
+  await seesPicture(five, "session 5 shows a picture");
+  await T.call(five, "plugin:window|set_focus");
+  await until("its focus", () => focused(five), 10000);
+  await ends(H, () => leave(four));
+  const n4 = await until("the note window", () => noteOf(H), 20000);
+  await until("its form", async () => (await says(n4)).includes("has ended"));
+  await sleep(2000);
+  const has = [await T.call(n4, "plugin:window|is_visible"), await focused(n4), await focused(five)];
+  check("the note window is there and leaves the focus to the session in use", has.join() === "true,false,true", has.join());
+  await button(n4, "Close without a note");
+  await gone(() => noteOf(H));
+
+  // ---- The policy is switched off while a session runs.
+  const policy = async (serial, value) => {
+    await putPolicy(serial, { "permission.file-transfer": { state: "on" }, "session.note": { state: "locked", value } });
+    await until("the policy", async () => (await T.ipc("policy_refresh")).serial === serial);
+  };
+  await policy(3, "N");
+  await ends(Q, () => leave(five));
+  await sleep(4000);
+  check("the policy is off: no question", !noteOf(Q));
+  await policy(4, "Y");
+
+  // ---- Quit from the tray with a session and a note window open.
+  await open(Q);
+  await typePassword(windowOf(Q), Q);
+  await seesPicture(windowOf(Q), "session 6 shows a picture");
+  await T.ipc("note_open", { peer: H.id, session: mine.session_id, name: "PC-1" });
+  await (await until("the note window", () => noteOf(H))).getByLabel("Ticket number").fill("INC-9");
+  const quit = await ends(Q, () => T.quit());
+  check("Quit from the tray: the computer shows the end, the program is gone, nothing was saved", (await until("the end", async () => !(await T.runs()), 20000).then(() => true, () => false)) && !(await notes()).some((n) => n.detail.reference === "INC-9"), `${quit} ms with the time the test needs`);
+  await T.stop(); // its browser
+  await T.start();
+  await until("Tether online", async () => (await T.ipc("status")).status === 1, 90000, 500);
 
   // ---- The connection is away when the window closes.
   await open(H);
   await typePassword(windowOf(H), H);
-  await seesPicture(windowOf(H), "session 4 shows a picture");
+  await seesPicture(windowOf(H), "session 7 shows a picture");
   await H.stop();
   await until("the reconnecting", async () => /[Rr]econnect/.test(await says(windowOf(H))), 90000);
   const t4 = Date.now();
@@ -263,7 +311,7 @@ async function main() {
   await T.stop();
   relay.before = async (q, r) => { if (q.url === "/api/team/me") await sleep(3000), r.writeHead(200).end('{"name":"Anna Berg","write":true,"audit":true}'); };
   await T.start(`--connect ${Q.id} --password-env E2E_PW`, { E2E_PW: await Q.password() });
-  await seesPicture(T.p, "session 5 (--connect, a relay before 1.0) shows a picture");
+  await seesPicture(T.p, "session 8 (--connect, a relay before 1.0) shows a picture");
   await leave(T.p);
   let window5 = false;
   const ended = await until("the end", async () => (await T.attach().catch(() => {}), (window5 ||= !!noteOf(Q)), !(await T.runs())), 20000, 100).then(() => true, () => false);
