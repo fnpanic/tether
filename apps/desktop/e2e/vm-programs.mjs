@@ -147,10 +147,17 @@ async function installService() {
     New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Tether Environment -PropertyType MultiString -Force -Value 'TETHER_DEV_API=${BASE}', 'TETHER_LANG=en' | Out-Null`);
   await restartService();
 }
+/** The relay's policy as stored for the VM's administrator: --set-password needs one, and a release build asks no relay without TLS. */
+async function storePolicy() {
+  const r = await fetch(`${BASE}/api/policy`);
+  if (!r.ok) throw new Error(`the relay's policy: ${r.status}`);
+  await inVm(String.raw`$d = "$env:APPDATA\Tether\config"; New-Item -ItemType Directory -Force $d | Out-Null; Remove-Item "$d\policy-serial" -ErrorAction SilentlyContinue; [IO.File]::WriteAllBytes("$d\policy.json", [Convert]::FromBase64String('${Buffer.from(await r.arrayBuffer()).toString("base64")}'))`);
+}
 /** Version of the setup, service and password; its ID and uuid. */
 async function installHost(setup) {
   await runSetup(setup);
   await installService();
+  await storePolicy();
   // Asks the relay for the policy first. A debug build writes its log to stderr.
   const [id, uuid] = (await inVm(String.raw`$env:TETHER_DEV_API = '${BASE}'; $o = '${PW}' | & $exe --set-password 2>&1 | Out-String; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE $o" }
     Wait-For { (Get-Content "$config\Tether2.toml" -Raw) -match "tether-install-uuid\s*=\s*'([0-9a-f-]{36})'" }
@@ -211,8 +218,8 @@ async function put(path, body) {
 }
 const off = { state: "off" }, on = { state: "locked", value: "Y" };
 /** Mouse, keyboard and clipboard belong to the user of this PC; its own computer takes no direct connection (firewall question). */
-function policy(serial, assignments) {
-  const technician = { "permission.clipboard": off, "permission.control": off, "permission.audio": off, "network.direct": { state: "locked", value: "auto" }, "policy.fast-apply": on, "security.verification-method": { state: "locked", value: "both" } };
+const RULES = { "permission.clipboard": off, "permission.control": off, "permission.audio": off, "network.direct": { state: "locked", value: "auto" }, "policy.fast-apply": on, "security.verification-method": { state: "locked", value: "both" } };
+function policy(serial, assignments, technician = RULES) {
   const groups = { servers: { profile: "technician" }, office: { profile: "technician", overrides: { "permission.file-transfer": off, "network.direct": { state: "locked", value: "off" } } } };
   const payload = Buffer.from(JSON.stringify({ serial, issued_at: 1, profiles: { technician }, groups, assignments }));
   return put("/api/admin/policy", JSON.stringify({ payload: payload.toString("base64"), sig: sign(null, payload, admin).toString("base64"), key: adminPub }));
@@ -363,4 +370,4 @@ async function test(main) {
   console.log(`${passed}/${passed + failures} passed`);
   process.exit(failures ? 1 : 0);
 }
-export { BASE, PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, sleep, startRelay, test, toLogonScreen, until, viaOk, vm, work, wsl };
+export { BASE, PW, WAYS, adminCall, app, call, check, close, closeWindow, fingerprint, getsIn, installHost, installService, inVm, ip, keyOf, linux, nobodySignedIn, noListener, only, open, openTunnel, openWindow, pagesOf, picture, policy, prepareHost, ps, pub, put, redial, relay, removeAll, restartService, run, runSetup, says, sleep, startRelay, storePolicy, test, toLogonScreen, until, viaOk, vm, work, wsl };

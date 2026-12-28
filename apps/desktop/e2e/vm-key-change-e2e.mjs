@@ -23,9 +23,9 @@ const peerFile = () => join(T.home, "config", "peers", `${V.id}.toml`);
 /** What the technician's app keeps about the computer. */
 const kept = () => (existsSync(peerFile()) ? readFileSync(peerFile(), "utf8") : "");
 const knownKey = () => /^host_key = ['"]([0-9a-f]*)/m.exec(kept())?.[1] ?? "";
-/** What the computer reported to the relay about connections: connect, login, disconnect. */
+/** What the computer reported to the relay about connections: connect, login, disconnect. A release build reports nothing here: "nobody is asked" then fails. */
 const records = async () =>
-  (await run("wsl", wsl(`cat ${linux}/www/audit/*.jsonl`))).stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.id === V.id).map((r) => r.action);
+  (await run("wsl", wsl(`cat ${linux}/www/audit/*.jsonl 2>/dev/null || true`))).stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.id === V.id).map((r) => r.action);
 const version = () => inVm("(Get-Item $exe).VersionInfo.ProductVersion");
 const cards = async () => Number(await inVm("@(Get-Tether '--cm').Count"));
 /** The saved password logs in by each way, without a stop. */
@@ -108,12 +108,14 @@ const PARTS = {
       rdp.stdin.write(`${pass}\n`);
       await until("the second user's session", async () => /second\s.*Active/.test(await secondUser("state")), 150000, 5000);
       await sleep(20000); // first sign-in: the profile is made
-      check("two Windows users: both see the same fingerprint", plain(await fingerprint("second")) === print && plain(await fingerprint("customer")) === print);
+      // The service answers the window of the session that is in use: the first user's comes after the second one has gone.
+      check("two Windows users: the second one sees the same fingerprint", plain(await fingerprint("second")) === print);
       await everyWay("two Windows users, the second one active");
     } finally {
       rdp.kill();
       await secondUser("stop");
     }
+    check("the second user is gone: the first one sees the same fingerprint", plain(await fingerprint()) === print);
     await getsIn(T, V, "the second user is gone: no stop");
   },
 
