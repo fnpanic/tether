@@ -103,6 +103,23 @@ async function shell(browser, name) {
   await sleep(200);
   check(`[${name}] no clipboard, title, link or window size through codes`, (await p.evaluate(() => window.__clip.length + window.__opened.length)) === 0 && p.url() === url && (await p.title()) === title);
 
+  // A screen reader gets the lines, and the keyboard gets out.
+  await p.out("\r\nERROR-DISK-FULL\r\n");
+  check(`[${name}] a screen reader finds the output and the name of the input`, await until(async () => (await p.locator(".xterm-accessibility").innerText()).includes("ERROR-DISK-FULL")) && await p.getByRole("textbox", { name: "Terminal input. Ctrl+Alt+Home leaves it." }).count() === 1 && (await p.locator(".xterm-accessibility [aria-live]").count()) === 1);
+  const sent = (await inputs(p)).length;
+  await p.locator(".xterm-helper-textarea").focus();
+  await p.keyboard.press("Control+Alt+Home");
+  check(`[${name}] Ctrl+Alt+Home goes to the title bar`, (await p.evaluate(() => document.activeElement.textContent)) === "Open with full rights" && (await inputs(p)).length === sent);
+  // Nobody asked for full rights.
+  await p.fire("msgbox", { type: "terminal-admin-login", title: "", text: "" });
+  await sleep(300);
+  check(`[${name}] the other computer cannot ask for a Windows password by itself`, (await p.getByLabel("Windows password").count()) === 0 && (await p.getByTestId("term-account").isVisible()));
+
+  // Much output: the core hears what was written, and what it left out is said.
+  const piece = Buffer.alloc(8192, "x").toString("base64");
+  for (let i = 0; i < 40; i++) await p.fire("terminal", { type: "data", data: piece, lost: i === 39 });
+  check(`[${name}] written output is told, missing output is said`, await until(async () => (await p.calls("session_terminal_written")).some((c) => c.bytes >= 1 << 18)) && await p.sees("Some output is missing"));
+
   await p.fire("terminal", { type: "error", message: "The program on the remote computer is not taking any input." });
   check(`[${name}] refused input is said, and the shell stays`, (await p.sees("The program on the remote computer is not taking any input.")) && (await p.getByTestId("term-account").isVisible()));
 
@@ -145,6 +162,7 @@ async function fullRights(browser, name) {
   const kept = await p.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]) + document.documentElement.outerHTML + [...document.querySelectorAll("input")].map((i) => i.value));
   check(`[${name}] the password is kept nowhere in the page`, !kept.includes("hunter2-secret"));
   // Nobody to ask, and no password known: both in one form.
+  await p.fire("msgbox", { type: "wait-remote-accept-nook", title: "Prompt", text: "" });
   await p.fire("msgbox", { type: "terminal-admin-login-password", title: "", text: "" });
   check(`[${name}] without a known password the form asks for that too`, await until(() => p.locator("#term-tether").isVisible()));
   await p.fire("msgbox", { type: "error", title: "Login Error", text: "Incorrect username or password." });
@@ -162,6 +180,8 @@ async function refused(browser, name) {
   check(`[${name}] refused to the person`, await p.sees("You may not open a terminal on this computer. Ask your administrator."));
   await say("No active console user logged on, please connect and logon first.");
   check(`[${name}] nobody signed in: full rights are the way in`, (await p.sees("Nobody is signed in on this computer.")) && (await p.getByRole("button", { name: "Open with full rights" }).isVisible()));
+  await say("Who is signed in there has full administrator rights. For a terminal, sign in with a Windows administrator of that computer.");
+  check(`[${name}] a user with full rights: the same`, (await p.sees("Who is signed in there has full administrator rights.")) && (await p.getByRole("button", { name: "Open with full rights" }).isVisible()));
   await p.fire("msgbox", { type: "wait-remote-accept-nook", title: "Prompt", text: "The user switched off your keyboard control. They have to accept the terminal." });
   check(`[${name}] the keyboard is off: the user has to accept`, await p.sees("They have to accept the terminal."));
   await p.fire("msgbox", { type: "input-password", title: "", text: "" });

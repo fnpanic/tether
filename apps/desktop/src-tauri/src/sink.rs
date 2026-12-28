@@ -255,7 +255,7 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
 /// The person switched `name` off on client `id`: what to close, as neither checks the switch while
 /// it runs. `file`: the file transfers, `keyboard`: the terminals. That client if it is one; for a
 /// remote session, the accepted ones of the same peer (its companions, which TetherQS shows under
-/// it and closes too).
+/// it and closes too) or of the same listed person: the peer's id is what the viewer says.
 pub fn off_closes(clients: &[Value], id: i32, name: &str) -> Vec<i32> {
     let kind = match name {
         "file" => "is_file_transfer",
@@ -267,7 +267,9 @@ pub fn off_closes(clients: &[Value], id: i32, name: &str) -> Vec<i32> {
         // One still waiting is left to Accept or Dismiss.
         return if c["authorized"] == true { vec![id] } else { vec![] };
     }
-    let companion = |x: &&Value| x[kind] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
+    let person = |x: &Value| c["verified"].is_object() && ["name", "org"].iter().all(|k| x["verified"][k] == c["verified"][k]);
+    let same = |x: &Value| x["peer_id"] == c["peer_id"] || person(x);
+    let companion = |x: &&Value| x[kind] == true && x["authorized"] == true && same(x);
     clients.iter().filter(companion).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
 }
 
@@ -411,6 +413,10 @@ mod tests {
         ];
         assert_eq!(off_closes(&c, 1, "keyboard"), [2], "not the one of another technician");
         assert!(off_closes(&c, 1, "file").is_empty());
+        // The same person under another id, and somebody else.
+        let listed = |id: i32, terminal: bool, name: &str| json!({ "id": id, "peer_id": id.to_string(), "authorized": true, "is_terminal": terminal, "verified": { "name": name, "org": "Example IT", "in_area": true } });
+        let c = [listed(1, false, "Anna"), listed(2, true, "Anna"), listed(3, true, "Ben")];
+        assert_eq!(off_closes(&c, 1, "keyboard"), [2]);
     }
 }
 

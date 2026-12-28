@@ -1153,6 +1153,7 @@ there can do; with a Windows administrator's name and password, everything. Give
   (next policy check, normally within 15 minutes).
 - **Sessions** shows who opened a terminal, where, how long, and whether with **full rights**. Commands and output are not
   recorded. For that, switch on PowerShell script block logging on the computers by group policy.
+- Where the signed-in user is the built-in Administrator or UAC is off, only the Windows login opens a terminal.
 - What remains possible: [SECURITY.md](../SECURITY.md#terminal-10).
 
 ## Releases

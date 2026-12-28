@@ -38,7 +38,7 @@ export function usePicture(key: string) {
   const pace = useRef(new Pace());
   /** The frame rate this window keeps up with. */
   const askFps = (fps: number | null) => {
-    if (fps !== null) invoke("session_fps", { key, fps }).catch(() => {});
+    if (fps !== null) invoke("session_fps", { key, fps, quiet: pace.current.quiet }).catch(() => {});
   };
   const [display, setDisplay] = useState<Display>({ x: 0, y: 0, width: 1920, height: 1080 });
   const [displayIdx, setDisplayIdx] = useState(0);
@@ -101,8 +101,9 @@ export function usePicture(key: string) {
       onGlLost: () => setGlFailed(true),
       onBehind: (drawn) => askFps(pace.current.behind(drawn, performance.now())),
       onDecoder: () => {
-        if (pace.current.fps !== FPS_MAX) askFps(FPS_MAX);
+        const limited = pace.current.fps !== FPS_MAX;
         pace.current = new Pace();
+        if (limited) askFps(FPS_MAX);
       },
     }, glRef.current.sharpen, glRef.current.useGl);
     if (glRef.current.useGl && !pipe.webgl) setGlFailed(true);

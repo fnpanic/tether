@@ -6310,7 +6310,7 @@ index 17cb0a4..30f07b9 100644
          Config::get_option("api-server"),
          Config::get_option("custom-rendezvous-server"),
 diff --git a/src/ipc.rs b/src/ipc.rs
-index 16e8590..38df6e4 100644
+index 16e8590..e184344 100644
 --- a/src/ipc.rs
 +++ b/src/ipc.rs
 @@ -12,6 +12,9 @@ mod ipc_windows;
@@ -6841,7 +6841,7 @@ index 16e8590..38df6e4 100644
          Config::set_option(OPTION_ALLOW_WEBSOCKET.to_string(), value.1.clone());
          Ok(*value)
      } else {
-@@ -2524,9 +2782,111 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
+@@ -2524,9 +2782,115 @@ pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
  
  #[cfg(test)]
  mod test {
@@ -6852,6 +6852,7 @@ index 16e8590..38df6e4 100644
 +    #[tokio::test]
 +    async fn own_fingerprint_is_the_one_a_viewer_shows() {
 +        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        crate::trusted_devices::tests::initialize_config(); // other tests change the pipe's name, once
 +        let was = Config::get_key_confirmed();
 +        Config::set_key_confirmed(true);
 +        let postfix = "_fingerprint_test";
@@ -6874,6 +6875,7 @@ index 16e8590..38df6e4 100644
 +    #[tokio::test]
 +    async fn a_new_one_time_password_reaches_the_window_at_once() {
 +        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        crate::trusted_devices::tests::initialize_config(); // other tests change the pipe's name, once
 +        let postfix = "_password_test";
 +        let incoming = new_listener(postfix).await.unwrap();
 +        let host = tokio::spawn(start_with_listener(postfix, incoming));
@@ -6902,6 +6904,7 @@ index 16e8590..38df6e4 100644
 +    #[tokio::test]
 +    async fn an_ordinary_users_window_gets_no_secret_and_changes_nothing() {
 +        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        crate::trusted_devices::tests::initialize_config(); // other tests change the pipe's name, once
 +        let postfix = "_gate_test";
 +        let mut incoming = new_listener(postfix).await.unwrap();
 +        let host = tokio::spawn(async move {
@@ -6933,6 +6936,7 @@ index 16e8590..38df6e4 100644
 +    #[cfg(windows)]
 +    #[tokio::test]
 +    async fn a_silent_service_gives_no_options_to_change() {
++        crate::trusted_devices::tests::initialize_config(); // other tests change the pipe's name, once
 +        let postfix = "_silent_test";
 +        let mut incoming = new_listener(postfix).await.unwrap();
 +        let host = tokio::spawn(async move {
@@ -7857,7 +7861,7 @@ index acf86ab..52d5fce 100644
    set sh4 to "cp -rf " & prefs2_toml & " /var/root/Library/Preferences/com.carriez.RustDesk/;"
  
 diff --git a/src/platform/windows.rs b/src/platform/windows.rs
-index ade1629..fc62bbf 100644
+index ade1629..bffcb1c 100644
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
 @@ -106,12 +106,10 @@ mod installer_shell;
@@ -7980,7 +7984,21 @@ index ade1629..fc62bbf 100644
                          }
                      }
                  } else {
-@@ -3063,14 +3043,13 @@ pub fn is_user_token_admin(user_token: HANDLE) -> ResultType<bool> {
+@@ -2612,6 +2592,13 @@ pub fn is_elevated(process_id: Option<DWORD>) -> ResultType<bool> {
+             )
+         }
+         let _token = RAIIHandle(token);
++        is_token_elevated(token)
++    }
++}
++
++/// Tether: also for the token of another session's user.
++pub fn is_token_elevated(token: HANDLE) -> ResultType<bool> {
++    unsafe {
+         let mut token_elevation: TOKEN_ELEVATION = mem::zeroed();
+         let mut size: DWORD = 0;
+         if GetTokenInformation(
+@@ -3063,14 +3050,13 @@ pub fn is_user_token_admin(user_token: HANDLE) -> ResultType<bool> {
      }
  }
  
@@ -8001,7 +8019,7 @@ index ade1629..fc62bbf 100644
  
      unsafe {
          let user_split = user.split("\\").collect::<Vec<&str>>();
-@@ -3106,6 +3085,10 @@ pub fn create_process_with_logon(user: &str, pwd: &str, exe: &str, arg: &str) ->
+@@ -3106,6 +3092,10 @@ pub fn create_process_with_logon(user: &str, pwd: &str, exe: &str, arg: &str) ->
              )
          {
              let last_error = GetLastError();
@@ -8012,7 +8030,7 @@ index ade1629..fc62bbf 100644
              bail!(
                  "CreateProcessWithLogonW failed : \"{}\", error {}",
                  last_error_table
-@@ -3395,24 +3378,7 @@ pub fn try_lock_tray_single_instance() -> bool {
+@@ -3395,24 +3385,7 @@ pub fn try_lock_tray_single_instance() -> bool {
  /// Successful removal exits this process instead of returning.
  pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
      log::info!("Uninstalling service...");
@@ -8038,7 +8056,7 @@ index ade1629..fc62bbf 100644
      let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
      let (_, _, _, exe) = get_install_info();
      let remove_service = match service_control_command("remove", &exe, false) {
-@@ -4111,7 +4077,8 @@ fn get_import_config(exe: &str) -> String {
+@@ -4111,7 +4084,8 @@ fn get_import_config(exe: &str) -> String {
      // --import-config does not register a service dispatcher, so SCM can report
      // a start failure even when import runs. Preserve this legacy contract for
      // older installed executables.
@@ -8048,7 +8066,7 @@ index ade1629..fc62bbf 100644
          return "".to_string();
      }
      let exe = escape_nested_cmd_ampersands(exe);
-@@ -4149,6 +4116,11 @@ sc start {app_name}
+@@ -4149,6 +4123,11 @@ sc start {app_name}
  }
  
  fn run_after_run_cmds(silent: bool) {
@@ -8060,7 +8078,7 @@ index ade1629..fc62bbf 100644
      let (_, _, _, exe) = get_install_info();
      if !silent {
          log::debug!("Spawn new window");
-@@ -4244,7 +4216,7 @@ pub fn message_box(text: &str) {
+@@ -4244,7 +4223,7 @@ pub fn message_box(text: &str) {
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
@@ -8069,7 +8087,7 @@ index ade1629..fc62bbf 100644
          .encode_utf16()
          .chain(std::iter::once(0))
          .collect::<Vec<u16>>();
-@@ -4352,6 +4324,24 @@ fn get_uninstall_amyuni_idd() -> String {
+@@ -4352,6 +4331,24 @@ fn get_uninstall_amyuni_idd() -> String {
      }
  }
  
@@ -8094,7 +8112,7 @@ index ade1629..fc62bbf 100644
  #[inline]
  pub fn is_self_service_running() -> bool {
      is_service_running(&crate::get_app_name())
-@@ -5014,6 +5004,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
+@@ -5014,6 +5011,17 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
  mod tests {
      use super::*;
  
@@ -8582,6 +8600,44 @@ index 470c2fe..675a89f 100644
 -        let _ = fs::remove_dir_all(&root);
 -    }
  }
+diff --git a/src/platform/windows/installer_handoff/directory.rs b/src/platform/windows/installer_handoff/directory.rs
+index dfc3d88..b0c98d6 100644
+--- a/src/platform/windows/installer_handoff/directory.rs
++++ b/src/platform/windows/installer_handoff/directory.rs
+@@ -186,7 +186,7 @@ mod tests {
+         ));
+         create(&directory).expect("production directory creation should succeed");
+         let access = creator_directory_access(&directory);
+-        fs::remove_dir(&directory).expect("test directory should be removed");
++        assert_eq!(delete(&directory), 0, "test directory should be removed");
+         let expected = if elevated {
+             FILE_ALL_ACCESS
+         } else {
+@@ -199,6 +199,24 @@ mod tests {
+         );
+     }
+ 
++    /// Asks for DELETE only, which the parent grants. `RemoveDirectoryW` also asks for SYNCHRONIZE,
++    /// which nothing grants to a creator that is not elevated.
++    fn delete(path: &Path) -> i32 {
++        use winapi::shared::ntdef::{OBJECT_ATTRIBUTES, OBJ_CASE_INSENSITIVE, UNICODE_STRING};
++        #[link(name = "ntdll")]
++        extern "system" {
++            fn NtDeleteFile(attributes: *mut OBJECT_ATTRIBUTES) -> i32;
++        }
++        let mut wide = wide_string(&format!(r"\??\{}", path.display()));
++        let bytes = (wide.len() * 2) as u16;
++        let mut name = UNICODE_STRING { Length: bytes - 2, MaximumLength: bytes, Buffer: wide.as_mut_ptr() };
++        let mut attributes: OBJECT_ATTRIBUTES = unsafe { mem::zeroed() };
++        attributes.Length = mem::size_of::<OBJECT_ATTRIBUTES>() as u32;
++        attributes.ObjectName = &mut name;
++        attributes.Attributes = OBJ_CASE_INSENSITIVE;
++        unsafe { NtDeleteFile(&mut attributes) }
++    }
++
+     fn creator_directory_access(path: &Path) -> ResultType<(bool, u32)> {
+         let wide_path = wide_string(path_for_cmd_environment(path)?);
+         let mut descriptor = PSECURITY_DESCRIPTOR::default();
 diff --git a/src/port_forward.rs b/src/port_forward.rs
 index 356ea4a..c025d62 100644
 --- a/src/port_forward.rs
@@ -9882,7 +9938,7 @@ index c331cd5..9ecc899 100644
  #[cfg(target_os = "linux")]
  mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index d095d01..96c6031 100644
+index d095d01..0b1cad5 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -20,7 +20,7 @@ use crate::{
@@ -10005,10 +10061,13 @@ index d095d01..96c6031 100644
      // Used to avoid too many repeated scope violation warnings.
      scope_violation_messages: HashSet<&'static str>,
      // The user token must be set when terminal is enabled.
-@@ -497,6 +519,20 @@ pub struct Connection<'a> {
+@@ -497,6 +519,23 @@ pub struct Connection<'a> {
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
      terminal_user_token: Option<TerminalUserToken>,
      terminal_generic_service: Option<Box<GenericService>>,
++    // Tether: starts the shell.
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    terminal_opening: Option<std::thread::JoinHandle<()>>,
 +    // Tether: who may connect here (`ui::access`).
 +    /// Names this one encrypted connection; what a caller signs.
 +    access_binding: Option<[u8; 32]>,
@@ -10026,7 +10085,17 @@ index d095d01..96c6031 100644
  }
  
  impl ConnInner {
-@@ -563,11 +599,12 @@ impl Connection<'_> {
+@@ -539,6 +578,9 @@ const H1: Duration = Duration::from_secs(3600);
+ const MILLI1: Duration = Duration::from_millis(1);
+ const SEND_TIMEOUT_VIDEO: u64 = 12_000;
+ const SEND_TIMEOUT_OTHER: u64 = SEND_TIMEOUT_VIDEO * 10;
++/// Tether: a terminal's messages are small; a viewer that takes none for as long as one that is not
++/// heard (`SEC30`) is gone, and its shell ends.
++const SEND_TIMEOUT_TERMINAL: u64 = 30_000;
+ const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+ 
+ /// Whether the DRM backend can serve a Wayland login screen here.
+@@ -563,11 +605,12 @@ impl Connection<'_> {
          server: super::ServerPtrWeak,
          meta: super::ConnectionMeta,
          unauthorized: UnauthorizedID,
@@ -10040,7 +10109,7 @@ index d095d01..96c6031 100644
          if let Some(timeout) = close_timeout {
              // Only the transport is needed here. Session cleanup must not wait for the peer.
              tokio::select! {
-@@ -584,7 +621,10 @@ impl Connection<'_> {
+@@ -584,7 +627,10 @@ impl Connection<'_> {
          server: super::ServerPtrWeak,
          meta: super::ConnectionMeta,
          unauthorized: UnauthorizedID,
@@ -10051,7 +10120,7 @@ index d095d01..96c6031 100644
          let super::ConnectionMeta {
              control_permissions,
              controlled_context,
-@@ -600,6 +640,7 @@ impl Connection<'_> {
+@@ -600,6 +646,7 @@ impl Connection<'_> {
          let hash = Hash {
              salt,
              challenge: Config::get_auto_password(6),
@@ -10059,7 +10128,7 @@ index d095d01..96c6031 100644
              ..Default::default()
          };
          let (tx_from_cm_holder, mut rx_from_cm) = mpsc::unbounded_channel::<ipc::Data>();
-@@ -652,6 +693,10 @@ impl Connection<'_> {
+@@ -652,6 +699,10 @@ impl Connection<'_> {
              file: Self::permission(keys::OPTION_ENABLE_FILE_TRANSFER, &control_permissions),
              restart: Self::permission(keys::OPTION_ENABLE_REMOTE_RESTART, &control_permissions),
              recording: Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &control_permissions),
@@ -10070,7 +10139,7 @@ index d095d01..96c6031 100644
              block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
              privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
              #[cfg(windows)]
-@@ -674,8 +719,8 @@ impl Connection<'_> {
+@@ -674,8 +725,8 @@ impl Connection<'_> {
              show_my_cursor: false,
              tx_input,
              video_ack_required: false,
@@ -10081,7 +10150,7 @@ index d095d01..96c6031 100644
              controlled_context,
              lr: Default::default(),
              login_scope: None,
-@@ -705,6 +750,7 @@ impl Connection<'_> {
+@@ -705,6 +756,7 @@ impl Connection<'_> {
              last_supported_encoding: None,
              services_subed: false,
              delayed_read_dir: None,
@@ -10089,7 +10158,7 @@ index d095d01..96c6031 100644
              #[cfg(target_os = "macos")]
              retina: Retina::default(),
              tx_from_authed,
-@@ -712,14 +758,25 @@ impl Connection<'_> {
+@@ -712,14 +764,27 @@ impl Connection<'_> {
              tx_post_seq,
              cm_read_job_ids: HashSet::new(),
              terminal_service_id: "".to_owned(),
@@ -10098,6 +10167,8 @@ index d095d01..96c6031 100644
              #[cfg(not(any(target_os = "android", target_os = "ios")))]
              terminal_user_token: None,
              terminal_generic_service: None,
++            #[cfg(not(any(target_os = "android", target_os = "ios")))]
++            terminal_opening: None,
 +            access_binding,
 +            access_proof: None,
 +            access: access::Decision::REFUSE,
@@ -10116,7 +10187,7 @@ index d095d01..96c6031 100644
          let addr = hbb_common::try_into_v4(addr);
          if !conn.on_open(addr).await {
              conn.closed = true;
-@@ -767,7 +824,11 @@ impl Connection<'_> {
+@@ -767,7 +832,11 @@ impl Connection<'_> {
          conn.stream.set_send_timeout(SEND_TIMEOUT_VIDEO);
  
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -10129,7 +10200,7 @@ index d095d01..96c6031 100644
          let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
  
          #[cfg(feature = "unix-file-copy-paste")]
-@@ -811,6 +872,13 @@ impl Connection<'_> {
+@@ -811,6 +880,13 @@ impl Connection<'_> {
                  Some(data) = rx_from_cm.recv() => {
                      match data {
                          ipc::Data::Authorize => {
@@ -10143,7 +10214,7 @@ index d095d01..96c6031 100644
                              conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                              conn.trusted_device = None;
                              conn.require_2fa.take();
-@@ -838,11 +906,13 @@ impl Connection<'_> {
+@@ -838,11 +914,13 @@ impl Connection<'_> {
                          ipc::Data::CmWindowClosed => {
                              conn.chat_unanswered = false; // seen
                              conn.file_transferred = false; //seen
@@ -10158,7 +10229,7 @@ index d095d01..96c6031 100644
                                  // cm closed before connection
                                  conn.on_close(&format!("connection manager error: {}", e), false).await;
                                  break;
-@@ -867,9 +937,12 @@ impl Connection<'_> {
+@@ -867,9 +945,12 @@ impl Connection<'_> {
                              }
                              if &name == "keyboard" {
                                  conn.keyboard = enabled;
@@ -10172,7 +10243,7 @@ index d095d01..96c6031 100644
                                      s.write().unwrap().subscribe(
                                          super::clipboard_service::NAME,
                                          conn.inner.clone(), conn.can_sub_clipboard_service());
-@@ -886,7 +959,7 @@ impl Connection<'_> {
+@@ -886,7 +967,7 @@ impl Connection<'_> {
                              } else if &name == "clipboard" {
                                  conn.clipboard = enabled;
                                  conn.send_permission(Permission::Clipboard, enabled).await;
@@ -10181,7 +10252,7 @@ index d095d01..96c6031 100644
                                      s.write().unwrap().subscribe(
                                          super::clipboard_service::NAME,
                                          conn.inner.clone(), conn.can_sub_clipboard_service());
-@@ -895,7 +968,7 @@ impl Connection<'_> {
+@@ -895,7 +976,7 @@ impl Connection<'_> {
                                  conn.audio = enabled;
                                  conn.send_permission(Permission::Audio, enabled).await;
                                  if conn.authorized {
@@ -10190,7 +10261,7 @@ index d095d01..96c6031 100644
                                          if conn.is_authed_view_camera_conn() {
                                              if conn.voice_calling || !conn.audio_enabled() {
                                                  s.write().unwrap().subscribe(
-@@ -911,13 +984,24 @@ impl Connection<'_> {
+@@ -911,13 +992,24 @@ impl Connection<'_> {
                                  }
                              } else if &name == "file" {
                                  conn.file = enabled;
@@ -10216,7 +10287,7 @@ index d095d01..96c6031 100644
                                      s.write().unwrap().subscribe(
                                          super::clipboard_service::FILE_NAME,
                                          conn.inner.clone(),
-@@ -928,10 +1012,14 @@ impl Connection<'_> {
+@@ -928,10 +1020,14 @@ impl Connection<'_> {
                                  conn.restart = enabled;
                                  conn.send_permission(Permission::Restart, enabled).await;
                              } else if &name == "recording" {
@@ -10231,7 +10302,7 @@ index d095d01..96c6031 100644
                                  conn.send_permission(Permission::BlockInput, enabled).await;
                              } else if &name == "privacy_mode" {
                                  #[cfg(windows)]
-@@ -978,6 +1066,7 @@ impl Connection<'_> {
+@@ -978,6 +1074,7 @@ impl Connection<'_> {
                                  conn.privacy_mode = enabled;
                                  conn.send_permission(Permission::PrivacyMode, enabled).await;
                              }
@@ -10239,7 +10310,7 @@ index d095d01..96c6031 100644
                          }
                          ipc::Data::RawMessage(bytes) => {
                              allow_err!(conn.stream.send_raw(bytes).await);
-@@ -1004,6 +1093,9 @@ impl Connection<'_> {
+@@ -1004,6 +1101,9 @@ impl Connection<'_> {
                                          json!({}),
                                      );
                                  }
@@ -10249,7 +10320,7 @@ index d095d01..96c6031 100644
                                  _ => {
                                      allow_err!(conn.stream.send(&clip_2_msg(clip)).await);
                                  }
-@@ -1079,6 +1171,11 @@ impl Connection<'_> {
+@@ -1079,6 +1179,11 @@ impl Connection<'_> {
                                  conn.handle_file_read_error(id, file_num, err).await;
                              }
                          }
@@ -10261,7 +10332,7 @@ index d095d01..96c6031 100644
                          ipc::Data::FileDigestFromCM { id, file_num, last_modified, file_size, is_resume, conn_id } => {
                              if conn_id == conn.inner.id() {
                                  conn.handle_file_digest_from_cm(id, file_num, last_modified, file_size, is_resume).await;
-@@ -1101,6 +1198,10 @@ impl Connection<'_> {
+@@ -1101,6 +1206,10 @@ impl Connection<'_> {
                              },
                              Ok(bytes) => {
                                  last_recv_time = Instant::now();
@@ -10272,7 +10343,7 @@ index d095d01..96c6031 100644
                                  conn.session_last_recv_time.as_mut().map(|t| *t.lock().unwrap() = Instant::now());
                                  if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
                                      if !conn.on_message(msg_in).await {
-@@ -1150,7 +1251,10 @@ impl Connection<'_> {
+@@ -1150,7 +1259,10 @@ impl Connection<'_> {
                  Some((instant, value)) = rx_video.recv() => {
                      if !conn.video_ack_required {
                          if let Some(message::Union::VideoFrame(vf)) = &value.union {
@@ -10284,7 +10355,21 @@ index d095d01..96c6031 100644
                          }
                      }
                      if let Err(err) = conn.stream.send(&value as &Message).await {
-@@ -1239,6 +1343,11 @@ impl Connection<'_> {
+@@ -1214,7 +1326,12 @@ impl Connection<'_> {
+                     }
+ 
+                     let msg: &Message = &msg;
+-                    if let Err(err) = conn.stream.send(msg).await {
++                    let sent = if conn.terminal {
++                        conn.send_unless_ended(msg, &mut rx_from_cm, &tx_from_cm_holder).await
++                    } else {
++                        conn.stream.send(msg).await
++                    };
++                    if let Err(err) = sent {
+                         conn.on_close(&err.to_string(), false).await;
+                         break;
+                     }
+@@ -1239,6 +1356,11 @@ impl Connection<'_> {
                                  )).await;
                              }
                          }
@@ -10296,7 +10381,7 @@ index d095d01..96c6031 100644
                          #[cfg(all(target_os = "windows", feature = "flutter"))]
                          ipc::Data::PrinterData(data) => {
                              if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
-@@ -1251,6 +1360,13 @@ impl Connection<'_> {
+@@ -1251,6 +1373,13 @@ impl Connection<'_> {
                      }
                  }
                  _ = second_timer.tick() => {
@@ -10310,7 +10395,7 @@ index d095d01..96c6031 100644
                      #[cfg(windows)]
                      conn.portable_check();
                      #[cfg(windows)]
-@@ -1343,8 +1459,8 @@ impl Connection<'_> {
+@@ -1343,8 +1472,8 @@ impl Connection<'_> {
      }
  
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -10321,7 +10406,7 @@ index d095d01..96c6031 100644
          #[cfg(any(target_os = "windows", target_os = "macos"))]
          {
              rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
-@@ -1352,10 +1468,40 @@ impl Connection<'_> {
+@@ -1352,10 +1481,40 @@ impl Connection<'_> {
          }
          #[cfg(target_os = "macos")]
          reset_input_ondisconn();
@@ -10362,7 +10447,7 @@ index d095d01..96c6031 100644
                          handle_mouse(
                              &mouse_input.msg,
                              mouse_input.conn_id,
-@@ -1366,6 +1512,9 @@ impl Connection<'_> {
+@@ -1366,6 +1525,9 @@ impl Connection<'_> {
                          );
                      }
                      MessageInput::Key((mut msg, press)) => {
@@ -10372,7 +10457,7 @@ index d095d01..96c6031 100644
                          // Set the press state to false, use `down` only in `handle_key()`.
                          msg.press = false;
                          if press {
-@@ -1381,38 +1530,26 @@ impl Connection<'_> {
+@@ -1381,38 +1543,26 @@ impl Connection<'_> {
                      MessageInput::Pointer((msg, id)) => {
                          handle_pointer(&msg, id);
                      }
@@ -10422,7 +10507,7 @@ index d095d01..96c6031 100644
                  }
              }
          }
-@@ -1421,9 +1558,9 @@ impl Connection<'_> {
+@@ -1421,9 +1571,9 @@ impl Connection<'_> {
          log::debug!("Input thread exited");
      }
  
@@ -10435,7 +10520,7 @@ index d095d01..96c6031 100644
          }
          log::debug!("post_seq_loop exited");
      }
-@@ -1603,6 +1740,17 @@ impl Connection<'_> {
+@@ -1603,6 +1753,17 @@ impl Connection<'_> {
          if !self.check_whitelist(&addr).await {
              return false;
          }
@@ -10453,7 +10538,7 @@ index d095d01..96c6031 100644
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          if crate::is_server() && Config::get_option("allow-only-conn-window-open") == "Y" {
              if !crate::check_process("", !crate::platform::is_root()) {
-@@ -1627,16 +1775,8 @@ impl Connection<'_> {
+@@ -1627,16 +1788,8 @@ impl Connection<'_> {
      }
  
      fn get_api_server(&mut self) {
@@ -10472,7 +10557,7 @@ index d095d01..96c6031 100644
      }
  
      fn conn_audit_ref(&self) -> Option<&str> {
-@@ -1655,7 +1795,7 @@ impl Connection<'_> {
+@@ -1655,7 +1808,7 @@ impl Connection<'_> {
          if self.server_audit_conn.is_empty() {
              return;
          }
@@ -10481,7 +10566,7 @@ index d095d01..96c6031 100644
          let mut v = v;
          v["id"] = json!(Config::get_id());
          v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
-@@ -1663,7 +1803,7 @@ impl Connection<'_> {
+@@ -1663,7 +1816,7 @@ impl Connection<'_> {
          v["session_id"] = json!(self.lr.session_id);
          // Unique per record; the api server dedups retried posts by it.
          v["nonce"] = json!(uuid::Uuid::new_v4().to_string());
@@ -10490,7 +10575,7 @@ index d095d01..96c6031 100644
      }
  
      fn get_files_for_audit(job_type: fs::JobType, mut files: Vec<FileEntry>) -> Vec<(String, i64)> {
-@@ -1692,7 +1832,7 @@ impl Connection<'_> {
+@@ -1692,7 +1845,7 @@ impl Connection<'_> {
          if self.server_audit_file.is_empty() {
              return;
          }
@@ -10499,7 +10584,7 @@ index d095d01..96c6031 100644
          let file_num = files.len();
          let mut files = files;
          files.sort_by(|a, b| b.1.cmp(&a.1));
-@@ -1715,17 +1855,61 @@ impl Connection<'_> {
+@@ -1715,17 +1868,61 @@ impl Connection<'_> {
              "nonce": uuid::Uuid::new_v4().to_string(),
          });
          tokio::spawn(async move {
@@ -10568,7 +10653,7 @@ index d095d01..96c6031 100644
              return;
          }
          let mut v = Value::default();
-@@ -1741,7 +1925,7 @@ impl Connection<'_> {
+@@ -1741,7 +1938,7 @@ impl Connection<'_> {
              }
          }
          tokio::spawn(async move {
@@ -10577,7 +10662,7 @@ index d095d01..96c6031 100644
          });
      }
  
-@@ -1762,72 +1946,56 @@ impl Connection<'_> {
+@@ -1762,72 +1959,56 @@ impl Connection<'_> {
          );
      }
  
@@ -10683,7 +10768,7 @@ index d095d01..96c6031 100644
              let elapsed = started.elapsed();
              if !retryable || attempt >= ATTEMPTS || elapsed >= RETRY_DEADLINE {
                  log::error!(
-@@ -1861,6 +2029,83 @@ impl Connection<'_> {
+@@ -1861,6 +2042,83 @@ impl Connection<'_> {
          }
      }
  
@@ -10767,7 +10852,7 @@ index d095d01..96c6031 100644
      fn set_conn_audit_primary_auth(&mut self, method: ConnAuditPrimaryAuth) {
          self.conn_audit_primary_auth = method;
      }
-@@ -1878,6 +2123,12 @@ impl Connection<'_> {
+@@ -1878,6 +2136,12 @@ impl Connection<'_> {
          }
      }
  
@@ -10780,7 +10865,7 @@ index d095d01..96c6031 100644
      pub(super) fn normalize_port_forward_target(pf: &mut PortForward) -> (String, bool) {
          let mut is_rdp = false;
          if pf.host == "RDP" && pf.port == 0 {
-@@ -2000,11 +2251,17 @@ impl Connection<'_> {
+@@ -2000,11 +2264,17 @@ impl Connection<'_> {
              return false;
          }
          self.lr.trusted_device_v2_token.clear();
@@ -10801,7 +10886,7 @@ index d095d01..96c6031 100644
          password::update_temporary_password();
          // Releases the budget `check_id_whitelist` charges against this address: only a peer
          // that got this far proved more than a self-reported id.
-@@ -2020,6 +2277,8 @@ impl Connection<'_> {
+@@ -2020,6 +2290,8 @@ impl Connection<'_> {
          } else {
              (0, AuthConnType::Remote)
          };
@@ -10810,7 +10895,7 @@ index d095d01..96c6031 100644
          self.authed_conn_id = Some(self::raii::AuthedConnID::new(
              self.inner.id(),
              auth_conn_type,
-@@ -2027,6 +2286,20 @@ impl Connection<'_> {
+@@ -2027,6 +2299,20 @@ impl Connection<'_> {
              self.tx_from_authed.clone(),
              self.lr.clone(),
          ));
@@ -10831,7 +10916,7 @@ index d095d01..96c6031 100644
          self.session_last_recv_time = SESSIONS
              .lock()
              .unwrap()
-@@ -2034,6 +2307,13 @@ impl Connection<'_> {
+@@ -2034,6 +2320,13 @@ impl Connection<'_> {
              .map(|s| s.last_recv_time.clone());
          self.normalize_conn_audit_auth_fields();
          let mut audit = json!({"peer": ((&self.lr.my_id, &self.lr.my_name)), "type": conn_type});
@@ -10845,7 +10930,7 @@ index d095d01..96c6031 100644
          if self.conn_audit_primary_auth != ConnAuditPrimaryAuth::None {
              audit["primary_auth"] = json!(self.conn_audit_primary_auth.as_i64());
          }
-@@ -2083,6 +2363,9 @@ impl Connection<'_> {
+@@ -2083,6 +2376,9 @@ impl Connection<'_> {
              if crate::platform::is_installed() {
                  platform_additions.extend(virtual_display_manager::get_platform_additions());
              }
@@ -10855,7 +10940,7 @@ index d095d01..96c6031 100644
              platform_additions.insert(
                  "supported_privacy_mode_impl".into(),
                  json!(privacy_mode::get_supported_privacy_mode_impl()),
-@@ -2096,6 +2379,12 @@ impl Connection<'_> {
+@@ -2096,6 +2392,12 @@ impl Connection<'_> {
              );
          }
  
@@ -10868,7 +10953,7 @@ index d095d01..96c6031 100644
          #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
          {
              let is_both_windows = cfg!(target_os = "windows")
-@@ -2210,6 +2499,7 @@ impl Connection<'_> {
+@@ -2210,6 +2512,7 @@ impl Connection<'_> {
          #[cfg(windows)]
          if !self.terminal {
              self.handle_windows_specific_session(&mut pi, &mut wait_session_id_confirm);
@@ -10876,7 +10961,7 @@ index d095d01..96c6031 100644
          }
          if self.file_transfer.is_some() || self.terminal {
              res.set_peer_info(pi);
-@@ -2338,9 +2628,13 @@ impl Connection<'_> {
+@@ -2338,9 +2641,13 @@ impl Connection<'_> {
                      dir
                  );
              }
@@ -10891,7 +10976,7 @@ index d095d01..96c6031 100644
              } else {
                  self.delayed_read_dir = Some((dir.to_owned(), show_hidden));
              }
-@@ -2359,9 +2653,72 @@ impl Connection<'_> {
+@@ -2359,9 +2666,72 @@ impl Connection<'_> {
                  self.try_sub_monitor_services();
              }
          }
@@ -10964,7 +11049,7 @@ index d095d01..96c6031 100644
      fn try_sub_camera_displays(&mut self) {
          if let Some(s) = self.server.upgrade() {
              let mut s = s.write().unwrap();
-@@ -2427,13 +2784,15 @@ impl Connection<'_> {
+@@ -2427,13 +2797,15 @@ impl Connection<'_> {
      ) {
          let sessions = crate::platform::get_available_sessions(true);
          if let Some(current_sid) = crate::platform::get_current_process_session_id() {
@@ -10983,7 +11068,7 @@ index d095d01..96c6031 100644
                  pi.windows_sessions = Some(WindowsSessions {
                      sessions,
                      current_sid,
-@@ -2441,6 +2800,9 @@ impl Connection<'_> {
+@@ -2441,6 +2813,9 @@ impl Connection<'_> {
                  })
                  .into();
                  *wait_session_id_confirm = true;
@@ -10993,7 +11078,7 @@ index d095d01..96c6031 100644
              }
          }
      }
-@@ -2491,14 +2853,116 @@ impl Connection<'_> {
+@@ -2491,14 +2866,116 @@ impl Connection<'_> {
          self.file && self.enable_file_transfer
      }
  
@@ -11111,7 +11196,7 @@ index d095d01..96c6031 100644
          self.send_to_cm(ipc::Data::Login {
              id: self.inner.id(),
              is_file_transfer: self.file_transfer.is_some(),
-@@ -2507,7 +2971,7 @@ impl Connection<'_> {
+@@ -2507,7 +2984,7 @@ impl Connection<'_> {
              port_forward: self.port_forward_address.clone(),
              peer_id,
              name,
@@ -11120,7 +11205,7 @@ index d095d01..96c6031 100644
              authorized,
              keyboard: self.keyboard,
              clipboard: self.clipboard,
-@@ -2519,6 +2983,8 @@ impl Connection<'_> {
+@@ -2519,6 +2996,8 @@ impl Connection<'_> {
              block_input: self.block_input,
              privacy_mode: self.privacy_mode,
              from_switch: self.from_switch,
@@ -11129,7 +11214,57 @@ index d095d01..96c6031 100644
          });
      }
  
-@@ -2904,7 +3370,20 @@ impl Connection<'_> {
+@@ -2563,6 +3042,49 @@ impl Connection<'_> {
+     }
+ 
+     /// For the last message before the connection closes, so WebRTC and KCP get to deliver it.
++    /// Tether: sends to a terminal's viewer. While the viewer does not take the message, this still
++    /// sees that the user ends the session or that the right or the policy is gone. That is an error:
++    /// after half a message nothing can follow.
++    async fn send_unless_ended(
++        &mut self,
++        msg: &Message,
++        from_cm: &mut mpsc::UnboundedReceiver<ipc::Data>,
++        to_self: &mpsc::UnboundedSender<ipc::Data>,
++    ) -> ResultType<()> {
++        // What else the connection window says meanwhile, for the loop.
++        let mut later = Vec::new();
++        let (id, key) = (self.inner.id(), self.session_key());
++        let mut look = time::interval_at(Instant::now() + TEST_DELAY_TIMEOUT, TEST_DELAY_TIMEOUT);
++        let sending = self.stream.send(msg);
++        tokio::pin!(sending);
++        let sent = loop {
++            tokio::select! {
++                sent = &mut sending => break sent,
++                Some(data) = from_cm.recv() => match data {
++                    ipc::Data::Close => {
++                        cm_lost(id, key, "");
++                        break Err(anyhow!("connection manager, while the viewer took no output"));
++                    }
++                    ipc::Data::CmErr(e) if cm_lost(id, key.clone(), &e) => {
++                        break Err(anyhow!("connection manager error: {e}, while the viewer took no output"));
++                    }
++                    data => later.push(data),
++                },
++                _ = look.tick() => {
++                    let access = (self.access_seen != access::generation())
++                        .then(|| access::check(self.access_proof.as_ref(), &[]));
++                    if !terminal_switched_on() || access.is_some_and(|a| !a.terminal || !a.lets_in(self.clicked)) {
++                        break Err(anyhow!("access list, while the viewer took no output"));
++                    }
++                }
++            }
++        };
++        later.into_iter().for_each(|data| {
++            to_self.send(data).ok();
++        });
++        sent
++    }
++
+     async fn send_before_close(&mut self, msg: Message) {
+         match self.stream.send(&msg).await {
+             Ok(()) => self.sent_final_message = true,
+@@ -2904,7 +3426,20 @@ impl Connection<'_> {
          self.view_camera = false;
          self.terminal = false;
          self.port_forward_address.clear();
@@ -11151,7 +11286,7 @@ index d095d01..96c6031 100644
      }
  
      // Approval and whitelist decisions must stay bound to the same controller identity and
-@@ -2917,6 +3396,8 @@ impl Connection<'_> {
+@@ -2917,6 +3452,8 @@ impl Connection<'_> {
              hasher.update(bytes);
          };
          push(lr.my_id.as_bytes());
@@ -11160,7 +11295,7 @@ index d095d01..96c6031 100644
          // Payloads are destructured exhaustively: a new field fails to compile until it is
          // either latched here or deliberately ignored.
          match lr.union.as_ref() {
-@@ -2941,6 +3422,8 @@ impl Connection<'_> {
+@@ -2941,6 +3478,8 @@ impl Connection<'_> {
                  } = t;
                  push(b"terminal");
                  push(service_id.as_bytes());
@@ -11169,7 +11304,7 @@ index d095d01..96c6031 100644
              }
              Some(login_request::Union::PortForward(pf)) => {
                  let PortForward {
-@@ -3007,9 +3490,10 @@ impl Connection<'_> {
+@@ -3007,9 +3546,10 @@ impl Connection<'_> {
      fn try_start_cm_ipc(&mut self) {
          if let Some(p) = self.start_cm_ipc_para.take() {
              tokio::spawn(async move {
@@ -11182,7 +11317,7 @@ index d095d01..96c6031 100644
                      log::warn!("ipc to connection manager exit: {}", err);
                      // https://github.com/rustdesk/rustdesk-server-pro/discussions/382#discussioncomment-10525725, cm may start failed
                      #[cfg(windows)]
-@@ -3017,6 +3501,14 @@ impl Connection<'_> {
+@@ -3017,6 +3557,14 @@ impl Connection<'_> {
                          && !err.to_string().contains(crate::platform::EXPLORER_EXE)
                          && !crate::hbbs_http::sync::is_pro()
                      {
@@ -11197,7 +11332,7 @@ index d095d01..96c6031 100644
                          allow_err!(tx_from_cm_clone.send(Data::CmErr(err.to_string())));
                      }
                  }
-@@ -3035,6 +3527,11 @@ impl Connection<'_> {
+@@ -3035,6 +3583,11 @@ impl Connection<'_> {
              // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
              if let Some(misc::Union::CloseReason(s)) = &misc.union {
                  log::info!("receive close reason: {}", s);
@@ -11209,7 +11344,7 @@ index d095d01..96c6031 100644
                  self.on_close("Peer close", true).await;
                  raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                  return false;
-@@ -3047,6 +3544,10 @@ impl Connection<'_> {
+@@ -3047,6 +3600,10 @@ impl Connection<'_> {
              if let Some(message) = self.authorized_scope_violation(&msg) {
                  return self.handle_authorized_scope_violation(message).await;
              }
@@ -11220,7 +11355,7 @@ index d095d01..96c6031 100644
          }
          // After handling CloseReason messages, proceed to process other message types
          if let Some(message::Union::LoginRequest(lr)) = msg.union {
-@@ -3066,6 +3567,12 @@ impl Connection<'_> {
+@@ -3066,6 +3623,12 @@ impl Connection<'_> {
              if !self.check_id_whitelist().await {
                  return false;
              }
@@ -11233,7 +11368,7 @@ index d095d01..96c6031 100644
              match lr.union {
                  Some(login_request::Union::FileTransfer(ft)) => {
                      if !Self::permission(
-@@ -3088,11 +3595,12 @@ impl Connection<'_> {
+@@ -3088,26 +3651,19 @@ impl Connection<'_> {
                      }
                      self.view_camera = true;
                  }
@@ -11250,8 +11385,11 @@ index d095d01..96c6031 100644
 +                        return self.refuse_access().await;
                      }
                      #[cfg(target_os = "windows")]
-                     if !lr.os_login.username.is_empty() && !crate::platform::is_installed() {
-@@ -3101,13 +3609,6 @@ impl Connection<'_> {
+-                    if !lr.os_login.username.is_empty() && !crate::platform::is_installed() {
+-                        self.send_login_error("Supported only in the installed version.")
+-                            .await;
++                    if !lr.os_login.username.is_empty() && !crate::platform::is_root() {
++                        self.send_login_error(access::NO_TERMINAL).await;
                          sleep(1.).await;
                          return false;
                      }
@@ -11265,7 +11403,7 @@ index d095d01..96c6031 100644
                  }
                  Some(login_request::Union::PortForward(mut pf)) => {
                      if !Self::permission(keys::OPTION_ENABLE_TUNNEL, &self.control_permissions) {
-@@ -3115,6 +3616,11 @@ impl Connection<'_> {
+@@ -3115,6 +3671,11 @@ impl Connection<'_> {
                          sleep(1.).await;
                          return false;
                      }
@@ -11277,7 +11415,19 @@ index d095d01..96c6031 100644
                      let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
                      self.port_forward_address = addr;
                  }
-@@ -3148,10 +3654,7 @@ impl Connection<'_> {
+@@ -3126,8 +3687,9 @@ impl Connection<'_> {
+             }
+ 
+             self.stream.set_send_timeout(
+-                if self.file_transfer.is_some()
+-                    || self.terminal
++                if self.terminal {
++                    SEND_TIMEOUT_TERMINAL
++                } else if self.file_transfer.is_some()
+                     || matches!(self.lr.union, Some(login_request::Union::PortForward(_)))
+                 {
+                     SEND_TIMEOUT_OTHER
+@@ -3148,10 +3710,7 @@ impl Connection<'_> {
                  && lr.os_login.username.trim().is_empty()
                  && crate::platform::is_prelogin()
              {
@@ -11289,7 +11439,7 @@ index d095d01..96c6031 100644
                  sleep(1.).await;
                  return false;
              }
-@@ -3180,12 +3683,46 @@ impl Connection<'_> {
+@@ -3180,12 +3739,46 @@ impl Connection<'_> {
              let is_logon = || crate::platform::is_prelogin() || crate::platform::is_locked();
              #[cfg(any(target_os = "android", target_os = "ios"))]
              let is_logon = || crate::platform::is_prelogin();
@@ -11337,7 +11487,7 @@ index d095d01..96c6031 100644
                  || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
              {
                  #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -3259,6 +3796,10 @@ impl Connection<'_> {
+@@ -3259,6 +3852,10 @@ impl Connection<'_> {
                              attempt.enroll = tfa.trust_this_device;
                          }
                          raii::AuthedConnID::set_session_2fa(self.session_key());
@@ -11348,7 +11498,7 @@ index d095d01..96c6031 100644
                          if !self.send_logon_response_and_keep_alive().await {
                              return false;
                          }
-@@ -3344,6 +3885,10 @@ impl Connection<'_> {
+@@ -3344,6 +3941,10 @@ impl Connection<'_> {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -11359,7 +11509,7 @@ index d095d01..96c6031 100644
                      #[cfg(target_os = "android")]
                      if !self.peer_keyboard_enabled() {
                          self.update_auto_disconnect_timer();
-@@ -3493,6 +4038,11 @@ impl Connection<'_> {
+@@ -3493,6 +4094,11 @@ impl Connection<'_> {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -11371,7 +11521,7 @@ index d095d01..96c6031 100644
                      if self.peer_keyboard_enabled() {
                          // https://github.com/rustdesk/rustdesk/issues/8633
                          MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
-@@ -3602,10 +4152,16 @@ impl Connection<'_> {
+@@ -3602,10 +4208,16 @@ impl Connection<'_> {
                                  .collect::<Vec<(String, i64)>>(),
                              json!({}),
                          );
@@ -11392,7 +11542,7 @@ index d095d01..96c6031 100644
                      } else if let Some(clip) = msg_2_clip(clip) {
                          #[cfg(target_os = "windows")]
                          {
-@@ -3678,6 +4234,16 @@ impl Connection<'_> {
+@@ -3678,6 +4290,16 @@ impl Connection<'_> {
                              }
                          }
                      }
@@ -11409,7 +11559,7 @@ index d095d01..96c6031 100644
                      if handle_fa {
                          if self.delayed_read_dir.is_some() {
                              if let Some(file_action::Union::ReadDir(rd)) = fa.union {
-@@ -3791,6 +4357,67 @@ impl Connection<'_> {
+@@ -3791,6 +4413,67 @@ impl Connection<'_> {
                                  }
                              }
                          }
@@ -11477,7 +11627,7 @@ index d095d01..96c6031 100644
                          match fa.union {
                              Some(file_action::Union::ReadEmptyDirs(rd)) => {
                                  self.read_empty_dirs(&rd.path, rd.include_hidden);
-@@ -3860,6 +4487,7 @@ impl Connection<'_> {
+@@ -3860,6 +4543,7 @@ impl Connection<'_> {
                                                  include_hidden: s.include_hidden,
                                                  conn_id: self.inner.id(),
                                                  overwrite_detection: od,
@@ -11485,7 +11635,7 @@ index d095d01..96c6031 100644
                                              });
                                          } else {
                                              // Handle file reading in Connection on non-Windows
-@@ -3876,6 +4504,10 @@ impl Connection<'_> {
+@@ -3876,6 +4560,10 @@ impl Connection<'_> {
                                                  true, // check file count limit
                                              )
                                              .await;
@@ -11496,7 +11646,7 @@ index d095d01..96c6031 100644
                                          }
                                      }
                                      JobType::Printer => {
-@@ -4021,6 +4653,12 @@ impl Connection<'_> {
+@@ -4021,6 +4709,12 @@ impl Connection<'_> {
                          }
                      }
                  }
@@ -11509,7 +11659,7 @@ index d095d01..96c6031 100644
                  Some(message::Union::FileResponse(fr)) => match fr.union {
                      Some(file_response::Union::Block(block)) => {
                          self.send_fs(ipc::FS::WriteBlock {
-@@ -4111,11 +4749,17 @@ impl Connection<'_> {
+@@ -4111,11 +4805,17 @@ impl Connection<'_> {
                      Some(misc::Union::RestartRemoteDevice(_)) => {
                          #[cfg(not(any(target_os = "android", target_os = "ios")))]
                          if self.restart {
@@ -11528,7 +11678,7 @@ index d095d01..96c6031 100644
                              }
                              #[cfg(any(target_os = "linux", target_os = "macos"))]
                              match system_shutdown::reboot() {
-@@ -4139,7 +4783,7 @@ impl Connection<'_> {
+@@ -4139,7 +4839,7 @@ impl Connection<'_> {
                          _ => {}
                      },
                      Some(misc::Union::AudioFormat(format)) => {
@@ -11537,7 +11687,7 @@ index d095d01..96c6031 100644
                              // Drop the audio sender previously.
                              drop(std::mem::replace(&mut self.audio_sender, None));
                              self.audio_sender = Some(start_audio_thread());
-@@ -4184,21 +4828,29 @@ impl Connection<'_> {
+@@ -4184,21 +4884,29 @@ impl Connection<'_> {
                          .lock()
                          .unwrap()
                          .user_auto_adjust_fps(self.inner.id(), fps),
@@ -11575,7 +11725,7 @@ index d095d01..96c6031 100644
                                  && sessions.iter().any(|e| e.sid == sid)
                              {
                                  std::thread::spawn(move || {
-@@ -4206,15 +4858,25 @@ impl Connection<'_> {
+@@ -4206,15 +4914,25 @@ impl Connection<'_> {
                                  });
                                  return false;
                              }
@@ -11609,7 +11759,7 @@ index d095d01..96c6031 100644
                          }
                      }
                      Some(misc::Union::MessageQuery(mq)) => {
-@@ -4237,10 +4899,15 @@ impl Connection<'_> {
+@@ -4237,10 +4955,15 @@ impl Connection<'_> {
                              }
                          }
                      }
@@ -11626,7 +11776,7 @@ index d095d01..96c6031 100644
                          if let Some(sender) = &self.audio_sender {
                              allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
                          } else {
-@@ -4266,6 +4933,18 @@ impl Connection<'_> {
+@@ -4266,6 +4989,18 @@ impl Connection<'_> {
                      // TODO: Maybe we can do a voice call from cm directly.
                  }
                  Some(message::Union::ScreenshotRequest(request)) => {
@@ -11645,7 +11795,7 @@ index d095d01..96c6031 100644
                      if let Some(tx) = self.inner.tx.clone() {
                          crate::video_service::set_take_screenshot(
                              self.video_source(),
-@@ -4295,6 +4974,10 @@ impl Connection<'_> {
+@@ -4295,6 +5030,10 @@ impl Connection<'_> {
          _username: &str,
          _password: &str,
      ) -> Option<&'static str> {
@@ -11656,7 +11806,7 @@ index d095d01..96c6031 100644
          self.terminal_user_token = Some(TerminalUserToken::SelfUser);
          None
      }
-@@ -4314,7 +4997,7 @@ impl Connection<'_> {
+@@ -4314,10 +5053,12 @@ impl Connection<'_> {
  
          if crate::platform::is_prelogin() {
              self.terminal_user_token = None;
@@ -11664,22 +11814,46 @@ index d095d01..96c6031 100644
 +            return Some(access::NOBODY_SIGNED_IN);
          }
  
-         if crate::platform::is_installed() {
-@@ -4361,10 +5044,10 @@ impl Connection<'_> {
+-        if crate::platform::is_installed() {
++        // Tether: by the account, not by the installation: a portable Tether that SYSTEM started
++        // would open a shell as SYSTEM.
++        if crate::platform::is_root() {
+             return self.handle_installed_user();
+         }
+ 
+@@ -4361,12 +5102,18 @@ impl Connection<'_> {
  
      #[cfg(target_os = "windows")]
      fn handle_installed_user(&mut self) -> Option<&'static str> {
 -        let session_id = crate::platform::get_current_session_id(true);
 -        if session_id == 0xFFFFFFFF {
+-            return Some("Failed to get current session id.");
+-        }
 +        // Tether: the session the connection window is shown in, not the first active one.
 +        let Some(session_id) = crate::platform::get_current_process_session_id() else {
-             return Some("Failed to get current session id.");
--        }
++            log::error!("Failed to get current session id.");
++            return Some(access::NO_TERMINAL);
 +        };
          let token = crate::platform::get_user_token(session_id, true);
          if !token.is_null() {
++            // Tether: full rights only with a Windows administrator's name and password.
++            if crate::platform::is_token_elevated(token).unwrap_or(true) {
++                unsafe { hbb_common::allow_err!(CloseHandle(HANDLE(token as _))) };
++                return Some(access::USER_HAS_FULL_RIGHTS);
++            }
              match crate::platform::ensure_primary_token(token) {
-@@ -4441,7 +5124,8 @@ impl Connection<'_> {
+                 Ok(t) => {
+                     self.terminal_user_token = Some(TerminalUserToken::CurrentLogonUser(
+@@ -4386,7 +5133,7 @@ impl Connection<'_> {
+                 "Failed to get user token for terminal action, {}",
+                 std::io::Error::last_os_error()
+             );
+-            Some("Failed to get user token.")
++            Some(access::NO_TERMINAL)
+         }
+     }
+ 
+@@ -4441,7 +5188,8 @@ impl Connection<'_> {
          #[cfg(not(target_os = "linux"))]
          let terminal_login_error = {
              let username = normalized_username;
@@ -11689,7 +11863,7 @@ index d095d01..96c6031 100644
              #[cfg(target_os = "windows")]
              {
                  // Concurrency gate for terminal OS login with credentials, to prevent brute-force attacks.
-@@ -4858,6 +5542,10 @@ impl Connection<'_> {
+@@ -4858,6 +5606,10 @@ impl Connection<'_> {
          let mut err;
          if !self.keyboard {
              err = "No permission".to_string();
@@ -11700,7 +11874,7 @@ index d095d01..96c6031 100644
          } else {
              err = "No need to elevate".to_string();
              if !crate::platform::is_installed() && !portable_client::running() {
-@@ -5129,7 +5817,7 @@ impl Connection<'_> {
+@@ -5129,7 +5881,7 @@ impl Connection<'_> {
          if let Ok(q) = o.show_remote_cursor.enum_value() {
              if q != BoolOption::NotSet {
                  self.show_remote_cursor = q == BoolOption::Yes;
@@ -11709,7 +11883,7 @@ index d095d01..96c6031 100644
                      s.write().unwrap().subscribe(
                          NAME_CURSOR,
                          self.inner.clone(),
-@@ -5152,7 +5840,7 @@ impl Connection<'_> {
+@@ -5152,7 +5904,7 @@ impl Connection<'_> {
          if let Ok(q) = o.follow_remote_window.enum_value() {
              if q != BoolOption::NotSet {
                  self.follow_remote_window = q == BoolOption::Yes;
@@ -11718,7 +11892,7 @@ index d095d01..96c6031 100644
                      s.write().unwrap().subscribe(
                          NAME_WINDOW_FOCUS,
                          self.inner.clone(),
-@@ -5164,7 +5852,7 @@ impl Connection<'_> {
+@@ -5164,7 +5916,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_audio.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_audio = q == BoolOption::Yes;
@@ -11727,7 +11901,7 @@ index d095d01..96c6031 100644
                      if self.is_authed_view_camera_conn() {
                          if self.voice_calling || !self.audio_enabled() {
                              s.write().unwrap().subscribe(
-@@ -5196,7 +5884,7 @@ impl Connection<'_> {
+@@ -5196,7 +5948,7 @@ impl Connection<'_> {
                      self.try_empty_file_clipboard();
                  }
                  #[cfg(feature = "unix-file-copy-paste")]
@@ -11736,7 +11910,7 @@ index d095d01..96c6031 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::FILE_NAME,
                          self.inner.clone(),
-@@ -5208,7 +5896,7 @@ impl Connection<'_> {
+@@ -5208,7 +5960,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_clipboard.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_clipboard = q == BoolOption::Yes;
@@ -11745,7 +11919,7 @@ index d095d01..96c6031 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::NAME,
                          self.inner.clone(),
-@@ -5220,7 +5908,7 @@ impl Connection<'_> {
+@@ -5220,7 +5972,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_keyboard.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_keyboard = q == BoolOption::Yes;
@@ -11754,7 +11928,7 @@ index d095d01..96c6031 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::NAME,
                          self.inner.clone(),
-@@ -5258,34 +5946,25 @@ impl Connection<'_> {
+@@ -5258,34 +6010,25 @@ impl Connection<'_> {
                  }
              }
          }
@@ -11804,7 +11978,7 @@ index d095d01..96c6031 100644
              }
          }
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -5548,6 +6227,7 @@ impl Connection<'_> {
+@@ -5548,6 +6291,7 @@ impl Connection<'_> {
          self.closed = true;
          #[cfg(windows)]
          self.privacy_preparation.take();
@@ -11812,7 +11986,18 @@ index d095d01..96c6031 100644
          // If voice A,B -> C, and A,B has voice call
          // B disconnects, C will reset the voice call input.
          //
-@@ -5599,6 +6279,10 @@ impl Connection<'_> {
+@@ -5594,11 +6338,21 @@ impl Connection<'_> {
+         }
+         let mut msg_out = Message::new();
+         msg_out.set_misc(misc);
++        // Tether: the shell first, a viewer that does not read cannot delay that. One that is still
++        // starting ends with the connection.
++        #[cfg(not(any(target_os = "android", target_os = "ios")))]
++        if self.terminal_opening.as_ref().map_or(true, |t| t.is_finished()) {
++            self.end_terminal();
++        }
+         match self.stream.send(&msg_out).await {
+             Ok(()) => self.sent_final_message = true,
              Err(err) => log::debug!("Failed to send CloseReason: {err}"),
          }
          raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
@@ -11823,7 +12008,7 @@ index d095d01..96c6031 100644
      }
  
      async fn handle_read_job_init_result(
-@@ -5822,6 +6506,17 @@ impl Connection<'_> {
+@@ -5822,6 +6576,17 @@ impl Connection<'_> {
          });
      }
  
@@ -11841,7 +12026,18 @@ index d095d01..96c6031 100644
      fn read_dir(&mut self, dir: &str, include_hidden: bool) {
          let dir = dir.to_string();
          self.send_fs(ipc::FS::ReadDir {
-@@ -6056,6 +6751,141 @@ impl Connection<'_> {
+@@ -5909,6 +6674,10 @@ impl Connection<'_> {
+ 
+     #[inline]
+     async fn send(&mut self, msg: Message) {
++        // Tether: in the loop, by `send_unless_ended`.
++        if self.terminal && self.authorized {
++            return self.inner.send(Arc::new(msg));
++        }
+         allow_err!(self.stream.send(&msg).await);
+     }
+ 
+@@ -6056,6 +6825,143 @@ impl Connection<'_> {
          }
      }
  
@@ -11886,12 +12082,14 @@ index d095d01..96c6031 100644
 +            return None;
 +        };
 +        let alive = ALIVE_CONNS.lock().unwrap().clone();
-+        RESUME_TICKETS
-+            .lock()
-+            .unwrap()
-+            .get(&self.session_key())
-+            .filter(|t| t.valid(alive.contains(&t.conn_id)) && !t.perms[perm])
-+            .map(|_| refused)
++        let (session, staff) = (self.session_key(), self.admission().key);
++        // The caller chooses the session key, but a terminal always proves the technician's key.
++        let same = |k: &SessionKey, t: &ResumeTicket| {
++            *k == session || self.terminal && !staff.is_empty() && t.admission.key == staff
++        };
++        let tickets = RESUME_TICKETS.lock().unwrap();
++        let mut off = tickets.iter().filter(|(k, t)| same(k, t) && t.valid(alive.contains(&t.conn_id)) && !t.perms[perm]);
++        off.next().map(|_| refused)
 +    }
 +
 +    /// The outcome of a login that is `switched_off_in_its_session`: it waits for an Accept.
@@ -11983,7 +12181,7 @@ index d095d01..96c6031 100644
      fn is_authed_remote_conn(&self) -> bool {
          if let Some(id) = self.authed_conn_id.as_ref() {
              return id.conn_type() == AuthConnType::Remote;
-@@ -6536,12 +7366,6 @@ impl Connection<'_> {
+@@ -6536,12 +7442,6 @@ impl Connection<'_> {
          self.send(msg_out).await;
      }
  
@@ -11996,7 +12194,7 @@ index d095d01..96c6031 100644
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
      async fn init_terminal_service(&mut self) {
          debug_assert!(self.terminal_user_token.is_some());
-@@ -6555,7 +7379,7 @@ impl Connection<'_> {
+@@ -6555,15 +7455,32 @@ impl Connection<'_> {
          }
          let s = Box::new(terminal_service::new(
              self.terminal_service_id.clone(),
@@ -12005,7 +12203,32 @@ index d095d01..96c6031 100644
              user_token.to_terminal_service_token(),
          ));
          s.on_subscribe(self.inner.clone());
-@@ -6571,7 +7395,7 @@ impl Connection<'_> {
+         self.terminal_generic_service = Some(s);
+     }
+ 
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    fn end_terminal(&mut self) {
++        if let Some(s) = self.terminal_generic_service.take() {
++            s.join();
++            // Tether: also where the service's own loop never ran.
++            terminal_service::remove_service(&self.terminal_service_id);
++        }
++        // It uses the user's token, which goes next.
++        if let Some(t) = self.terminal_opening.take() {
++            t.join().ok();
++        }
++    }
++
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     async fn handle_terminal_action(&mut self, action: TerminalAction) -> ResultType<()> {
++        // Tether: what comes while the shell starts is for none yet, and would wait for it.
++        if self.terminal_opening.as_ref().is_some_and(|t| !t.is_finished()) {
++            return Ok(());
++        }
+         debug_assert!(self.terminal_user_token.is_some());
+         let Some(user_token) = self.terminal_user_token.clone() else {
+             // unreachable, but keep it for safety
+@@ -6571,30 +7488,35 @@ impl Connection<'_> {
          };
          let mut proxy = terminal_service::TerminalServiceProxy::new(
              self.terminal_service_id.clone(),
@@ -12014,7 +12237,54 @@ index d095d01..96c6031 100644
              user_token.to_terminal_service_token(),
          );
  
-@@ -6652,6 +7476,7 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
+-        match proxy.handle_action(&action) {
+-            Ok(Some(response)) => {
+-                let mut msg_out = Message::new();
+-                msg_out.set_terminal_response(response);
+-                self.send(msg_out).await;
+-            }
+-            Ok(None) => {
+-                // No response needed
+-            }
+-            Err(err) => {
+-                let mut response = TerminalResponse::new();
+-                let mut error = TerminalError::new();
+-                error.message = format!("Failed to handle action: {}", err);
+-                response.set_error(error);
+-                let mut msg_out = Message::new();
+-                msg_out.set_terminal_response(response);
+-                self.send(msg_out).await;
+-            }
++        let mut inner = self.inner.clone();
++        let mut act = move |action: &TerminalAction| {
++            let response = match proxy.handle_action(action) {
++                Ok(None) => return,
++                Ok(Some(response)) => response,
++                Err(err) => {
++                    log::error!("Terminal action failed: {err:#}");
++                    let mut response = TerminalResponse::new();
++                    let mut error = TerminalError::new();
++                    error.message = access::NO_TERMINAL.to_owned();
++                    response.set_error(error);
++                    response
++                }
++            };
++            let mut msg_out = Message::new();
++            msg_out.set_terminal_response(response);
++            inner.send(Arc::new(msg_out));
++        };
++        // Tether: the user's shell can take seconds to start (a virus scanner), and this task also
++        // ends the session.
++        if action.has_open() {
++            self.terminal_opening = Some(std::thread::spawn(move || act(&action)));
++        } else {
++            act(&action);
+         }
+-
+         Ok(())
+     }
+ }
+@@ -6652,6 +7574,7 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
  async fn start_ipc(
      mut rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
      tx_from_cm: mpsc::UnboundedSender<ipc::Data>,
@@ -12022,7 +12292,7 @@ index d095d01..96c6031 100644
  ) -> ResultType<()> {
      use hbb_common::anyhow::anyhow;
  
-@@ -6714,6 +7539,7 @@ async fn start_ipc(
+@@ -6714,6 +7637,7 @@ async fn start_ipc(
      }
  
      let mut stream = stream.ok_or(anyhow!("none stream"))?;
@@ -12030,7 +12300,7 @@ index d095d01..96c6031 100644
      loop {
          tokio::select! {
              res = stream.next() => {
-@@ -6798,6 +7624,7 @@ pub enum AlarmAuditType {
+@@ -6798,6 +7722,7 @@ pub enum AlarmAuditType {
      TerminalOsLoginConcurrency = 8,
      SessionScopeViolation = 9,
      IdWhitelist = 10,
@@ -12038,16 +12308,13 @@ index d095d01..96c6031 100644
  }
  
  pub enum FileAuditType {
-@@ -7011,18 +7838,13 @@ impl Drop for Connection<'_> {
+@@ -7011,18 +7936,9 @@ impl Drop for Connection<'_> {
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          self.release_pressed_modifiers();
  
-+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-         if let Some(s) = self.terminal_generic_service.as_ref() {
-             s.join();
-+            // Tether: also where the service's own loop never ran.
-+            terminal_service::remove_service(&self.terminal_service_id);
-         }
+-        if let Some(s) = self.terminal_generic_service.as_ref() {
+-            s.join();
+-        }
 -
 -        #[cfg(target_os = "windows")]
 -        if let Some(TerminalUserToken::CurrentLogonUser(token)) = self.terminal_user_token.take() {
@@ -12057,11 +12324,13 @@ index d095d01..96c6031 100644
 -                };
 -            }
 -        }
++        #[cfg(not(any(target_os = "android", target_os = "ios")))]
++        self.end_terminal();
 +        self.forget_terminal_user();
      }
  }
  
-@@ -7337,6 +8159,11 @@ mod raii {
+@@ -7337,6 +8253,11 @@ mod raii {
                  .filter(|c| c.conn_type == AuthConnType::Remote)
                  .count();
              if remote_count == 0 {
@@ -12073,7 +12342,7 @@ index d095d01..96c6031 100644
                  #[cfg(any(target_os = "windows", target_os = "linux"))]
                  {
                      *WALLPAPER_REMOVER.lock().unwrap() = None;
-@@ -7476,7 +8303,50 @@ mod test {
+@@ -7476,7 +8397,50 @@ mod test {
  
      // The registry is process-global and the harness runs tests in parallel threads, so every
      // test that admits connections holds this first; a poisoned lock is still a lock.
@@ -12125,7 +12394,7 @@ index d095d01..96c6031 100644
  
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-@@ -7817,6 +8687,10 @@ mod test {
+@@ -7817,6 +8781,10 @@ mod test {
          };
          assert_ne!(scope(&first), scope(&terminal("")));
          assert_ne!(scope(&terminal("a")), scope(&terminal("b")));
@@ -12136,7 +12405,7 @@ index d095d01..96c6031 100644
      }
  
      #[test]
-@@ -8262,3 +9136,1873 @@ mod test {
+@@ -8262,3 +9230,1925 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
@@ -12345,9 +12614,17 @@ index d095d01..96c6031 100644
 +    m.retain(|_, t| t.valid(alive.contains(&t.conn_id)));
 +    // Also without a proper secret: such a ticket admits nobody, but it keeps the permissions
 +    // (`is_file_transfer_of_session_with_files_off`).
-+    m.insert(key, ResumeTicket { secret: secret.to_vec(), conn_id, ended: None, perms, admission })
-+        .filter(|old| secret.len() >= 16 && old.ended.is_none() && old.conn_id != conn_id && same_secret(&old.secret, secret))
-+        .map(|old| old.conn_id)
++    let old = m.remove(&key);
++    let resumed = old.as_ref().is_some_and(|old| secret.len() >= 16 && same_secret(&old.secret, secret));
++    let mut ticket = ResumeTicket { secret: secret.to_vec(), conn_id, ended: None, perms, admission };
++    let running = old.filter(|old| old.ended.is_none() && old.conn_id != conn_id);
++    if let Some(old) = running.as_ref().filter(|_| !resumed) {
++        // Tether: not that session coming back, but one more under its key: what the user switched
++        // off in the first stays off (`switched_off_in_its_session`).
++        ticket.perms.iter_mut().zip(old.perms).for_each(|(new, old)| *new &= old);
++    }
++    m.insert(key, ticket);
++    running.filter(|_| resumed).map(|old| old.conn_id)
 +}
 +
 +fn resume_set_perms(conn_id: i32, perms: ResumePerms) {
@@ -12751,6 +13028,23 @@ index d095d01..96c6031 100644
 +        assert_eq!(h.answer_to(from_session()).await, None, "switched on");
 +        h.switch(&[("keyboard", false)]).await;
 +        assert_eq!(h.answer_to(from_session()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
++        // A changed viewer calls itself another session, or opens one more under the same name.
++        let renamed = || with_proof(in_session(80, a_terminal(), &SECRET), &key);
++        assert_eq!(h.answer_to(renamed()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
++        let conn = RESUME_TICKETS.lock().unwrap().values().find(|t| t.perms[0] == false).unwrap().conn_id;
++        let _alive = raii::ConnectionID::new(i32::MAX - 40);
++        let session = |m: Message| SessionKey { peer_id: m.login_request().my_id.clone(), name: String::new(), session_id: 79 };
++        let one_more = Admission { clicked: false, key: key.0 .0.to_vec() };
++        resume_register(session(from_session()), i32::MAX - 40, &[6; 16], [true; 8], one_more);
++        assert_eq!(h.answer_to(from_session()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
++        assert_eq!(h.answer_to(renamed()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
++        // The first one's place again, for the switches below.
++        let first = Admission { clicked: true, key: key.0 .0.to_vec() };
++        resume_register(session(from_session()), conn, &SECRET, [false; 8], first);
++        // Another technician is not meant.
++        let other = ed25519::gen_keypair();
++        fake::set(Mode::Off, vec![(key.0 .0, valid()), (other.0 .0, valid())]);
++        assert_eq!(h.answer_to(with_proof(in_session(81, a_terminal(), &SECRET), &other)).await, None);
 +        // Nobody can accept: refused.
 +        approve_mode("password");
 +        assert_eq!(h.answer_to(from_session()).await.as_deref(), Some(access::KEYBOARD_OFF));
@@ -13561,7 +13855,17 @@ index d095d01..96c6031 100644
 +    async fn a_terminal_ends_with_its_connection_right_or_switch() {
 +        let _settings = Settings::new();
 +        let key = ed25519::gen_keypair();
-+        for how in ["the viewer goes", "the right is taken", "the switch goes off"] {
++        // `stalled`: a program prints without end, and the viewer has stopped reading.
++        for (how, stalled) in [
++            ("the viewer goes", false),
++            ("the right is taken", false),
++            ("the switch goes off", false),
++            ("End session", false),
++            ("the right is taken", true),
++            ("the switch goes off", true),
++            ("End session", true),
++            ("the window goes", true),
++        ] {
 +            fake::set(Mode::Off, vec![(key.0 .0, valid())]);
 +            fake::TERMINAL.store(true, Ordering::SeqCst);
 +            option(keys::OPTION_ENABLE_TERMINAL, "Y");
@@ -13595,21 +13899,38 @@ index d095d01..96c6031 100644
 +            };
 +            assert_ne!(id, "ts_foreign");
 +            assert!(terminal_service::get_service(&id).is_some());
++            if stalled {
++                let mut line = Message::new();
++                let mut action = TerminalAction::new();
++                let data = b"while (1) { 'x' * 4000 }\r".to_vec().into();
++                action.set_data(TerminalData { terminal_id: 1, data, ..Default::default() });
++                line.set_terminal_action(action);
++                c.viewer.send(&line).await.unwrap();
++                // Much more than the buffers between the two hold.
++                sleep(8.).await;
++            }
++            let start = Instant::now();
 +            match how {
-+                "the viewer goes" => drop(c),
-+                _ => {
-+                    if how == "the right is taken" {
-+                        fake::TERMINAL.store(false, Ordering::SeqCst);
-+                        access::changed();
-+                    } else {
-+                        // The list stays as it is.
-+                        option(keys::OPTION_ENABLE_TERMINAL, "N");
-+                    }
-+                    assert_eq!(c.ended().await.as_deref(), Some(access::ENDED), "{how}");
++                "the viewer goes" => {
 +                    drop(c);
++                    until("the shell ends", || terminal_service::get_service(&id).is_none()).await;
++                    continue;
 +                }
++                "the right is taken" => {
++                    fake::TERMINAL.store(false, Ordering::SeqCst);
++                    access::changed();
++                }
++                // The list stays as it is.
++                "the switch goes off" => option(keys::OPTION_ENABLE_TERMINAL, "N"),
++                "the window goes" => door.open.clear(),
++                _ => door.open.last_mut().unwrap().send(&ipc::Data::Close).await.unwrap(),
++            }
++            if !stalled {
++                let reason = if how == "End session" { "Closed manually by the peer" } else { access::ENDED };
++                assert_eq!(c.ended().await.as_deref(), Some(reason), "{how}");
 +            }
 +            until("the shell ends", || terminal_service::get_service(&id).is_none()).await;
++            assert!(start.elapsed() < Duration::from_secs(4), "{how}, stalled {stalled}: {:?}", start.elapsed());
 +        }
 +    }
 +
@@ -14583,9 +14904,20 @@ index dac9754..ca2fdcb 100644
          let msg = Arc::new(msg);
          let mut lock = self.0.write().unwrap();
 diff --git a/src/server/terminal_helper.rs b/src/server/terminal_helper.rs
-index fd85d2a..43a468e 100644
+index fd85d2a..c061266 100644
 --- a/src/server/terminal_helper.rs
 +++ b/src/server/terminal_helper.rs
+@@ -66,8 +66,8 @@ use windows::{
+                 ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+             },
+             Threading::{
+-                CreateEventW, CreateProcessAsUserW, WaitForSingleObject, CREATE_NO_WINDOW,
+-                CREATE_UNICODE_ENVIRONMENT, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
++                CreateEventW, CreateProcessAsUserW, WaitForMultipleObjects, WaitForSingleObject,
++                CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+                 STARTUPINFOW,
+             },
+             IO::{GetOverlappedResult, OVERLAPPED},
 @@ -296,7 +296,7 @@ pub fn encode_resize_message(rows: u16, cols: u16) -> Vec<u8> {
  pub fn get_default_shell() -> String {
      // Try PowerShell Core first (absolute paths only)
@@ -14595,6 +14927,43 @@ index fd85d2a..43a468e 100644
          r"C:\Program Files\PowerShell\7\pwsh.exe",
          r"C:\Program Files\PowerShell\6\pwsh.exe",
      ];
+@@ -595,6 +595,7 @@ pub fn create_named_pipe_server(
+ }
+ 
+ /// Wait for client to connect to named pipe with timeout.
++/// Tether: until `until`, or until the process `helper`, which is to connect, has ended.
+ ///
+ /// # Ownership
+ /// This function **takes ownership** of the `pipe_handle` via OwnedHandle:
+@@ -603,7 +604,8 @@ pub fn create_named_pipe_server(
+ pub fn wait_for_pipe_connection(
+     pipe_handle: OwnedHandle,
+     pipe_name: &str,
+-    timeout_ms: u32,
++    until: std::time::Instant,
++    helper: HANDLE,
+ ) -> Result<File> {
+     log::debug!("Waiting for pipe connection: {}", pipe_name);
+ 
+@@ -629,14 +631,12 @@ pub fn wait_for_pipe_connection(
+         // ERROR_IO_PENDING means we need to wait
+         if err_code == ERROR_IO_PENDING.0 as i32 {
+             log::debug!("Pipe connection pending, waiting with timeout...");
+-            let wait_result = unsafe { WaitForSingleObject(event_handle.as_raw(), timeout_ms) };
++            let left = until.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
++            // The first of those signalled counts: a helper that connected and ended is seen later.
++            let wait_result = unsafe { WaitForMultipleObjects(&[event_handle.as_raw(), helper], false, left) };
+ 
+             if wait_result != WAIT_OBJECT_0 {
+-                log::error!("Timeout waiting for pipe connection: {}", pipe_name);
+-                return Err(anyhow!(
+-                    "Timeout waiting for pipe connection: {}",
+-                    pipe_name
+-                ));
++                return Err(anyhow!("The terminal helper did not connect to {}: {:?}", pipe_name, wait_result));
+             }
+ 
+             // Check if connection was successful
 @@ -711,10 +711,15 @@ pub fn launch_terminal_helper_with_token(
      let exe_path =
          std::env::current_exe().map_err(|e| anyhow!("Failed to get current exe path: {}", e))?;
@@ -14685,7 +15054,7 @@ index fd85d2a..43a468e 100644
 +    }
 +}
 diff --git a/src/server/terminal_service.rs b/src/server/terminal_service.rs
-index 761b63e..f05b5db 100644
+index 761b63e..20d1513 100644
 --- a/src/server/terminal_service.rs
 +++ b/src/server/terminal_service.rs
 @@ -11,7 +11,7 @@ use std::{
@@ -14697,16 +15066,34 @@ index 761b63e..f05b5db 100644
      },
      thread,
      time::{Duration, Instant},
-@@ -199,7 +199,7 @@ fn get_or_create_service(
+@@ -199,9 +199,10 @@ fn get_or_create_service(
  }
  
  /// Remove a service from the global registry
 -fn remove_service(service_id: &str) {
+-    let mut services = TERMINAL_SERVICES.lock().unwrap();
+-    if let Some(service) = services.remove(service_id) {
 +pub(super) fn remove_service(service_id: &str) {
-     let mut services = TERMINAL_SERVICES.lock().unwrap();
-     if let Some(service) = services.remove(service_id) {
++    // Tether: without the lock of all services while the shell ends; others go on meanwhile.
++    let removed = TERMINAL_SERVICES.lock().unwrap().remove(service_id);
++    if let Some(service) = removed {
          log::info!("Removed service: {}", service_id);
-@@ -405,13 +405,18 @@ pub fn new(
+         // Close all terminals in the service
+         let sessions = service.lock().unwrap().sessions.clone();
+@@ -243,7 +244,11 @@ pub fn cleanup_inactive_services() {
+     for (service_id, service) in services.iter() {
+         if let Ok(svc) = service.lock() {
+             // Remove non-persistent services after idle timeout
+-            if !svc.is_persistent && now.duration_since(svc.last_activity) > SERVICE_IDLE_TIMEOUT {
++            // Tether: not one with a shell: its connection ends it, and a program may run without any input.
++            if !svc.is_persistent
++                && svc.sessions.is_empty()
++                && now.duration_since(svc.last_activity) > SERVICE_IDLE_TIMEOUT
++            {
+                 to_remove.push(service_id.clone());
+                 log::info!("Cleaning up idle non-persistent service: {}", service_id);
+             }
+@@ -405,13 +410,18 @@ pub fn new(
  }
  
  fn run(sp: TerminalService, service_id: String) -> ResultType<()> {
@@ -14727,7 +15114,7 @@ index 761b63e..f05b5db 100644
          }
  
          thread::sleep(Duration::from_millis(30)); // Read at ~33fps for responsive terminal
-@@ -673,53 +678,71 @@ impl Utf8ChunkAccumulator {
+@@ -673,53 +683,71 @@ impl Utf8ChunkAccumulator {
      }
  }
  
@@ -14841,7 +15228,7 @@ index 761b63e..f05b5db 100644
  }
  
  pub struct TerminalSession {
-@@ -727,6 +750,8 @@ pub struct TerminalSession {
+@@ -727,6 +755,8 @@ pub struct TerminalSession {
      last_activity: Instant,
      pty_pair: Option<portable_pty::PtyPair>,
      child: Option<Box<dyn Child + std::marker::Send + Sync>>,
@@ -14850,7 +15237,7 @@ index 761b63e..f05b5db 100644
      // Channel for sending input to the writer thread
      input_tx: Option<SyncSender<Vec<u8>>>,
      // Channel for receiving output from the reader thread
-@@ -759,6 +784,7 @@ impl TerminalSession {
+@@ -759,6 +789,7 @@ impl TerminalSession {
              last_activity: Instant::now(),
              pty_pair: None,
              child: None,
@@ -14858,7 +15245,7 @@ index 761b63e..f05b5db 100644
              input_tx: None,
              output_rx: None,
              exiting: Arc::new(AtomicBool::new(false)),
-@@ -782,8 +808,8 @@ impl TerminalSession {
+@@ -782,8 +813,8 @@ impl TerminalSession {
          self.last_activity = Instant::now();
      }
  
@@ -14869,7 +15256,7 @@ index 761b63e..f05b5db 100644
      fn stop(&mut self) {
          self.state = SessionState::Closed;
          self.exiting.store(true, Ordering::SeqCst);
-@@ -802,8 +828,8 @@ impl TerminalSession {
+@@ -802,8 +833,8 @@ impl TerminalSession {
              #[cfg(not(target_os = "windows"))]
              let final_msg = b"\r\n".to_vec();
  
@@ -14880,7 +15267,7 @@ index 761b63e..f05b5db 100644
              }
              drop(input_tx);
          }
-@@ -844,40 +870,23 @@ impl TerminalSession {
+@@ -844,40 +875,23 @@ impl TerminalSession {
              }
          }
  
@@ -14934,7 +15321,20 @@ index 761b63e..f05b5db 100644
      }
  }
  
-@@ -1151,6 +1160,11 @@ impl TerminalServiceProxy {
+@@ -1009,11 +1023,7 @@ impl TerminalServiceProxy {
+         let service = match get_service(&self.service_id) {
+             Some(s) => s,
+             None => {
+-                let mut response = TerminalResponse::new();
+-                let mut error = TerminalError::new();
+-                error.message = format!("Terminal service {} not found", self.service_id);
+-                response.set_error(error);
+-                return Ok(Some(response));
++                return Err(anyhow!("terminal service {} not found", self.service_id));
+             }
+         };
+         service.lock().unwrap().update_activity();
+@@ -1151,6 +1161,11 @@ impl TerminalServiceProxy {
              return Ok(Some(response));
          }
  
@@ -14946,7 +15346,7 @@ index 761b63e..f05b5db 100644
          // Windows with user_token: use helper process to run shell as the logged-in user
          // This solves the ConPTY + CreateProcessAsUserW incompatibility issue where
          // vim, Claude Code, and other TUI applications hang when ConPTY is created
-@@ -1264,70 +1278,7 @@ impl TerminalServiceProxy {
+@@ -1264,70 +1279,7 @@ impl TerminalServiceProxy {
          // Spawn reader thread
          let terminal_id = open.terminal_id;
          let reader_thread = thread::spawn(move || {
@@ -15018,16 +15418,30 @@ index 761b63e..f05b5db 100644
          });
  
          session.pty_pair = Some(pty_pair);
-@@ -1445,7 +1396,7 @@ impl TerminalServiceProxy {
+@@ -1440,15 +1392,19 @@ impl TerminalServiceProxy {
+ 
+         // Wait for helper to connect to pipes
+         // If this fails, HelperProcessGuard will terminate the helper process
++        // Tether: one time limit for both, and no waiting for a helper that has ended.
++        let until = Instant::now() + Duration::from_millis(PIPE_CONNECTION_TIMEOUT_MS as _);
+         let mut input_pipe = wait_for_pipe_connection(
+             input_pipe_handle,
              &input_pipe_name,
-             PIPE_CONNECTION_TIMEOUT_MS,
+-            PIPE_CONNECTION_TIMEOUT_MS,
++            until,
++            helper_process_guard.as_raw(),
          )?;
 -        let mut output_pipe = wait_for_pipe_connection(
 +        let output_pipe = wait_for_pipe_connection(
              output_pipe_handle,
              &output_pipe_name,
-             PIPE_CONNECTION_TIMEOUT_MS,
-@@ -1493,73 +1444,10 @@ impl TerminalServiceProxy {
+-            PIPE_CONNECTION_TIMEOUT_MS,
++            until,
++            helper_process_guard.as_raw(),
+         )?;
+ 
+         // Check if helper process is still running after pipe connection
+@@ -1493,73 +1449,10 @@ impl TerminalServiceProxy {
          });
  
          // Spawn reader thread: reads from output pipe, sends to channel
@@ -15103,7 +15517,7 @@ index 761b63e..f05b5db 100644
  
          // In helper mode, we don't have pty_pair or child - helper manages those
          session.pty_pair = None;
-@@ -1625,8 +1513,9 @@ impl TerminalServiceProxy {
+@@ -1625,8 +1518,9 @@ impl TerminalServiceProxy {
                      // Helper mode: send resize command via message protocol
                      if let Some(input_tx) = &session.input_tx {
                          let msg = encode_resize_message(resize.rows as u16, resize.cols as u16);
@@ -15115,7 +15529,7 @@ index 761b63e..f05b5db 100644
                          }
                      } else {
                          log::warn!(
-@@ -1689,13 +1578,20 @@ impl TerminalServiceProxy {
+@@ -1689,13 +1583,20 @@ impl TerminalServiceProxy {
              };
  
              if let Some((input_tx, msg)) = input {
@@ -15139,7 +15553,7 @@ index 761b63e..f05b5db 100644
                  }
              }
          }
-@@ -1713,9 +1609,8 @@ impl TerminalServiceProxy {
+@@ -1713,9 +1614,8 @@ impl TerminalServiceProxy {
          // Always close and remove the terminal
          if let Some(session_arc) = service.sessions.remove(&close.terminal_id) {
              let mut session = session_arc.lock().unwrap();
@@ -15151,7 +15565,7 @@ index 761b63e..f05b5db 100644
                  -1 // -1 indicates forced termination
              } else {
                  0
-@@ -1841,7 +1736,8 @@ impl TerminalServiceProxy {
+@@ -1841,7 +1741,8 @@ impl TerminalServiceProxy {
          response
      }
  
@@ -15161,7 +15575,7 @@ index 761b63e..f05b5db 100644
          let service = match get_service(&self.service_id) {
              Some(s) => s,
              None => {
-@@ -1865,41 +1761,6 @@ impl TerminalServiceProxy {
+@@ -1865,41 +1766,6 @@ impl TerminalServiceProxy {
          // Process each session with its own lock
          for (terminal_id, session_arc) in sessions {
              if let Ok(mut session) = session_arc.try_lock() {
@@ -15203,7 +15617,7 @@ index 761b63e..f05b5db 100644
                  // Always drain the output channel regardless of session state.
                  // When Active: data is sent to client. When Closed (within the same
                  // connection): data is buffered in output_buffer for reconnection replay.
-@@ -1908,13 +1769,38 @@ impl TerminalServiceProxy {
+@@ -1908,13 +1774,38 @@ impl TerminalServiceProxy {
                  let mut has_activity = false;
                  let mut received_data = Vec::new();
                  if let Some(output_rx) = &session.output_rx {
@@ -15244,7 +15658,7 @@ index 761b63e..f05b5db 100644
                  // Update buffer (always buffer for reconnection support)
                  for data in &received_data {
                      session.output_buffer.append(data);
-@@ -2034,14 +1920,8 @@ impl TerminalServiceProxy {
+@@ -2034,14 +1925,8 @@ impl TerminalServiceProxy {
                      if let Some(session_arc) = sessions.remove(&terminal_id) {
                          service.lock().unwrap().sessions.remove(&terminal_id);
                          let mut session = session_arc.lock().unwrap();
@@ -15261,7 +15675,7 @@ index 761b63e..f05b5db 100644
                      }
                  } else {
                      // For persistent sessions, clear the child reference and remove the session
-@@ -2146,3 +2026,302 @@ mod tests {
+@@ -2146,3 +2031,343 @@ mod tests {
          assert_eq!(buffer.get_recent(4), b"TAIL");
      }
  }
@@ -15373,6 +15787,14 @@ index 761b63e..f05b5db 100644
 +        if cfg!(windows) { out.contains(&format!(" {pid} ")) } else { !out.trim().is_empty() && !out.contains('Z') }
 +    }
 +
++    fn children(pid: u32) -> Vec<u32> {
++        use hbb_common::sysinfo::{Pid, System};
++        let mut sys = System::new();
++        sys.refresh_processes();
++        let of = |p: &hbb_common::sysinfo::Process| p.parent() == Some(Pid::from_u32(pid)) && p.name().to_lowercase().contains("ping");
++        sys.processes().values().filter(|p| of(p)).map(|p| p.pid().as_u32()).collect()
++    }
++
 +    fn gone(pid: u32, what: &str) {
 +        let end = Instant::now() + Duration::from_secs(2);
 +        while runs(pid) {
@@ -15382,21 +15804,25 @@ index 761b63e..f05b5db 100644
 +
 +    #[test]
 +    fn the_end_ends_a_silent_program_and_an_endless_one() {
-+        let (silent, endless) = if cfg!(windows) {
-+            ("Start-Sleep 600", "while (1) { 'x' * 100 }")
++        // The third is a process of its own and the shell's child.
++        let lines = if cfg!(windows) {
++            ["Start-Sleep 600", "while (1) { 'x' * 100 }", "ping.exe -t 127.0.0.1"]
 +        } else {
-+            ("sleep 600", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done")
++            ["sleep 600", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done", "ping 127.0.0.1"]
 +        };
 +        for token in accounts() {
-+            for (what, line) in [("silent", silent), ("endless", endless)] {
-+                let what = format!("{what} {token:?}");
++            for line in lines {
++                let what = format!("{line} {token:?}");
 +                let mut s = Shell::open(token);
 +                let pid = s.pid();
 +                assert!(runs(pid));
 +                s.line(line);
-+                thread::sleep(Duration::from_millis(500));
++                thread::sleep(Duration::from_millis(1500));
++                let children = if line.starts_with("ping") { children(pid) } else { vec![] };
++                assert!(!line.starts_with("ping") || !children.is_empty(), "{what}: does not run");
 +                s.stop(&what);
 +                gone(pid, &what);
++                children.into_iter().for_each(|p| gone(p, &what));
 +            }
 +        }
 +    }
@@ -15436,6 +15862,35 @@ index 761b63e..f05b5db 100644
 +            assert!(r.unwrap().opened().success);
 +            s.stop("the second one");
 +        }
++    }
++
++    /// A program that runs for hours needs no typing; only a service without a shell is left over.
++    #[test]
++    fn a_shell_nobody_types_into_lives_on() {
++        let (mut s, left) = (Shell::open(None), Shell::empty(None));
++        for s in [&s, &left] {
++            let svc = get_service(&s.id).unwrap();
++            let mut svc = svc.lock().unwrap();
++            svc.last_activity = svc.last_activity.checked_sub(SERVICE_IDLE_TIMEOUT * 2).unwrap();
++        }
++        cleanup_inactive_services();
++        assert!(get_service(&left.id).is_none());
++        s.pid();
++        s.stop("an old shell");
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn nobody_waits_for_a_helper_that_has_ended() {
++        use windows::Win32::Foundation::HANDLE;
++        let mut ended = std::process::Command::new("cmd").args(["/C", "exit"]).spawn().unwrap();
++        ended.wait().unwrap();
++        let name = format!(r"\\.\pipe\rustdesk_term_test_{}", uuid::Uuid::new_v4());
++        let pipe = OwnedHandle::new(create_named_pipe_server(&name, true, own_token()).unwrap());
++        let start = Instant::now();
++        let until = start + Duration::from_secs(30);
++        assert!(wait_for_pipe_connection(pipe, &name, until, HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&ended))).is_err());
++        assert!(start.elapsed() < Duration::from_secs(5));
 +    }
 +
 +    #[test]
@@ -16839,27 +17294,36 @@ index fea9463..b07176f 100644
  
  #[derive(Default, PartialEq, Serialize, Deserialize)]
 diff --git a/src/trusted_devices/tests.rs b/src/trusted_devices/tests.rs
-index 4de133b..80cc616 100644
+index 4de133b..65f74d5 100644
 --- a/src/trusted_devices/tests.rs
 +++ b/src/trusted_devices/tests.rs
-@@ -19,8 +19,14 @@ const PASSWORD: &str = "permanent-test-password";
+@@ -19,8 +19,23 @@ const PASSWORD: &str = "permanent-test-password";
  pub(crate) fn initialize_config() {
      static INITIALIZED: std::sync::Once = std::sync::Once::new();
      INITIALIZED.call_once(|| {
 -        *hbb_common::config::APP_NAME.write().unwrap() =
 -            format!("RustDeskV2Test{}", uuid::Uuid::new_v4());
-+        const NAME: &str = "RustDeskV2Test";
-+        *hbb_common::config::APP_NAME.write().unwrap() = NAME.into();
 +        // One folder in the user's profile, emptied by the next run: the test program has no hook at its end.
++        // The first that no other test program has, which holds its file open until it ends.
++        let name = (0..)
++            .map(|n| format!("RustDeskV2Test{n}"))
++            .find(|name| {
++                let lock = fs::File::create(std::env::temp_dir().join(format!("{name}.lock"))).unwrap();
++                let free = lock.try_lock().is_ok();
++                std::mem::forget(lock);
++                free
++            })
++            .unwrap();
++        *hbb_common::config::APP_NAME.write().unwrap() = name.clone();
 +        let config = Config::path("");
 +        let folder = config.ancestors().find(|p| {
-+            p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(&NAME.to_lowercase()))
++            p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with(&name.to_lowercase()))
 +        });
 +        let _ = fs::remove_dir_all(folder.unwrap());
      });
  }
  
-@@ -78,6 +84,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
+@@ -78,6 +93,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
  
  #[hbb_common::tokio::test]
  async fn password_and_configuration_revocation_gate_real_persisted_grants() {
@@ -16868,7 +17332,7 @@ index 4de133b..80cc616 100644
      #[cfg(windows)]
      crate::ipc::config_tests::ipc_preserves_reg_recovery()
 diff --git a/src/trusted_devices/tests/recovery.rs b/src/trusted_devices/tests/recovery.rs
-index f6fb697..b8e4dfb 100644
+index f6fb697..d959684 100644
 --- a/src/trusted_devices/tests/recovery.rs
 +++ b/src/trusted_devices/tests/recovery.rs
 @@ -72,11 +72,11 @@ pub(super) async fn service_sync_preserves_grants_and_revocations() {
@@ -16894,7 +17358,7 @@ index f6fb697..b8e4dfb 100644
      let imported: Config2 = hbb_common::config::load_path(Config2::file());
      assert_eq!(Config::get(), settings);
      assert_eq!(imported.options, options);
-@@ -93,6 +93,31 @@ async fn unavailable_host_clears_local_trust_before_removal() {
+@@ -93,6 +93,35 @@ async fn unavailable_host_clears_local_trust_before_removal() {
      previous.sync_trusted_devices().unwrap();
      config::sync_config(settings, imported).unwrap();
      assert!(!is_trusted(&token).await);
@@ -16906,6 +17370,10 @@ index f6fb697..b8e4dfb 100644
 +    let (settings, settings2) = (Config::get(), Config2::get());
 +    Config::set_id("123456789");
 +    let key = Config::get_key_pair();
++    // A new key is written by a thread of its own, which must not come after the key was forgotten.
++    while serde_json::to_value(Config::get()).unwrap()["key_pair"] != serde_json::to_value(&key).unwrap() {
++        std::thread::sleep(std::time::Duration::from_millis(5));
++    }
 +    let own = crate::common::pk_to_fingerprint(key.1.clone());
 +
 +    // No answer yet, or another PC's key: nothing changes.

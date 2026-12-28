@@ -29,8 +29,8 @@ struct Second {
 
 /// Session key -> its second window.
 static OPEN: LazyLock<Mutex<HashMap<String, Second>>> = LazyLock::new(Default::default);
-/// Window label -> the frame rate it keeps up with.
-static FPS: LazyLock<Mutex<HashMap<String, i32>>> = LazyLock::new(Default::default);
+/// Window label -> the frame rate it keeps up with, and whether it has little to draw.
+static FPS: LazyLock<Mutex<HashMap<String, (i32, bool)>>> = LazyLock::new(Default::default);
 
 fn label(key: &str) -> String {
     format!("{}-2", sink::session_label(key))
@@ -101,16 +101,22 @@ pub fn other(key: &str, display: i32) -> Option<i32> {
 
 /// The frame rate both windows keep up with.
 pub fn fps(key: &str) -> i32 {
-    slowest(&FPS.lock().unwrap(), key).min(fluxrt::session_fps())
+    let two = display(key).is_some();
+    slowest(&FPS.lock().unwrap(), key, two).min(fluxrt::session_fps())
 }
 
-fn slowest(limits: &HashMap<String, i32>, key: &str) -> i32 {
-    [sink::session_label(key), label(key)].iter().filter_map(|l| limits.get(l).copied()).min().unwrap_or(i32::MAX)
+/// Of the windows that have something to draw; of all if none has. `two`: the second window is open, and
+/// one that never told a limit keeps up with everything.
+fn slowest(limits: &HashMap<String, (i32, bool)>, key: &str, two: bool) -> i32 {
+    let of = |l: String| limits.get(&l).copied().or(two.then_some((i32::MAX, false)));
+    let all: Vec<_> = [sink::session_label(key), label(key)].into_iter().filter_map(of).collect();
+    let least = |quiet: bool| all.iter().filter(|l| quiet || !l.1).map(|l| l.0).min();
+    least(false).or(least(true)).unwrap_or(i32::MAX)
 }
 
-/// `window` keeps up with `fps`; the host gets the lower one of both windows.
-pub fn limit_fps(s: &core::TauriSession, window: &str, key: &str, limit: i32) {
-    FPS.lock().unwrap().insert(window.to_owned(), limit);
+/// `window` keeps up with `fps`; the host gets the lower one of both windows (see [`slowest`]).
+pub fn limit_fps(s: &core::TauriSession, window: &str, key: &str, limit: i32, quiet: bool) {
+    FPS.lock().unwrap().insert(window.to_owned(), (limit, quiet));
     s.limit_fps(fps(key));
 }
 
@@ -284,8 +290,8 @@ mod tests {
 
     #[test]
     fn the_slower_window_sets_the_frame_rate() {
-        let set = |l: &str, f| FPS.lock().unwrap().insert(l.into(), f);
-        let now = || slowest(&FPS.lock().unwrap(), "fps");
+        let set = |l: &str, f| FPS.lock().unwrap().insert(l.into(), (f, false));
+        let now = || slowest(&FPS.lock().unwrap(), "fps", false);
         assert_eq!(now(), i32::MAX);
         set("s-fps", 60);
         set("s-fps-2", 20);
@@ -296,6 +302,17 @@ mod tests {
         set("s-fps", 15);
         first_started("fps");
         assert_eq!(now(), i32::MAX, "a reloaded page starts anew");
+    }
+
+    #[test]
+    fn a_window_with_little_to_draw_holds_nobody_back() {
+        let (first, second) = ("s-q".to_owned(), "s-q-2".to_owned());
+        let fps = |limits: &[(&String, i32, bool)], two| slowest(&limits.iter().map(|(l, f, q)| ((*l).clone(), (*f, *q))).collect(), "q", two);
+        assert_eq!(fps(&[(&first, 60, false), (&second, 5, true)], true), 60);
+        assert_eq!(fps(&[(&second, 5, true)], true), i32::MAX, "the first one was never slow");
+        assert_eq!(fps(&[(&first, 20, true), (&second, 5, true)], true), 5, "whichever moves first");
+        assert_eq!(fps(&[(&first, 5, true)], false), 5, "alone it only holds back itself");
+        assert_eq!(fps(&[(&first, 60, false), (&second, 5, false)], true), 5);
     }
 
     #[test]

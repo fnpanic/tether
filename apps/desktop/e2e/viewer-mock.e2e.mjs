@@ -148,19 +148,44 @@ async function twoWindows(browser, name) {
   check(tag("but after it"), order === "session_select_windows_session,session_switch_display", order);
   await p.close();
 
-  // ---- the toolbar still fits narrow windows, in the longer language
-  ({ p, calls, emit } = await start("#/session/mock?peer=184392571&lang=de"));
+  // ---- the first window's own monitor is unplugged
+  ({ p, calls, clear, emit } = await start("#/session/mock?peer=184392571"));
   await until(async () => (await calls("session_frame_drawn")).length > 0);
-  await p.setViewportSize({ width: 640, height: 400 });
-  await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS, current_display: 0, can_block_input: true, can_terminal: true });
-  await p.getByRole("button", { name: "Bildschirm 2 in einem zweiten Fenster zeigen" }).waitFor();
-  // Also at the widths where it gives something up.
-  for (const width of [640, 800, 900, 1060]) {
-    await p.setViewportSize({ width, height: 400 });
-    const bar = await p.getByTestId("toolbar").boundingBox();
-    check(tag(`the toolbar fits a window of ${width}`), bar.x >= 0 && bar.x + bar.width <= width, JSON.stringify(bar));
-  }
+  await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS, current_display: 0 });
+  await p.getByRole("button", { name: "Pin toolbar" }).click();
+  await p.getByRole("button", { name: "Display 2", exact: true }).click();
+  await until(async () => (await asked(calls)) === "1", 2000);
+  await clear();
+  await emit("displays", { displays: MONITORS });
+  await emit("displays", { displays: MONITORS.slice(0, 1) });
+  await sleep(300);
+  check(tag("the first window's monitor is gone: it shows the one that is left"), (await asked(calls)) === "0", await asked(calls));
   await p.close();
+
+  // ---- the toolbar still fits narrow windows, in the longer language
+  // Also at the widths where it gives something up. A view-only session has a label more.
+  const LAYOUTS = [["", 2], ["&view_only=1", 2], ["&view_only=1", 3], ["&view_only=1", 4]];
+  for (const [view, monitors] of LAYOUTS) {
+    ({ p, calls, emit } = await start(`#/session/mock?peer=184392571&lang=de${view}`));
+    await until(async () => (await calls("session_frame_drawn")).length > 0);
+    await p.setViewportSize({ width: 640, height: 400 });
+    await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: Array.from({ length: monitors }, () => MONITORS[1]), current_display: 0, can_block_input: true, can_terminal: true });
+    await p.getByRole("button", { name: "Bildschirm 2 in einem zweiten Fenster zeigen" }).waitFor();
+    for (const width of [640, 700, 800, 900, 980, 1060, 1140]) {
+      await p.setViewportSize({ width, height: 400 });
+      // The box stops at the window's edge, so what is in it is measured: no button outside, no label squeezed into two lines.
+      const bar = await p.getByTestId("toolbar").evaluate((el) => {
+        const all = [...el.querySelectorAll("button, span")].map((x) => x.getBoundingClientRect()).filter((r) => r.width);
+        return { left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), lines: [...el.querySelectorAll("span")].filter((x) => x.children.length === 0 && x.textContent && x.getClientRects().length && x.offsetHeight > 24).map((x) => x.textContent) };
+      });
+      check(tag(`${monitors} monitors${view ? ", view only" : ""}: the toolbar fits a window of ${width}`), bar.left >= 0 && bar.right <= width && !bar.lines.length, JSON.stringify(bar));
+    }
+    // One monitor and no terminal: nothing new in the toolbar, so nothing gives way for it.
+    await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS.slice(0, 1), current_display: 0 });
+    await p.setViewportSize({ width: 900, height: 400 });
+    check(tag("one monitor: a window of 900 shows the computer's name"), await until(() => p.getByTestId("toolbar").getByText("Design-Studio").isVisible(), 2000));
+    await p.close();
+  }
 
   // ---- the second window
   ({ p, calls, clear, emit } = await start("?monitors=3#/session/mock/2"));

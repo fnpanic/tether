@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicU8, AtomicUsize},
+        atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst},
         Arc, Mutex, RwLock,
     },
 };
@@ -24,6 +24,8 @@ pub struct TauriHandler {
     pub passthrough: Arc<AtomicU8>,
     /// Passthrough frames never reach the core's video threads, so they are recorded here.
     rec: Arc<Mutex<PassthroughRecording>>,
+    /// Bytes of terminal output the window has not written yet.
+    terminal_waits: Arc<AtomicUsize>,
     /// Waiter for the host's answer about its health agent (`super::agent`).
     pub(super) agent: super::agent::Waiter,
 }
@@ -40,6 +42,11 @@ struct PassthroughRecording {
 impl TauriHandler {
     pub fn key(&self) -> String {
         self.key.read().unwrap().clone()
+    }
+
+    /// The window wrote this much terminal output.
+    pub(super) fn terminal_written(&self, bytes: usize) {
+        self.terminal_waits.fetch_update(SeqCst, SeqCst, |n| Some(n.saturating_sub(bytes))).ok();
     }
 
     /// The host lists this monitor.
@@ -455,21 +462,9 @@ impl InvokeUiSession for TauriHandler {
     fn handle_screenshot_resp(&self, _sid: String, _msg: String) {}
 
     fn handle_terminal_response(&self, response: TerminalResponse) {
-        use terminal_response::Union;
-        // shortcut: nothing slows the network down when the window cannot keep up; xterm.js holds up to
-        // 50 MB and drops what comes then. Count what the window has written if a host is that fast.
-        let payload = match response.union {
-            Some(Union::Opened(o)) => json!({ "type": "opened", "success": o.success, "message": o.message }),
-            Some(Union::Data(d)) => {
-                use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
-                let raw = if d.compressed { hbb_common::compress::decompress(&d.data) } else { d.data.to_vec() };
-                json!({ "type": "data", "data": STANDARD.encode(raw) })
-            }
-            Some(Union::Closed(c)) => json!({ "type": "closed", "exit_code": c.exit_code }),
-            Some(Union::Error(e)) => json!({ "type": "error", "message": e.message }),
-            _ => return,
-        };
-        self.emit("terminal", payload);
+        if let Some(payload) = terminal_payload(response, &self.terminal_waits) {
+            self.emit("terminal", payload);
+        }
     }
 
     fn tether_agent_answer(&self, answer: TetherAgentAnswer) {
@@ -482,9 +477,70 @@ impl InvokeUiSession for TauriHandler {
     }
 }
 
+/// Largest piece of terminal output: the host reads 4 KB at a time.
+const TERMINAL_PIECE: usize = 64 * 1024;
+/// Most terminal output that may wait for its window. xterm.js holds up to 50 MB.
+const TERMINAL_WAITS: usize = 32 << 20;
+
+/// What the terminal's window is told. The host is not trusted: neither a small message that unpacks
+/// to much nor output faster than the window writes it may fill this program's memory.
+fn terminal_payload(response: TerminalResponse, waits: &AtomicUsize) -> Option<Value> {
+    use terminal_response::Union;
+    Some(match response.union? {
+        Union::Opened(o) => {
+            waits.store(0, SeqCst);
+            json!({ "type": "opened", "success": o.success, "message": o.message })
+        }
+        Union::Data(d) => {
+            use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
+            let raw = if d.compressed {
+                hbb_common::compress::decompress_with_limit(&d.data, TERMINAL_PIECE).unwrap_or_default()
+            } else {
+                d.data.to_vec()
+            };
+            // shortcut: what does not fit is left out, and the window says so; the host could be made to
+            // wait instead, if real output ever is that fast.
+            let before = waits.load(SeqCst);
+            if before >= TERMINAL_WAITS {
+                return None;
+            }
+            waits.fetch_add(raw.len(), SeqCst);
+            let lost = before + raw.len() >= TERMINAL_WAITS;
+            json!({ "type": "data", "data": STANDARD.encode(raw), "lost": lost })
+        }
+        Union::Closed(c) => json!({ "type": "closed", "exit_code": c.exit_code }),
+        Union::Error(e) => json!({ "type": "error", "message": e.message }),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_output_fills_no_memory() {
+        let data = |data: Vec<u8>, compressed| {
+            let mut r = TerminalResponse::new();
+            r.set_data(TerminalData { data: data.into(), compressed, ..Default::default() });
+            r
+        };
+        let handler = TauriHandler::default();
+        let waits = &handler.terminal_waits;
+        let bomb = hbb_common::compress::compress(&vec![0; 100 << 20]);
+        assert!(bomb.len() < 100_000);
+        assert_eq!(terminal_payload(data(bomb, true), waits).unwrap()["data"], "");
+        let real = hbb_common::compress::compress(&[b'x'; 4096]);
+        assert_eq!(terminal_payload(data(real, true), waits).unwrap()["data"].as_str().unwrap().len(), 5464);
+        // Nothing is written meanwhile: the last piece that fits says that some is left out.
+        let shown: Vec<_> = (0..600).filter_map(|_| terminal_payload(data(vec![b'x'; 64 << 10], false), waits)).collect();
+        assert_eq!(shown.len(), 512);
+        assert!(shown[511]["lost"] == true && shown[510]["lost"] == false);
+        handler.terminal_written(1 << 20);
+        assert!(terminal_payload(data(vec![b'x'], false), waits).is_some());
+        handler.terminal_written(usize::MAX);
+        assert_eq!(waits.load(SeqCst), 0);
+    }
 
     #[test]
     fn a_reconnect_starts_with_everything_allowed() {

@@ -365,6 +365,13 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
         case "displays":
           setInfo((i) => (i ? { ...i, displays: p.displays } : i));
           if ((secondRef.current?.display ?? -1) >= p.displays.length) invoke("session_second_close", { key }).catch(() => {});
+          // The monitor shown here is gone: another one, or the last picture would stand still.
+          if (p.displays.length && displayIdxRef.current >= p.displays.length) {
+            pipeRef.current?.setDisplay(0);
+            setDisplayIdx(0);
+            setDisplay(p.displays[0]);
+            invoke("session_switch_display", { key, display: 0 }).catch(() => {});
+          }
           break;
         // The second window started (also after a reload), shows another monitor, or was closed (null).
         case "second":
@@ -634,6 +641,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   /** A monitor that is not shown here, for the second window. */
   const next = info && info.displays.length > 1 ? (displayIdx + 1) % info.displays.length : null;
   const openSecond = (display: number) => act(invoke("session_second_open", { key, display }));
+  /** The buttons that not every session has are there: the toolbar gives way earlier. */
+  const more = next !== null || !!info?.can_terminal || undefined;
   const agentAllowed = usePerms((p) => p.agent);
   const agentBuild = useAgentBuild();
   useEffect(() => {
@@ -686,7 +695,8 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           role="toolbar"
           aria-label={t("bar")}
           data-testid="toolbar"
-          className="drag pointer-events-auto relative mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float max-[1060px]:gap-0"
+          data-more={more}
+          className="drag pointer-events-auto relative mt-2 flex items-center gap-1 glass rounded-full border border-white/10 p-1 shadow-float group/bar max-[800px]:gap-0 data-more:max-[1140px]:gap-0"
           data-tauri-drag-region
           // Local keyboard: arrows move along the toolbar and through an open menu.
           onKeyDown={(e) => {
@@ -697,10 +707,10 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
             bs[(bs.indexOf(document.activeElement as HTMLElement) + d + bs.length) % bs.length]?.focus();
           }}
         >
-          <div className="flex items-center gap-2 pl-2 pr-3" data-tauri-drag-region>
+          <div className="flex items-center gap-2 pl-2 pr-3 group-data-more/bar:max-[700px]:gap-1 group-data-more/bar:max-[700px]:pr-1" data-tauri-drag-region>
             <span className={`h-2 w-2 rounded-full ${connected ? latencyColor : "bg-warn"}`} />
             {/* Narrow window: the name gives way so the toolbar fits (the window title has it too). */}
-            <span className="max-w-[180px] truncate text-caption font-normal max-[1060px]:hidden" title={name}>
+            <span className="max-w-[180px] truncate text-caption font-normal max-[800px]:hidden group-data-more/bar:max-[1140px]:hidden" title={name}>
               {name}
             </span>
             {secured && (
@@ -708,7 +718,7 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
                 <ShieldCheck size={14} />
               </span>
             )}
-            {route && <span className="rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">{route}</span>}
+            {route && <span className="group-data-more/bar:max-[700px]:hidden rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">{route}</span>}
             {viewOnly && <span className="rounded-[5px] bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">{t("viewonly")}</span>}
             {local && (
               // Below the toolbar where it does not fit in it.
@@ -891,7 +901,7 @@ export async function setWindowTitle(title: string) {
 }
 
 function Sep() {
-  return <div className="mx-1 h-5 w-px bg-white/10" />;
+  return <div className="mx-1 group-data-more/bar:max-[700px]:mx-0 h-5 w-px bg-white/10" />;
 }
 
 /** `expanded`: this button opens a menu (the local keyboard's Escape closes the open one). */
@@ -903,7 +913,7 @@ export function TB({ label, active, expanded, children, onClick }: { label: stri
       aria-expanded={expanded}
       aria-pressed={expanded === undefined ? active : undefined}
       onClick={onClick}
-      className={`no-drag relative grid h-9 min-w-9 place-items-center rounded-full px-2 transition max-[900px]:min-w-7 max-[900px]:px-1 ${active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
+      className={`no-drag relative grid h-9 min-w-9 place-items-center rounded-full px-2 transition group-data-more/bar:max-[980px]:min-w-7 group-data-more/bar:max-[980px]:px-1 ${active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
     >
       {children}
     </button>

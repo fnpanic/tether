@@ -349,15 +349,21 @@ every computer. Two signed switches have to be on, and the host checks both itse
 
 This holds in every mode of the access list, also "everybody, as before". A password, a click on Accept and the login of a
 running session are needed in addition and replace neither. The host looks at both switches before it asks or tells anything,
-again directly before the session starts, and about once a second while it runs: a shell ends when one of them is gone.
+again directly before the session starts, and about once a second while it runs: a shell ends when one of them is gone,
+also when the viewer has stopped reading. A viewer that takes nothing for 30 seconds loses the connection.
 
 - **Account:** the user who is signed in to the Windows session that shows the card, without elevation; on a Mac the signed-in
   user, and nobody at the login window. SYSTEM only after name and password of a Windows administrator of that computer. The
   password travels in the encrypted session, is stored on neither side, and wrong ones are slowed down and
-  reported as an alarm.
+  reported as an alarm. It is checked before anybody is asked to accept, so a technician with the right can find out whether a
+  password is correct without a click at the computer.
+- **A signed-in user whose programs all run with full rights** (the built-in Administrator, or UAC switched off): a shell of that
+  user would have them too, so it is refused; only the Windows login opens one. Tether that somebody runs as SYSTEM without the
+  service refuses as well.
 - **The user's say:** the card and the connection window name the command line, and full rights before Accept. End session ends
   it. Who switched the technician's keyboard off in a running session closes that technician's terminals with it, and a
-  new one has to be accepted; where nobody is asked (password only) it is refused.
+  new one has to be accepted; where nobody is asked (password only) it is refused. The host knows the technician by the key
+  of the access list, whatever number or name another connection sends.
 - **One shell for one connection.** It ends with the connection, and the programs in it are ended. What the viewer sends about
   persistent shells or shells of others is ignored.
 - **Record:** start, end, person and account (`user` or `system`) are in the session audit log; the name is the one of the
@@ -366,6 +372,7 @@ again directly before the session starts, and about once a second while it runs:
   PowerShell*); it covers PowerShell only.
 - **At the technician** the output of the other computer is only text: links in it are not clickable, and codes for the clipboard,
   the window title or the window size do nothing. Pasting several lines asks first, unless the program there announces that it takes a paste as text.
+  At most 32 MB of output wait for a slow window; what comes after that is left out, and the window says so.
 
 What remains:
 

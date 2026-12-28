@@ -32,6 +32,11 @@ type Phase =
   | { kind: "closed" }
   | { kind: "down"; text: string };
 
+/** Only full rights open a terminal there: nobody is signed in, or somebody who has them anyway. */
+const FULL_ONLY = [t("term.nobody"), t("core.terminal.elevated")];
+/** Written output the core hears of, in bytes: it leaves out what comes while far more waits. */
+const WRITTEN = 1 << 18;
+
 /** One shell on the other computer (docs/advanced.md). It ends with its connection, so nothing reconnects by itself. */
 export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: "connecting", text: t("connecting") });
@@ -45,6 +50,7 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
   const box = useRef<HTMLDivElement>(null);
   const term = useRef<Xterm | null>(null);
   const typed = useRef(false);
+  const written = useRef(0);
   /** A shell ran in this window: its output stays readable. */
   const [ran, setRan] = useState(false);
   const toast = useToast();
@@ -74,8 +80,11 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono") || "monospace",
       fontSize: 14,
       scrollback: 10_000,
+      screenReaderMode: true,
       theme: { background: "#111113", foreground: "#e8e8ea" },
     });
+    Xterm.strings.promptLabel = t("term.input");
+    Xterm.strings.tooMuchOutput = t("term.much");
     const fit = new FitAddon();
     x.loadAddon(fit);
     // Links sent by the other computer are plain text here. Without a handler xterm.js would open them after a question;
@@ -90,6 +99,12 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
     });
     x.attachCustomKeyEventHandler((e) => {
       const k = e.key.toLowerCase();
+      // The shell gets every other key, Tab too: as in a session, this one leaves it.
+      if (e.ctrlKey && e.altKey && e.code === "Home") {
+        if (e.type === "keydown") document.querySelector<HTMLElement>("[data-testid=term-bar] button")?.focus();
+        e.preventDefault();
+        return false;
+      }
       if (isMac ? e.metaKey && k === "c" : e.ctrlKey && e.shiftKey && k === "c") {
         if (e.type === "keydown" && x.hasSelection()) navigator.clipboard.writeText(x.getSelection()).catch(() => say.current(t("copy.failed")));
         e.preventDefault();
@@ -128,8 +143,16 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
           openShell();
           break;
         case "terminal":
-          if (p.type === "data") term.current?.write(bytes(p.data));
-          else if (p.type === "opened" && p.success) {
+          if (p.type === "data") {
+            const data = bytes(p.data);
+            term.current?.write(data, () => {
+              written.current += data.length;
+              if (written.current < WRITTEN) return;
+              invoke("session_terminal_written", { key, bytes: written.current }).catch(() => {});
+              written.current = 0;
+            });
+            if (p.lost) say.current(t("term.left.out"));
+          } else if (p.type === "opened" && p.success) {
             show({ kind: "open" });
             setRan(true);
             term.current?.focus();
@@ -143,7 +166,8 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
           show({ kind: "key" });
           break;
         case "msgbox":
-          if (p.type.startsWith("terminal-admin-login")) show({ kind: "admin", tether: p.type === "terminal-admin-login-password" });
+          // Only as the answer to "Open with full rights": the other computer can send it at any time.
+          if (p.type.startsWith("terminal-admin-login")) fullRef.current && phaseRef.current.kind === "connecting" && show({ kind: "admin", tether: p.type === "terminal-admin-login-password" });
           else if (p.type === "input-password" || p.type === "re-input-password") {
             // The Windows password is not kept, so with full rights all of it is asked for again.
             const wrong = p.type === "re-input-password" && typed.current;
@@ -179,13 +203,13 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
   const over = phase.kind !== "open" && phase.kind !== "closed" && !(phase.kind === "down" && ran);
   const bar = phase.kind === "closed" ? t("term.closed") : phase.kind === "down" && ran ? phase.text : null;
   const again = () => (phase.kind === "closed" ? openShell() : start(full));
-  const nobody = phase.kind === "down" && phase.text === t("term.nobody");
+  const fullOnly = phase.kind === "down" && FULL_ONLY.includes(phase.text);
 
   const other = full ? (
     <Button size="sm" onClick={() => start(false)}>
       {t("term.as.user")}
     </Button>
-  ) : host.windows || nobody ? (
+  ) : host.windows || fullOnly ? (
     <Button size="sm" onClick={() => (phase.kind === "open" ? setAskFull(true) : start(true))}>
       {t("term.full.open")}
     </Button>
@@ -193,6 +217,7 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
 
   return (
     <div className="flex h-full flex-col">
+      <div data-testid="term-bar">
       <TitleBar>
         <Logo size={20} />
         <span className="text-caption font-semibold">{t("term.title")}</span>
@@ -210,6 +235,7 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
           </Button>
         )}
       </TitleBar>
+      </div>
       {bar && (
         <div role="status" className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
           <SquareTerminal size={15} className="shrink-0" />

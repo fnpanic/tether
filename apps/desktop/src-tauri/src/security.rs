@@ -70,10 +70,11 @@ pub fn enforce(terminal: bool) {
 }
 
 /// Only there does the core know whose account a terminal gets: the Windows service's own process (not
-/// "installed", which is also true without the service), the LaunchAgent of a signed-in Mac user.
+/// "installed", which is also true without the service; nor a portable Tether that SYSTEM started), the
+/// LaunchAgent of a signed-in Mac user.
 fn unattended_host() -> bool {
     #[cfg(windows)]
-    return librustdesk::platform::is_root();
+    return librustdesk::platform::is_root() && librustdesk::platform::is_self_service_installed();
     #[cfg(target_os = "macos")]
     return librustdesk::platform::is_installed_daemon(false) && !librustdesk::platform::is_root();
     #[cfg(not(any(windows, target_os = "macos")))]

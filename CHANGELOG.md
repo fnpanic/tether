@@ -33,12 +33,13 @@ Update the relays first, then Tether Manage, then the apps.
   the tick **Terminal** in the access list for the person and the policy `permission.terminal` for the computer, in every
   mode of the list, also with the right password or after Accept. TetherQS always refuses.
 - It runs as the user who is signed in there; with name and password of a Windows administrator of that computer with full rights
-  (SYSTEM). At the login window of a Mac it is refused.
+  (SYSTEM), which is also the only way where that user's programs all have full rights (built-in Administrator, UAC off). At the login window of a Mac it is refused.
 - The card and the connection window say that a command line was asked for or is open, and whether with full rights. It ends with
   the connection, End session, the right or the policy, and when the user switches the technician's keyboard off.
 - The session log names the person as in the access list and the account; commands and output are not recorded.
 - Tether: button **Terminal** in a session and in Advanced mode, `tether --terminal <id>`. Links, titles and clipboard codes sent
-  by the other computer do nothing; pasting several lines asks first ([docs/advanced.md](docs/advanced.md#terminal)).
+  by the other computer do nothing; pasting several lines asks first; Ctrl+Alt+Home leaves the shell for the buttons
+  ([docs/advanced.md](docs/advanced.md#terminal)).
 
 #### Changed key of a computer
 - Tether remembers the key of every computer you connect to, from its first answer on. If another key answers under the same ID, it stops before it sends

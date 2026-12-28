@@ -369,6 +369,12 @@ fn session_terminal_input(key: String, data: String) -> R<()> {
     with_session(&key, |s| s.send_terminal_input(TERMINAL_ID, data))
 }
 
+/// The window wrote this much of the shell's output.
+#[tauri::command]
+fn session_terminal_written(key: String, bytes: usize) {
+    core::session_terminal_written(&key, bytes);
+}
+
 /// The answer to the host's `input-2fa`.
 #[tauri::command]
 fn session_2fa(key: String, code: String) -> R<()> {
@@ -552,10 +558,11 @@ fn session_apply_fluxrt(key: String) -> R<()> {
     with_session(&key, |s| full_fps(&key, s))
 }
 
-/// The frame rate this window keeps up with (lib/video.ts `Pace`), for this session only.
+/// The frame rate this window keeps up with (lib/video.ts `Pace`), for this session only. `quiet`: it
+/// has little to draw, so its limit does not hold back the session's other window.
 #[tauri::command]
-fn session_fps(window: tauri::WebviewWindow, key: String, fps: i32) -> R<()> {
-    with_session(&key, |s| crate::second::limit_fps(s, window.label(), &key, fps))
+fn session_fps(window: tauri::WebviewWindow, key: String, fps: i32, quiet: bool) -> R<()> {
+    with_session(&key, |s| crate::second::limit_fps(s, window.label(), &key, fps, quiet))
 }
 
 #[tauri::command]
@@ -998,6 +1005,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_terminal_open,
         session_terminal_resize,
         session_terminal_input,
+        session_terminal_written,
         session_2fa,
         session_trust_key,
         session_mouse,

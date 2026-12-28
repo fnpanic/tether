@@ -181,7 +181,8 @@ log. The customer is not told separately, as with switching.
 - Toolbar, chat, recording and questions stay in the first window. While that has no connection, the second is dark.
 - With three or more monitors the second window has the numbers too. More than two at once are not possible.
 - Keys go to whatever has the focus on the remote computer, whichever of the two windows is in front.
-- After a lost connection both come back. If a monitor is unplugged, the second window closes.
+- After a lost connection both come back. If a monitor is unplugged, the second window closes; when
+  it was the first window's, that one shows the first monitor that is left.
 - Only the technician needs Tether 1.0; the remote computer only a RustDesk core from 1.2.4 on, which every Tether has.
   Two moving pictures need about twice the bandwidth, see
   [performance.md](performance.md#two-monitors-at-once-100).

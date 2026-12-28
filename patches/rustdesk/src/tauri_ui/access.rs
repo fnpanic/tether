@@ -29,6 +29,10 @@ pub const NO_TERMINAL_HERE: &str = "No permission of terminal";
 pub const KEYBOARD_OFF: &str = "A terminal is not allowed: your keyboard control is switched off for this session on the other computer";
 /// The same where somebody can still accept it; the viewer goes on waiting.
 pub const KEYBOARD_OFF_ASKS: &str = "The user switched off your keyboard control. They have to accept the terminal.";
+/// Without UAC, or as the built-in Administrator, the signed-in user's programs all have full rights.
+pub const USER_HAS_FULL_RIGHTS: &str = "Who is signed in there has full administrator rights. For a terminal, sign in with a Windows administrator of that computer.";
+/// Windows or the shell itself failed; the host's log says why.
+pub const NO_TERMINAL: &str = "The terminal could not be opened on the other computer.";
 pub const NOBODY_ON_MAC: &str = "Nobody is signed in on this Mac. A terminal opens only for a signed-in user.";
 /// Upstream's words.
 pub const NOBODY_SIGNED_IN: &str = "No active console user logged on, please connect and logon first.";

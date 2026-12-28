@@ -84,13 +84,15 @@ entry in the access list has the right, and in a session only if the computer al
 [management.md](management.md#allow-a-terminal); what it can and cannot do: [SECURITY.md](../SECURITY.md#terminal-10).
 
 - It runs as the user who is signed in there. **Open with full rights** (Windows) asks for name and password of a Windows
-  administrator of that computer and then runs as SYSTEM; this is also the way in when nobody is signed in. Microsoft accounts
-  do not work. Never type an administrator password into a shell that runs as the user.
+  administrator of that computer and then runs as SYSTEM; this is also the way in when nobody is signed in, or when the
+  signed-in user's programs all run with full rights (built-in Administrator, UAC off). Microsoft accounts do not work. Never type an administrator password into a shell that runs as the user.
 - One shell for each window: PowerShell 7, else Windows PowerShell, else `cmd`; on a Mac the user's shell.
 - It ends with its window or connection, with the programs in it. After a lost connection the window keeps the text and
   offers a new one; it never reconnects by itself, so start long jobs in a way that outlives the line.
 - Select and Ctrl+Shift+C copies (Mac: ⌘C), Ctrl+V or Shift+Insert pastes (Mac: ⌘V). Several lines are asked about
   first, because each may run at once.
+- It stays open for as long as its connection, also when nobody types.
+- The shell gets every key, Tab too. Ctrl+Alt+Home goes to the buttons in the title bar. Screen readers read the output.
 - With policy `session.note`, a terminal opened from a session belongs to that session: one question for a note.
 
 ## Keyboard

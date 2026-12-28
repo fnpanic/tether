@@ -291,6 +291,13 @@ pub fn session_windows_held(key: &str, held: bool) {
     }
 }
 
+/// The terminal's window wrote this much of the output it was given.
+pub fn session_terminal_written(key: &str, bytes: usize) {
+    if let Some(s) = session(key) {
+        s.ui_handler.terminal_written(bytes);
+    }
+}
+
 /// Whether the session's computer can show `display` beside another one.
 pub fn session_can_show(key: &str, display: i32) -> Result<(), String> {
     let Some(s) = session(key) else { return Err("Not connected to the remote device.".to_owned()) };
