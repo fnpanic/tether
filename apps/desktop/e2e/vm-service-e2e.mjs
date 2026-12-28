@@ -1,7 +1,7 @@
 // The installed app with its Windows service in the VM, real prompts for an administrator included:
 // who may change what, which secrets stay out of the users' profiles, and that password, 2FA and key
 // survive an update, a stopped service, removal and reinstall (docs/unattended.md "Who may change the
-// settings"). The technician runs here on an invisible desktop.
+// settings"), so that a technician who knows the computer is never stopped by a changed key without one. The technician runs here on an invisible desktop.
 //   node e2e/vm-service-e2e.mjs [--only update,code,user,service,window,uninstall,silent,admin] [--no-checkpoint | --keep]
 // Env: OLD_SETUP, NEW_SETUP (Tether_x.y.z_x64-setup.exe), OLD_TECH, TECH_EXE (tether.exe of both versions), SHOTS (folder,
 // optional), RDP (for "admin": signs the temporary administrator in, see vm-two-users-e2e.mjs; <ip> becomes the VM's address).
@@ -10,6 +10,7 @@
 // --no-checkpoint: for an account that may not write one. The start state goes into the file START_STATE on this PC and
 // Tether's data aside in the VM; at the end, or first thing after an interrupted run, everything goes back and is compared.
 // While anything differs, the copies and the start state stay and no new run starts.
+// --no-checkpoint --keep: vm-relay.mjs has saved the start state and puts it back.
 // Not undone then: Windows' event logs and caches, and the registrations at the relays.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -127,7 +128,9 @@ const setupStep = (fn) => async (...a) => {
 };
 const install = setupStep((setup) => inVm(`$p = Start-Process C:\\Users\\Public\\${setup}-setup.exe '/S' -Wait -PassThru; if (Get-Service Tether -ErrorAction SilentlyContinue) { Wait-For { Test-Hosting } }; if (-not $p -or $p.ExitCode) { throw "${setup}-setup.exe: $($p.ExitCode)" }`));
 const installService = setupStep(() => inVm("Start-Process $exe '--install-service'; Wait-For { Test-Hosting }; Start-Sleep 8; if (-not (Test-Hosting)) { throw 'the service does not host' }"));
-const adminPassword = setupStep((pw) => inVm(`'${pw}' | & $exe --set-password | Out-Null; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE" }`));
+// vm-relay.mjs: a test build's relay cannot be asked for the policy, so it is put into the cache each time.
+const adminPassword = setupStep((pw) => inVm(`$p = 'C:\\Users\\Public\\tether-access\\policy.json'; if (Test-Path $p) { New-Item -ItemType Directory -Force "$env:APPDATA\\Tether\\config" | Out-Null; Copy-Item $p "$env:APPDATA\\Tether\\config"; Remove-Item "$env:APPDATA\\Tether\\config\\policy-serial" -ErrorAction SilentlyContinue }
+  '${pw}' | & $exe --set-password | Out-Null; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE" }`));
 const vmTime = () => inVm("Get-Date -Format o");
 const prompts = (since) => Number(inVm(`@(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = [datetime]'${since}' } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'consent\\.exe' }).Count`));
 const shot = (n) => join(SHOTS, `${n}.png`);
@@ -257,16 +260,31 @@ async function technician(exe, args, pw, fn) {
     await sleep(1500);
   }
 }
+// It knows the computers of earlier runs and their keys. Only this run counts.
+const PROFILE = join(process.env.APPDATA, "Tether-service-tech");
+const forget = () => rmSync(join(PROFILE, "config/peers"), { recursive: true, force: true });
+/** The key the technician's app remembers for the computer. */
+const knownKey = () => readFileSync(join(PROFILE, "config/peers", `${id}.toml`), "utf8").match(/^host_key = ['"]([0-9a-f]+)/m)?.[1];
+const plain = (print) => print.replaceAll(" ", "");
 const hasPicture = (v) => v.evaluate(() => [...document.querySelectorAll("canvas")].some((c) => c.width > 300));
 const codeField = (v) => v.getByLabel(/6-digit/);
 async function sendCode(v, code) {
   await codeField(v).fill(code);
   await v.getByRole("button", { name: "Connect" }).click();
 }
-/** "picture", "password" (refused), "code" (the password is right, 2FA is asked) or what the window says. */
-const signIn = (id, pw, code, accept) =>
+/** "picture", "password" (refused), "code" (the password is right, 2FA is asked), "key" (another key than the known
+ *  one, unless `print` holds the fingerprint of the computer) or what the window says. */
+const signIn = (id, pw, code, accept, print) =>
   technician(TECH_EXE, id, pw, (v) =>
     until("an answer", async () => {
+      const key = v.getByLabel("First line of the fingerprint (16 characters)");
+      if (await key.isVisible()) {
+        if (!print) return "key";
+        await key.fill(print.slice(0, 19));
+        await key.press("Enter");
+        await sleep(2000);
+        return null;
+      }
       if (await codeField(v).isVisible()) {
         if (!code) return "code";
         await sendCode(v, code());
@@ -346,10 +364,12 @@ async function from(password) {
   return { asked, picture };
 }
 
-const wipe = setupStep(() =>
+const wipe = setupStep(() => {
+  forget(); // its next key is a new one
   inVm(String.raw`if (Test-Path "$dir\uninstall.exe") { Start-Process "$dir\uninstall.exe" '/S' -Wait; Wait-For { -not (Test-Path $exe) } }
     Remove-Item "$SVC\AppData\Roaming\Tether", C:\Users\*\AppData\Roaming\Tether -Recurse -Force -ErrorAction SilentlyContinue
-    if ((Test-Path $exe) -or (Test-Path "$SVC\AppData\Roaming\Tether")) { throw 'Tether is still there' }`));
+    if ((Test-Path $exe) -or (Test-Path "$SVC\AppData\Roaming\Tether")) { throw 'Tether is still there' }`);
+});
 /** The new version with a running service, password and 2FA, for parts that start without the earlier ones. */
 const ensure = setupStep(async () => {
   let s = state();
@@ -463,9 +483,13 @@ const PARTS = {
     await ipc(app, "set_permanent_password", { password: pw });
     await enrol();
     const saved = await from(other.pw);
-    await installFromWindow("old-install");
     id = (await ready()).id;
     const print = await fingerprint();
+    const first = await signIn(id, pw);
+    record("old version, the window hosts: the technician remembers its key", first === "code" && knownKey() === plain(print), { first });
+    await installFromWindow("old-install");
+    await ready();
+    record("old version: the service has the same key", (await fingerprint()) === print);
     await sleep(5000);
     const old = state();
     // The check below must be able to fail: 0.7.1 did copy them.
@@ -665,7 +689,8 @@ const PARTS = {
     const s2 = state();
     s2.svc = s1.svc;
     record("service removed: same ID, the window's own key, no password and no 2FA", own.id === id && ownPrint !== print && !leaked(s1.svc, s2.users.customer).length && !(await ipc(app, "tfa_enabled")), { left: leaked(s1.svc, s2.users.customer), same_id: own.id === id, own_key: ownPrint !== print });
-    record("service removed: its password is refused", (await signIn(id, pw)) === "password");
+    record("service removed: the technician is stopped, as the window has another key", (await signIn(id, pw)) === "key");
+    record("service removed: with the line the window shows, the service's password is refused", (await signIn(id, pw, null, null, ownPrint)) === "password");
     await installFromWindow("reinstall");
     await ready();
     const s3 = state();
@@ -688,6 +713,9 @@ const PARTS = {
     await until("the service gone", () => !state().service, 40000, 2000);
     await openWindow();
     await ready();
+    // The service took the window's key with it, so the window made another one: tell the technician.
+    record("service removed again: the window has a new key once more", (await fingerprint()) !== ownPrint);
+    forget();
     const own2 = next();
     await ipc(app, "set_permanent_password", { password: own2 });
     await installFromWindow("reinstall-2");
@@ -857,7 +885,7 @@ if (!NO_CHECKPOINT && !KEEP) vm("begin");
 let saving = false;
 try {
   ip = vm("start").split(/\s+/).pop();
-  if (NO_CHECKPOINT) {
+  if (NO_CHECKPOINT && !KEEP) {
     // Fails while anything differs: this run would take that for the start state.
     const left = vm("restore", "-File", START_STATE);
     if (!/^nothing to undo/.test(left)) console.log(`the last run was interrupted; cleaned up now:\n${left}`);
@@ -878,7 +906,7 @@ try {
   }
 } finally {
   await appB?.close().catch(() => {});
-  if (NO_CHECKPOINT) {
+  if (NO_CHECKPOINT && !KEEP) {
     if (saving) try {
       const left = vm("restore", "-File", START_STATE);
       console.log(left);

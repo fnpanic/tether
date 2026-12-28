@@ -41,6 +41,8 @@ try {
         Get-Content $from | Where-Object { $_ -match '^(enc_)?id\s*=' } | Set-Content "$dir\Tether-QS.toml" -Encoding ASCII
         icacls 'C:\Users\second\AppData\Roaming\Tether-QS' /grant 'second:(OI)(CI)F' /T | Out-Null
       }
+      # The VM's default profile names a proxy that is gone; to a test relay on a port of its own there is no way round it.
+      Set-ItemProperty "Registry::HKEY_USERS\$((Get-LocalUser second).SID)\Software\Microsoft\Windows\CurrentVersion\Internet Settings" ProxyEnable 0
       Set-Content C:\Users\Public\Downloads\start-qs2.cmd "@echo off`r`nset WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9337`r`nstart `"`" `"C:\Users\Public\Downloads\TetherQS.exe`"" -Encoding ASCII
       Register-ScheduledTask -TaskName 'qs2' -Action (New-ScheduledTaskAction -Execute 'C:\Users\Public\Downloads\start-qs2.cmd') -Principal (New-ScheduledTaskPrincipal -UserId second -LogonType Interactive) -Force | Out-Null
       Start-ScheduledTask 'qs2'; Start-Sleep 5; Unregister-ScheduledTask 'qs2' -Confirm:$false
