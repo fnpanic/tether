@@ -117,6 +117,12 @@ try {
     } finally {
       freeze(pid, false);
     }
+    // On a slow PC it hung for longer than the host waits (30 s): the session is a new one then, its menu closed.
+    await sleep(3000);
+    if (!(await line.isVisible())) {
+      await v.evaluate(() => document.querySelector('[aria-label="Show toolbar"]')?.click());
+      await v.getByRole("button", { name: "Session options" }).click();
+    }
     record("it goes on: shown as not blocked", await shows(false));
     await until("blocked once more", async () => (await line.click(), await shows(true)), 60000, 3000);
   });

@@ -151,7 +151,7 @@ async function installService() {
 async function storePolicy() {
   const r = await fetch(`${BASE}/api/policy`);
   if (!r.ok) throw new Error(`the relay's policy: ${r.status}`);
-  await inVm(String.raw`$d = "$env:APPDATA\Tether\config"; New-Item -ItemType Directory -Force $d | Out-Null; Remove-Item "$d\policy-serial" -ErrorAction SilentlyContinue; [IO.File]::WriteAllBytes("$d\policy.json", [Convert]::FromBase64String('${Buffer.from(await r.arrayBuffer()).toString("base64")}'))`);
+  await inVm(String.raw`$d = "$env:APPDATA\Tether\config"; New-Item -ItemType Directory -Force $d | Out-Null; Remove-Item "$d\policy-serial" -ErrorAction SilentlyContinue; [IO.File]::WriteAllBytes("$d\policy.json", [Convert]::FromBase64String('${Buffer.from(await r.arrayBuffer()).toString("base64")}')); Copy-Item "$d\policy.json" C:\Users\Public\tether-access`);
 }
 /** Version of the setup, service and password; its ID and uuid. */
 async function installHost(setup) {
@@ -313,6 +313,9 @@ async function getsIn(t, host, what, { way, first, keep } = {}) {
       await s.locator("#pw").fill(PW);
       await s.locator("#pw").press("Enter");
     }
+    // Two Windows users: Tether asks which one, after the password was right.
+    const current = s.getByRole("button", { name: /Current/ });
+    if (await current.isVisible()) await current.click();
     return picture(s);
   }, 60000).catch(async (e) => `${e.message} | ${await says(s)}`);
   const via = t.ways().slice(n).at(-1);

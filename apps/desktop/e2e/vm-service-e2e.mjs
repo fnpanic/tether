@@ -128,7 +128,9 @@ const setupStep = (fn) => async (...a) => {
 };
 const install = setupStep((setup) => inVm(`$p = Start-Process C:\\Users\\Public\\${setup}-setup.exe '/S' -Wait -PassThru; if (Get-Service Tether -ErrorAction SilentlyContinue) { Wait-For { Test-Hosting } }; if (-not $p -or $p.ExitCode) { throw "${setup}-setup.exe: $($p.ExitCode)" }`));
 const installService = setupStep(() => inVm("Start-Process $exe '--install-service'; Wait-For { Test-Hosting }; Start-Sleep 8; if (-not (Test-Hosting)) { throw 'the service does not host' }"));
-const adminPassword = setupStep((pw) => inVm(`'${pw}' | & $exe --set-password | Out-Null; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE" }`));
+// vm-relay.mjs: a test build's relay cannot be asked for the policy, so it is put into the cache each time.
+const adminPassword = setupStep((pw) => inVm(`$p = 'C:\\Users\\Public\\tether-access\\policy.json'; if (Test-Path $p) { New-Item -ItemType Directory -Force "$env:APPDATA\\Tether\\config" | Out-Null; Copy-Item $p "$env:APPDATA\\Tether\\config"; Remove-Item "$env:APPDATA\\Tether\\config\\policy-serial" -ErrorAction SilentlyContinue }
+  '${pw}' | & $exe --set-password | Out-Null; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE" }`));
 const vmTime = () => inVm("Get-Date -Format o");
 const prompts = (since) => Number(inVm(`@(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = [datetime]'${since}' } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'consent\\.exe' }).Count`));
 const shot = (n) => join(SHOTS, `${n}.png`);
