@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Clipboard, FolderSync, Keyboard, Lock, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, ShieldCheck, Video } from "lucide-react";
+import { Activity, Clipboard, FolderSync, Keyboard, Lock, MessageSquare, Mic, RotateCcw, Send, ShieldAlert, ShieldCheck, SquareTerminal, Video } from "lucide-react";
 import { formatId, invoke, subscribe } from "../lib/ipc";
 import { fromCore, t } from "../lib/lang";
 import { Button, isMac, Logo, Modal, Segmented, StatusDot, TitleBar, Toggle, useToast } from "../components/ui";
@@ -246,7 +246,15 @@ function ClientView({ c, since, agent, msgs, onMsg }: { c: Client; since: number
             <span>{agent}</span>
           </div>
         )}
-        {tab === "perm" || !chatOn ? (
+        {(tab === "perm" || !chatOn) && c.is_terminal ? (
+          // None of the switches is about a terminal. While it asks, the alert above says what it is.
+          c.authorized && (
+            <div role="status" data-testid="cm-terminal" className="flex shrink-0 items-start gap-2 rounded-xl bg-parchment px-3 py-2.5 text-caption text-ink">
+              <SquareTerminal size={16} className="mt-0.5 shrink-0 text-muted" />
+              <span>{t(c.terminal_full_rights ? "cm.terminal.full" : "cm.terminal")}</span>
+            </div>
+          )
+        ) : tab === "perm" || !chatOn ? (
           <div className="space-y-1">
             {PERMS.filter((x) => x.key !== "block_input" || c.block_input).map(({ key, perm: name, label, icon: Icon }) => (
               <div key={name} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-parchment">

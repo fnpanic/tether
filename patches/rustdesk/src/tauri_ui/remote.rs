@@ -11,7 +11,7 @@ use hbb_common::{log, protobuf::Enum, rendezvous_proto::ConnType};
 use scrap::record::{Recorder, RecorderContext};
 use serde_json::{json, Value};
 
-use super::{emit, encode_video_header, quality_json, sink, PKT_RGBA};
+use super::{emit, encode_video_header, quality_json, sink, PKT_RGBA, TERMINAL_ADMIN};
 use crate::{
     client::QualityStatus,
     ui_session_interface::{InvokeUiSession, Session},
@@ -116,6 +116,8 @@ pub(crate) fn new_session(
         None,
         "", // login method: the default, a password login (not "request approval")
     );
+    // The core then asks for a Windows administrator before it logs in (`handle_hash`).
+    session.lc.write().unwrap().is_terminal_admin = conn_type == TERMINAL_ADMIN;
     // Up to 0.7.0 one stalled picture chose the codec for good; Tether has no other switch for it.
     session.lc.write().unwrap().set_option(
         CODEC.to_owned(),
@@ -214,7 +216,7 @@ impl InvokeUiSession for TauriHandler {
     }
 
     fn set_peer_info(&self, pi: &PeerInfo) {
-        let can_block = serde_json::from_str::<Value>(&pi.platform_additions).is_ok_and(|a| a["tether_block_input"] == true);
+        let additions = serde_json::from_str::<Value>(&pi.platform_additions).unwrap_or_default();
         self.rec.lock().unwrap().sizes = display_sizes(&pi.displays);
         self.emit(
             "peer_info",
@@ -224,7 +226,8 @@ impl InvokeUiSession for TauriHandler {
                 "current_display": pi.current_display,
                 "displays": displays_json(&pi.displays),
                 "windows": windows_json(&pi.windows_sessions),
-                "can_block_input": can_block,
+                "can_block_input": additions["tether_block_input"] == true,
+                "can_terminal": additions["tether_terminal"] == true,
             }),
         );
     }
@@ -430,7 +433,23 @@ impl InvokeUiSession for TauriHandler {
 
     fn handle_screenshot_resp(&self, _sid: String, _msg: String) {}
 
-    fn handle_terminal_response(&self, _response: TerminalResponse) {}
+    fn handle_terminal_response(&self, response: TerminalResponse) {
+        use terminal_response::Union;
+        // shortcut: nothing slows the network down when the window cannot keep up; xterm.js holds up to
+        // 50 MB and drops what comes then. Count what the window has written if a host is that fast.
+        let payload = match response.union {
+            Some(Union::Opened(o)) => json!({ "type": "opened", "success": o.success, "message": o.message }),
+            Some(Union::Data(d)) => {
+                use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
+                let raw = if d.compressed { hbb_common::compress::decompress(&d.data) } else { d.data.to_vec() };
+                json!({ "type": "data", "data": STANDARD.encode(raw) })
+            }
+            Some(Union::Closed(c)) => json!({ "type": "closed", "exit_code": c.exit_code }),
+            Some(Union::Error(e)) => json!({ "type": "error", "message": e.message }),
+            _ => return,
+        };
+        self.emit("terminal", payload);
+    }
 
     fn tether_agent_answer(&self, answer: TetherAgentAnswer) {
         // Only an asked question is answered, cleaned; an unasked answer is dropped.
@@ -454,6 +473,31 @@ mod tests {
         flags.iter().for_each(|f| *f.write().unwrap() = false);
         s.reconnect(false);
         assert!(flags.iter().all(|f| *f.read().unwrap()));
+    }
+
+    #[test]
+    fn a_terminal_from_a_session_has_its_number_and_keeps_no_shell() {
+        let peer = "127.0.0.1:2";
+        let lc = |key: &str| crate::ui::session(key).unwrap().lc.clone();
+        let start = |key: &str, conn: &str| crate::ui::session_start(key, peer, "", conn, false, None, None);
+        start("term-main", "default");
+        start("term-user", "terminal");
+        start("term-admin", "terminal-admin");
+        let number = lc("term-main").read().unwrap().session_id;
+        for (key, admin) in [("term-user", false), ("term-admin", true)] {
+            let lc = lc(key);
+            // As a viewer before this one, or the settings of another program, may have left it.
+            lc.write().unwrap().set_option("terminal-service-id".to_owned(), "ts_old".to_owned());
+            let lc = lc.read().unwrap();
+            assert!(lc.conn_type == ConnType::TERMINAL && lc.is_terminal_admin == admin, "{key}");
+            assert_eq!(lc.session_id, number, "one question for a note");
+            let m = lc.create_login_msg(String::new(), String::new(), vec![]);
+            assert!(m.login_request().has_terminal() && m.login_request().terminal().service_id.is_empty());
+        }
+        for key in ["term-main", "term-user", "term-admin"] {
+            crate::ui::session_close(key);
+        }
+        hbb_common::config::PeerConfig::remove(peer);
     }
 
     #[test]

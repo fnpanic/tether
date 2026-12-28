@@ -76,6 +76,7 @@ impl Held {
                 Some(access::Verdict::None) | None => Verdict::None,
             },
             proved: key.is_some(),
+            terminal: key.is_some_and(|k| self.access.terminal(&k)),
         }
     }
 }
@@ -118,13 +119,13 @@ pub fn serial() -> Option<u64> {
     HELD.read().unwrap().as_ref()?.serial()
 }
 
-/// Where this app's own key may connect to, for its user: `{org, scope}` with group patterns,
-/// `scope` null when the key is not listed. `None` without a list.
+/// Where this app's own key may connect to, for its user: `{org, scope, terminal}` with group
+/// patterns, `scope` null when the key is not listed. `None` without a list.
 #[allow(dead_code)] // TetherQS connects to nothing.
 pub fn area(key: &VerifyingKey) -> Option<serde_json::Value> {
     let held = HELD.read().unwrap();
     let list = held.as_ref()?.access.list.as_ref()?;
-    Some(serde_json::json!({ "org": list.org, "scope": list.scope_of(key) }))
+    Some(serde_json::json!({ "org": list.org, "scope": list.scope_of(key), "terminal": list.terminal_of(key) }))
 }
 
 /// The core's question about a caller (`librustdesk::ui::access::Check`).
@@ -149,6 +150,29 @@ mod tests {
         Draft { serial, issued_at: 1, org: "Example IT".into(), staff: staff.iter().map(person).collect(), rules }.sign(admin).unwrap()
     }
 
+    #[test]
+    fn a_terminal_needs_the_right_in_the_area() {
+        let dir = std::env::temp_dir().join(format!("tether-app-access-term-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (admin, stranger) = (generate_key(), generate_key());
+        let keys: Vec<_> = (0..4).map(|_| generate_key()).collect();
+        let staff = [("acme", true), ("acme", false), ("beta", true), ("beta", false)];
+        for (i, mode) in [access::Mode::Off, access::Mode::Accept, access::Mode::Required].into_iter().enumerate() {
+            let staff = keys.iter().zip(staff).map(|(k, (scope, terminal))| DraftStaff { key: key_to_b64(&k.verifying_key()), name: "Anna Berg".into(), scope: vec![scope.into()], terminal }).collect();
+            let rules = vec![Rule { profile: "technician".into(), groups: vec!["*".into()], mode }];
+            let list = Draft { serial: i as u64 + 1, issued_at: 1, org: "Example IT".into(), staff, rules }.sign(&admin).unwrap();
+            let mut h = Held::load(None, dir.join("access.json"), vec![admin.verifying_key()], "technician", Some("acme".into()));
+            assert!(!h.judge(Some(&proof(&stranger, [1; 32], [1; 32]))).terminal);
+            assert!(h.offer(&list));
+            let right = |k: &SigningKey| h.judge(Some(&proof(k, [1; 32], [1; 32]))).terminal;
+            assert_eq!(keys.iter().map(right).collect::<Vec<_>>(), [true, false, false, false], "{mode:?}");
+            assert!(!right(&stranger) && !h.judge(None).terminal);
+            assert!(!h.judge(Some(&proof(&keys[0], [2; 32], [1; 32]))).terminal, "signed for another connection");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn proof(k: &SigningKey, signed: [u8; 32], binding: [u8; 32]) -> Proof {
         Proof { key: k.verifying_key().to_bytes().to_vec(), sig: prove(k, &signed).to_vec(), binding }
     }
@@ -156,10 +180,12 @@ mod tests {
     #[test]
     fn the_viewers_window_knows_the_cores_words() {
         let texts = include_str!("../../src/lib/lang.ts");
-        for s in [librustdesk::ui::access::REFUSED, librustdesk::ui::access::ENDED, librustdesk::ui::KEY_UNREADABLE] {
+        use librustdesk::ui::access::{ENDED, KEYBOARD_OFF, KEYBOARD_OFF_ASKS, NOBODY_ON_MAC, NOBODY_SIGNED_IN, NO_TERMINAL_HERE, NO_TERMINAL_RIGHT, REFUSED};
+        let terminal = [NO_TERMINAL_RIGHT, NO_TERMINAL_HERE, KEYBOARD_OFF, KEYBOARD_OFF_ASKS, NOBODY_ON_MAC, NOBODY_SIGNED_IN, librustdesk::TERMINAL_OS_LOGIN_FAILED_MSG, librustdesk::terminal_service::INPUT_REFUSED];
+        for s in [REFUSED, ENDED, librustdesk::ui::KEY_UNREADABLE].into_iter().chain(terminal) {
             assert!(texts.contains(&format!("en: \"{s}\"")), "{s}");
         }
-        for page in [include_str!("../../src/pages/Session.tsx"), include_str!("../../src/pages/FileTransfer.tsx")] {
+        for page in [include_str!("../../src/pages/Session.tsx"), include_str!("../../src/pages/FileTransfer.tsx"), include_str!("../../src/pages/Terminal.tsx")] {
             assert!(page.contains(&format!("case \"{}\":", librustdesk::ui::KEY_CHANGED)));
         }
     }

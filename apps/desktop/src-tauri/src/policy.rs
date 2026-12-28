@@ -369,7 +369,7 @@ fn apply_core(eff: &Effective, applied: &mut Vec<String>) {
     drop((d, dd));
     // The hosting process refuses a new password itself, whoever sends it (commands.rs, cli.rs).
     BUILTIN_SETTINGS.write().unwrap().insert(OPTION_DISABLE_CHANGE_PERMANENT_PASSWORD.to_owned(), if eff.on("security.permanent-password") { "N" } else { "Y" }.to_owned());
-    crate::security::enforce();
+    crate::security::enforce(eff.on("permission.terminal"));
 }
 
 /// GPO/MDM layer: a `Layer` JSON in `HKLM\SOFTWARE\Policies\Tether` `PolicyJson` (REG_SZ) or
@@ -824,7 +824,16 @@ pub(crate) mod tests {
         assert!(OVERWRITE_SETTINGS.read().unwrap().get("key").is_none());
         assert!(!OVERWRITE_DISPLAY_SETTINGS.read().unwrap().contains_key("codec-preference"));
         assert!(OVERWRITE_SETTINGS.read().unwrap().get("enable-clipboard").is_none());
-        crate::security::enforce();
+        // The terminal: allowed by policy, but only the service's own process may do it.
+        let terminal = || OVERWRITE_SETTINGS.read().unwrap().get("enable-terminal").cloned().unwrap();
+        allow.values.insert("permission.terminal".into(), "Y".into());
+        apply_core(&allow, &mut applied2);
+        assert_eq!(terminal(), if cfg!(windows) && librustdesk::platform::is_root() { "Y" } else { "N" });
+        assert!(!applied2.contains(&"enable-terminal".to_owned()));
+        allow.values.insert("permission.terminal".into(), "N".into());
+        apply_core(&allow, &mut applied2);
+        assert_eq!(terminal(), "N");
+        crate::security::enforce(false);
     }
 
     #[test]

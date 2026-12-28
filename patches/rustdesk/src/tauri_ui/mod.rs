@@ -39,6 +39,10 @@ lazy_static::lazy_static! {
 /// other computer can send any text, title and type of a `msgbox`.
 pub const KEY_CHANGED: &str = "key_changed";
 
+/// Connection type of a terminal with full rights: the core asks for a Windows administrator first
+/// (msgbox types `terminal-admin-login…`), answered through `login`.
+pub const TERMINAL_ADMIN: &str = "terminal-admin";
+
 /// Implemented by the embedding app (Tauri) to receive everything the core wants to show.
 pub trait UiSink: Send + Sync + 'static {
     /// A JSON event for a remote session window, keyed by the app's session key.
@@ -196,7 +200,8 @@ pub fn video_passthrough<T: InvokeUiSession>(handler: &T, vf: &VideoFrame) -> bo
 
 /// `login_from`: key of a live session to the same peer whose login (the salted password hash the
 /// core keeps in `lc.password`) the new connection reuses, so e.g. file transfer opened from a
-/// remote session does not ask for the password again.
+/// remote session does not ask for the password again. It then has that session's number, too: one
+/// session for the note afterwards.
 /// `windows_sid`: the Windows session chosen in this window before it was reloaded.
 pub fn session_start(
     key: &str,
@@ -210,12 +215,12 @@ pub fn session_start(
     let session = remote::new_session(key, peer_id, password, conn_type, force_relay);
     session.lc.write().unwrap().selected_windows_session_id = windows_sid;
     // Without `from`: a reloaded window (same key) continues its own session, and a file transfer
-    // (window reloaded after its pending login was used, or opened from Home) joins a remote
-    // session to this peer. The host then lets it in without asking again.
+    // or terminal (window reloaded after its pending login was used, or opened from Home) joins a
+    // remote session to this peer. The host then lets it in without asking again.
     let from = login_from.and_then(self::session).or_else(|| self::session(key)).or_else(|| {
         // The only one: the app keeps one window per peer and connection type
         // (apps/desktop app.rs `open_session_with`).
-        (conn_type == "file-transfer")
+        (conn_type != "default")
             .then(|| {
                 SESSIONS.read().unwrap().values().find(|s| {
                     let lc = s.lc.read().unwrap();
@@ -577,7 +582,7 @@ pub(crate) fn conn_type_from_str(s: &str) -> ConnType {
         "file-transfer" => ConnType::FILE_TRANSFER,
         "view-camera" => ConnType::VIEW_CAMERA,
         "port-forward" => ConnType::PORT_FORWARD,
-        "terminal" => ConnType::TERMINAL,
+        "terminal" | TERMINAL_ADMIN => ConnType::TERMINAL,
         _ => ConnType::DEFAULT_CONN,
     }
 }

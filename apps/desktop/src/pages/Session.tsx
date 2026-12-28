@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Video,
   X,
+  SquareTerminal,
 } from "lucide-react";
 import { api, closeWindow, formatId, inTauri, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { decimal, fromCore, lang, t, TEXTS } from "../lib/lang";
@@ -58,6 +59,8 @@ interface PeerInfo {
   /** The remote side runs as a service (SYSTEM): Ctrl+Alt+Del, lock screen and UAC work. */
   sas_enabled?: boolean;
   can_block_input?: boolean;
+  /** It would let this app's user open a terminal: the right and its policy. */
+  can_terminal?: boolean;
 }
 
 interface Quality {
@@ -736,6 +739,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
           <TB label={t("files")} onClick={() => act(api.openSession(peer, "file-transfer", key))}>
             <FolderSync size={17} />
           </TB>
+          {info?.can_terminal && (
+            <TB label={t("term.title")} onClick={() => act(api.openSession(peer, "terminal", key))}>
+              <SquareTerminal size={17} />
+            </TB>
+          )}
           {recMode !== "off" && (
             <TB
               label={rec.state === "on" ? t("rec.stop") : rec.state === "pending" ? t("rec.wait") : t("rec.start")}

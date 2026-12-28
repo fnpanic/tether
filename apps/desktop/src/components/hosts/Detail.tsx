@@ -1,6 +1,6 @@
 // Right-hand panel for the host under the cursor: actions, name, tags, notes, facts, history.
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, Trash2 } from "lucide-react";
+import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, SquareTerminal, Trash2 } from "lucide-react";
 import { Button, copyText, IconButton, PlatformIcon } from "../ui";
 import { api, formatId, invoke } from "../../lib/ipc";
 import { label, type Host, type StatusSummary, type Store } from "../../lib/hosts/model";
@@ -32,6 +32,7 @@ export function Detail({
   meta,
   known,
   canConnect,
+  mayTerminal,
   onConnect,
   onToast,
   onRemove,
@@ -42,7 +43,9 @@ export function Detail({
   meta: Store["tags"];
   known: string[];
   canConnect: boolean;
-  onConnect: (id: string, kind: "default" | "file-transfer" | "view-only") => void;
+  /** The access list gives this app the right to terminals. */
+  mayTerminal: boolean;
+  onConnect: (id: string, kind: "default" | "file-transfer" | "view-only" | "terminal") => void;
   onToast: (m: string) => void;
   onRemove: (ids: string[]) => void;
   /** A host row's name by its ID (the host an agent claims to be). */
@@ -133,6 +136,11 @@ export function Detail({
             <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "view-only")} aria-label={t("viewonly")} title={t("detail.view.keys")}>
               <Eye size={16} />
             </Button>
+            {mayTerminal && (
+              <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "terminal")} aria-label={t("term.title")} title={t("detail.terminal")}>
+                <SquareTerminal size={16} />
+              </Button>
+            )}
           </div>
           <div className="mt-2 text-footnote text-muted">{t("detail.keys")}</div>
         </>

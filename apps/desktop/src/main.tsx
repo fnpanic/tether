@@ -23,6 +23,9 @@ const lazyHosts = (
   </Suspense>
 );
 
+// So is the terminal emulator: only its own windows need it.
+const Terminal = React.lazy(() => import("./pages/Terminal").then((m) => ({ default: m.Terminal })));
+
 /** The main window's home view: Simple (Home) or Advanced (Hosts), docs/advanced.md. */
 function Main() {
   const { mode } = useMode();
@@ -64,6 +67,13 @@ function route() {
   const hash = window.location.hash.replace(/^#/, "") || "/";
   const [path, query = ""] = hash.split("?");
   const params = new URLSearchParams(query);
+  if (path.startsWith("/session/") && params.get("conn") === "terminal") {
+    return (
+      <Suspense fallback={<div className="h-full bg-canvas" />}>
+        <Terminal sessionKey={path.slice("/session/".length)} peer={params.get("peer") ?? ""} />
+      </Suspense>
+    );
+  }
   if (path.startsWith("/session/")) {
     return <Session sessionKey={path.slice("/session/".length)} peer={params.get("peer") ?? ""} conn={params.get("conn") ?? "default"} viewOnly={params.get("view_only") === "1"} />;
   }

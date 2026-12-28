@@ -52,7 +52,7 @@ async function main() {
   // Listed, only listed staff.
   await publish("required", [anna, spare]);
   await T.ipc("policy_refresh");
-  check("the technician's app knows its area", JSON.stringify((await T.ipc("team_identity")).access) === '{"org":"Example IT","scope":["*"]}');
+  check("the technician's app knows its area", JSON.stringify((await T.ipc("team_identity")).access) === '{"org":"Example IT","scope":["*"],"terminal":false}');
   for (const h of hosts) {
     check(`${h.kind} reports the list and "required"`, await reported(h, "required"));
     const c = await byPassword(h, "a listed technician gets in with the password");

@@ -22,6 +22,16 @@ use serde_derive::{Deserialize, Serialize};
 /// The answer to a caller who may not connect here, also for old viewers (the viewer's window has it
 /// in its own language: lang.ts, `core.access.refused`).
 pub const REFUSED: &str = "This computer accepts only listed staff of its organisation. Ask your administrator and give them the fingerprint that Tether shows under Team.";
+/// A terminal needs a right of its own in the list, and the policy of the computer (lang.ts,
+/// `core.terminal.*`). The viewer's terminal window does not come back by itself.
+pub const NO_TERMINAL_RIGHT: &str = "You may not open a terminal on this computer. Ask your administrator.";
+pub const NO_TERMINAL_HERE: &str = "No permission of terminal";
+pub const KEYBOARD_OFF: &str = "A terminal is not allowed: your keyboard control is switched off for this session on the other computer";
+/// The same where somebody can still accept it; the viewer goes on waiting.
+pub const KEYBOARD_OFF_ASKS: &str = "The user switched off your keyboard control. They have to accept the terminal.";
+pub const NOBODY_ON_MAC: &str = "Nobody is signed in on this Mac. A terminal opens only for a signed-in user.";
+/// Upstream's words.
+pub const NOBODY_SIGNED_IN: &str = "No active console user logged on, please connect and logon first.";
 /// Ends an open session. A viewer does not come back by itself after "not allowed" (`check_if_retry`).
 pub const ENDED: &str = "The session was ended because your access to this computer is not allowed any more.";
 
@@ -82,11 +92,13 @@ pub struct Decision {
     pub verdict: Verdict,
     /// The signature fits the key and the connection, whether or not the key is listed.
     pub proved: bool,
+    /// The person may open a terminal on this computer: valid, in the area, and with that right.
+    pub terminal: bool,
 }
 
 impl Decision {
     /// Refuses everybody: also the answer while the app has set no [`Check`].
-    pub const REFUSE: Decision = Decision { mode: Mode::Required, verdict: Verdict::None, proved: false };
+    pub const REFUSE: Decision = Decision { mode: Mode::Required, verdict: Verdict::None, proved: false, terminal: false };
 
     /// `clicked`: a person at this computer clicked Accept for this session.
     pub fn lets_in(&self, clicked: bool) -> bool {
@@ -179,11 +191,14 @@ pub(crate) mod fake {
 
     /// The signed list this app would hand over.
     pub const LIST: &[u8] = b"the signed list";
+    /// Everybody listed for this computer has the right to a terminal.
+    pub static TERMINAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static ME: Mutex<Option<(ed25519::PublicKey, ed25519::SecretKey)>> = Mutex::new(None);
 
     /// Like an app without a list.
     pub fn reset() {
         set(Mode::Off, Vec::new());
+        TERMINAL.store(false, Ordering::SeqCst);
         set_check(check);
         *ME.lock().unwrap() = None;
         set_sign(|binding| ME.lock().unwrap().as_ref().map(|k| TetherStaff { access: LIST.to_vec().into(), ..prove(k, binding) }));
@@ -209,7 +224,8 @@ pub(crate) mod fake {
         }
         let proved = proof.filter(|p| verifies(p));
         let verdict = proved.and_then(|p| s.listed.iter().find(|(k, _)| p.key == k)).map_or(Verdict::None, |(_, v)| v.clone());
-        Decision { mode: s.mode, verdict, proved: proved.is_some() }
+        let terminal = matches!(verdict, Verdict::Valid { .. }) && TERMINAL.load(Ordering::SeqCst);
+        Decision { mode: s.mode, verdict, proved: proved.is_some(), terminal }
     }
 
     fn text(binding: &[u8; 32]) -> Vec<u8> {
@@ -252,7 +268,7 @@ mod tests {
             (Mode::Required, &out, true, false),
             (Mode::Required, &valid, false, true),
         ] {
-            let d = Decision { mode, verdict: verdict.clone(), proved: true };
+            let d = Decision { mode, verdict: verdict.clone(), proved: true, terminal: false };
             assert_eq!(d.lets_in(clicked), expected, "{d:?} {clicked}");
         }
         assert!(!Decision::REFUSE.lets_in(true));

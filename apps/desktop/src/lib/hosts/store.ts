@@ -1,6 +1,7 @@
 // Advanced mode state: the persisted host store plus runtime sources (peers, org devices, online).
 // Saves are debounced and asynchronous (the backend writes on a worker thread), so typing a note
 // or tagging 5,000 hosts never waits for the disk.
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { invoke } from "../ipc";
 import { t as text } from "../lang";
@@ -14,11 +15,21 @@ import { loadPerms, type SignIn } from "../signin";
 export type OnlineState = "idle" | "loading" | "ok" | "unsupported" | "error";
 
 /** This app's key; `access`: where the organisation's access list lets it connect to (`scope` null:
- *  not listed), null without such a list. */
+ *  not listed) and whether it may open terminals there, null without such a list. */
 export interface Identity {
   key: string;
   fingerprint: string;
-  access: { org: string; scope: string[] | null } | null;
+  access: { org: string; scope: string[] | null; terminal?: boolean } | null;
+}
+
+/** Whether the access list gives this app the right to open terminals; asked again with every `now`, as a new list
+ *  comes without a word. The other computer decides, this only shows the buttons. */
+export function useMayTerminal(now: unknown): boolean {
+  const [may, setMay] = useState(false);
+  useEffect(() => {
+    invoke<Identity>("team_identity").then((v) => setMay(!!v?.access?.scope?.length && v.access.terminal === true), () => setMay(false));
+  }, [now]);
+  return may;
 }
 
 export interface TeamInfo {

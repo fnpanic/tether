@@ -248,17 +248,23 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
     revoked.contains(&"file") && client["is_file_transfer"] == true
 }
 
-/// The person switched `file` off on client `id`: the file transfers to close, as for a policy
-/// lock (`must_close`). That client if it is one; for a remote session, the accepted file
-/// transfers of the same peer (its companions, which TetherQS shows under it and closes too).
-pub fn file_off_closes(clients: &[Value], id: i32) -> Vec<i32> {
+/// The person switched `name` off on client `id`: what to close, as neither checks the switch while
+/// it runs. `file`: the file transfers, `keyboard`: the terminals. That client if it is one; for a
+/// remote session, the accepted ones of the same peer (its companions, which TetherQS shows under
+/// it and closes too).
+pub fn off_closes(clients: &[Value], id: i32, name: &str) -> Vec<i32> {
+    let kind = match name {
+        "file" => "is_file_transfer",
+        "keyboard" => "is_terminal",
+        _ => return vec![],
+    };
     let Some(c) = clients.iter().find(|c| c["id"] == id) else { return vec![] };
-    if c["is_file_transfer"] == true {
+    if c[kind] == true {
         // One still waiting is left to Accept or Dismiss.
         return if c["authorized"] == true { vec![id] } else { vec![] };
     }
-    let ft = |x: &&Value| x["is_file_transfer"] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
-    clients.iter().filter(ft).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
+    let companion = |x: &&Value| x[kind] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
+    clients.iter().filter(companion).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
 }
 
 /// Takes from `client` what policy keeps off: in the announced state and in the core.
@@ -269,14 +275,19 @@ fn revoke_locked(client: &mut Value) {
         return;
     }
     let close = must_close(&revoked, client);
+    let clients = get().map(|s| s.cm_clients()).unwrap_or_default();
     for name in &revoked {
         hbb_common::log::info!("policy: permission {name} taken from connection {id}");
         client[*name] = Value::Bool(false);
     }
     // Not from inside the core's callback.
     std::thread::spawn(move || {
-        for name in revoked {
-            librustdesk::ui::cm::switch_permission(id, name.to_owned(), false);
+        for name in &revoked {
+            librustdesk::ui::cm::switch_permission(id, (*name).to_owned(), false);
+        }
+        // Its terminals hold no permission of their own that could be locked.
+        if revoked.contains(&"keyboard") {
+            off_closes(&clients, id, "keyboard").into_iter().for_each(librustdesk::ui::cm::close);
         }
         if close {
             librustdesk::ui::cm::close(id);
@@ -378,11 +389,24 @@ mod tests {
             json!({ "id": 4, "peer_id": "222", "authorized": true, "is_file_transfer": true }),
         ];
         // On the remote session's card: the file transfers its peer opened (a request still waiting is left to Accept or Dismiss).
-        assert_eq!(file_off_closes(&c, 1), [2]);
+        assert_eq!(off_closes(&c, 1, "file"), [2]);
         // On a file transfer's own card: that one.
-        assert_eq!(file_off_closes(&c, 4), [4]);
-        assert!(file_off_closes(&c, 3).is_empty());
-        assert!(file_off_closes(&c, 9).is_empty());
+        assert_eq!(off_closes(&c, 4, "file"), [4]);
+        assert!(off_closes(&c, 3, "file").is_empty());
+        assert!(off_closes(&c, 9, "file").is_empty());
+        assert!(off_closes(&c, 1, "keyboard").is_empty() && off_closes(&c, 1, "clipboard").is_empty());
+    }
+
+    #[test]
+    fn keyboard_off_closes_the_technicians_terminals() {
+        let c = [
+            json!({ "id": 1, "peer_id": "111", "authorized": true, "is_terminal": false, "is_file_transfer": false }),
+            json!({ "id": 2, "peer_id": "111", "authorized": true, "is_terminal": true, "is_file_transfer": false }),
+            json!({ "id": 3, "peer_id": "111", "authorized": false, "is_terminal": true, "is_file_transfer": false }),
+            json!({ "id": 4, "peer_id": "222", "authorized": true, "is_terminal": true, "is_file_transfer": false }),
+        ];
+        assert_eq!(off_closes(&c, 1, "keyboard"), [2], "not the one of another technician");
+        assert!(off_closes(&c, 1, "file").is_empty());
     }
 }
 

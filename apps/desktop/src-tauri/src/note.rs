@@ -16,7 +16,7 @@ pub const FEATURE: &str = "session.note";
 
 /// Session windows (keys) that had a login. The core's own `peer_info` is cleared by a reconnect.
 static LOGGED_IN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-/// Session numbers asked for: a file transfer has the number of the session it was opened from.
+/// Session numbers asked for: a file transfer or terminal has the number of the session it was opened from.
 static ASKED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 /// Ended sessions still being decided on, and open note windows.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -76,7 +76,7 @@ fn number(login: bool, s: &TauriSession) -> u64 {
     if login || lc.peer_info.is_some() { lc.session_id } else { 0 }
 }
 
-/// One session, one question. `main_open`: a file transfer whose remote session still runs; that one asks.
+/// One session, one question. `main_open`: a file transfer or terminal whose remote session still runs; that one asks.
 /// `notes` can take time (it may ask a relay), so it comes last but one.
 fn asks(session: u64, main_open: bool, policy: bool, notes: impl FnOnce() -> bool) -> bool {
     session != 0 && !main_open && policy && notes() && ASKED.lock().unwrap().insert(session)
@@ -199,7 +199,7 @@ mod tests {
         assert!(!asks(71, false, false, never), "the policy is off");
         assert!(!asks(71, false, true, || false), "the relay takes no notes");
         assert!(asks(71, false, true, yes));
-        assert!(!asks(71, false, true, yes), "its file transfer closed later");
+        assert!(!asks(71, false, true, yes), "its file transfer or terminal closed later");
         assert!(asks(72, false, true, yes));
     }
 

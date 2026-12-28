@@ -78,6 +78,10 @@ function wtsShow() {
   else (wts.args.video as { onmessage?: (b: ArrayBuffer) => void } | null)?.onmessage?.(rgbaFrame(320, 180));
 }
 
+function termLogin() {
+  emit("session", "peer_info", { hostname: "Design-Studio", username: "maria", platform: "Windows", displays: [], current_display: 0, can_terminal: true });
+}
+
 /** What `session_parent` says about the session a file transfer was opened from. */
 export const ft = { parent: "none" };
 
@@ -176,6 +180,12 @@ export const mock = {
         }
         return undefined as T;
       case "session_start":
+        // A terminal: with full rights the core asks first, for a Windows administrator.
+        if (a.conn === "terminal" && !q("nohost")) {
+          if (a.fullRights) setTimeout(() => emit("session", "msgbox", { type: "terminal-admin-login", title: "", text: "" }), 100);
+          else setTimeout(termLogin, 100);
+          return undefined as T;
+        }
         // `?nohost=1`: nothing comes by itself; the test sends the failure.
         if (q("nohost")) return undefined as T;
         if (new URLSearchParams(globalThis.location?.search).has("wts")) {
@@ -185,7 +195,7 @@ export const mock = {
         }
         const who = state.peers.find((p) => p.id === a.peer) ?? (a.peer ? (await fleet()).peers.find((p) => p.id === a.peer) : undefined) ?? { hostname: String(a.peer ?? ""), username: "", platform: "Windows" };
         // `?main=1`: the host's main monitor is its second one.
-        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], can_block_input: true, current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
+        setTimeout(() => emit("session", "peer_info", { hostname: who.hostname, username: who.username, platform: who.platform, displays: [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }], can_block_input: true, can_terminal: !q("noterm"), current_display: Number(new URLSearchParams(globalThis.location?.search).get("main") ?? 0) }), 600);
         setTimeout(() => emit("session", "connection_type", { secured: true, direct: true, stream_type: "" }), 650);
         setTimeout(() => emit("session", "fingerprint", { fingerprint: FINGERPRINT }), 650);
         // One grey 16:9 picture (RGBA packet, see video.ts), so the stage and the toolbar show.
@@ -202,7 +212,25 @@ export const mock = {
             { name: "2026-11-04_09-12-40_402118736.mp4", peer_id: "402118736", peer_name: "", started_ms: 1793869960000, duration_s: 94, size: 6_120_448, pending: true },
           ],
         } as T;
+      case "session_admin_login":
+        setTimeout(termLogin, 100);
+        return undefined as T;
+      case "session_terminal_open":
+        setTimeout(() => {
+          emit("session", "terminal", { type: "opened", success: true, message: "" });
+          emit("session", "terminal", { type: "data", data: btoa("Windows PowerShell\r\n\r\nPS C:\\Users\\maria> ") });
+        }, 50);
+        return undefined as T;
+      case "session_terminal_input":
+        // What a shell does: it shows what is typed.
+        emit("session", "terminal", { type: "data", data: btoa(unescape(encodeURIComponent(String(a.data).replace(/\r/g, "\r\n")))) });
+        return undefined as T;
       case "cm_clients":
+        // `?cm=terminal|terminal-full`: a terminal that asks and one that is open.
+        if (q("cm")?.startsWith("terminal")) {
+          const base = { name: "Anna Berg", verified: { name: "Anna Berg", org: "Example IT", in_area: true }, keyboard: false, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false, is_terminal: true, terminal_full_rights: q("cm") === "terminal-full" };
+          return [{ ...base, id: 1, peer_id: "184392571", authorized: false }, { ...base, id: 2, peer_id: "902114538", name: "Ben Kurz", authorized: true }] as T;
+        }
         // `?cm=1`: only the first (a request).
         return [{ id: 1, peer_id: "184392571", name: q("verified") ? "Anna Berg" : "maria@Design-Studio", verified: q("verified") ? { name: "Anna Berg", org: "Example IT", in_area: q("verified") !== "out" } : null, authorized: false, keyboard: true, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false },
           { id: 2, peer_id: "902114538", name: "j.berg@FINANCE-PC-07", authorized: true, keyboard: true, clipboard: true, audio: true, file: true, restart: true, recording: false, block_input: false, is_file_transfer: false }].slice(0, new URLSearchParams(location.search).get("cm") === "1" ? 1 : 2) as T;
@@ -276,7 +304,7 @@ export const mock = {
       case "team_identity":
         return { key: "q2o5n0d6m7m3l1k8p4g2b7r9x0c5v8z1a3s6d9f2g4h=", fingerprint: "9F3A-12B0-C4D1-77E2",
           // `?area=acme*,beta` (or none, unlisted): an access list.
-          access: q("area") === null ? null : { org: "Example IT", scope: q("area") === "unlisted" ? null : q("area") === "none" ? [] : q("area")!.split(",") } } as T;
+          access: q("area") === null ? null : { org: "Example IT", scope: q("area") === "unlisted" ? null : q("area") === "none" ? [] : q("area")!.split(","), terminal: !q("noterm") } } as T;
       case "team_me":
         if (signin.signed) return { name: "Software Technician", ...perms(), customers: ["*"], service: false } as T;
         if (new URLSearchParams(location.search).get("team") === "none") throw "not-member: This app is not in your organisation's team. Send its key to your administrator.";

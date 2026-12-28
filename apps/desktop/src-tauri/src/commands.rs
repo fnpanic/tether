@@ -47,6 +47,7 @@ fn conn_type(conn: Option<&str>) -> R<&'static str> {
     match conn {
         None | Some("default") => Ok("default"),
         Some("file-transfer") => Ok("file-transfer"),
+        Some("terminal") => Ok("terminal"),
         Some(_) => Err("unsupported connection type".to_owned()),
     }
 }
@@ -254,6 +255,7 @@ fn session_start(
     conn: Option<String>,
     force_relay: Option<bool>,
     windows_sid: Option<u32>,
+    full_rights: Option<bool>,
     webcodecs: Vec<String>,
     video: Channel<InvokeResponseBody>,
 ) -> R<()> {
@@ -266,7 +268,10 @@ fn session_start(
         return Err("password too long".to_owned());
     }
     // The same checks as `open_session`: a window cannot start what the main window could not.
-    let conn = conn_type(conn.as_deref())?;
+    let mut conn = conn_type(conn.as_deref())?;
+    if conn == "terminal" && full_rights == Some(true) {
+        conn = core::TERMINAL_ADMIN;
+    }
     crate::policy::check_outgoing()?;
     if webcodecs.len() > 8 || webcodecs.iter().any(|f| f.len() > 8) {
         return Err("invalid codec list".to_owned());
@@ -320,6 +325,47 @@ fn session_login(key: String, password: String, remember: bool) -> R<()> {
         return Err("password too long".to_owned());
     }
     with_session(&key, |s| s.login(String::new(), String::new(), password, remember))
+}
+
+/// A terminal with full rights: name and password of a Windows administrator of the other computer.
+/// They go straight into the encrypted login and are kept nowhere. `password`: the computer's own, empty
+/// if the core knows it or somebody there will click Accept.
+#[tauri::command]
+fn session_admin_login(key: String, user: String, user_password: String, password: String, remember: bool) -> R<()> {
+    if user.trim().is_empty() || user.len() > 256 || user_password.len() > 256 || password.len() > 128 {
+        return Err("name or password missing or too long".to_owned());
+    }
+    with_session(&key, |s| s.login(user, user_password, password, remember))
+}
+
+/// The one shell of a terminal connection.
+const TERMINAL_ID: i32 = 1;
+const TERMINAL_INPUT_MAX: usize = 1 << 20;
+
+/// What a window asks for: more would only cost the other side memory.
+fn terminal_size(rows: u32, cols: u32) -> R<(u32, u32)> {
+    if (1..=1000).contains(&rows) && (1..=1000).contains(&cols) { Ok((rows, cols)) } else { Err("invalid terminal size".to_owned()) }
+}
+
+#[tauri::command]
+fn session_terminal_open(key: String, rows: u32, cols: u32) -> R<()> {
+    let (rows, cols) = terminal_size(rows, cols)?;
+    with_session(&key, |s| s.open_terminal(TERMINAL_ID, rows, cols))
+}
+
+#[tauri::command]
+fn session_terminal_resize(key: String, rows: u32, cols: u32) -> R<()> {
+    let (rows, cols) = terminal_size(rows, cols)?;
+    with_session(&key, |s| s.resize_terminal(TERMINAL_ID, rows, cols))
+}
+
+/// One message whatever its length: the host takes all of it or none, never the middle of a paste.
+#[tauri::command]
+fn session_terminal_input(key: String, data: String) -> R<()> {
+    if data.len() > TERMINAL_INPUT_MAX {
+        return Err("That is too much text for one paste.".to_owned());
+    }
+    with_session(&key, |s| s.send_terminal_input(TERMINAL_ID, data))
 }
 
 /// The answer to the host's `input-2fa`.
@@ -823,9 +869,9 @@ fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
     cm::switch_permission(id, name.clone(), enabled);
     if let Some(s) = sink::get() {
         s.cm_set_field(id, &name, enabled);
-        // A running file transfer does not check the switch: Files off ends it (as in TetherQS).
-        if name == "file" && !enabled {
-            sink::file_off_closes(&s.cm_clients(), id).into_iter().for_each(cm::close);
+        // A running file transfer or terminal does not check the switch: Files or the keyboard off ends it.
+        if !enabled {
+            sink::off_closes(&s.cm_clients(), id, &name).into_iter().for_each(cm::close);
         }
     }
     Ok(())
@@ -934,6 +980,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_reconnect,
         session_parent,
         session_login,
+        session_admin_login,
+        session_terminal_open,
+        session_terminal_resize,
+        session_terminal_input,
         session_2fa,
         session_trust_key,
         session_mouse,
@@ -1497,11 +1547,17 @@ mod tests {
         assert!(super::main_label("s-0123").is_err());
         assert_eq!(super::conn_type(None), Ok("default"));
         assert_eq!(super::conn_type(Some("file-transfer")), Ok("file-transfer"));
-        assert!(super::conn_type(Some("terminal")).is_err());
+        assert_eq!(super::conn_type(Some("terminal")), Ok("terminal"));
+        assert!(super::conn_type(Some("terminal-admin")).is_err());
         assert!(super::conn_type(Some("port-forward")).is_err());
         assert!(super::check_chat(&"x".repeat(super::CHAT_MAX + 1)).is_err());
         assert!(super::session_login("k".into(), "p".repeat(129), false).unwrap_err().contains("too long"));
         assert!(super::session_2fa("k".into(), "12345x".into()).unwrap_err().contains("6-digit"));
+        let no_name = super::session_admin_login("k".into(), " ".into(), "p".into(), String::new(), false);
+        assert!(no_name.unwrap_err().contains("missing"));
+        assert!(super::session_terminal_open("k".into(), 0, 80).unwrap_err().contains("size"));
+        assert!(super::session_terminal_resize("k".into(), 24, 1001).unwrap_err().contains("size"));
+        assert!(super::session_terminal_input("k".into(), "x".repeat((1 << 20) + 1)).unwrap_err().contains("too much"));
         assert!(super::session_type_text("k".into(), "t".repeat(4097)).unwrap_err().contains("too long"));
         // Characters, not bytes: this one only fails for the missing session.
         assert!(!super::session_type_text("k".into(), "ä".repeat(4096)).unwrap_err().contains("too long"));

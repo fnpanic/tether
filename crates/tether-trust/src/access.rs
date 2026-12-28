@@ -213,6 +213,11 @@ impl AccessList {
         self.scopes.get(self.entry(key)?.s).map(Vec::as_slice)
     }
 
+    /// Whether this key's entry has the terminal right.
+    pub fn terminal_of(&self, key: &VerifyingKey) -> bool {
+        self.entry(key).is_some_and(|e| e.t)
+    }
+
     /// The name of this key's entry; `None`: not listed, or the name cannot be read or shown.
     pub fn name_of(&self, key: &VerifyingKey) -> Option<String> {
         let ct = b64().decode(&self.entry(key)?.n).ok()?;
@@ -365,6 +370,11 @@ impl Access {
         } else {
             Verdict::OutOfArea { name, org }
         }
+    }
+
+    /// Whether this key may open a terminal here: listed for this computer, with that right.
+    pub fn terminal(&self, key: &VerifyingKey) -> bool {
+        matches!(self.verdict(key), Verdict::Valid { .. }) && self.list.as_ref().is_some_and(|l| l.terminal_of(key))
     }
 }
 

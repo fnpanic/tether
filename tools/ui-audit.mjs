@@ -165,7 +165,8 @@ const APPS = {
         const tr = (en, de) => (lang === "de" ? de : en);
         const m = (o) => emitMock("session", "msgbox", { title: "Connection Error", text: "", retry: false, ...o });
         const session = (q = "") => `/${q}#/session/mock?peer=184392571${tr("", "&lang=de")}`;
-        const files = session() + "&conn=file-transfer";
+        const files = session() + "&conn=file-transfer", terminal = session() + "&conn=terminal";
+        const shell = (p) => p.getByTestId("term-account").waitFor({ timeout: CLICK });
         const cm = (q = "") => `/${q}#/cm${tr("", "?lang=de")}`;
         const actions = (p) => btn(p, tr("Remote actions", "Aktionen am entfernten Computer"));
         const pin = (p) => btn(p, tr("Pin toolbar", "Symbolleiste anheften")); // a state that takes longer than the toolbar stays
@@ -186,6 +187,13 @@ const APPS = {
           ["cm-agent", "cm", cm(), { act: async (p) => { await p.locator("button", { hasText: /@/ }).nth(1).click(); await emitMock("cm", "health_agent", { id: 2, action: "install", outcome: "installed" })(p); } }],
           ["cm-none", "cm", cm(), { act: async (p) => { for (const id of [1, 2]) await emitMock("cm", "remove_connection", { id })(p); } }],
           ...[["files", { is_file_transfer: true }], ["camera", { is_view_camera: true }], ["terminal", { is_terminal: true }], ["network", { port_forward: "192.168.100.200:3389" }]].map(([n, c]) => [`cm-${n}`, "cm", cm("?cm=1"), { act: emitMock("cm", "add_connection", { ...qclient(1, { authorized: false, name: LONG }), ...c }) }]),
+          ...["terminal", "terminal-full"].map((n) => [`cm-${n}-open`, "cm", cm(`?cm=${n}`), { act: (p) => p.getByRole("button", { name: "Ben Kurz" }).click() }]),
+          ["terminal", "session", terminal, { act: shell }],
+          ["terminal-paste", "session", terminal, { act: async (p) => { await shell(p); await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "dir\nwhoami\n"); document.querySelector(".xterm-helper-textarea").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: d })); }); await p.getByRole("dialog").waitFor(); } }],
+          ["terminal-full-ask", "session", terminal, { act: async (p) => { await shell(p); await btn(p, tr("Open with full rights", "Mit vollen Rechten öffnen")); await p.getByRole("dialog").waitFor(); } }],
+          ["terminal-full-login", "session", terminal, { act: async (p) => { await shell(p); await emitMock("session", "msgbox", { type: "terminal-admin-login-password", title: "", text: "" })(p); } }],
+          ["terminal-lost", "session", terminal, { act: async (p) => { await shell(p); await m({ type: "error", text: "Reset by the peer" })(p); } }],
+          ["terminal-refused", "session", terminal, { act: async (p) => { await shell(p); await m({ type: "error", title: "Login Error", text: "You may not open a terminal on this computer. Ask your administrator." })(p); } }],
           ["session", "session", session()],
           ["session-keyboard", "session", session(), { act: (p) => btn(p, tr("Keyboard", "Tastatur")) }],
           ["session-options", "session", session(), { act: (p) => btn(p, tr("Session options", "Sitzungsoptionen")) }],

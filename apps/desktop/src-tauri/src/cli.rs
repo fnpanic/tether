@@ -18,6 +18,8 @@ Usage: tether [command]
       --password-stdin              read the password from the first line of stdin
       --password-env <VAR>          read the password from environment variable VAR
       --file-transfer               open file transfer instead of the remote screen
+  --terminal <id> [options]         open a terminal (command line) on <id>, where you and the
+                                    computer are allowed one; options as for --connect
       --view-only                   do not send mouse or keyboard input
       --relay                       accepted for compatibility, no effect
       --fullscreen                  open the session window in full screen
@@ -47,7 +49,7 @@ pub enum Password {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Connect {
     pub peer: String,
-    /// `default` or `file-transfer`.
+    /// `default`, `file-transfer` or `terminal`.
     pub conn: String,
     #[serde(skip)]
     pub password: Option<Password>,
@@ -134,9 +136,9 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
             [_, code] if !code.starts_with("--") => Ok(Cmd::DiagUpload(code.clone())),
             _ => Err("usage: --diag-upload <code>".into()),
         }),
-        "--connect" | "--file-transfer" => Some(parse_connect(args).map(Cmd::Connect)),
-        // RustDesk's: passed on to the core they would open the remote screen instead.
-        "--view-camera" | "--terminal" => Some(Err(format!("{first}: Tether has no camera view and no terminal"))),
+        "--connect" | "--file-transfer" | "--terminal" => Some(parse_connect(args).map(Cmd::Connect)),
+        // RustDesk's: passed on to the core it would open the remote screen instead.
+        "--view-camera" => Some(Err(format!("{first}: Tether has no camera view"))),
         // The core's setter: shows the password in the process list, takes any, always exits 0.
         _ if args.iter().any(|a| a == "--password") => Some(Err("use --set-password: it reads the password from standard input".into())),
         _ => None,
@@ -330,7 +332,7 @@ pub fn decode_forward(hex: &str) -> Result<(Connect, Option<String>), String> {
     let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let c: Connect = serde_json::from_value(v["c"].clone()).map_err(|e| e.to_string())?;
     security::check_peer_id(&c.peer)?;
-    if !matches!(c.conn.as_str(), "default" | "file-transfer") {
+    if !matches!(c.conn.as_str(), "default" | "file-transfer" | "terminal") {
         return Err("unsupported connection type".into());
     }
     let pw = v["pw"].as_str().map(str::to_owned);
@@ -466,6 +468,9 @@ mod tests {
         assert_eq!(c.conn, "file-transfer");
         // Old form: the connection type as the command.
         assert_eq!(connect("--file-transfer 123456789 pw").conn, "file-transfer");
+        let c = connect("--terminal 123456789 --password-stdin");
+        assert_eq!((c.conn.as_str(), &c.password), ("terminal", &Some(Password::Stdin)));
+        assert_eq!(decode_forward(&encode_forward(&c, None)).unwrap().0.conn, "terminal");
     }
 
     #[test]
@@ -485,7 +490,7 @@ mod tests {
             "--password Secret-1234",
             "--no-server --password Secret-1234",
             "--view-camera 123456789",
-            "--terminal 123456789",
+            "--terminal",
         ] {
             assert!(matches!(p(s), Some(Err(_))), "{s} accepted");
         }
@@ -500,7 +505,7 @@ mod tests {
         assert_eq!(p("--diagnostics out.zip"), Some(Ok(Cmd::Diagnostics("out.zip".into()))));
         assert_eq!(p("--set-password"), Some(Ok(Cmd::SetPassword)));
         assert_eq!(p("--diag-upload K7Q2M9XD"), Some(Ok(Cmd::DiagUpload("K7Q2M9XD".into()))));
-        for core in ["--server", "--cm", "--service", "--install-service", "--tray"] {
+        for core in ["--server", "--cm", "--service", "--install-service", "--tray", "--terminal-helper"] {
             assert_eq!(p(core), None, "{core}");
         }
         assert_eq!(p(""), None);
@@ -636,6 +641,7 @@ mod tests {
             u("connect/123456789?password=x"),
             u("connect/123456789/x"),
             u("file-transfer/123456789"),
+            u("terminal/123456789"),
             u("connect/"),
             u("connect/1@2#3"),
         ] {
