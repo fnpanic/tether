@@ -174,7 +174,7 @@ async function closeWindow() {
 }
 /** What a person reads in Settings › Security. */
 async function fingerprint(user) {
-  const v = await until("the fingerprint", async () => call(await openWindow(user), "device_fingerprint"), 180000, 3000);
+  const w = await openWindow(user), v = await until("the fingerprint", () => call(w, "device_fingerprint"), 90000, 1000);
   await closeWindow();
   return v;
 }

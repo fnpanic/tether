@@ -4,7 +4,7 @@
 // technician before anybody is asked, until the first line of its own fingerprint is typed. Each over LAN, WebRTC and the
 // relay. key-change-e2e.mjs has the rest (TetherQS, a session open during the change), vm-service-e2e.mjs the service
 // removed and installed again.
-//   node e2e/vm-key-change-e2e.mjs
+//   node e2e/vm-key-change-e2e.mjs [--only update,logon,users,reinstalled,later]
 // Env: OLD_SETUP (a setup before 1.0), NEW_SETUP and TECH_EXE (its tether.exe), debug builds made with the same keys;
 // RDP as for vm-service-e2e.mjs; the rest and how the VM and the relay are used: see vm-programs.mjs. Takes about 30 minutes.
 import { spawn } from "node:child_process";
@@ -52,13 +52,17 @@ async function type(s, text) {
   await field(s).fill(text);
   await field(s).press("Enter");
 }
-/** The computer shows `now`: the old line is refused, this one lets it in. */
+/** The computer shows `now`: the old line is refused, this one lets it in. The saved password belongs to the old configuration. */
 async function trust(s, what, before, now) {
   await type(s, line(before));
   check(`${what}: the line of the old key is refused`, await until("the refusal", async () => (await says(s)).includes("This does not match the computer that answered.")).then(() => true, () => false));
   await type(s, now.slice(0, 19).toUpperCase());
+  await s.locator("#pw").waitFor({ timeout: 60000 }).catch(() => {});
+  await s.getByRole("checkbox").check();
+  await s.locator("#pw").fill(PW);
+  await s.locator("#pw").press("Enter");
   const got = await until("the picture", () => picture(s), 60000).catch(async (e) => `${e.message} | ${await says(s)}`);
-  check(`${what}: the line it shows lets it in`, /^\d+x\d+/.test(got) && knownKey() === plain(now), got);
+  check(`${what}: the line it shows lets it in, with the password typed`, /^\d+x\d+/.test(got) && knownKey() === plain(now), got);
   await close(T);
 }
 async function secondUser(...a) {
@@ -152,13 +156,19 @@ const PARTS = {
   },
 };
 
+const parts = process.argv.includes("--only") ? process.argv.at(-1).split(",") : Object.keys(PARTS);
 await test(async () => {
   await startRelay();
   await policy(1, {});
   T = await app(TECH_EXE, "tech");
   await noListener();
   await prepareHost();
-  for (const [name, part] of Object.entries(PARTS)) {
+  if (!parts.includes("update")) {
+    V = await installHost();
+    await only("LAN");
+    await getsIn(T, V, "(the technician knows the computer)", { first: true });
+  }
+  for (const [name, part] of Object.entries(PARTS).filter(([n]) => parts.includes(n))) {
     console.log(`--- ${name}`);
     try {
       await part();
