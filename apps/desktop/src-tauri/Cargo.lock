@@ -10006,7 +10006,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.8.0"
+version = "1.0.0"
 dependencies = [
  "base",
  "base64 0.22.1",

@@ -7,11 +7,11 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-### 1.0.0 (in work)
+## [1.0.0] — 2026-12-29
 
 Update the relays first, then Tether Manage, then the apps.
 
-#### Who may connect to which computer
+### Who may connect to which computer
 - An access list, signed in Tether Manage, says which technicians may connect to which groups of computers. The computer
   checks it itself, also in the local network; the relays cannot let anybody in. It comes on top of the password or
   Accept. Off until a list is published: without one nothing changes.
@@ -28,12 +28,12 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
-#### Security fix
+### Security fix
 - When the user had switched **Transfer files** off in a session, a second connection under the same session number undid that for the
   first one: files could be transferred again without Accept. It took a changed technician's program that gets in by password or
   Accept. Fixed on the controlled computer, which needs 1.0 for it.
 
-#### Terminal
+### Terminal
 - A technician can open a command line on a computer with unattended access (Windows service, Mac). Off for everybody: it needs
   the tick **Terminal** in the access list for the person and the policy `permission.terminal` for the computer, in every
   mode of the list, also with the right password or after Accept. TetherQS always refuses.
@@ -46,7 +46,7 @@ Update the relays first, then Tether Manage, then the apps.
   by the other computer do nothing; pasting several lines asks first; Ctrl+Alt+Home leaves the shell for the buttons
   ([docs/advanced.md](docs/advanced.md#terminal)).
 
-#### Changed key of a computer
+### Changed key of a computer
 - Tether remembers the key of every computer you connect to, from its first answer on. If another key answers under the same ID, it stops before it sends
   a password, in a new session, a file transfer and a reconnect. There is no "connect anyway": type the first line of the
   fingerprint that the computer itself shows (Tether: Settings > Security, TetherQS: Help). The first connection to a computer
@@ -59,7 +59,7 @@ Update the relays first, then Tether Manage, then the apps.
 - With `HOST_KEYS=enforce` on the relays fewer computers change their key unnoticed. If your apps have 0.7.2 or newer for four
   weeks, switch before the technicians get 1.0 ([docs/deployment.md](docs/deployment.md#changed-device-keys-host_keys)).
 
-#### Policy
+### Policy
 - A typing error in one rule of a Windows or Mac machine policy (a wrong `state`) no longer switches the whole machine
   policy off. That rule is left out and the log names it.
 - Tether and TetherQS apply a policy also when a newer Tether Manage added a field they do not know, and the log names
@@ -70,13 +70,13 @@ Update the relays first, then Tether Manage, then the apps.
 - Tether applies a newer policy also when it cannot store it, for example on a full disk, as TetherQS did already. Before,
   it kept the old one. Both store it as soon as there is room again.
 
-#### Releases
+### Releases
 - `scripts/release.sh` is the way into `dist/`: it writes down version, source commit and SHA-256 of the six files, scans
   them and copies them only when all passed. A flagged file is scanned again later, the same bytes; a second build of the
   same source is refused ([docs/release-checks.md](docs/release-checks.md#malware-scanners)).
 - `node scripts/release-files.mjs version <x.y.z>` sets the version in all 14 places, and the check on GitHub compares all.
 
-#### Upstream RustDesk 1.5.5
+### Upstream RustDesk 1.5.5
 The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes stays: [docs/upstream.md](docs/upstream.md).
 - The controlled computer waits up to 10 seconds for the last message to arrive, so the reason for a disconnect, also
   by the access list, gets through on slow connections; the session itself ends at once.
@@ -98,12 +98,12 @@ Not checked yet: the Mac, the release files themselves and their malware scans, 
 the silent installation and the prompts of a signed-in administrator. The last two are missing because Microsoft Defender in the VM took
 the test setup for malware (`Bearfoos.A!ml`).
 
-#### Source code
+### Source code
 - The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
 - The files Tether adds to the RustDesk core and relay are normal source in `patches/<name>/` instead of parts of the
   `.patch` files. `scripts/make-patches.sh` finds new ones by itself ([docs/upstream.md](docs/upstream.md)).
 
-#### Two monitors at once
+### Two monitors at once
 - A remote computer with several monitors: a new button in the session toolbar shows another monitor in a second window.
   Both windows are live, take mouse and keyboard and belong to the same session: one password, one Accept, one log entry.
   Closing the second one ends only its picture, closing the first one the session.
@@ -115,7 +115,7 @@ the test setup for malware (`Bearfoos.A!ml`).
 - Two people signed in on the remote computer: after a lost connection the second window sometimes stayed without a picture, and a
   single window sometimes went back to the first monitor. Fixed in the technician's Tether.
 
-#### Session notes and the monthly report
+### Session notes and the monthly report
 - Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: the sessions of a month with time, technician, ticket number,
   outcome, note and duration, for one customer or all, with CSV export. A red line and the file name say when a relay lacks
   records of the month; what a computer could not report to any relay is not known.
@@ -130,14 +130,14 @@ the test setup for malware (`Bearfoos.A!ml`).
 - Tether, Advanced mode: **Note…** at your own sessions in a computer's organisation log adds a forgotten note or replaces one
   ([docs/management.md](docs/management.md#notes-after-a-session)).
 
-#### Invitation links
+### Invitation links
 - Choosing how long an invitation is valid no longer creates one at once.
 
-### 0.8.0 (2026-12-27)
+## [0.8.0] — 2026-12-27
 
 Update the relays first, then Tether Manage, then the apps.
 
-#### Policy and passwords
+### Policy and passwords
 - Tether and TetherQS ask every relay for the policy and the server key list; the newest signed one counts. A relay that
   is down or has an older version no longer holds back a change.
 - When no relay answers, the check is repeated after a few seconds and then at growing intervals, so a computer that
@@ -145,7 +145,7 @@ Update the relays first, then Tether Manage, then the apps.
 - The one-time password also changes when the last remote session ends. A password read on the screen during a session
   does not work afterwards; a dropped session still comes back by itself.
 
-#### German and accessibility
+### German and accessibility
 - The whole technician app is in German and English: home, host list, Settings, updates, health, recordings, tray
   menu, file dialogs, notifications, the administrator prompt and the Mac menu bar. It follows the system;
   Settings > Appearance > **Language** changes it for this user. Dates and numbers follow the language.
@@ -154,7 +154,7 @@ Update the relays first, then Tether Manage, then the apps.
 - ID suggestions work with the arrow keys and Enter; the menu of a recent device closes with Escape.
 - Error messages in the main window no longer start with an internal word such as "busy:".
 
-#### Sessions
+### Sessions
 - **Session options** in the toolbar switch sound, clipboard and file copy and paste during a session, and show the
   remote pointer. A view-only session always shows it.
 - **Block remote mouse and keyboard** for Windows PCs with Tether installed. Off until the PC allows it in
@@ -165,13 +165,13 @@ Update the relays first, then Tether Manage, then the apps.
 - `--view-camera` and `--terminal` are refused with a message. Hosts always refuse TCP tunnels;
   `permission.tunnel` only affects versions before 0.8.0.
 
-#### TetherQS
+### TetherQS
 - After a restart the technician started, TetherQS can open once more with the same ID and a new password, if the
   customer switches on "Open TetherQS again after the restart" (Windows). No start entry stays behind.
 - The switch "Block my mouse and keyboard" is gone; it had no effect there.
 - Links stay readable with any brand colour.
 
-#### Company networks
+### Company networks
 - Proxies that want a Windows sign-in (Negotiate, NTLM) work with the Windows account. No password is asked for or
   stored. If a sign-in is missing and not possible, Tether and TetherQS say so.
 - Of several proxies in the settings or a PAC file, the first one that works is used.
@@ -179,7 +179,7 @@ Update the relays first, then Tether Manage, then the apps.
 - User name and password in a proxy address may be percent-encoded.
 - After a change to a network with an inspecting proxy, the system's certificate check is used without a restart.
 
-#### Tether Manage
+### Tether Manage
 - The released apps trust two admin keys, the one in use and a second one kept offline. When the first is lost or stolen,
   policies and releases can be signed with the second.
 - Devices: assign all devices shown to a group in one step, filter by update state, and remove assignments of devices
@@ -195,7 +195,7 @@ Update the relays first, then Tether Manage, then the apps.
 - Team activity shows "admin (signer not named)" for changes signed with the admin key alone.
 - One author can have at most 3 open proposals of each kind. The record of a removed proposal names its author.
 
-#### Tether Manage as a service (optional)
+### Tether Manage as a service (optional)
 - Tether Manage can also run on a small Linux server of your own, for several people in a browser
   ([docs/manage-service.md](docs/manage-service.md)). It holds no signing keys: policies, team documents and releases
   from it are proposals that a key holder signs with Tether Manage on a PC.
@@ -212,7 +212,7 @@ Update the relays first, then Tether Manage, then the apps.
 - One person can make at most 300 changes, exports and opened support files an hour in the service, so nobody can push
   older days out of its log.
 
-#### Relay and operation
+### Relay and operation
 - Optional TLS on port 80 for networks that block 443 (`TLS_PORT_80=on` in `install.sh`, off by default).
 - Install and update restart the HTTPS front end at once. The connection tracking limit also holds after a reboot.
 - A relay ends the connection of a client that stops reading its answer.
