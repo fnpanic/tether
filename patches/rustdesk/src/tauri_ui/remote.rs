@@ -515,6 +515,13 @@ fn terminal_payload(response: TerminalResponse, waits: &AtomicUsize) -> Option<V
 mod tests {
     use super::*;
 
+    /// Waits for a session's thread. It asks a service in this process, which another test may be, for its
+    /// settings and stores them again: a test that connects holds `server::SETTINGS_TESTS` until here.
+    fn ended(s: Session<TauriHandler>) {
+        let thread = s.thread.lock().unwrap().take();
+        thread.unwrap().join().unwrap();
+    }
+
     #[test]
     fn terminal_output_fills_no_memory() {
         let data = |data: Vec<u8>, compressed| {
@@ -546,16 +553,19 @@ mod tests {
 
     #[test]
     fn a_reconnect_starts_with_everything_allowed() {
+        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         // Nothing listens there; only the state set before connecting counts.
         let s = new_session("reconnect-test", "127.0.0.1:1", "", "default", false);
         let flags = [&s.server_keyboard_enabled, &s.server_file_transfer_enabled, &s.server_clipboard_enabled];
         flags.iter().for_each(|f| *f.write().unwrap() = false);
         s.reconnect(false);
         assert!(flags.iter().all(|f| *f.read().unwrap()));
+        ended(s);
     }
 
     #[test]
     fn a_terminal_from_a_session_has_its_number_and_keeps_no_shell() {
+        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let peer = "127.0.0.1:2";
         let lc = |key: &str| crate::ui::session(key).unwrap().lc.clone();
         let start = |key: &str, conn: &str| crate::ui::session_start(key, peer, "", conn, false, None, None);
@@ -574,7 +584,9 @@ mod tests {
             assert!(m.login_request().has_terminal() && m.login_request().terminal().service_id.is_empty());
         }
         for key in ["term-main", "term-user", "term-admin"] {
+            let s = crate::ui::session(key).unwrap();
             crate::ui::session_close(key);
+            ended(s);
         }
         hbb_common::config::PeerConfig::remove(peer);
     }
@@ -640,9 +652,12 @@ mod tests {
 
     #[test]
     fn a_reloaded_window_hands_over_its_windows_session() {
+        let _guard = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         crate::ui::session_start("reload-test", "127.0.0.1:1", "", "default", false, None, Some(3));
-        let chosen = crate::ui::session("reload-test").unwrap().lc.read().unwrap().selected_windows_session_id;
+        let s = crate::ui::session("reload-test").unwrap();
+        let chosen = s.lc.read().unwrap().selected_windows_session_id;
         crate::ui::session_close("reload-test");
+        ended(s);
         assert_eq!(chosen, Some(3));
     }
 }

@@ -86,7 +86,7 @@ index 8bdd01f..b7259b4 100644
      let mut output = Vec::new();
      decoder
 diff --git a/src/config.rs b/src/config.rs
-index 3a84920..53e40d7 100644
+index 3a84920..da15dcd 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -60,6 +60,24 @@ lazy_static::lazy_static! {
@@ -248,7 +248,37 @@ index 3a84920..53e40d7 100644
  fn keep_encrypted_storage_if_plaintext_unchanged(plain: &str, stored: &str) -> String {
      let (stored_plain, encrypted, _) = decrypt_str_or_original(stored, PASSWORD_ENC_VERSION);
      if encrypted && stored_plain == plain {
-@@ -906,6 +1026,12 @@ impl Config {
+@@ -744,7 +864,28 @@ pub fn store_path<T: serde::Serialize>(path: PathBuf, cfg: T) -> crate::ResultTy
+     }
+     #[cfg(windows)]
+     {
+-        Ok(confy::store_path(path, cfg)?)
++        // Tether: Windows refuses to replace a file that another thread or program (a second store, a
++        // reader, a virus scanner) has open at that moment. confy gave up: the setting was lost and its
++        // temporary file stayed.
++        if let Some(dir) = path.parent() {
++            fs::create_dir_all(dir)?;
++        }
++        let tmp = path.with_extension(format!("{}_{:?}", std::process::id(), std::thread::current().id()));
++        let mut stored = fs::write(&tmp, toml::to_string_pretty(&cfg)?);
++        if stored.is_ok() {
++            stored = fs::rename(&tmp, &path);
++            for _ in 0..20 {
++                if !matches!(&stored, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied) {
++                    break;
++                }
++                std::thread::sleep(Duration::from_millis(10));
++                stored = fs::rename(&tmp, &path);
++            }
++        }
++        if stored.is_err() {
++            fs::remove_file(&tmp).ok();
++        }
++        Ok(stored?)
+     }
+ }
+ 
+@@ -906,6 +1047,12 @@ impl Config {
          (self.id.is_empty() && self.enc_id.is_empty()) || self.key_pair.0.is_empty()
      }
  
@@ -261,7 +291,7 @@ index 3a84920..53e40d7 100644
      /// Get the user's home directory for configuration purposes.
      ///
      /// # Security Note
-@@ -1006,9 +1132,12 @@ impl Config {
+@@ -1006,9 +1153,12 @@ impl Config {
              // \\ServerName\pipe\PipeName
              // where ServerName is either the name of a remote computer or a period, to specify the local computer.
              // https://docs.microsoft.com/en-us/windows/win32/ipc/pipe-names
@@ -275,7 +305,7 @@ index 3a84920..53e40d7 100644
                  postfix
              )
          }
-@@ -1115,7 +1244,7 @@ impl Config {
+@@ -1115,7 +1265,7 @@ impl Config {
                  return ss;
              }
          }
@@ -284,7 +314,7 @@ index 3a84920..53e40d7 100644
      }
  
      pub fn reset_online() {
-@@ -1216,12 +1345,8 @@ impl Config {
+@@ -1216,12 +1366,8 @@ impl Config {
  
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          {
@@ -298,7 +328,7 @@ index 3a84920..53e40d7 100644
                  log::info!("Generated id {}", id);
                  Some(id.to_string())
              } else {
-@@ -1230,6 +1355,90 @@ impl Config {
+@@ -1230,6 +1376,90 @@ impl Config {
          }
      }
  
@@ -389,7 +419,7 @@ index 3a84920..53e40d7 100644
      pub fn get_auto_password(length: usize) -> String {
          Self::get_auto_password_with_chars(length, CHARS)
      }
-@@ -1774,10 +1983,10 @@ impl Config {
+@@ -1774,10 +2004,10 @@ impl Config {
          *lock = cfg;
          lock.store();
          // Drop CONFIG lock before acquiring KEY_PAIR lock to avoid potential deadlock.
@@ -402,7 +432,7 @@ index 3a84920..53e40d7 100644
          Self::invalidate_key_pair_cache_if_changed(&new_key_pair);
          true
      }
-@@ -1787,7 +1996,7 @@ impl Config {
+@@ -1787,7 +2017,7 @@ impl Config {
      /// If we use Some with an empty key_pair, get_key_pair() would always return
      /// the empty key_pair from cache without regenerating.
      /// By clearing the cache, get_key_pair() will reload and regenerate if needed.
@@ -411,7 +441,7 @@ index 3a84920..53e40d7 100644
      fn invalidate_key_pair_cache_if_changed(new_key_pair: &KeyPair) {
          let mut key_pair_cache = KEY_PAIR.lock().unwrap();
          if let Some(cached) = key_pair_cache.as_ref() {
-@@ -1798,6 +2007,26 @@ impl Config {
+@@ -1798,6 +2028,26 @@ impl Config {
          }
      }
  
@@ -438,7 +468,7 @@ index 3a84920..53e40d7 100644
      fn with_extension(path: PathBuf) -> PathBuf {
          let ext = path.extension();
          if let Some(ext) = ext {
-@@ -1866,8 +2095,8 @@ impl PeerConfig {
+@@ -1866,8 +2116,8 @@ impl PeerConfig {
          }
          let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
          // A stale settings snapshot must not overwrite a newly issued credential.
@@ -449,7 +479,7 @@ index 3a84920..53e40d7 100644
              Err(err) => {
                  crate::throttled_log!(
                      CONFIG_STORE_LOG_INTERVAL,
-@@ -1903,11 +2132,44 @@ impl PeerConfig {
+@@ -1903,11 +2153,44 @@ impl PeerConfig {
          store_path(Self::path(id), config)
      }
  
@@ -494,7 +524,7 @@ index 3a84920..53e40d7 100644
      fn path(id: &str) -> PathBuf {
          //If the id contains invalid chars, encode it
          let forbidden_paths = Regex::new(r".*[<>:/\\|\?\*].*");
-@@ -2065,7 +2327,7 @@ impl PeerConfig {
+@@ -2065,7 +2348,7 @@ impl PeerConfig {
              .map(|(id, t, p)| {
                  let c = PeerConfig::load(&id);
                  if c.info.platform.is_empty() {
@@ -503,10 +533,37 @@ index 3a84920..53e40d7 100644
                  }
                  (id.clone(), t.clone(), c)
              })
-@@ -3090,6 +3352,63 @@ impl Status {
+@@ -3090,6 +3373,90 @@ impl Status {
  mod tests {
      use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
  
++    // Tether: a file that another program has open for a moment is stored all the same.
++    #[test]
++    #[cfg(windows)]
++    fn tether_a_store_waits_for_other_users_of_the_file() {
++        use std::os::windows::fs::OpenOptionsExt;
++        let dir = std::env::temp_dir().join(format!("tether-store-{}", std::process::id()));
++        let file = dir.join("t.toml");
++        let store = |nat_type| store_path(file.clone(), Config2 { nat_type, ..Default::default() });
++        store(1).unwrap();
++        let open = || fs::OpenOptions::new().read(true).share_mode(3).open(&file).unwrap();
++        let held = open();
++        let release = std::thread::spawn(move || {
++            std::thread::sleep(Duration::from_millis(50));
++            drop(held);
++        });
++        let waited = store(2).is_ok();
++        release.join().unwrap();
++        let read = load_path::<Config2>(file.clone()).nat_type;
++        // For good in use: an error, and no temporary file stays.
++        let held = open();
++        let refused = store(3).is_err();
++        drop(held);
++        let files = fs::read_dir(&dir).unwrap().count();
++        fs::remove_dir_all(&dir).ok();
++        assert_eq!((waited, read, refused, files), (true, 2, true, 1));
++    }
++
 +    // Tether: TetherQS's id (salted) differs from the technician app's (plain) on the same machine.
 +    #[test]
 +    fn tether_salted_auto_id() {
@@ -567,7 +624,7 @@ index 3a84920..53e40d7 100644
      static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
  
      struct ConfigStateTestGuard {
-@@ -3334,6 +3653,35 @@ mod tests {
+@@ -3334,6 +3701,35 @@ mod tests {
          });
      }
  
@@ -603,7 +660,7 @@ index 3a84920..53e40d7 100644
      #[test]
      fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
          let mut cfg = Config::default();
-@@ -3756,6 +4104,64 @@ mod tests {
+@@ -3756,6 +4152,64 @@ mod tests {
          );
      }
  

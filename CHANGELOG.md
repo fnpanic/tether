@@ -78,6 +78,8 @@ The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes s
   the same program (installed app).
 - File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
 - Nothing new is on by itself: camera, privacy mode and TCP tunnels stay refused, a terminal without right and policy too.
+- Windows: a setting is no longer lost when another program (a virus scanner, a second part of Tether) has the settings
+  file open at the moment of saving. No temporary files stay behind then.
 
 Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
 (372; `protected_directory_enforces_creator_permissions` failed there: the test could not remove its own folder, fixed since); `disconnect-e2e`, `connect-once-e2e`,
