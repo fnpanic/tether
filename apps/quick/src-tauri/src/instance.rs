@@ -2,6 +2,8 @@
 //! own TetherQS: own pipe names (`IPC_SCOPE`), own ID, one running copy per user
 //! (docs/quick-support.md "Several users on one PC").
 
+use std::time::{Duration, Instant};
+
 use hbb_common::config::{Config, APP_NAME, IPC_SCOPE, IPC_SCOPE_ARG};
 
 use crate::{agent_elevated::win::user_sid, lang::both};
@@ -51,14 +53,46 @@ fn claim(name: &str) -> bool {
     }
 }
 
+/// Asks until `ready` or for `limit`; whether it got ready.
+fn until(limit: Duration, mut ready: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + limit;
+    loop {
+        if ready() {
+            return true;
+        }
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The hidden window of tauri-plugin-single-instance in this Windows session: a start from now on is
+/// passed on to its process. The names are the plugin's, from `identifier` in tauri.conf.json.
+fn window_open() -> bool {
+    use windows_sys::{w, Win32::UI::WindowsAndMessaging::FindWindowW};
+    unsafe { !FindWindowW(w!("net.tether.quick-sic"), w!("net.tether.quick-siw")).is_null() }
+}
+
 /// The window's process, before the core starts. False: this user's TetherQS already runs in another
 /// Windows session, and the user was told. `relaunch`: after an update or for admin access, see
 /// [`moves`]. The second value: the ID it moved away from.
 pub fn start(relaunch: bool) -> (bool, Option<String>) {
     let app = APP_NAME.read().unwrap().clone();
     let user = IPC_SCOPE.read().unwrap().clone();
-    let first_here = claim(&format!(r"Local\{app}"));
-    if !claim(&format!(r"Global\{app}-user-{user}")) {
+    let (here, of_user) = (format!(r"Local\{app}"), format!(r"Global\{app}-user-{user}"));
+    // Started twice at once: this one waits until the other has the window the single-instance plugin
+    // looks for. Else the plugin could end the one that holds these names and keep this one, without them.
+    // shortcut: when the other hangs before its window, this one goes on without the names, as before.
+    let mut first_here = claim(&here);
+    if !first_here {
+        until(Duration::from_secs(20), || {
+            first_here = claim(&here); // it ended meanwhile
+            first_here || window_open()
+        });
+    }
+    // One that is just ending gives its names back one after the other.
+    if !claim(&of_user) && !(first_here && until(Duration::from_secs(1), || claim(&of_user))) {
         // In this session: the single-instance plugin shows the window that is open.
         if first_here {
             crate::message_box(&both!(
@@ -72,6 +106,9 @@ pub fn start(relaunch: bool) -> (bool, Option<String>) {
     // shortcut: a 0.7.0 or older running for the other user is not seen, until it has updated.
     let taken = !claim(&format!(r"Global\{app}-id-{}", Config::get_id()));
     let old = moves(relaunch, taken).then(|| Config::separate_auto_id(taken)).flatten();
+    if old.is_some() {
+        claim(&format!(r"Global\{app}-id-{}", Config::get_id())); // the new one is this user's now
+    }
     if relaunch && old.is_some() {
         let id = Config::get_id();
         // Beside the start: the new ID must also work when nobody is there to close the message.
@@ -112,6 +149,27 @@ mod tests {
         // Both stored the shared one: the second to start moves, the first keeps it.
         assert_eq!(Config::separated_id(&shared, &[shared.clone()], &mac, user_salt(SALT, b)), Some(id(b).to_string()));
         assert_eq!(Config::separated_id(&shared, &[], &mac, user_salt(SALT, a)), None);
+    }
+
+    /// The second of two starts at once takes the name over only when the first one gives it back.
+    #[test]
+    fn a_name_is_free_again_when_its_owner_ends() {
+        let name = format!(r"Local\tether-test-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let owner = unsafe { windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) } as isize;
+        assert!(!until(Duration::from_millis(120), || claim(&name)));
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(owner as _) };
+        });
+        assert!(until(Duration::from_secs(5), || claim(&name)));
+        ends.join().unwrap();
+    }
+
+    /// `window_open` looks for the names the plugin makes from the identifier.
+    #[test]
+    fn the_window_has_the_name_of_the_identifier() {
+        assert!(include_str!("../tauri.conf.json").contains("\"identifier\": \"net.tether.quick\""));
     }
 
     #[test]

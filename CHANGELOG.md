@@ -32,6 +32,9 @@ Update the relays first, then Tether Manage, then the apps.
 - When the user had switched **Transfer files** off in a session, a second connection under the same session number undid that for the
   first one: files could be transferred again without Accept. It took a changed technician's program that gets in by password or
   Accept. Fixed on the controlled computer, which needs 1.0 for it.
+- TetherQS started twice at once (a quick second double-click) could stay open without the reservation of its ID. If a second
+  Windows user of the same PC then started TetherQS with the same stored ID (both from 0.7.0 or older), both kept it, and a session
+  could reach the wrong one of the two. The second start now waits for the first and hands over to it.
 
 ### Terminal
 - A technician can open a command line on a computer with unattended access (Windows service, Mac). Off for everybody: it needs

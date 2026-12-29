@@ -177,6 +177,8 @@ second user's TetherQS found the first one's pipe and closed.
   starts first keeps it and the other moves to an own ID, with the log line above. When that happens in
   the restart after an update or for admin access, a message also tells the customer the new ID. Update every
   user's copy: a TetherQS 0.7.0 or older that is running is not seen by this check.
+- Started twice at once, the second start waits until the first one has its window, so the one that stays is the one that
+  holds the ID (`tools/vm/vm-double-start.ps1` checks it).
 - One TetherQS per user: a second start in the same Windows session shows the open window. In
   another session of the same user a message says that it already runs there.
 - macOS: two users of one Mac still get the same ID, so only one of them should run TetherQS at a time.
