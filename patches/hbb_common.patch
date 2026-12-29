@@ -86,7 +86,7 @@ index 8bdd01f..b7259b4 100644
      let mut output = Vec::new();
      decoder
 diff --git a/src/config.rs b/src/config.rs
-index 3a84920..da15dcd 100644
+index 3a84920..ab04c0a 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -60,6 +60,24 @@ lazy_static::lazy_static! {
@@ -254,8 +254,8 @@ index 3a84920..da15dcd 100644
      {
 -        Ok(confy::store_path(path, cfg)?)
 +        // Tether: Windows refuses to replace a file that another thread or program (a second store, a
-+        // reader, a virus scanner) has open at that moment. confy gave up: the setting was lost and its
-+        // temporary file stayed.
++        // reader, a virus scanner) has open at that moment (error 5), or while one has the new file open (32).
++        // confy gave up: the setting was lost and its temporary file stayed.
 +        if let Some(dir) = path.parent() {
 +            fs::create_dir_all(dir)?;
 +        }
@@ -264,7 +264,7 @@ index 3a84920..da15dcd 100644
 +        if stored.is_ok() {
 +            stored = fs::rename(&tmp, &path);
 +            for _ in 0..20 {
-+                if !matches!(&stored, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied) {
++                if !matches!(&stored, Err(e) if matches!(e.raw_os_error(), Some(5 | 32))) {
 +                    break;
 +                }
 +                std::thread::sleep(Duration::from_millis(10));
@@ -533,7 +533,7 @@ index 3a84920..da15dcd 100644
                  }
                  (id.clone(), t.clone(), c)
              })
-@@ -3090,6 +3373,90 @@ impl Status {
+@@ -3090,6 +3373,95 @@ impl Status {
  mod tests {
      use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
  
@@ -546,22 +546,27 @@ index 3a84920..da15dcd 100644
 +        let file = dir.join("t.toml");
 +        let store = |nat_type| store_path(file.clone(), Config2 { nat_type, ..Default::default() });
 +        store(1).unwrap();
-+        let open = || fs::OpenOptions::new().read(true).share_mode(3).open(&file).unwrap();
-+        let held = open();
-+        let release = std::thread::spawn(move || {
-+            std::thread::sleep(Duration::from_millis(50));
-+            drop(held);
++        // The file itself, and the new one that takes its place: Windows gives them different errors (5 and 32).
++        let tmp = file.with_extension(format!("{}_{:?}", std::process::id(), std::thread::current().id()));
++        let open = |f| fs::OpenOptions::new().read(true).share_mode(3).open(f).unwrap();
++        let waited = [(2, &file), (3, &tmp)].map(|(nat_type, f)| {
++            fs::write(&tmp, "").unwrap();
++            let held = open(f);
++            let release = std::thread::spawn(move || {
++                std::thread::sleep(Duration::from_millis(50));
++                drop(held);
++            });
++            let stored = store(nat_type).is_ok();
++            release.join().unwrap();
++            stored && load_path::<Config2>(file.clone()).nat_type == nat_type
 +        });
-+        let waited = store(2).is_ok();
-+        release.join().unwrap();
-+        let read = load_path::<Config2>(file.clone()).nat_type;
 +        // For good in use: an error, and no temporary file stays.
-+        let held = open();
-+        let refused = store(3).is_err();
++        let held = open(&file);
++        let refused = store(4).is_err();
 +        drop(held);
 +        let files = fs::read_dir(&dir).unwrap().count();
 +        fs::remove_dir_all(&dir).ok();
-+        assert_eq!((waited, read, refused, files), (true, 2, true, 1));
++        assert_eq!((waited, refused, files), ([true, true], true, 1));
 +    }
 +
 +    // Tether: TetherQS's id (salted) differs from the technician app's (plain) on the same machine.
@@ -624,7 +629,7 @@ index 3a84920..da15dcd 100644
      static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
  
      struct ConfigStateTestGuard {
-@@ -3334,6 +3701,35 @@ mod tests {
+@@ -3334,6 +3706,35 @@ mod tests {
          });
      }
  
@@ -660,7 +665,7 @@ index 3a84920..da15dcd 100644
      #[test]
      fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
          let mut cfg = Config::default();
-@@ -3756,6 +4152,64 @@ mod tests {
+@@ -3756,6 +4157,64 @@ mod tests {
          );
      }
  
