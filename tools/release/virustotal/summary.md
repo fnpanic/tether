@@ -72,3 +72,9 @@
 | 2026-12-27 05:55 | Tether_0.7.2_universal.app.tar.gz | `47542954f71a5b76` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
 | 2026-12-27 05:57 | TetherQS-0.7.2-universal.zip | `3d052b9cdeb042e1` | CLEAN | 0 malicious, 0 suspicious, 66 undetected | - |
 | 2026-12-27 05:57 | tether.exe | `18e245b3136cd1bd` | ERROR | 0 malicious, 0 suspicious, 0 undetected | - |
+| 2026-12-29 14:52 | Tether_1.0.0_x64-setup.exe | `32f94bca24fd8a79` | CLEAN | 0 malicious, 0 suspicious, 66 undetected | - |
+| 2026-12-29 14:56 | TetherQS-1.0.0.exe | `4cbad5ab9341b35c` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: malicious.moderate.ml.score |
+| 2026-12-29 14:57 | Tether Manage 1.0.0.exe | `d90da11071a27e42` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: suspicious.low.ml.score |
+| 2026-12-29 14:59 | Tether_1.0.0_universal.dmg | `a122fef4fce2019d` | CLEAN | 0 malicious, 0 suspicious, 61 undetected | - |
+| 2026-12-29 15:01 | Tether_1.0.0_universal.app.tar.gz | `a5e9729fc8c3c9a2` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
+| 2026-12-29 15:03 | TetherQS-1.0.0-universal.zip | `dba505b08be3706b` | CLEAN | 0 malicious, 0 suspicious, 56 undetected | - |

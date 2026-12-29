@@ -1,2 +1,8 @@
 # Every build of a release that scripts/release.sh was given: version, commit, SHA-256, file.
 # Written by the script. A second build of a version needs changed source (docs/release-checks.md).
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  32f94bca24fd8a7995f1e209ae0d277914292671bfa8a61e04fe2be1919b1660  Tether_1.0.0_x64-setup.exe
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  4cbad5ab9341b35c94a07e54444ce7cf65e824ba6394b6c5fc56a5863ac89fa3  TetherQS-1.0.0.exe
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  d90da11071a27e420d5874a4ae663432fc57ccdc52410e37bfcfe7d8635af02e  Tether Manage 1.0.0.exe
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  a122fef4fce2019daf84e772233b7d408eff6186976238fb7a9a5c452a888b02  Tether_1.0.0_universal.dmg
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  a5e9729fc8c3c9a232d59193c4d0d666e3d5db08bf8b2ed47d8d534ce4a6e801  Tether_1.0.0_universal.app.tar.gz
+1.0.0  f902527dce975f25cb3a0752e78f48a83ac588c9  dba505b08be3706b5cc5accee7f22b55ea842742db2558f77b4ca001f106a5f3  TetherQS-1.0.0-universal.zip
