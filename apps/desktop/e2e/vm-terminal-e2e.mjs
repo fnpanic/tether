@@ -141,7 +141,7 @@ async function recorded(what, account, person = "Anna Berg") {
 
 const RUN = {
   async switches() {
-    for (const [what, right, allowed, words] of [["neither switch", false, false, RIGHT], ["only the policy", false, true, RIGHT], ["only the person's right", true, false, REFUSED]]) {
+    for (const [what, right, allowed, words] of [["neither switch", false, false, REFUSED], ["only the policy", false, true, RIGHT], ["only the person's right", true, false, REFUSED]]) {
       // The first round is a computer without any list: nothing was ever published.
       if (right || allowed) await allow(right, allowed);
       const p = await open(T, V, "terminal"), said = await answer(p);
