@@ -1053,24 +1053,24 @@ its own capture and encoder on the remote computer. A still monitor sends almost
 - Statistics describe the first window's picture. Only "Bitrate" can be either monitor's: the host keeps one number.
 
 Measured on 2026-12-28 with `vm-two-monitors-e2e.mjs`: the installed Windows service in the test VM, its second user signed
-in by Remote Desktop with two monitors (1280x800 and 1024x768), software encoder. Five runs, lowest and highest value; CPU
+in by Remote Desktop with two monitors (1280x800 and 1024x768), software encoder. Seven runs, lowest and highest value; CPU
 in percent of one core, which varies a lot from run to run.
 
 | Picture | Monitors | Pictures/s each | Median age | CPU host | CPU technician |
 |---|---|---|---|---|---|
-| Small motion | 1 | 16 to 26 | 14 to 16 ms | 1 to 5 | 87 to 118 |
-| Small motion | 2 | 14 to 16 | 17 to 95 ms | 2 to 11 | 104 to 158 |
-| Scrolling text | 1 | 20 to 32 | 24 to 48 ms | 6 to 61 | 16 to 59 |
-| Scrolling text | 2 | 16 to 29 | 30 to 50 ms | 67 to 134 | 43 to 81 |
+| Small motion | 1 | 13 to 31 | 14 to 16 ms | 1 to 9 | 62 to 136 |
+| Small motion | 2 | 14 to 20 | 16 to 95 ms | 2 to 11 | 104 to 170 |
+| Scrolling text | 1 | 20 to 32 | 23 to 48 ms | 4 to 61 | 16 to 59 |
+| Scrolling text | 2 | 16 to 29 | 28 to 50 ms | 64 to 134 | 43 to 81 |
 
-- A line of 2 Mbit/s (1.8 to 1.9 measured) with 50 ms delay, scrolling text, seven runs: with two monitors the age of the
+- A line of 2 Mbit/s (1.8 to 1.9 measured) with 50 ms delay, scrolling text, nine runs: with two monitors the age of the
   pictures is below 500 ms again after 4 to 11 s, with one after 3 to 6 s. After that the median is 187 to 491 ms with two and
   24 to 38 ms with one; waves up to about 700 ms remain. Dividing the lower limit by the number of monitors was tried and
   left out: 237 to 573 ms, no gain.
 - About 0.7 Mbit/s is too little for two moving monitors: about 1 picture/s, 5 to 6 s old (one monitor: about 2 s).
 - Opening and closing the second window leaves a gap of 0.1 to 0.3 s in the first picture, once 0.4 s. At the first opening after
   Tether's start it was up to 0.5 s, and the technician's decoder nearly always fell 25 pictures behind for about a second. A monitor that is plugged in or unplugged on the remote computer
-  stops the first picture for about 2.2 s, a changed resolution for up to 0.7 s.
+  stops the first picture for about 2 s in most runs, a changed resolution for up to 0.7 s.
 
 Not measured: two physical monitors, hardware encoders, Macs.
 
