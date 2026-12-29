@@ -76,7 +76,8 @@ function Sum($s) { if (-not $s) { return '' }; -join ([Security.Cryptography.SHA
 function Read-Config($profile) {
   $c = "$profile\AppData\Roaming\Tether\config"
   $a = [string](Get-Content "$c\Tether.toml" -Raw -ErrorAction SilentlyContinue); $b = [string](Get-Content "$c\Tether2.toml" -Raw -ErrorAction SilentlyContinue)
-  function Val($t, $k) { if ($t -match "(?m)^'?""?$k""?'?\s*=\s*['""](.+)['""]\s*$") { $Matches[1] } }
+  # The same value may be written "{\"a\":1}" or '{"a":1}': 1.0 writes the first, older versions the second.
+  function Val($t, $k) { if ($t -match "(?m)^'?""?$k""?'?\s*=\s*['""](.+)['""]\s*$") { $Matches[1] -replace '\\(.)', '$1' } }
   $key = if ($a -match '(?s)key_pair\s*=\s*\[(.*?)\]\s*,?\s*\]') { ([regex]::Matches($Matches[1], '\d+') | ForEach-Object Value) -join ' ' }
   @{ there = [bool]$a; key = Sum $key; password = Sum (Val $a 'password'); salt = Sum (Val $a 'salt'); tfa = Sum (Val $b '2fa'); bot = Sum (Val $b 'bot'); uuid = Sum (Val $b 'tether-install-uuid'); trusted = [bool]($b -match 'trusted_devices') }
 }
