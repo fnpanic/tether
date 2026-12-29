@@ -182,8 +182,8 @@ async function installHost(setup) {
   await storePolicy();
   // Asks the relay for the policy first. A debug build writes its log to stderr.
   const [id, uuid] = (await inVm(String.raw`$env:TETHER_DEV_API = '${BASE}'; $o = '${PW}' | & $exe --set-password 2>&1 | Out-String; if ($LASTEXITCODE) { throw "--set-password: $LASTEXITCODE $o" }
-    Wait-For { (Get-Content "$config\Tether2.toml" -Raw) -match "tether-install-uuid\s*=\s*'([0-9a-f-]{36})'" }
-    "$((& $exe --get-id 2>$null | Out-String).Trim()) $((Select-String "$config\Tether2.toml" -Pattern "tether-install-uuid\s*=\s*'([0-9a-f-]{36})'").Matches[0].Groups[1].Value)"`)).split(/\s+/);
+    Wait-For { (Get-Content "$config\Tether2.toml" -Raw) -match "tether-install-uuid\s*=\s*['\x22]([0-9a-f-]{36})" }
+    "$((& $exe --get-id 2>$null | Out-String).Trim()) $((Select-String "$config\Tether2.toml" -Pattern "tether-install-uuid\s*=\s*['\x22]([0-9a-f-]{36})").Matches[0].Groups[1].Value)"`)).split(/\s+/);
   return { id, uuid };
 }
 /** Tether's main window in that user's session: its page. */

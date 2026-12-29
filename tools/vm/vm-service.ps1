@@ -103,7 +103,8 @@ try {
       if ((Test-Path $File) -and $r -notcontains 'nothing to undo') {
         $a = [IO.File]::ReadAllText($File) | ConvertFrom-Json
         $b = Invoke-Command -VMName $vm -Credential $cred -FilePath $undo -ArgumentList 'state' -ErrorAction Stop | ConvertFrom-Json
-        if ($now -and (Test-Path "$File.customer")) { $a.credentials += @((Get-Content "$File.customer") -match 'Target:'); $b.credentials += @($now -split '\r?\n' -match 'Target:') }
+        # Windows' own token for this sign-in ("Saved for this logon only") comes and goes; no restart keeps it.
+        if ($now -and (Test-Path "$File.customer")) { $a.credentials += @((Get-Content "$File.customer") -match 'Target:' -notmatch 'SSO_POP_Device'); $b.credentials += @($now -split '\r?\n' -match 'Target:' -notmatch 'SSO_POP_Device') }
         $d = @(foreach ($p in $a.PSObject.Properties.Name) {
             Compare-Object @($a.$p | ForEach-Object { "$_".Trim() }) @($b.$p | ForEach-Object { "$_".Trim() }) | Sort-Object InputObject | ForEach-Object { "$(if ($_.SideIndicator -eq '<=') { 'before' } else { 'now   ' }) ${p}: $($_.InputObject)" }
           })

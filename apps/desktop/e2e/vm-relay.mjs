@@ -2,7 +2,6 @@
 // command with VM_IP set, puts everything back and turns the VM off. Fails when the command fails or the VM differs.
 //   node e2e/vm-relay.mjs <program> [arguments…]
 // Setting a password asks the relay for the policy: a debug build finds it through TETHER_DEV_API, a release build has it stored.
-// The technician's program must be a release build: a console would keep hidden-run.ps1 from ending.
 // vm-service-e2e.mjs then takes --no-checkpoint --keep. Env: see vm-programs.mjs, and what the command needs.
 import { spawn } from "node:child_process";
 import { BASE, check, inVm, ip, openTunnel, policy, redial, startRelay, storePolicy, test, vm } from "./vm-programs.mjs";
