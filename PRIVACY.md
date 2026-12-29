@@ -78,7 +78,7 @@ With an access list, a technician's app proves its key to a computer that asks f
 key and the name in the list; the key is the same for every computer. With the key it can also find the technician's entry in the public list: all groups
 that person may connect to, with their names, also those of other customers. An organization should therefore name its groups with
 numbers instead of customer names. The session audit record still holds the name the
-technician's app sent, not the result of this check.
+technician's app sent, not the result of this check; only for a terminal it holds the name in the list.
 
 From version 1.0 Tether Manage makes a monthly report of the sessions out of the session audit records and
 the session notes. It shows which technician worked how long on which computer. That is personal data of

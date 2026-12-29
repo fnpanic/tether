@@ -49,6 +49,8 @@ Update the relays first, then Tether Manage, then the apps.
 - This happens after Tether or the system was reinstalled, a configuration was deleted, unattended access was removed, or when two Windows
   users run Tether without unattended access on one PC. Updates, restarts and unattended access that is installed later keep the key.
 - Computers and relays need no update for this. After **Allow this device** in Tether Manage, ask for that line too.
+- With `HOST_KEYS=enforce` on the relays fewer computers change their key unnoticed. If your apps have 0.7.2 or newer for four
+  weeks, switch before the technicians get 1.0 ([docs/deployment.md](docs/deployment.md#changed-device-keys-host_keys)).
 
 #### Policy
 - A typing error in one rule of a Windows or Mac machine policy (a wrong `state`) no longer switches the whole machine

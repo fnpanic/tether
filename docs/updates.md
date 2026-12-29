@@ -481,7 +481,10 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
 3. **The apps**, with a staged rollout.
 4. **Last, what only new versions understand:** the first signed team document, the first key entry with Tether
    Manage roles (0.8.0), policy features of the new version, the [access list](management.md#who-may-connect-to-which-computer) (1.0) and later
-   its stricter settings, stricter relay settings (`TETHER_SIG_V1=off`, `HOST_KEYS=enforce`).
+   its stricter settings, stricter relay settings (`TETHER_SIG_V1=off`).
+
+`HOST_KEYS=enforce` waits for apps from 0.7.2, not for the newest: if yours have that version for four weeks, switch before
+the technicians get 1.0 ([why and how](deployment.md#changed-device-keys-host_keys)). Otherwise it comes last, too.
 
 | Together | What happens |
 | --- | --- |
@@ -500,7 +503,11 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
 | Relay before 1.0, access list | It does not know the list (404) and cannot store it; computers get it from the other relays. They do not send their report to it again after its 400 |
 | Computer before 1.0, access list live | It checks nothing: a known password still opens it |
 | Technician's app before 1.0, computer with an access list | "Everybody, as before": works. "Listed staff; others after Accept": the technician waits for Accept, also with the right password. "Only listed staff": refused with a text |
-| Apps (Tether, TetherQS) of any version, such a document live | No difference: they read only the sign-in settings, which are signed apart |
+| **Tether Manage before 1.0, access list live** | It does not know the list. **Remove** on its Team page takes a technician only out of the team: computers still let the person in, and a terminal right stays. Remove people with 1.0 only (**Remove technician**); after a removal with an older one, take the person out under **Team > Who may connect** too |
+| Relay before 1.0, policy with `permission.terminal` or `session.note` | It refuses the whole policy with 400 (`unknown feature`) and keeps the one it has; computers take the newest one from the other relays |
+| Tether Manage before 1.0, such a policy live | It refuses a draft that has one of the two. A draft from before publishes, **and takes their rules out again**, after a warning that the draft is older than what is live: update every copy first |
+| Tether or TetherQS before 1.0, such a policy live | The two are left out and logged, the rest applies |
+| Apps (Tether, TetherQS) of any version, team document with roles of a key entry | No difference: they read only the sign-in settings, which are signed apart |
 | Relays of different versions | Devices keep the newest policy they saw. Sign-in is refused while one relay offers it and another does not |
 | Relay of 0.7.2 or newer, app before 0.7.2 | Works with `HOST_KEYS=count`. With `enforce` a refused older app takes a new ID ([deployment.md](deployment.md#changed-device-keys-host_keys)) |
 
@@ -510,6 +517,10 @@ document and the nonces in [deployment.md](deployment.md#update-the-agent-throug
 version older than 0.8.0 publish a team document without Tether Manage roles of key entries: with such a document stored,
 the older relay admits no technician and offers no sign-in until a team document it can read is published. The same holds
 for a relay backup restored into an older version.
+
+Back from 1.0 to 0.8.0: a relay keeps serving the policy it has stored, but no longer serves the access list, and takes no
+session notes and no policy with `permission.terminal` or `session.note`. The other relays and the technicians' apps
+still bring computers the list. Computers with Tether or TetherQS before 1.0 check no list and never open a terminal.
 
 The relay is tested against the last release in both directions with every change
 (`scripts/test-version-skew.sh`); the other rows come from the code and the tests of the single features.

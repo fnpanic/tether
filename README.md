@@ -44,7 +44,10 @@ in the middle. You run the relay; the apps talk only to it.
 - **Central management.** Tether Manage signs policies and releases on the administrator's PC;
   the relay only serves them: [docs/management.md](docs/management.md). For several people it can also run
   [as a service](docs/manage-service.md) in the browser, without the keys.
-- **Also included:** two monitors at once in two windows, unattended access, file transfer, recording with consent, 2FA, signed
+- **Who may connect to which computer**, from 1.0: a signed access list that the computers check themselves, and with a
+  right of its own a command line on computers with unattended access
+  ([docs/management.md](docs/management.md#who-may-connect-to-which-computer)).
+- **Also included:** two monitors at once in two windows, session notes and a monthly report, unattended access, file transfer, recording with consent, 2FA, signed
   updates with staged rollout, several relays with failover, Kubernetes, Grafana dashboards.
 
 | Hosts in Advanced mode | Policy editor in Tether Manage |

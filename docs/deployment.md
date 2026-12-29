@@ -181,7 +181,7 @@ from `/var/lib/tether-api/key-resets.json` (`KEY_RESETS_FILE`), within 5 seconds
 
 Switching to `enforce`:
 
-1. Update the relays, then Tether Manage, then the apps.
+1. Update the relays, then Tether Manage, then the apps, each to 0.7.2 or newer.
 2. Leave it on `count` for at least four weeks after most devices run 0.7.2. Look at the devices with
    `result=unproven`, first those with `client=old`: an app before 0.7.2 that is refused takes a new ID
    without a message. Clear up the causes: two Windows users who run Tether without unattended access
