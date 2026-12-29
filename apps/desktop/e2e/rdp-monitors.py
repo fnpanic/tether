@@ -4,7 +4,7 @@
 #   python3 rdp-monitors.py <ip> <user> [more options of xfreerdp]
 # Input: the password, then a line for every arrangement, the main monitor first: "1280x800+0+0 1024x768-1024+200".
 # Env: FREERDP, the folder with freerdp2-x11 and its libraries unpacked (default ~/t071-rdp/root); needs Xvfb and xrandr.
-import os, re, socket, subprocess, sys, threading, time
+import ctypes, os, re, signal, socket, subprocess, sys, threading, time
 
 ip, user = sys.argv[1:3]
 root = os.path.expanduser(os.environ.get("FREERDP", "~/t071-rdp/root"))
@@ -30,8 +30,9 @@ def bridge():
 threading.Thread(target=bridge, daemon=True).start()
 
 env = {**os.environ, "DISPLAY": f":{os.getpid()}"} # not -displayfd: it wants a socket in /tmp, which WSL keeps for itself
-# -noreset: it would forget the monitors with every client that leaves.
-x = subprocess.Popen(["Xvfb", env["DISPLAY"], "-screen", "0", "3840x2160x24", "-noreset"], stderr=subprocess.DEVNULL)
+# -noreset: it would forget the monitors with every client that leaves. prctl: it ends with this script, however that
+# ends, and takes its lock file along, which it does not do when it is killed.
+x = subprocess.Popen(["Xvfb", env["DISPLAY"], "-screen", "0", "3840x2160x24", "-noreset"], stderr=subprocess.DEVNULL, preexec_fn=lambda: ctypes.CDLL(None).prctl(1, signal.SIGTERM))
 for _ in range(50):
     time.sleep(0.2)
     if not subprocess.run(["xrandr"], env=env, capture_output=True).returncode: break
@@ -59,5 +60,4 @@ try:
             rdp.stdin.write(password + "\n"); rdp.stdin.flush()
         print("arranged", line.strip(), flush=True)
 finally:
-    for p in (rdp, x):
-        if p: p.kill()
+    if rdp: rdp.kill()

@@ -29,6 +29,9 @@ async function until(fn, timeout = 10000, every = 50) {
   return false;
 }
 
+/** The mock's answers to a start (the last after 900 ms) came: by the page's own clock, a busy page is late. */
+const mocked = (p) => p.evaluate(() => new Promise((r) => setTimeout(r, 1000)));
+
 /** The picture follows the monitor of each connection's peer_info; after a reconnect, the one watched before. */
 async function monitors(browser, name) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -53,7 +56,7 @@ async function monitors(browser, name) {
     return until(async () => (await calls("session_frame_drawn")).length > before, 1000);
   };
   await until(async () => (await calls("session_start")).length > 0);
-  await sleep(1000); // the mock's peer_info (600 ms) and picture (700 ms, for display 0) went by
+  await mocked(p); // the mock's peer_info (600 ms) and picture (700 ms, for display 0) went by
   check(`[${name}] first login on display 1: its picture is drawn`, await draws(1));
   check(`[${name}] first login: no monitor switch asked for`, (await calls("session_switch_display")).length === 0);
   await connect(0);
@@ -273,7 +276,7 @@ async function twoFactor(browser, name) {
     const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
     const ask = (title) => p.evaluate(async (title) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "input-2fa", title, text: "", retry: false }), title);
     await until(async () => (await calls("session_start")).length > 0);
-    await sleep(1000); // the mock's own login
+    await mocked(p); // the mock's own login
     await ask("2FA Required");
     const field = p.getByLabel("Enter the 6-digit code for this device from the authenticator app");
     await until(() => field.isVisible(), 3000);
@@ -325,7 +328,7 @@ async function changedKey(browser, name) {
     const box = (o) => p.evaluate(async (o) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", retry: false, ...o }), o);
     const stop = () => p.evaluate(async () => (await import("/src/lib/mock.ts")).emit("session", "key_changed", null));
     await until(async () => (await calls("session_start")).length > 0);
-    await sleep(1000); // the mock's own login
+    await mocked(p); // the mock's own login
     // Any computer that answers can send these words, also after it was given a password: no form for them.
     const { title, text } = await p.evaluate(async () => {
       const { TEXTS } = await import("/src/lib/lang.ts");
