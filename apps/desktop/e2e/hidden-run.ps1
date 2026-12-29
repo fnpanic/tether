@@ -23,8 +23,8 @@ public static class HiddenDesk {
     var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si); si.lpDesktop = desk;
     if (show >= 0) { si.dwFlags = 1; si.wShowWindow = (short)show; } // STARTF_USESHOWWINDOW
     PROCESS_INFORMATION pi;
-    // DETACHED_PROCESS: a debug build is a console program and would keep the caller's output open.
-    if (!CreateProcess(exe, "\"" + exe + "\" " + args, IntPtr.Zero, IntPtr.Zero, false, 8, IntPtr.Zero, null, ref si, out pi))
+    // CREATE_NO_WINDOW: a debug build is a console program and would keep the output of the caller open. Not DETACHED_PROCESS: PowerShell does not start with it.
+    if (!CreateProcess(exe, "\"" + exe + "\" " + args, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi))
       throw new Exception("CreateProcess " + Marshal.GetLastWin32Error());
     return pi.dwProcessId; // desktop handle stays open with this process until it exits
   }
