@@ -78,3 +78,11 @@
 | 2026-12-29 14:59 | Tether_1.0.0_universal.dmg | `a122fef4fce2019d` | CLEAN | 0 malicious, 0 suspicious, 61 undetected | - |
 | 2026-12-29 15:01 | Tether_1.0.0_universal.app.tar.gz | `a5e9729fc8c3c9a2` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
 | 2026-12-29 15:03 | TetherQS-1.0.0-universal.zip | `dba505b08be3706b` | CLEAN | 0 malicious, 0 suspicious, 56 undetected | - |
+| 2026-12-29 18:26 | Tether_1.0.0_x64-setup.exe | `b384103b4cd4bd92` | FLAGGED | 1 malicious, 0 suspicious, 67 undetected | Microsoft: Trojan:Win32/Wacatac.B!ml |
+| 2026-12-29 18:28 | TetherQS-1.0.0.exe | `42f49a27c8bd0a76` | WARN | 1 malicious, 0 suspicious, 69 undetected | Trapmine: malicious.moderate.ml.score |
+| 2026-12-29 18:31 | Tether Manage 1.0.0.exe | `0f908e0e5f2dd4bc` | WARN | 1 malicious, 0 suspicious, 67 undetected | Trapmine: suspicious.low.ml.score |
+| 2026-12-29 18:36 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | FLAGGED | 1 malicious, 0 suspicious, 60 undetected | Microsoft: Trojan:Script/Wacatac.B!ml |
+| 2026-12-29 18:41 | Tether_1.0.0_universal.app.tar.gz | `dd13e3399dd503cf` | CLEAN | 0 malicious, 0 suspicious, 63 undetected | - |
+| 2026-12-29 18:42 | TetherQS-1.0.0-universal.zip | `45bd0287467e2298` | CLEAN | 0 malicious, 0 suspicious, 67 undetected | - |
+| 2026-12-29 20:38 | Tether_1.0.0_x64-setup.exe | `b384103b4cd4bd92` | FLAGGED | 1 malicious, 0 suspicious, 50 undetected | Microsoft: Trojan:Win32/Wacatac.C!ml |
+| 2026-12-29 20:48 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | FLAGGED | 1 malicious, 0 suspicious, 61 undetected | Microsoft: Trojan:Script/Wacatac.C!ml |
