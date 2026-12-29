@@ -354,12 +354,14 @@ async function secondUser(...a) {
 }
 
 /** At the logon screen with nobody signed in, after a restart; the next start signs somebody in again. */
-async function toLogonScreen() {
+async function toLogonScreen(t, host) {
   await inVm(`${AUTO_LOGON} '0'; shutdown /r /t 1 | Out-Null`);
   await sleep(20000);
   await until("the logon screen", nobodySignedIn, 300000, 5000);
   await inVm(`${AUTO_LOGON} '1'`); // read at the start only
   redial();
+  // The service runs before it has told the relay that it is there: until then the computer is "offline".
+  await until("the computer online again", async () => (await t.ipc("hosts_online", { ids: [host.id] })).includes(host.id), 90000, 1000);
 }
 const nobodySignedIn = async () => (await inVm("Wait-For $hosting 1; \"$([bool](Get-Process LogonUI -ErrorAction SilentlyContinue)) $([bool](Get-Process explorer -ErrorAction SilentlyContinue)) $(@(query user 2>$null).Count)\"")) === "True False 0";
 /** Runs `main` in the started VM; whatever happens, VM and PC are as before afterwards. */

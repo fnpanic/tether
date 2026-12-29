@@ -149,7 +149,7 @@ async function main() {
   await reported(H, "required");
 
   console.log("--- logon screen");
-  await toLogonScreen();
+  await toLogonScreen(T, V);
   await reported(V, "required");
   await isRefused(T, V, "logon screen: not listed, refused with the right password");
   await isRefused(O, V, "logon screen: the older program too");

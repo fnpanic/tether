@@ -92,7 +92,7 @@ const PARTS = {
 
   async logon() {
     const print = knownKey();
-    await toLogonScreen();
+    await toLogonScreen(T, V);
     await everyWay("logon screen");
     check("logon screen: still nobody signed in", await nobodySignedIn());
     await vm("restart");

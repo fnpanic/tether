@@ -250,7 +250,7 @@ const RUN = {
 
   async logon() {
     await allow(true, true);
-    await toLogonScreen();
+    await toLogonScreen(T, V);
     const p = await terminal(), said = await answer(p);
     check("nobody signed in: refused, with the way in", said.includes(NOBODY) && !(await left()), line(said));
     const w = await opensFull(p, "nobody signed in");
