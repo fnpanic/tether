@@ -28,6 +28,11 @@ Update the relays first, then Tether Manage, then the apps.
 - Relay: stores and serves the list (`PUT /api/admin/access`, `GET /api/access`) and keeps what the hosting process of a
   computer reports about it (`access` in the device list).
 
+#### Security fix
+- When the user had switched **Transfer files** off in a session, a second connection under the same session number undid that for the
+  first one: files could be transferred again without Accept. It took a changed technician's program that gets in by password or
+  Accept. Fixed on the controlled computer, which needs 1.0 for it.
+
 #### Terminal
 - A technician can open a command line on a computer with unattended access (Windows service, Mac). Off for everybody: it needs
   the tick **Terminal** in the access list for the person and the policy `permission.terminal` for the computer, in every
@@ -47,7 +52,9 @@ Update the relays first, then Tether Manage, then the apps.
   fingerprint that the computer itself shows (Tether: Settings > Security, TetherQS: Help). The first connection to a computer
   after the update is trusted as before.
 - This happens after Tether or the system was reinstalled, a configuration was deleted, unattended access was removed, or when two Windows
-  users run Tether without unattended access on one PC. Updates, restarts and unattended access that is installed later keep the key.
+  users run Tether without unattended access on one PC. Updates, restarts and unattended access that the same user installs later
+  keep the key. Unattended access installed by another account (a deployment tool, another administrator) gets a new one: technicians who
+  know the computer are stopped once, until they have typed the new line ([docs/mass-deployment.md](docs/mass-deployment.md#windows)).
 - Computers and relays need no update for this. After **Allow this device** in Tether Manage, ask for that line too.
 - With `HOST_KEYS=enforce` on the relays fewer computers change their key unnoticed. If your apps have 0.7.2 or newer for four
   weeks, switch before the technicians get 1.0 ([docs/deployment.md](docs/deployment.md#changed-device-keys-host_keys)).
@@ -79,7 +86,8 @@ The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes s
 - File transfer: a file that is already there is recognised as identical although the times differ by parts of a second.
 - Nothing new is on by itself: camera, privacy mode and TCP tunnels stay refused, a terminal without right and policy too.
 - Windows: a setting is no longer lost when another program (a virus scanner, a second part of Tether) has the settings
-  file open at the moment of saving. No temporary files stay behind then.
+  file open at the moment of saving. No temporary files stay behind then. Texts in these files now stand in double quotes
+  instead of single ones; both are read, but a script of your own that searches the files may need a change.
 
 Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
 (372; `protected_directory_enforces_creator_permissions` failed there: the test could not remove its own folder, fixed since); `disconnect-e2e`, `connect-once-e2e`,

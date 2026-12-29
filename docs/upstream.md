@@ -95,6 +95,8 @@ in the main checkout is not disturbed.
     tests (`disconnect-e2e`, `connect-once-e2e`, `cm-window-e2e`, `keyboard-e2e`, `access-e2e`, `key-change-e2e`,
     `keyrot-e2e`), a session with the last release in both directions, a Mac build, and the service checks of
     [unattended.md](unattended.md) in the VM.
+    Upstream's test `many_channels_echo_concurrently` hangs now and then (1 of 40 runs, 2026-12-29); leave it out with
+    `-- --skip many_channels_echo_concurrently`. It tests TCP tunnels, which Tether always refuses.
 12. After the merge every checkout has to recreate `vendor/rustdesk`: `bootstrap.sh` refuses a tree at the old
     commit. Move the old directory away first; changes that are not in `patches/` are lost with it.
 

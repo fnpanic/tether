@@ -362,8 +362,9 @@ password, the access list's proof or anything else is sent:
   The window does not show the received one, and there is no "connect anyway": people would confirm it without looking.
   Neither an approval in Tether Manage nor an invitation lets a key in, because the viewer learns of both only from a relay.
 - **Honest causes:** a reinstalled computer, a deleted configuration, unattended access that was removed, and two Windows users
-  who run Tether without unattended access on one PC. An update, a restart, the logon screen and unattended access that is
-  installed later keep the key. TetherQS that takes a new ID is a new computer.
+  who run Tether without unattended access on one PC. Also unattended access that another Windows account installs than the one
+  that used Tether before, such as a deployment tool ([mass-deployment.md](mass-deployment.md#windows)). An update, a restart,
+  the logon screen and unattended access that the same user installs later keep the key. TetherQS that takes a new ID is a new computer.
 
 What stays: the first connection to a computer, and the first one after the update to 1.0, trust the key hbbs signed. If that was
 an attacker's key, the real computer causes the stop as soon as the attack ends, whether or not a login succeeded. Who reads a line out must be somebody the
