@@ -17499,7 +17499,7 @@ index 96a3ae9..4e263ea 100644
              (self.credentials.clone(), message.union.as_mut())
          {
 diff --git a/src/trusted_devices/config.rs b/src/trusted_devices/config.rs
-index fea9463..b07176f 100644
+index fea9463..bbab381 100644
 --- a/src/trusted_devices/config.rs
 +++ b/src/trusted_devices/config.rs
 @@ -58,32 +58,21 @@ pub fn sync_config(value: Config, options: Config2) -> ResultType<()> {
@@ -17549,8 +17549,27 @@ index fea9463..b07176f 100644
  }
  
  #[derive(Default, PartialEq, Serialize, Deserialize)]
+@@ -196,6 +185,18 @@ fn build(
+ }
+ 
+ pub fn snapshot() -> ResultType<Snapshot> {
++    // Tether: another thread may be writing one of the files (the NAT type, the confirmed key), which
++    // empties it first. Without a second look a login failed, or a change took all trusted devices away.
++    for _ in 0..5 {
++        if let Ok(snapshot) = snapshot_now() {
++            return Ok(snapshot);
++        }
++        std::thread::sleep(std::time::Duration::from_millis(20));
++    }
++    snapshot_now()
++}
++
++fn snapshot_now() -> ResultType<Snapshot> {
+     let current = build(password(&Config::get())?, Config::get_options(), false)?;
+     let stored_options: Options = read(&Config2::file())?;
+     let stored = build(
 diff --git a/src/trusted_devices/tests.rs b/src/trusted_devices/tests.rs
-index 4de133b..65f74d5 100644
+index 4de133b..8bbb175 100644
 --- a/src/trusted_devices/tests.rs
 +++ b/src/trusted_devices/tests.rs
 @@ -19,8 +19,23 @@ const PASSWORD: &str = "permanent-test-password";
@@ -17579,14 +17598,38 @@ index 4de133b..65f74d5 100644
      });
  }
  
-@@ -78,6 +93,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
+@@ -76,9 +91,31 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
+     }
+ }
  
++/// Other threads store settings at any time, which empties the file for a moment.
++fn settings_being_stored_are_no_mismatch() {
++    let done = std::sync::atomic::AtomicBool::new(false);
++    std::thread::scope(|s| {
++        s.spawn(|| {
++            for n in 0.. {
++                if done.load(std::sync::atomic::Ordering::SeqCst) {
++                    break;
++                }
++                Config::set_nat_type(1 + n % 2);
++                std::thread::sleep(std::time::Duration::from_millis(3));
++            }
++        });
++        let failed: Vec<_> = (0..500).filter_map(|_| config::snapshot().err()).collect();
++        done.store(true, std::sync::atomic::Ordering::SeqCst);
++        assert!(failed.is_empty(), "{} of 500: {}", failed.len(), failed[0]);
++    });
++    Config::set_nat_type(0);
++}
++
  #[hbb_common::tokio::test]
  async fn password_and_configuration_revocation_gate_real_persisted_grants() {
 +    let _serial = crate::server::SETTINGS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
      let mut options = configure();
++    settings_being_stored_are_no_mismatch();
      #[cfg(windows)]
      crate::ipc::config_tests::ipc_preserves_reg_recovery()
+         .await
 diff --git a/src/trusted_devices/tests/recovery.rs b/src/trusted_devices/tests/recovery.rs
 index f6fb697..d959684 100644
 --- a/src/trusted_devices/tests/recovery.rs
