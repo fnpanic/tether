@@ -86,3 +86,5 @@
 | 2026-12-29 18:42 | TetherQS-1.0.0-universal.zip | `45bd0287467e2298` | CLEAN | 0 malicious, 0 suspicious, 67 undetected | - |
 | 2026-12-29 20:38 | Tether_1.0.0_x64-setup.exe | `b384103b4cd4bd92` | FLAGGED | 1 malicious, 0 suspicious, 50 undetected | Microsoft: Trojan:Win32/Wacatac.C!ml |
 | 2026-12-29 20:48 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | FLAGGED | 1 malicious, 0 suspicious, 61 undetected | Microsoft: Trojan:Script/Wacatac.C!ml |
+| 2026-12-29 22:50 | Tether_1.0.0_x64-setup.exe | `b384103b4cd4bd92` | FLAGGED | 2 malicious, 0 suspicious, 68 undetected | Kaspersky: UDS:Trojan.Win32.DBadur.gen; Microsoft: Trojan:Win32/Wacatac.B!ml |
+| 2026-12-29 22:55 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | FLAGGED | 1 malicious, 0 suspicious, 61 undetected | Microsoft: Trojan:Script/Wacatac.B!ml |

@@ -7,7 +7,7 @@
     {
      "author": "kevoreilly",
      "description": "NSIS Integrity Check function",
-     "match_date": 1798573595,
+     "match_date": 1798581233,
      "rule_name": "NSIS",
      "ruleset_id": "00b547f930",
      "ruleset_name": "NSIS",
@@ -46,13 +46,13 @@
     "raw_md5": "13e9bf18b2bb0a7b42eb68612c5a7db0"
    },
    "first_submission_date": 1798565173,
-   "last_analysis_date": 1798573112,
+   "last_analysis_date": 1798581043,
    "last_analysis_results": {
     "ALYac": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "ALYac",
      "engine_update": "20261229",
-     "engine_version": null,
+     "engine_version": "2.0.0.10",
      "method": "blacklist",
      "result": null
     },
@@ -65,7 +65,7 @@
      "result": null
     },
     "AVG": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "AVG",
      "engine_update": "20261229",
      "engine_version": "23.9.8494.0",
@@ -97,7 +97,7 @@
      "result": null
     },
     "Arcabit": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Arcabit",
      "engine_update": "20261229",
      "engine_version": "2025.0.0.23",
@@ -105,7 +105,7 @@
      "result": null
     },
     "Avast": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Avast",
      "engine_update": "20261229",
      "engine_version": "23.9.8494.0",
@@ -129,7 +129,7 @@
      "result": null
     },
     "BitDefender": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "BitDefender",
      "engine_update": "20261229",
      "engine_version": "7.2",
@@ -161,7 +161,7 @@
      "result": null
     },
     "CMC": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "CMC",
      "engine_update": "20261229",
      "engine_version": "2.4.2022.1",
@@ -169,7 +169,7 @@
      "result": null
     },
     "CTX": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "CTX",
      "engine_update": "20261229",
      "engine_version": "2026.10.27.1",
@@ -177,7 +177,7 @@
      "result": null
     },
     "ClamAV": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "ClamAV",
      "engine_update": "20261229",
      "engine_version": "1.5.5.0",
@@ -241,7 +241,7 @@
      "result": null
     },
     "Emsisoft": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Emsisoft",
      "engine_update": "20261229",
      "engine_version": "2024.8.0.61147",
@@ -249,7 +249,7 @@
      "result": null
     },
     "F-Secure": {
-     "category": "failure",
+     "category": "undetected",
      "engine_name": "F-Secure",
      "engine_update": "20261229",
      "engine_version": "18.10.1547.307",
@@ -268,7 +268,7 @@
      "category": "undetected",
      "engine_name": "GData",
      "engine_update": "20261229",
-     "engine_version": "GD:27.47241AVA:64.32382",
+     "engine_version": "GD:27.47243AVA:64.32382",
      "method": "blacklist",
      "result": null
     },
@@ -276,7 +276,7 @@
      "category": "undetected",
      "engine_name": "Google",
      "engine_update": "20261229",
-     "engine_version": "1798565470",
+     "engine_version": "1798578058",
      "method": "blacklist",
      "result": null
     },
@@ -297,10 +297,10 @@
      "result": null
     },
     "Jiangmin": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Jiangmin",
      "engine_update": "20261229",
-     "engine_version": null,
+     "engine_version": "16.0.100",
      "method": "blacklist",
      "result": null
     },
@@ -321,12 +321,12 @@
      "result": null
     },
     "Kaspersky": {
-     "category": "timeout",
+     "category": "malicious",
      "engine_name": "Kaspersky",
      "engine_update": "20261229",
      "engine_version": "22.0.1.28",
      "method": "blacklist",
-     "result": null
+     "result": "UDS:Trojan.Win32.DBadur.gen"
     },
     "Kingsoft": {
      "category": "undetected",
@@ -382,7 +382,7 @@
      "engine_update": "20261229",
      "engine_version": "1.26110",
      "method": "blacklist",
-     "result": "Trojan:Win32/Wacatac.C!ml"
+     "result": "Trojan:Win32/Wacatac.B!ml"
     },
     "NANO-Antivirus": {
      "category": "undetected",
@@ -401,7 +401,7 @@
      "result": null
     },
     "Panda": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Panda",
      "engine_update": "20261229",
      "engine_version": "4.6.4.2",
@@ -409,7 +409,7 @@
      "result": null
     },
     "Rising": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Rising",
      "engine_update": "20261229",
      "engine_version": "25.0.0.28",
@@ -425,7 +425,7 @@
      "result": null
     },
     "Sangfor": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Sangfor",
      "engine_update": "20261228",
      "engine_version": "2.22.3.0",
@@ -441,10 +441,10 @@
      "result": null
     },
     "Skyhigh": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Skyhigh",
      "engine_update": "20261229",
-     "engine_version": null,
+     "engine_version": "v2021.2.0+4045",
      "method": "blacklist",
      "result": null
     },
@@ -505,7 +505,7 @@
      "result": null
     },
     "TrellixENS": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "TrellixENS",
      "engine_update": "20261229",
      "engine_version": "6.0.6.653",
@@ -564,7 +564,7 @@
      "category": "undetected",
      "engine_name": "ViRobot",
      "engine_update": "20261229",
-     "engine_version": "2026-12-29.04",
+     "engine_version": "2026-12-30.00",
      "method": "blacklist",
      "result": null
     },
@@ -580,7 +580,7 @@
      "category": "undetected",
      "engine_name": "Webroot",
      "engine_update": "20250227",
-     "engine_version": "1.9.0.8",
+     "engine_version": "1.10.0.2",
      "method": "blacklist",
      "result": null
     },
@@ -593,7 +593,7 @@
      "result": null
     },
     "Yandex": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Yandex",
      "engine_update": "20261229",
      "engine_version": "5.5.2.24",
@@ -601,7 +601,7 @@
      "result": null
     },
     "Zillya": {
-     "category": "timeout",
+     "category": "undetected",
      "engine_name": "Zillya",
      "engine_update": "20261229",
      "engine_version": "2.0.0.5764",
@@ -643,15 +643,15 @@
    },
    "last_analysis_stats": {
     "confirmed-timeout": 0,
-    "failure": 1,
+    "failure": 0,
     "harmless": 0,
-    "malicious": 1,
+    "malicious": 2,
     "suspicious": 0,
-    "timeout": 18,
+    "timeout": 0,
     "type-unsupported": 4,
-    "undetected": 50
+    "undetected": 68
    },
-   "last_modification_date": 1798573595,
+   "last_modification_date": 1798581233,
    "last_submission_date": 1798565173,
    "magic": "PE32 executable (GUI) Intel 80386, for MS Windows, Nullsoft Installer self-extracting archive",
    "magika": "PEBIN",
@@ -1070,11 +1070,17 @@
    "popular_threat_classification": {
     "popular_threat_category": [
      {
-      "count": 1,
+      "count": 2,
       "value": "trojan"
      }
     ],
-    "suggested_threat_label": "trojan."
+    "popular_threat_name": [
+     {
+      "count": 1,
+      "value": "dbadur"
+     }
+    ],
+    "suggested_threat_label": "trojan.dbadur"
    },
    "reputation": 0,
    "sha1": "c1c1cffa085d238fc98a767ec447545e871ecd02",
@@ -1299,12 +1305,12 @@
    "size": 13527729,
    "ssdeep": "393216:M/f2QeNEI3pfxUlhi37nd7VhpZUGNSFXvFcYGnq9a:MHaSs5Ehi3jdtZWFfyJnJ",
    "tags": [
+    "obfuscated",
     "calls-wmi",
     "peexe",
-    "obfuscated",
-    "macro-powershell",
+    "overlay",
     "detect-debug-environment",
-    "overlay"
+    "macro-powershell"
    ],
    "times_submitted": 1,
    "tlsh": "T12CD63354D6E0B296D8D71E700ED227F99FB94D78D8271BA7C2B386C9050E6024EBDE43",

@@ -139,7 +139,7 @@
     "raw_md5": "280de151c5549a4990f6ddae9993b4c5"
    },
    "first_submission_date": 1798565776,
-   "last_analysis_date": 1798573688,
+   "last_analysis_date": 1798581347,
    "last_analysis_results": {
     "ALYac": {
      "category": "undetected",
@@ -361,7 +361,7 @@
      "category": "undetected",
      "engine_name": "GData",
      "engine_update": "20261229",
-     "engine_version": "GD:27.47241AVA:64.32382",
+     "engine_version": "GD:27.47243AVA:64.32382",
      "method": "blacklist",
      "result": null
     },
@@ -369,7 +369,7 @@
      "category": "undetected",
      "engine_name": "Google",
      "engine_update": "20261229",
-     "engine_version": "1798565470",
+     "engine_version": "1798578058",
      "method": "blacklist",
      "result": null
     },
@@ -401,7 +401,7 @@
      "category": "undetected",
      "engine_name": "K7AntiVirus",
      "engine_update": "20261229",
-     "engine_version": "14.116.61938",
+     "engine_version": "14.116.61940",
      "method": "blacklist",
      "result": null
     },
@@ -409,7 +409,7 @@
      "category": "undetected",
      "engine_name": "K7GW",
      "engine_update": "20261229",
-     "engine_version": "14.116.61938",
+     "engine_version": "14.116.61940",
      "method": "blacklist",
      "result": null
     },
@@ -475,7 +475,7 @@
      "engine_update": "20261229",
      "engine_version": "1.26110",
      "method": "blacklist",
-     "result": "Trojan:Script/Wacatac.C!ml"
+     "result": "Trojan:Script/Wacatac.B!ml"
     },
     "NANO-Antivirus": {
      "category": "undetected",
@@ -657,7 +657,7 @@
      "category": "undetected",
      "engine_name": "ViRobot",
      "engine_update": "20261229",
-     "engine_version": "2026-12-29.04",
+     "engine_version": "2026-12-30.00",
      "method": "blacklist",
      "result": null
     },
@@ -744,7 +744,7 @@
     "type-unsupported": 12,
     "undetected": 61
    },
-   "last_modification_date": 1798573930,
+   "last_modification_date": 1798581449,
    "last_submission_date": 1798565776,
    "magic": "DOS/MBR boot sector, extended partition table (last) (zlib compressed data)",
    "magika": "DMG",
@@ -807,9 +807,9 @@
    "ssdeep": "786432:lcqmuA9Na9xw7leAtULdK3bZWmJKcletM7Co5HuU5qBxGIoiI5n:qEjIlEK3bZfKclemW8PqBxGIjI5",
    "tags": [
     "self-signed",
+    "signed",
     "dmg",
-    "contains-macho",
-    "signed"
+    "contains-macho"
    ],
    "times_submitted": 1,
    "tlsh": "T1F387337728762EFEC530B07922E22448DFBAD8BBF9E76132085C59D043552A467A7FD0",
