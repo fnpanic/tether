@@ -192,9 +192,11 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const secondRef = useRef(second);
   /** The second window the host was last asked about. */
   const askedFor = useRef(second);
+  // The host ignores every other request until it knows the chosen Windows session, and calls can overtake each other.
+  const answered = useRef<Promise<unknown>>(Promise.resolve());
   const askDisplay = () => {
     askedFor.current = secondRef.current;
-    act(invoke("session_switch_display", { key, display: pipeRef.current!.display }));
+    answered.current.then(() => act(invoke("session_switch_display", { key, display: pipeRef.current!.display })));
   };
   // Reconnect: the running series, its timer and the policy limit (event handlers read refs).
   const series = useRef<Series | null>(null);
@@ -208,14 +210,14 @@ function RemoteView({ sessionKey: key, peer, viewOnly }: { sessionKey: string; p
   const enter = ({ ask, select }: { ask?: WinQuestion; select?: number }) => {
     // First: with the answer the clipboard and the sound of that session start.
     act(invoke("session_windows_held", { key, held: !!gate.held }));
-    if (select !== undefined) act(invoke("session_select_windows_session", { key, sid: select }));
+    if (select !== undefined) answered.current = act(invoke("session_select_windows_session", { key, sid: select }));
     if (ask) return setPhase({ kind: "windows-sessions", q: ask });
     if (gate.held) return setPhase({ kind: "connecting", text: t("windows.switching") });
     setPhase({ kind: "connected" });
     if (monitor.current !== null || secondRef.current?.display != null) askDisplay();
     monitor.current = null;
     // Policy "always": ask right away; the host user still has to allow it.
-    if (recModeRef.current === "always" && recRef.current.state === "idle") startRecording();
+    if (recModeRef.current === "always" && recRef.current.state === "idle") answered.current.then(startRecording);
   };
   const chooseWindows = (s: WinSession, q: WinQuestion) => {
     enter(gate.pick(s, Date.now()));

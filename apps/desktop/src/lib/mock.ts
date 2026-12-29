@@ -179,6 +179,9 @@ export const mock = {
           wts.sid = a.sid as number;
           setTimeout(() => emit("session", "msgbox", { type: "error", title: "Connection Error", text: "Reset by the peer", retry: true }), 50);
         }
+        // Until then the answer is not on its way: a call made meanwhile can overtake it.
+        await new Promise((r) => setTimeout(r, 10));
+        (globalThis as { __mockCalls?: unknown[] }).__mockCalls?.push({ cmd: "windows_session_sent" });
         return undefined as T;
       case "session_start":
         // A terminal: with full rights the core asks first, for a Windows administrator.

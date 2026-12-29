@@ -97,6 +97,8 @@ update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.
   does not have.
 - A click arrives at the pixel that was meant. On a Windows computer it was one pixel to the left and above everywhere, so at the edge of
   a monitor it could land on the one beside it. The remote computer needs 1.0 for this.
+- Two people signed in on the remote computer: after a lost connection the second window sometimes stayed without a picture, and a
+  single window sometimes went back to the first monitor. Fixed in the technician's Tether.
 
 #### Session notes and the monthly report
 - Tether Manage > Sessions > **Monthly report**, also in Tether Manage as a service: the sessions of a month with time, technician, ticket number,

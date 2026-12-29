@@ -340,8 +340,8 @@ const RUN = {
     const via = T.ways().at(-1), logins = await connects(), t = Date.now();
     redial();
     const dark = await until("the second window's words", async () => (await says(S)).includes("No picture at the moment"), 15000, 50).then(() => true, () => false);
-    await until("both pictures", async () => { const [a, b] = await both(1500); return a.new > 3 && b.new > 3; }, 120000) // the computer's own way back to the relay counts, too: 6 to 29 s in 24 cuts, once over 60
-      .catch(async (e) => { throw new Error(`${e.message}; the first window says: ${(await says(H)).replace(/\s+/g, " ").slice(0, 300)}`); });
+    await until("both pictures", async () => { const [a, b] = await both(1500); return a.new > 3 && b.new > 3; }, 60000) // the computer's own way back to the relay counts, too: 6 to 29 s in 24 cuts
+      .catch(async (e) => { throw new Error(`${e.message}; the windows say: ${(await says(H)).replace(/\s+/g, " ").slice(0, 300)} | ${(await says(S)).replace(/\s+/g, " ").slice(0, 200)}`); });
     const back = Date.now() - t;
     const [a, b] = await both(3000);
     check(`the line (${via}) is cut: the second window says so, both come back with their monitors, nothing is typed`, /Relay|WebSocket/.test(via) && dark && moves(a, 0, "1280x800") && moves(b, -1024, "1024x768"), `after ${Math.round(back / 1000)} s; ${short(a)} ${short(b)}; ${(await connects()) - logins} new entry`);

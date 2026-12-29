@@ -441,8 +441,11 @@ async function windowsSessions(browser, name) {
       await sleep(200);
       check(tag("no monitor switch before the choice, a first picture does not answer it"), (await calls("session_switch_display")).length === 0 && (await dialog.isVisible()));
       await current.click();
-      const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|switch_display/.test(c)).slice(-2).join());
-      check(tag("the monitor switch follows the choice"), order === "session_select_windows_session,session_switch_display", order);
+      await until(async () => (await calls("session_switch_display")).length > 0, 2000);
+      await sleep(100);
+      // The host ignores everything else before the choice, and calls can overtake each other.
+      const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|windows_session_sent|switch_display/.test(c)).slice(-3).join());
+      check(tag("the monitor switch waits until the choice was sent"), order === "session_select_windows_session,windows_session_sent,session_switch_display", order);
 
       // Local keyboard mode stays through a reconnect.
       await p.locator("canvas").focus();
