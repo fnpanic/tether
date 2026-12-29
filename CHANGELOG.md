@@ -89,11 +89,14 @@ The RustDesk core moved from 1.5.3 to 1.5.5. How, and what of Tether's changes s
   file open at the moment of saving. No temporary files stay behind then. Texts in these files now stand in double quotes
   instead of single ones; both are read, but a script of your own that searches the files may need a change.
 
-Checked on one Windows PC (2026-12-28): the tests of both apps (246 and 102), `tether-trust` (90), hbb_common (119) and the core
-(372; `protected_directory_enforces_creator_permissions` failed there: the test could not remove its own folder, fixed since); `disconnect-e2e`, `connect-once-e2e`,
-`cm-window-e2e`, `keyboard-e2e`, `access-e2e`, `key-change-e2e` and `keyrot-e2e`; with 0.8.0 in both directions password, Accept,
-reconnect and file transfer; a clean checkout gives the same `vendor/`. Not checked yet: the Mac, the Windows service and
-update, the elevated helper of TetherQS, blocking input, the clipboard with 0.8.0, and speed.
+Checked on one Windows PC (2026-12-29): the tests of Tether (263), TetherQS (103), Tether Manage (170), `tether-trust` (90), hbb_common (120)
+and the core (390, without upstream's `many_channels_echo_concurrently`, [docs/upstream.md](docs/upstream.md#moving-the-pin)). With the real programs:
+`disconnect`, `connect-once`, `cm-window`, `keyboard`, `terminal`, `two-windows`, `invite-real`, `key-change`, `access`, `audit`, `keyrot` and
+`video-watchdog`. In a VM with the installed Windows service, test builds with keys of their own: update from 0.8.0, changed key, 2FA,
+who may change settings; before the last change to how settings are stored also access list, terminal, two monitors and blocked input. Speed with two monitors: [docs/performance.md](docs/performance.md#two-monitors-at-once-100).
+Not checked yet: the Mac, the release files themselves and their malware scans, the elevated helper of TetherQS, the clipboard with 0.8.0,
+the silent installation and the prompts of a signed-in administrator. The last two are missing because Microsoft Defender in the VM took
+the test setup for malware (`Bearfoos.A!ml`).
 
 #### Source code
 - The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
