@@ -9982,7 +9982,7 @@ index c331cd5..9ecc899 100644
  #[cfg(target_os = "linux")]
  mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index d095d01..96964f3 100644
+index d095d01..7ae6104 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -20,7 +20,7 @@ use crate::{
@@ -12459,7 +12459,7 @@ index d095d01..96964f3 100644
                  #[cfg(any(target_os = "windows", target_os = "linux"))]
                  {
                      *WALLPAPER_REMOVER.lock().unwrap() = None;
-@@ -7476,7 +8420,50 @@ mod test {
+@@ -7476,12 +8420,68 @@ mod test {
  
      // The registry is process-global and the harness runs tests in parallel threads, so every
      // test that admits connections holds this first; a poisoned lock is still a lock.
@@ -12511,7 +12511,43 @@ index d095d01..96964f3 100644
  
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-@@ -7817,6 +8804,10 @@ mod test {
+     }
+ 
++    /// Tether: for tests that count. The connections of the test before end with its runtime, which is
++    /// after it gave the lock back.
++    fn no_unauthorized() -> std::sync::MutexGuard<'static, ()> {
++        let serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        for _ in 0..500 {
++            if unauthorized_count() == 0 {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        serial
++    }
++
+     #[tokio::test]
+     async fn tcp_pending_manual_disconnect_has_a_one_second_grace_period() {
+         let (host, _peer, _) = stalled_incoming().await;
+@@ -7655,7 +8655,7 @@ mod test {
+     // a timer tick, so the live count never exceeds the limit and a place opens only then.
+     #[tokio::test]
+     async fn test_unauthorized_limit_bounds_live_handshakes() {
+-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        let _serial = no_unauthorized();
+         let server = crate::server::new_for_test();
+         let mut controllers = Vec::new();
+         let mut handshakes = Vec::new();
+@@ -7717,7 +8717,7 @@ mod test {
+     #[tokio::test]
+     async fn test_unauthorized_frame_is_refused_on_its_header() {
+         use hbb_common::tokio::io::AsyncWriteExt;
+-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        let _serial = no_unauthorized();
+         let server = crate::server::new_for_test();
+         let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+             .await
+@@ -7817,6 +8817,10 @@ mod test {
          };
          assert_ne!(scope(&first), scope(&terminal("")));
          assert_ne!(scope(&terminal("a")), scope(&terminal("b")));
@@ -12522,7 +12558,7 @@ index d095d01..96964f3 100644
      }
  
      #[test]
-@@ -8262,3 +9253,2065 @@ mod test {
+@@ -8262,3 +9266,2065 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
