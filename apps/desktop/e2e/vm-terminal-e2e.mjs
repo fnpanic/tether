@@ -146,7 +146,7 @@ const RUN = {
       if (right || allowed) await allow(right, allowed);
       const p = await open(T, V, "terminal"), said = await answer(p);
       await sleep(2000);
-      check(`${what}: refused before a password`, [words, REFUSED, RIGHT].some((w) => said.includes(w)) && !(await p.locator("input").count()), line(said));
+      check(`${what}: refused before a password`, said.includes(words) && !(await p.locator("input").count()), line(said));
       check(`${what}: nobody is asked, no shell is started`, !(await cardOf()) && !(await left()), `${await cardOf()} ${await left()}`);
       await close(T);
     }
@@ -305,7 +305,7 @@ const RUN = {
       await inVm("Add-LocalGroupMember -SID S-1-5-32-544 -Member second");
       ({ rdp } = await signSecondIn());
       const p = await terminal(), said = await answer(p);
-      check("UAC off, an administrator signed in: no shell without the Windows login", (await cardOf()) !== "customer" && said.includes(ELEVATED) && !(await left()), `${line(said)} ${await left()}`);
+      check("UAC off, an administrator signed in: no shell without the Windows login, and nobody is asked before", !(await cardOf()) && said.includes(ELEVATED) && !(await left()), `${line(said)} ${await cardOf()} ${await left()}`);
       const w = await opensFull(p, "UAC off");
       await close(T);
       await gone("UAC off, closed", 20, w.pid);

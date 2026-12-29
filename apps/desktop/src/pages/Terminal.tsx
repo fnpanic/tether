@@ -48,9 +48,12 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
   const [askFull, setAskFull] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const term = useRef<Xterm | null>(null);
   const typed = useRef(false);
   const written = useRef(0);
+  /** The size the shell was opened with. */
+  const opened = useRef({ rows: 0, cols: 0 });
   /** A shell ran in this window: its output stays readable. */
   const [ran, setRan] = useState(false);
   const toast = useToast();
@@ -61,11 +64,15 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
   const input = (data: string) => {
     if (phaseRef.current.kind === "open") invoke("session_terminal_input", { key, data }).catch((e) => say.current(errorText(e)));
   };
+  const resize = ({ rows, cols }: { rows: number; cols: number }) => {
+    if (phaseRef.current.kind === "open") invoke("session_terminal_resize", { key, rows, cols }).catch(() => {});
+  };
   const openShell = () => {
     const x = term.current;
     if (!x) return;
     x.reset();
-    invoke("session_terminal_open", { key, rows: x.rows, cols: x.cols }).catch((e) => down(errorText(e)));
+    opened.current = { rows: x.rows, cols: x.cols };
+    invoke("session_terminal_open", { key, ...opened.current }).catch((e) => down(errorText(e)));
   };
   /** Another connection in this window; the core still knows the login of the one before. */
   const start = (asSystem: boolean) => {
@@ -94,14 +101,13 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
     fit.fit();
     term.current = x;
     x.onData(input);
-    x.onResize(({ rows, cols }) => {
-      if (phaseRef.current.kind === "open") invoke("session_terminal_resize", { key, rows, cols }).catch(() => {});
-    });
+    x.onResize(resize);
     x.attachCustomKeyEventHandler((e) => {
       const k = e.key.toLowerCase();
       // The shell gets every other key, Tab too: as in a session, this one leaves it.
       if (e.ctrlKey && e.altKey && e.code === "Home") {
-        if (e.type === "keydown") document.querySelector<HTMLElement>("[data-testid=term-bar] button")?.focus();
+        // The bar itself where it has no button (Mac).
+        if (e.type === "keydown") (bar.current?.querySelector("button") ?? bar.current)?.focus();
         e.preventDefault();
         return false;
       }
@@ -121,12 +127,25 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
       if (pasteLines(text) > 1 && !x.modes.bracketedPasteMode) setPaste(text);
       else x.paste(text);
     };
+    // Text without a key: emoji panel, dictation. xterm.js takes it only without screenReaderMode; the same condition here.
+    let keyDown = false;
+    const onKey = (e: KeyboardEvent) => void (keyDown = e.type === "keydown");
+    const onText = (e: Event) => {
+      const { data, inputType, composed } = e as InputEvent;
+      if (data && inputType === "insertText" && !(composed && keyDown)) x.input(data);
+    };
     const el = box.current!;
+    el.addEventListener("keydown", onKey, true);
+    el.addEventListener("keyup", onKey, true);
+    el.addEventListener("input", onText, true);
     el.addEventListener("paste", onPaste, true);
     const size = new ResizeObserver(() => fit.fit());
     size.observe(el);
     return () => {
       size.disconnect();
+      el.removeEventListener("keydown", onKey, true);
+      el.removeEventListener("keyup", onKey, true);
+      el.removeEventListener("input", onText, true);
       el.removeEventListener("paste", onPaste, true);
       term.current = null;
       x.dispose();
@@ -156,6 +175,9 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
             show({ kind: "open" });
             setRan(true);
             term.current?.focus();
+            // The window changed while the shell started.
+            const x = term.current;
+            if (x && (x.rows !== opened.current.rows || x.cols !== opened.current.cols)) resize(x);
           } else if (p.type === "opened") down(errorText(p.message));
           else if (p.type === "closed") show({ kind: "closed" });
           // A message about the input leaves the shell as it is; without one nothing was opened.
@@ -201,7 +223,7 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
   fullRef.current = full;
 
   const over = phase.kind !== "open" && phase.kind !== "closed" && !(phase.kind === "down" && ran);
-  const bar = phase.kind === "closed" ? t("term.closed") : phase.kind === "down" && ran ? phase.text : null;
+  const ended = phase.kind === "closed" ? t("term.closed") : phase.kind === "down" && ran ? phase.text : null;
   const again = () => (phase.kind === "closed" ? openShell() : start(full));
   const fullOnly = phase.kind === "down" && FULL_ONLY.includes(phase.text);
 
@@ -217,7 +239,7 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
 
   return (
     <div className="flex h-full flex-col">
-      <div data-testid="term-bar">
+      <div ref={bar} data-testid="term-bar" tabIndex={-1}>
       <TitleBar>
         <Logo size={20} />
         <span className="text-caption font-semibold">{t("term.title")}</span>
@@ -236,10 +258,10 @@ export function Terminal({ sessionKey: key, peer }: { sessionKey: string; peer: 
         )}
       </TitleBar>
       </div>
-      {bar && (
+      {ended && (
         <div role="status" className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-danger/10 px-3 py-2 text-caption text-danger">
           <SquareTerminal size={15} className="shrink-0" />
-          <span className="min-w-0 flex-1">{bar}</span>
+          <span className="min-w-0 flex-1">{ended}</span>
           {other}
           <Button size="sm" onClick={again}>
             {t("term.new")}

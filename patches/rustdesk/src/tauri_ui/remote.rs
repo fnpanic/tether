@@ -487,10 +487,7 @@ const TERMINAL_WAITS: usize = 32 << 20;
 fn terminal_payload(response: TerminalResponse, waits: &AtomicUsize) -> Option<Value> {
     use terminal_response::Union;
     Some(match response.union? {
-        Union::Opened(o) => {
-            waits.store(0, SeqCst);
-            json!({ "type": "opened", "success": o.success, "message": o.message })
-        }
+        Union::Opened(o) => json!({ "type": "opened", "success": o.success, "message": o.message }),
         Union::Data(d) => {
             use hbb_common::base64::{engine::general_purpose::STANDARD, Engine};
             let raw = if d.compressed {
@@ -536,6 +533,11 @@ mod tests {
         let shown: Vec<_> = (0..600).filter_map(|_| terminal_payload(data(vec![b'x'; 64 << 10], false), waits)).collect();
         assert_eq!(shown.len(), 512);
         assert!(shown[511]["lost"] == true && shown[510]["lost"] == false);
+        // Nor makes the host room by saying again that the shell is open.
+        let mut opened = TerminalResponse::new();
+        opened.set_opened(TerminalOpened { success: true, ..Default::default() });
+        assert_eq!(terminal_payload(opened, waits).unwrap()["type"], "opened");
+        assert!(terminal_payload(data(vec![b'x'], false), waits).is_none());
         handler.terminal_written(1 << 20);
         assert!(terminal_payload(data(vec![b'x'], false), waits).is_some());
         handler.terminal_written(usize::MAX);

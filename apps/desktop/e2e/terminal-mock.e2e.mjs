@@ -68,6 +68,14 @@ async function shell(browser, name) {
   await p.keyboard.press("Enter");
   check(`[${name}] what is typed goes to the shell`, await until(async () => (await inputs(p)).join("") === "whoami\r"), JSON.stringify(await inputs(p)));
 
+  // The emoji panel and dictation send text without a key.
+  const keys = (await inputs(p)).length;
+  await p.keyboard.type("aB");
+  await p.keyboard.insertText("\u00e9");
+  await p.keyboard.insertText("\u{1f600}");
+  await p.keyboard.type("c");
+  check(`[${name}] text without a key goes there too, and nothing twice`, await until(async () => (await inputs(p)).slice(keys).join("") === "aB\u00e9\u{1f600}c") && (await sleep(200), (await inputs(p)).slice(keys).join("")) === "aB\u00e9\u{1f600}c", JSON.stringify((await inputs(p)).slice(keys)));
+
   await p.setViewportSize({ width: 760, height: 480 });
   check(`[${name}] a new size reaches it`, await until(async () => ((await p.calls("session_terminal_resize")).at(-1)?.cols ?? 999) < open.cols));
 
@@ -146,6 +154,25 @@ async function shell(browser, name) {
   await p.close();
 }
 
+async function resizedAtTheStart(browser, name) {
+  const p = await page(browser, "/session/mock?peer=184392571&conn=terminal", "nohost=1");
+  await until(async () => (await p.calls("session_start")).length > 0);
+  // A shell that takes its time.
+  await p.evaluate(async () => {
+    const { mock } = await import("/src/lib/mock.ts");
+    const real = mock.invoke;
+    mock.invoke = (cmd, args) => (cmd === "session_terminal_open" ? (window.__mockCalls.push({ cmd, args }), Promise.resolve()) : real(cmd, args));
+  });
+  await p.fire("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: [] });
+  await until(async () => (await p.calls("session_terminal_open")).length > 0);
+  await p.setViewportSize({ width: 700, height: 480 });
+  await sleep(300);
+  await p.fire("terminal", { type: "opened", success: true, message: "" });
+  const [open] = await p.calls("session_terminal_open");
+  check(`[${name}] a window that changed while the shell started: the shell gets that size`, await until(async () => ((await p.calls("session_terminal_resize")).at(-1)?.cols ?? 999) < open.cols, 2000), JSON.stringify([open, await p.calls("session_terminal_resize")]));
+  await p.close();
+}
+
 async function fullRights(browser, name) {
   const p = await page(browser, "/session/mock?peer=184392571&conn=terminal");
   await p.shows("PS C:\\Users\\maria>", 15000);
@@ -157,6 +184,10 @@ async function fullRights(browser, name) {
   await p.getByLabel("Windows password").fill("hunter2-secret");
   await p.getByRole("button", { name: "Connect" }).click();
   check(`[${name}] and the window says which account it is`, await until(async () => (await p.getByTestId("term-account").textContent()) === "Full rights (SYSTEM)"));
+  // No button there, and none of the window's own on a Mac.
+  await p.locator(".xterm-helper-textarea").focus();
+  await p.keyboard.press("Control+Alt+Home");
+  check(`[${name}] Ctrl+Alt+Home leaves the shell also without a button`, (await p.evaluate(() => document.activeElement.dataset.testid)) === "term-bar");
   const [login] = await p.calls("session_admin_login");
   check(`[${name}] name and password go into the login`, login.user === "admin" && login.userPassword === "hunter2-secret" && login.password === "", JSON.stringify(login).replace("hunter2-secret", "***"));
   const kept = await p.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]) + document.documentElement.outerHTML + [...document.querySelectorAll("input")].map((i) => i.value));
@@ -233,7 +264,7 @@ try {
   await until(async () => (await fetch(`http://localhost:${PORT}/`)).ok, 60000);
   for (const name of engines) {
     const browser = await { chromium, webkit }[name].launch({ headless: true });
-    for (const f of [shell, fullRights, refused, buttons, card]) await f(browser, name).catch((e) => check(`[${name}] ${f.name}`, false, e.message.split("\n").slice(0, 12).join(" / ")));
+    for (const f of [shell, resizedAtTheStart, fullRights, refused, buttons, card]) await f(browser, name).catch((e) => check(`[${name}] ${f.name}`, false, e.message.split("\n").slice(0, 12).join(" / ")));
     await browser.close();
   }
 } finally {

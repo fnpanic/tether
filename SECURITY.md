@@ -358,12 +358,13 @@ also when the viewer has stopped reading. A viewer that takes nothing for 30 sec
   reported as an alarm. It is checked before anybody is asked to accept, so a technician with the right can find out whether a
   password is correct without a click at the computer.
 - **A signed-in user whose programs all run with full rights** (the built-in Administrator, or UAC switched off): a shell of that
-  user would have them too, so it is refused; only the Windows login opens one. Tether that somebody runs as SYSTEM without the
+  user would have them too, so it is refused before anybody is asked; only the Windows login opens one. Tether that somebody runs as SYSTEM without the
   service refuses as well.
 - **The user's say:** the card and the connection window name the command line, and full rights before Accept. End session ends
   it. Who switched the technician's keyboard off in a running session closes that technician's terminals with it, and a
   new one has to be accepted; where nobody is asked (password only) it is refused. The host knows the technician by the key
-  of the access list, whatever number or name another connection sends.
+  of the access list, whatever number or name another connection sends, and one more connection under the same number changes
+  nothing about the first (exception below).
 - **One shell for one connection.** It ends with the connection, and the programs in it are ended. What the viewer sends about
   persistent shells or shells of others is ignored.
 - **Record:** start, end, person and account (`user` or `system`) are in the session audit log; the name is the one of the
@@ -380,6 +381,10 @@ What remains:
   a changed profile script, can read it. For full rights use **Open with full rights** in Tether's window.
 - Who holds a SYSTEM shell controls the computer: also Tether, its stored access list and later records there. The record of the
   start is on the relay by then, if one was reachable.
+- **The keyboard switch and a session without a proven key.** Where the access list lets everybody in as before, a changed
+  viewer can keep its key back in the normal session and prove it only for the terminal, under another number. To the host
+  these are two people: switching the keyboard off in the session neither closes that terminal nor makes a new one ask. The
+  terminal still needs the right, the policy and the password or Accept, and has a card of its own with End session.
 - A program that detaches itself from the shell can outlive it, as at the keyboard.
 - The user's own programs can change what a shell under that account does or shows, and a hostile computer can show the
   technician a false password prompt.

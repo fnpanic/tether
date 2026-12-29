@@ -9982,7 +9982,7 @@ index c331cd5..9ecc899 100644
  #[cfg(target_os = "linux")]
  mod tests {
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index d095d01..0b1cad5 100644
+index d095d01..66d1914 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -20,7 +20,7 @@ use crate::{
@@ -10026,7 +10026,7 @@ index d095d01..0b1cad5 100644
 +    // Tether: per remote connection, the client's companion secret and its live file permission.
 +    static ref FT_COMPANIONS: Mutex<HashMap<i32, Companion>> = Default::default();
 +    // Tether: accepted remote sessions their client may resume (see `ResumeTicket`).
-+    static ref RESUME_TICKETS: Mutex<HashMap<SessionKey, ResumeTicket>> = Default::default();
++    static ref RESUME_TICKETS: Mutex<Vec<(SessionKey, ResumeTicket)>> = Default::default();
      pub static ref AUTHED_CONNS: Arc::<Mutex<Vec<AuthedConn>>> = Default::default();
      pub static ref CONTROL_PERMISSIONS_ARRAY: Arc::<Mutex<Vec<(i32, ControlPermissions)>>> = Default::default();
      static ref WAKELOCK_SENDER: Arc::<Mutex<std::sync::mpsc::Sender<(usize, usize)>>> = Arc::new(Mutex::new(start_wakelock_thread()));
@@ -10439,7 +10439,25 @@ index d095d01..0b1cad5 100644
                      #[cfg(windows)]
                      conn.portable_check();
                      #[cfg(windows)]
-@@ -1343,8 +1472,8 @@ impl Connection<'_> {
+@@ -1284,7 +1413,16 @@ impl Connection<'_> {
+                             target_bitrate: video_service::VIDEO_QOS.lock().unwrap().bitrate(),
+                             ..Default::default()
+                         });
+-                        conn.send(msg_out.into()).await;
++                        if conn.terminal {
++                            // Tether: ahead of the output that waits, or on a slow line its answer takes more
++                            // than the 30 s above.
++                            if let Err(err) = conn.send_unless_ended(&msg_out, &mut rx_from_cm, &tx_from_cm_holder).await {
++                                conn.on_close(&err.to_string(), false).await;
++                                break;
++                            }
++                        } else {
++                            conn.send(msg_out.into()).await;
++                        }
+                     }
+                     if conn.is_authed_remote_conn() || conn.view_camera {
+                         if let Some(last_test_delay) = conn.last_test_delay {
+@@ -1343,8 +1481,8 @@ impl Connection<'_> {
      }
  
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -10450,7 +10468,7 @@ index d095d01..0b1cad5 100644
          #[cfg(any(target_os = "windows", target_os = "macos"))]
          {
              rdev::set_mouse_extra_info(enigo::ENIGO_INPUT_EXTRA_VALUE);
-@@ -1352,10 +1481,40 @@ impl Connection<'_> {
+@@ -1352,10 +1490,40 @@ impl Connection<'_> {
          }
          #[cfg(target_os = "macos")]
          reset_input_ondisconn();
@@ -10491,7 +10509,7 @@ index d095d01..0b1cad5 100644
                          handle_mouse(
                              &mouse_input.msg,
                              mouse_input.conn_id,
-@@ -1366,6 +1525,9 @@ impl Connection<'_> {
+@@ -1366,6 +1534,9 @@ impl Connection<'_> {
                          );
                      }
                      MessageInput::Key((mut msg, press)) => {
@@ -10501,7 +10519,7 @@ index d095d01..0b1cad5 100644
                          // Set the press state to false, use `down` only in `handle_key()`.
                          msg.press = false;
                          if press {
-@@ -1381,38 +1543,26 @@ impl Connection<'_> {
+@@ -1381,38 +1552,26 @@ impl Connection<'_> {
                      MessageInput::Pointer((msg, id)) => {
                          handle_pointer(&msg, id);
                      }
@@ -10551,7 +10569,7 @@ index d095d01..0b1cad5 100644
                  }
              }
          }
-@@ -1421,9 +1571,9 @@ impl Connection<'_> {
+@@ -1421,9 +1580,9 @@ impl Connection<'_> {
          log::debug!("Input thread exited");
      }
  
@@ -10564,7 +10582,7 @@ index d095d01..0b1cad5 100644
          }
          log::debug!("post_seq_loop exited");
      }
-@@ -1603,6 +1753,17 @@ impl Connection<'_> {
+@@ -1603,6 +1762,17 @@ impl Connection<'_> {
          if !self.check_whitelist(&addr).await {
              return false;
          }
@@ -10582,7 +10600,7 @@ index d095d01..0b1cad5 100644
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          if crate::is_server() && Config::get_option("allow-only-conn-window-open") == "Y" {
              if !crate::check_process("", !crate::platform::is_root()) {
-@@ -1627,16 +1788,8 @@ impl Connection<'_> {
+@@ -1627,16 +1797,8 @@ impl Connection<'_> {
      }
  
      fn get_api_server(&mut self) {
@@ -10601,7 +10619,7 @@ index d095d01..0b1cad5 100644
      }
  
      fn conn_audit_ref(&self) -> Option<&str> {
-@@ -1655,7 +1808,7 @@ impl Connection<'_> {
+@@ -1655,7 +1817,7 @@ impl Connection<'_> {
          if self.server_audit_conn.is_empty() {
              return;
          }
@@ -10610,7 +10628,7 @@ index d095d01..0b1cad5 100644
          let mut v = v;
          v["id"] = json!(Config::get_id());
          v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
-@@ -1663,7 +1816,7 @@ impl Connection<'_> {
+@@ -1663,7 +1825,7 @@ impl Connection<'_> {
          v["session_id"] = json!(self.lr.session_id);
          // Unique per record; the api server dedups retried posts by it.
          v["nonce"] = json!(uuid::Uuid::new_v4().to_string());
@@ -10619,7 +10637,7 @@ index d095d01..0b1cad5 100644
      }
  
      fn get_files_for_audit(job_type: fs::JobType, mut files: Vec<FileEntry>) -> Vec<(String, i64)> {
-@@ -1692,7 +1845,7 @@ impl Connection<'_> {
+@@ -1692,7 +1854,7 @@ impl Connection<'_> {
          if self.server_audit_file.is_empty() {
              return;
          }
@@ -10628,7 +10646,7 @@ index d095d01..0b1cad5 100644
          let file_num = files.len();
          let mut files = files;
          files.sort_by(|a, b| b.1.cmp(&a.1));
-@@ -1715,17 +1868,61 @@ impl Connection<'_> {
+@@ -1715,17 +1877,61 @@ impl Connection<'_> {
              "nonce": uuid::Uuid::new_v4().to_string(),
          });
          tokio::spawn(async move {
@@ -10697,7 +10715,7 @@ index d095d01..0b1cad5 100644
              return;
          }
          let mut v = Value::default();
-@@ -1741,7 +1938,7 @@ impl Connection<'_> {
+@@ -1741,7 +1947,7 @@ impl Connection<'_> {
              }
          }
          tokio::spawn(async move {
@@ -10706,7 +10724,7 @@ index d095d01..0b1cad5 100644
          });
      }
  
-@@ -1762,72 +1959,56 @@ impl Connection<'_> {
+@@ -1762,72 +1968,56 @@ impl Connection<'_> {
          );
      }
  
@@ -10812,7 +10830,7 @@ index d095d01..0b1cad5 100644
              let elapsed = started.elapsed();
              if !retryable || attempt >= ATTEMPTS || elapsed >= RETRY_DEADLINE {
                  log::error!(
-@@ -1861,6 +2042,83 @@ impl Connection<'_> {
+@@ -1861,6 +2051,83 @@ impl Connection<'_> {
          }
      }
  
@@ -10896,7 +10914,7 @@ index d095d01..0b1cad5 100644
      fn set_conn_audit_primary_auth(&mut self, method: ConnAuditPrimaryAuth) {
          self.conn_audit_primary_auth = method;
      }
-@@ -1878,6 +2136,12 @@ impl Connection<'_> {
+@@ -1878,6 +2145,12 @@ impl Connection<'_> {
          }
      }
  
@@ -10909,7 +10927,7 @@ index d095d01..0b1cad5 100644
      pub(super) fn normalize_port_forward_target(pf: &mut PortForward) -> (String, bool) {
          let mut is_rdp = false;
          if pf.host == "RDP" && pf.port == 0 {
-@@ -2000,11 +2264,17 @@ impl Connection<'_> {
+@@ -2000,11 +2273,17 @@ impl Connection<'_> {
              return false;
          }
          self.lr.trusted_device_v2_token.clear();
@@ -10930,7 +10948,7 @@ index d095d01..0b1cad5 100644
          password::update_temporary_password();
          // Releases the budget `check_id_whitelist` charges against this address: only a peer
          // that got this far proved more than a self-reported id.
-@@ -2020,6 +2290,8 @@ impl Connection<'_> {
+@@ -2020,6 +2299,8 @@ impl Connection<'_> {
          } else {
              (0, AuthConnType::Remote)
          };
@@ -10939,7 +10957,7 @@ index d095d01..0b1cad5 100644
          self.authed_conn_id = Some(self::raii::AuthedConnID::new(
              self.inner.id(),
              auth_conn_type,
-@@ -2027,6 +2299,20 @@ impl Connection<'_> {
+@@ -2027,6 +2308,20 @@ impl Connection<'_> {
              self.tx_from_authed.clone(),
              self.lr.clone(),
          ));
@@ -10960,7 +10978,7 @@ index d095d01..0b1cad5 100644
          self.session_last_recv_time = SESSIONS
              .lock()
              .unwrap()
-@@ -2034,6 +2320,13 @@ impl Connection<'_> {
+@@ -2034,6 +2329,13 @@ impl Connection<'_> {
              .map(|s| s.last_recv_time.clone());
          self.normalize_conn_audit_auth_fields();
          let mut audit = json!({"peer": ((&self.lr.my_id, &self.lr.my_name)), "type": conn_type});
@@ -10974,7 +10992,7 @@ index d095d01..0b1cad5 100644
          if self.conn_audit_primary_auth != ConnAuditPrimaryAuth::None {
              audit["primary_auth"] = json!(self.conn_audit_primary_auth.as_i64());
          }
-@@ -2083,6 +2376,9 @@ impl Connection<'_> {
+@@ -2083,6 +2385,9 @@ impl Connection<'_> {
              if crate::platform::is_installed() {
                  platform_additions.extend(virtual_display_manager::get_platform_additions());
              }
@@ -10984,7 +11002,7 @@ index d095d01..0b1cad5 100644
              platform_additions.insert(
                  "supported_privacy_mode_impl".into(),
                  json!(privacy_mode::get_supported_privacy_mode_impl()),
-@@ -2096,6 +2392,12 @@ impl Connection<'_> {
+@@ -2096,6 +2401,12 @@ impl Connection<'_> {
              );
          }
  
@@ -10997,7 +11015,7 @@ index d095d01..0b1cad5 100644
          #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
          {
              let is_both_windows = cfg!(target_os = "windows")
-@@ -2210,6 +2512,7 @@ impl Connection<'_> {
+@@ -2210,6 +2521,7 @@ impl Connection<'_> {
          #[cfg(windows)]
          if !self.terminal {
              self.handle_windows_specific_session(&mut pi, &mut wait_session_id_confirm);
@@ -11005,7 +11023,7 @@ index d095d01..0b1cad5 100644
          }
          if self.file_transfer.is_some() || self.terminal {
              res.set_peer_info(pi);
-@@ -2338,9 +2641,13 @@ impl Connection<'_> {
+@@ -2338,9 +2650,13 @@ impl Connection<'_> {
                      dir
                  );
              }
@@ -11020,7 +11038,7 @@ index d095d01..0b1cad5 100644
              } else {
                  self.delayed_read_dir = Some((dir.to_owned(), show_hidden));
              }
-@@ -2359,9 +2666,72 @@ impl Connection<'_> {
+@@ -2359,9 +2675,72 @@ impl Connection<'_> {
                  self.try_sub_monitor_services();
              }
          }
@@ -11093,7 +11111,7 @@ index d095d01..0b1cad5 100644
      fn try_sub_camera_displays(&mut self) {
          if let Some(s) = self.server.upgrade() {
              let mut s = s.write().unwrap();
-@@ -2427,13 +2797,15 @@ impl Connection<'_> {
+@@ -2427,13 +2806,15 @@ impl Connection<'_> {
      ) {
          let sessions = crate::platform::get_available_sessions(true);
          if let Some(current_sid) = crate::platform::get_current_process_session_id() {
@@ -11112,7 +11130,7 @@ index d095d01..0b1cad5 100644
                  pi.windows_sessions = Some(WindowsSessions {
                      sessions,
                      current_sid,
-@@ -2441,6 +2813,9 @@ impl Connection<'_> {
+@@ -2441,6 +2822,9 @@ impl Connection<'_> {
                  })
                  .into();
                  *wait_session_id_confirm = true;
@@ -11122,7 +11140,7 @@ index d095d01..0b1cad5 100644
              }
          }
      }
-@@ -2491,14 +2866,116 @@ impl Connection<'_> {
+@@ -2491,14 +2875,116 @@ impl Connection<'_> {
          self.file && self.enable_file_transfer
      }
  
@@ -11240,7 +11258,7 @@ index d095d01..0b1cad5 100644
          self.send_to_cm(ipc::Data::Login {
              id: self.inner.id(),
              is_file_transfer: self.file_transfer.is_some(),
-@@ -2507,7 +2984,7 @@ impl Connection<'_> {
+@@ -2507,7 +2993,7 @@ impl Connection<'_> {
              port_forward: self.port_forward_address.clone(),
              peer_id,
              name,
@@ -11249,7 +11267,7 @@ index d095d01..0b1cad5 100644
              authorized,
              keyboard: self.keyboard,
              clipboard: self.clipboard,
-@@ -2519,6 +2996,8 @@ impl Connection<'_> {
+@@ -2519,6 +3005,8 @@ impl Connection<'_> {
              block_input: self.block_input,
              privacy_mode: self.privacy_mode,
              from_switch: self.from_switch,
@@ -11258,13 +11276,15 @@ index d095d01..0b1cad5 100644
          });
      }
  
-@@ -2563,6 +3042,49 @@ impl Connection<'_> {
+@@ -2563,6 +3051,66 @@ impl Connection<'_> {
      }
  
      /// For the last message before the connection closes, so WebRTC and KCP get to deliver it.
 +    /// Tether: sends to a terminal's viewer. While the viewer does not take the message, this still
-+    /// sees that the user ends the session or that the right or the policy is gone. That is an error:
-+    /// after half a message nothing can follow.
++    /// sees that the user ends the session or that the right or the policy is gone. Then the shell
++    /// ends at once, and the message has `LAST_MESSAGE_WAIT` to get through, so that the loop can end
++    /// the session with its reason. If it does not, that is an error: after half a message nothing can
++    /// follow.
 +    async fn send_unless_ended(
 +        &mut self,
 +        msg: &Message,
@@ -11277,25 +11297,40 @@ index d095d01..0b1cad5 100644
 +        let mut look = time::interval_at(Instant::now() + TEST_DELAY_TIMEOUT, TEST_DELAY_TIMEOUT);
 +        let sending = self.stream.send(msg);
 +        tokio::pin!(sending);
-+        let sent = loop {
++        let ended = loop {
 +            tokio::select! {
-+                sent = &mut sending => break sent,
-+                Some(data) = from_cm.recv() => match data {
-+                    ipc::Data::Close => {
-+                        cm_lost(id, key, "");
-+                        break Err(anyhow!("connection manager, while the viewer took no output"));
++                sent = &mut sending => break Ok(sent),
++                Some(data) = from_cm.recv() => {
++                    let ended = match &data {
++                        ipc::Data::Close => cm_lost(id, key.clone(), "").then(|| "connection manager".to_owned()),
++                        ipc::Data::CmErr(e) => cm_lost(id, key.clone(), e).then(|| format!("connection manager error: {e}")),
++                        _ => None,
++                    };
++                    later.push(data);
++                    if let Some(why) = ended {
++                        break Err(why);
 +                    }
-+                    ipc::Data::CmErr(e) if cm_lost(id, key.clone(), &e) => {
-+                        break Err(anyhow!("connection manager error: {e}, while the viewer took no output"));
-+                    }
-+                    data => later.push(data),
-+                },
++                }
 +                _ = look.tick() => {
 +                    let access = (self.access_seen != access::generation())
 +                        .then(|| access::check(self.access_proof.as_ref(), &[]));
 +                    if !terminal_switched_on() || access.is_some_and(|a| !a.terminal || !a.lets_in(self.clicked)) {
-+                        break Err(anyhow!("access list, while the viewer took no output"));
++                        break Err("access list".to_owned());
 +                    }
++                }
++            }
++        };
++        let sent = match ended {
++            Ok(sent) => sent,
++            Err(why) => {
++                // One that is still starting ends with the connection.
++                #[cfg(not(any(target_os = "android", target_os = "ios")))]
++                if self.terminal_opening.as_ref().map_or(true, |t| t.is_finished()) {
++                    end_shell(&mut self.terminal_generic_service, &mut self.terminal_opening, &self.terminal_service_id);
++                }
++                match time::timeout(LAST_MESSAGE_WAIT, sending).await {
++                    Ok(sent) => sent,
++                    Err(_) => Err(anyhow!("{why}, while the viewer took no output")),
 +                }
 +            }
 +        };
@@ -11308,7 +11343,7 @@ index d095d01..0b1cad5 100644
      async fn send_before_close(&mut self, msg: Message) {
          match self.stream.send(&msg).await {
              Ok(()) => self.sent_final_message = true,
-@@ -2904,7 +3426,20 @@ impl Connection<'_> {
+@@ -2904,7 +3452,20 @@ impl Connection<'_> {
          self.view_camera = false;
          self.terminal = false;
          self.port_forward_address.clear();
@@ -11330,7 +11365,7 @@ index d095d01..0b1cad5 100644
      }
  
      // Approval and whitelist decisions must stay bound to the same controller identity and
-@@ -2917,6 +3452,8 @@ impl Connection<'_> {
+@@ -2917,6 +3478,8 @@ impl Connection<'_> {
              hasher.update(bytes);
          };
          push(lr.my_id.as_bytes());
@@ -11339,7 +11374,7 @@ index d095d01..0b1cad5 100644
          // Payloads are destructured exhaustively: a new field fails to compile until it is
          // either latched here or deliberately ignored.
          match lr.union.as_ref() {
-@@ -2941,6 +3478,8 @@ impl Connection<'_> {
+@@ -2941,6 +3504,8 @@ impl Connection<'_> {
                  } = t;
                  push(b"terminal");
                  push(service_id.as_bytes());
@@ -11348,7 +11383,7 @@ index d095d01..0b1cad5 100644
              }
              Some(login_request::Union::PortForward(pf)) => {
                  let PortForward {
-@@ -3007,9 +3546,10 @@ impl Connection<'_> {
+@@ -3007,9 +3572,10 @@ impl Connection<'_> {
      fn try_start_cm_ipc(&mut self) {
          if let Some(p) = self.start_cm_ipc_para.take() {
              tokio::spawn(async move {
@@ -11361,7 +11396,7 @@ index d095d01..0b1cad5 100644
                      log::warn!("ipc to connection manager exit: {}", err);
                      // https://github.com/rustdesk/rustdesk-server-pro/discussions/382#discussioncomment-10525725, cm may start failed
                      #[cfg(windows)]
-@@ -3017,6 +3557,14 @@ impl Connection<'_> {
+@@ -3017,6 +3583,14 @@ impl Connection<'_> {
                          && !err.to_string().contains(crate::platform::EXPLORER_EXE)
                          && !crate::hbbs_http::sync::is_pro()
                      {
@@ -11376,7 +11411,7 @@ index d095d01..0b1cad5 100644
                          allow_err!(tx_from_cm_clone.send(Data::CmErr(err.to_string())));
                      }
                  }
-@@ -3035,6 +3583,11 @@ impl Connection<'_> {
+@@ -3035,6 +3609,11 @@ impl Connection<'_> {
              // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
              if let Some(misc::Union::CloseReason(s)) = &misc.union {
                  log::info!("receive close reason: {}", s);
@@ -11388,7 +11423,7 @@ index d095d01..0b1cad5 100644
                  self.on_close("Peer close", true).await;
                  raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                  return false;
-@@ -3047,6 +3600,10 @@ impl Connection<'_> {
+@@ -3047,6 +3626,10 @@ impl Connection<'_> {
              if let Some(message) = self.authorized_scope_violation(&msg) {
                  return self.handle_authorized_scope_violation(message).await;
              }
@@ -11399,7 +11434,7 @@ index d095d01..0b1cad5 100644
          }
          // After handling CloseReason messages, proceed to process other message types
          if let Some(message::Union::LoginRequest(lr)) = msg.union {
-@@ -3066,6 +3623,12 @@ impl Connection<'_> {
+@@ -3066,6 +3649,12 @@ impl Connection<'_> {
              if !self.check_id_whitelist().await {
                  return false;
              }
@@ -11412,7 +11447,7 @@ index d095d01..0b1cad5 100644
              match lr.union {
                  Some(login_request::Union::FileTransfer(ft)) => {
                      if !Self::permission(
-@@ -3088,26 +3651,19 @@ impl Connection<'_> {
+@@ -3088,26 +3677,19 @@ impl Connection<'_> {
                      }
                      self.view_camera = true;
                  }
@@ -11447,7 +11482,7 @@ index d095d01..0b1cad5 100644
                  }
                  Some(login_request::Union::PortForward(mut pf)) => {
                      if !Self::permission(keys::OPTION_ENABLE_TUNNEL, &self.control_permissions) {
-@@ -3115,6 +3671,11 @@ impl Connection<'_> {
+@@ -3115,6 +3697,11 @@ impl Connection<'_> {
                          sleep(1.).await;
                          return false;
                      }
@@ -11459,7 +11494,7 @@ index d095d01..0b1cad5 100644
                      let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
                      self.port_forward_address = addr;
                  }
-@@ -3126,8 +3687,9 @@ impl Connection<'_> {
+@@ -3126,8 +3713,9 @@ impl Connection<'_> {
              }
  
              self.stream.set_send_timeout(
@@ -11471,19 +11506,31 @@ index d095d01..0b1cad5 100644
                      || matches!(self.lr.union, Some(login_request::Union::PortForward(_)))
                  {
                      SEND_TIMEOUT_OTHER
-@@ -3148,10 +3710,7 @@ impl Connection<'_> {
+@@ -3146,14 +3734,16 @@ impl Connection<'_> {
+             #[cfg(target_os = "windows")]
+             if self.terminal
                  && lr.os_login.username.trim().is_empty()
-                 && crate::platform::is_prelogin()
+-                && crate::platform::is_prelogin()
              {
 -                self.send_login_error(
 -                    "No active console user logged on, please connect and logon first.",
 -                )
 -                .await;
-+                self.send_login_error(access::NOBODY_SIGNED_IN).await;
-                 sleep(1.).await;
-                 return false;
+-                sleep(1.).await;
+-                return false;
++                // Tether: before the user is asked for a terminal that is refused after their Accept.
++                // Looked at again then, somebody else may have signed in.
++                let refused = self.fill_terminal_user_token("", "");
++                self.forget_terminal_user();
++                if let Some(refused) = refused {
++                    self.send_login_error(refused).await;
++                    sleep(1.).await;
++                    return false;
++                }
              }
-@@ -3180,12 +3739,46 @@ impl Connection<'_> {
+ 
+             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+@@ -3180,12 +3770,46 @@ impl Connection<'_> {
              let is_logon = || crate::platform::is_prelogin() || crate::platform::is_locked();
              #[cfg(any(target_os = "android", target_os = "ios"))]
              let is_logon = || crate::platform::is_prelogin();
@@ -11531,7 +11578,7 @@ index d095d01..0b1cad5 100644
                  || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
              {
                  #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -3259,6 +3852,10 @@ impl Connection<'_> {
+@@ -3259,6 +3883,10 @@ impl Connection<'_> {
                              attempt.enroll = tfa.trust_this_device;
                          }
                          raii::AuthedConnID::set_session_2fa(self.session_key());
@@ -11542,7 +11589,7 @@ index d095d01..0b1cad5 100644
                          if !self.send_logon_response_and_keep_alive().await {
                              return false;
                          }
-@@ -3344,6 +3941,10 @@ impl Connection<'_> {
+@@ -3344,6 +3972,10 @@ impl Connection<'_> {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -11553,7 +11600,7 @@ index d095d01..0b1cad5 100644
                      #[cfg(target_os = "android")]
                      if !self.peer_keyboard_enabled() {
                          self.update_auto_disconnect_timer();
-@@ -3493,6 +4094,11 @@ impl Connection<'_> {
+@@ -3493,6 +4125,11 @@ impl Connection<'_> {
                      if self.is_authed_view_camera_conn() {
                          return true;
                      }
@@ -11565,7 +11612,7 @@ index d095d01..0b1cad5 100644
                      if self.peer_keyboard_enabled() {
                          // https://github.com/rustdesk/rustdesk/issues/8633
                          MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
-@@ -3602,10 +4208,16 @@ impl Connection<'_> {
+@@ -3602,10 +4239,16 @@ impl Connection<'_> {
                                  .collect::<Vec<(String, i64)>>(),
                              json!({}),
                          );
@@ -11586,7 +11633,7 @@ index d095d01..0b1cad5 100644
                      } else if let Some(clip) = msg_2_clip(clip) {
                          #[cfg(target_os = "windows")]
                          {
-@@ -3678,6 +4290,16 @@ impl Connection<'_> {
+@@ -3678,6 +4321,16 @@ impl Connection<'_> {
                              }
                          }
                      }
@@ -11603,10 +11650,27 @@ index d095d01..0b1cad5 100644
                      if handle_fa {
                          if self.delayed_read_dir.is_some() {
                              if let Some(file_action::Union::ReadDir(rd)) = fa.union {
-@@ -3791,6 +4413,67 @@ impl Connection<'_> {
+@@ -3791,23 +4444,84 @@ impl Connection<'_> {
                                  }
                              }
                          }
+-                        match fa.union {
+-                            Some(file_action::Union::ReadEmptyDirs(rd)) => {
+-                                self.read_empty_dirs(&rd.path, rd.include_hidden);
+-                            }
+-                            Some(file_action::Union::ReadDir(rd)) => {
+-                                self.read_dir(&rd.path, rd.include_hidden);
+-                            }
+-                            Some(file_action::Union::AllFiles(f)) => {
+-                                #[cfg(target_os = "android")]
+-                                if fs::android::is_path(std::path::Path::new(&f.path)) {
+-                                    self.send_fs(ipc::FS::ReadAllFiles {
+-                                        path: f.path,
+-                                        id: f.id,
+-                                        include_hidden: f.include_hidden,
+-                                        conn_id: self.inner.id(),
+-                                    });
+-                                    return true;
 +                        // Tether: file transfer never reads or changes Tether's own configuration
 +                        // (keys, password, permissions) or installation.
 +                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -11668,10 +11732,27 @@ index d095d01..0b1cad5 100644
 +                                return true;
 +                            }
 +                        }
-                         match fa.union {
-                             Some(file_action::Union::ReadEmptyDirs(rd)) => {
-                                 self.read_empty_dirs(&rd.path, rd.include_hidden);
-@@ -3860,6 +4543,7 @@ impl Connection<'_> {
++                        match fa.union {
++                            Some(file_action::Union::ReadEmptyDirs(rd)) => {
++                                self.read_empty_dirs(&rd.path, rd.include_hidden);
++                            }
++                            Some(file_action::Union::ReadDir(rd)) => {
++                                self.read_dir(&rd.path, rd.include_hidden);
++                            }
++                            Some(file_action::Union::AllFiles(f)) => {
++                                #[cfg(target_os = "android")]
++                                if fs::android::is_path(std::path::Path::new(&f.path)) {
++                                    self.send_fs(ipc::FS::ReadAllFiles {
++                                        path: f.path,
++                                        id: f.id,
++                                        include_hidden: f.include_hidden,
++                                        conn_id: self.inner.id(),
++                                    });
++                                    return true;
+                                 }
+                                 if crate::common::need_fs_cm_send_files() {
+                                     self.send_fs(ipc::FS::ReadAllFiles {
+@@ -3860,6 +4574,7 @@ impl Connection<'_> {
                                                  include_hidden: s.include_hidden,
                                                  conn_id: self.inner.id(),
                                                  overwrite_detection: od,
@@ -11679,7 +11760,7 @@ index d095d01..0b1cad5 100644
                                              });
                                          } else {
                                              // Handle file reading in Connection on non-Windows
-@@ -3876,6 +4560,10 @@ impl Connection<'_> {
+@@ -3876,6 +4591,10 @@ impl Connection<'_> {
                                                  true, // check file count limit
                                              )
                                              .await;
@@ -11690,7 +11771,7 @@ index d095d01..0b1cad5 100644
                                          }
                                      }
                                      JobType::Printer => {
-@@ -4021,6 +4709,12 @@ impl Connection<'_> {
+@@ -4021,6 +4740,12 @@ impl Connection<'_> {
                          }
                      }
                  }
@@ -11703,7 +11784,7 @@ index d095d01..0b1cad5 100644
                  Some(message::Union::FileResponse(fr)) => match fr.union {
                      Some(file_response::Union::Block(block)) => {
                          self.send_fs(ipc::FS::WriteBlock {
-@@ -4111,11 +4805,17 @@ impl Connection<'_> {
+@@ -4111,11 +4836,17 @@ impl Connection<'_> {
                      Some(misc::Union::RestartRemoteDevice(_)) => {
                          #[cfg(not(any(target_os = "android", target_os = "ios")))]
                          if self.restart {
@@ -11722,7 +11803,7 @@ index d095d01..0b1cad5 100644
                              }
                              #[cfg(any(target_os = "linux", target_os = "macos"))]
                              match system_shutdown::reboot() {
-@@ -4139,7 +4839,7 @@ impl Connection<'_> {
+@@ -4139,7 +4870,7 @@ impl Connection<'_> {
                          _ => {}
                      },
                      Some(misc::Union::AudioFormat(format)) => {
@@ -11731,7 +11812,7 @@ index d095d01..0b1cad5 100644
                              // Drop the audio sender previously.
                              drop(std::mem::replace(&mut self.audio_sender, None));
                              self.audio_sender = Some(start_audio_thread());
-@@ -4184,21 +4884,29 @@ impl Connection<'_> {
+@@ -4184,21 +4915,29 @@ impl Connection<'_> {
                          .lock()
                          .unwrap()
                          .user_auto_adjust_fps(self.inner.id(), fps),
@@ -11769,7 +11850,7 @@ index d095d01..0b1cad5 100644
                                  && sessions.iter().any(|e| e.sid == sid)
                              {
                                  std::thread::spawn(move || {
-@@ -4206,15 +4914,25 @@ impl Connection<'_> {
+@@ -4206,15 +4945,25 @@ impl Connection<'_> {
                                  });
                                  return false;
                              }
@@ -11803,7 +11884,7 @@ index d095d01..0b1cad5 100644
                          }
                      }
                      Some(misc::Union::MessageQuery(mq)) => {
-@@ -4237,10 +4955,15 @@ impl Connection<'_> {
+@@ -4237,10 +4986,15 @@ impl Connection<'_> {
                              }
                          }
                      }
@@ -11820,7 +11901,7 @@ index d095d01..0b1cad5 100644
                          if let Some(sender) = &self.audio_sender {
                              allow_err!(sender.send(MediaData::AudioFrame(Box::new(frame))));
                          } else {
-@@ -4266,6 +4989,18 @@ impl Connection<'_> {
+@@ -4266,6 +5020,18 @@ impl Connection<'_> {
                      // TODO: Maybe we can do a voice call from cm directly.
                  }
                  Some(message::Union::ScreenshotRequest(request)) => {
@@ -11839,7 +11920,7 @@ index d095d01..0b1cad5 100644
                      if let Some(tx) = self.inner.tx.clone() {
                          crate::video_service::set_take_screenshot(
                              self.video_source(),
-@@ -4295,6 +5030,10 @@ impl Connection<'_> {
+@@ -4295,6 +5061,10 @@ impl Connection<'_> {
          _username: &str,
          _password: &str,
      ) -> Option<&'static str> {
@@ -11850,7 +11931,7 @@ index d095d01..0b1cad5 100644
          self.terminal_user_token = Some(TerminalUserToken::SelfUser);
          None
      }
-@@ -4314,10 +5053,12 @@ impl Connection<'_> {
+@@ -4314,10 +5084,12 @@ impl Connection<'_> {
  
          if crate::platform::is_prelogin() {
              self.terminal_user_token = None;
@@ -11865,7 +11946,7 @@ index d095d01..0b1cad5 100644
              return self.handle_installed_user();
          }
  
-@@ -4361,12 +5102,18 @@ impl Connection<'_> {
+@@ -4361,12 +5133,18 @@ impl Connection<'_> {
  
      #[cfg(target_os = "windows")]
      fn handle_installed_user(&mut self) -> Option<&'static str> {
@@ -11888,7 +11969,7 @@ index d095d01..0b1cad5 100644
              match crate::platform::ensure_primary_token(token) {
                  Ok(t) => {
                      self.terminal_user_token = Some(TerminalUserToken::CurrentLogonUser(
-@@ -4386,7 +5133,7 @@ impl Connection<'_> {
+@@ -4386,7 +5164,7 @@ impl Connection<'_> {
                  "Failed to get user token for terminal action, {}",
                  std::io::Error::last_os_error()
              );
@@ -11897,7 +11978,7 @@ index d095d01..0b1cad5 100644
          }
      }
  
-@@ -4441,7 +5188,8 @@ impl Connection<'_> {
+@@ -4441,7 +5219,8 @@ impl Connection<'_> {
          #[cfg(not(target_os = "linux"))]
          let terminal_login_error = {
              let username = normalized_username;
@@ -11907,7 +11988,7 @@ index d095d01..0b1cad5 100644
              #[cfg(target_os = "windows")]
              {
                  // Concurrency gate for terminal OS login with credentials, to prevent brute-force attacks.
-@@ -4858,6 +5606,10 @@ impl Connection<'_> {
+@@ -4858,6 +5637,10 @@ impl Connection<'_> {
          let mut err;
          if !self.keyboard {
              err = "No permission".to_string();
@@ -11918,7 +11999,7 @@ index d095d01..0b1cad5 100644
          } else {
              err = "No need to elevate".to_string();
              if !crate::platform::is_installed() && !portable_client::running() {
-@@ -5129,7 +5881,7 @@ impl Connection<'_> {
+@@ -5129,7 +5912,7 @@ impl Connection<'_> {
          if let Ok(q) = o.show_remote_cursor.enum_value() {
              if q != BoolOption::NotSet {
                  self.show_remote_cursor = q == BoolOption::Yes;
@@ -11927,7 +12008,7 @@ index d095d01..0b1cad5 100644
                      s.write().unwrap().subscribe(
                          NAME_CURSOR,
                          self.inner.clone(),
-@@ -5152,7 +5904,7 @@ impl Connection<'_> {
+@@ -5152,7 +5935,7 @@ impl Connection<'_> {
          if let Ok(q) = o.follow_remote_window.enum_value() {
              if q != BoolOption::NotSet {
                  self.follow_remote_window = q == BoolOption::Yes;
@@ -11936,7 +12017,7 @@ index d095d01..0b1cad5 100644
                      s.write().unwrap().subscribe(
                          NAME_WINDOW_FOCUS,
                          self.inner.clone(),
-@@ -5164,7 +5916,7 @@ impl Connection<'_> {
+@@ -5164,7 +5947,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_audio.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_audio = q == BoolOption::Yes;
@@ -11945,7 +12026,7 @@ index d095d01..0b1cad5 100644
                      if self.is_authed_view_camera_conn() {
                          if self.voice_calling || !self.audio_enabled() {
                              s.write().unwrap().subscribe(
-@@ -5196,7 +5948,7 @@ impl Connection<'_> {
+@@ -5196,7 +5979,7 @@ impl Connection<'_> {
                      self.try_empty_file_clipboard();
                  }
                  #[cfg(feature = "unix-file-copy-paste")]
@@ -11954,7 +12035,7 @@ index d095d01..0b1cad5 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::FILE_NAME,
                          self.inner.clone(),
-@@ -5208,7 +5960,7 @@ impl Connection<'_> {
+@@ -5208,7 +5991,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_clipboard.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_clipboard = q == BoolOption::Yes;
@@ -11963,7 +12044,7 @@ index d095d01..0b1cad5 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::NAME,
                          self.inner.clone(),
-@@ -5220,7 +5972,7 @@ impl Connection<'_> {
+@@ -5220,7 +6003,7 @@ impl Connection<'_> {
          if let Ok(q) = o.disable_keyboard.enum_value() {
              if q != BoolOption::NotSet {
                  self.disable_keyboard = q == BoolOption::Yes;
@@ -11972,7 +12053,7 @@ index d095d01..0b1cad5 100644
                      s.write().unwrap().subscribe(
                          super::clipboard_service::NAME,
                          self.inner.clone(),
-@@ -5258,34 +6010,25 @@ impl Connection<'_> {
+@@ -5258,34 +6041,25 @@ impl Connection<'_> {
                  }
              }
          }
@@ -12022,7 +12103,7 @@ index d095d01..0b1cad5 100644
              }
          }
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
-@@ -5548,6 +6291,7 @@ impl Connection<'_> {
+@@ -5548,6 +6322,7 @@ impl Connection<'_> {
          self.closed = true;
          #[cfg(windows)]
          self.privacy_preparation.take();
@@ -12030,7 +12111,7 @@ index d095d01..0b1cad5 100644
          // If voice A,B -> C, and A,B has voice call
          // B disconnects, C will reset the voice call input.
          //
-@@ -5594,11 +6338,21 @@ impl Connection<'_> {
+@@ -5594,11 +6369,19 @@ impl Connection<'_> {
          }
          let mut msg_out = Message::new();
          msg_out.set_misc(misc);
@@ -12046,13 +12127,11 @@ index d095d01..0b1cad5 100644
          }
          raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
 +        // Ended here on purpose (Disconnect, policy): the client must ask again.
-+        if self.file_transfer.is_none() {
-+            RESUME_TICKETS.lock().unwrap().remove(&self.session_key());
-+        }
++        resume_forget(self.inner.id());
      }
  
      async fn handle_read_job_init_result(
-@@ -5822,6 +6576,17 @@ impl Connection<'_> {
+@@ -5822,6 +6605,17 @@ impl Connection<'_> {
          });
      }
  
@@ -12070,7 +12149,7 @@ index d095d01..0b1cad5 100644
      fn read_dir(&mut self, dir: &str, include_hidden: bool) {
          let dir = dir.to_string();
          self.send_fs(ipc::FS::ReadDir {
-@@ -5909,6 +6674,10 @@ impl Connection<'_> {
+@@ -5909,6 +6703,10 @@ impl Connection<'_> {
  
      #[inline]
      async fn send(&mut self, msg: Message) {
@@ -12081,7 +12160,7 @@ index d095d01..0b1cad5 100644
          allow_err!(self.stream.send(&msg).await);
      }
  
-@@ -6056,6 +6825,143 @@ impl Connection<'_> {
+@@ -6056,6 +6854,145 @@ impl Connection<'_> {
          }
      }
  
@@ -12172,8 +12251,10 @@ index d095d01..0b1cad5 100644
 +        RESUME_TICKETS
 +            .lock()
 +            .unwrap()
-+            .get(&self.session_key())
-+            .filter(|t| t.admits(&self.lr.companion_secret, &self.admission().key, alive.contains(&t.conn_id)))
++            .iter()
++            .filter(|(key, _)| *key == self.session_key())
++            .map(|(_, t)| t)
++            .find(|t| t.admits(&self.lr.companion_secret, &self.admission().key, alive.contains(&t.conn_id)))
 +            .filter(|t| self.access.lets_in(t.admission.clicked))
 +            .map(|t| (t.perms, t.conn_id, t.admission.clicked))
 +    }
@@ -12225,7 +12306,7 @@ index d095d01..0b1cad5 100644
      fn is_authed_remote_conn(&self) -> bool {
          if let Some(id) = self.authed_conn_id.as_ref() {
              return id.conn_type() == AuthConnType::Remote;
-@@ -6536,12 +7442,6 @@ impl Connection<'_> {
+@@ -6536,12 +7473,6 @@ impl Connection<'_> {
          self.send(msg_out).await;
      }
  
@@ -12238,7 +12319,7 @@ index d095d01..0b1cad5 100644
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
      async fn init_terminal_service(&mut self) {
          debug_assert!(self.terminal_user_token.is_some());
-@@ -6555,15 +7455,32 @@ impl Connection<'_> {
+@@ -6555,15 +7486,24 @@ impl Connection<'_> {
          }
          let s = Box::new(terminal_service::new(
              self.terminal_service_id.clone(),
@@ -12252,15 +12333,7 @@ index d095d01..0b1cad5 100644
  
 +    #[cfg(not(any(target_os = "android", target_os = "ios")))]
 +    fn end_terminal(&mut self) {
-+        if let Some(s) = self.terminal_generic_service.take() {
-+            s.join();
-+            // Tether: also where the service's own loop never ran.
-+            terminal_service::remove_service(&self.terminal_service_id);
-+        }
-+        // It uses the user's token, which goes next.
-+        if let Some(t) = self.terminal_opening.take() {
-+            t.join().ok();
-+        }
++        end_shell(&mut self.terminal_generic_service, &mut self.terminal_opening, &self.terminal_service_id);
 +    }
 +
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -12272,7 +12345,7 @@ index d095d01..0b1cad5 100644
          debug_assert!(self.terminal_user_token.is_some());
          let Some(user_token) = self.terminal_user_token.clone() else {
              // unreachable, but keep it for safety
-@@ -6571,30 +7488,35 @@ impl Connection<'_> {
+@@ -6571,30 +7511,35 @@ impl Connection<'_> {
          };
          let mut proxy = terminal_service::TerminalServiceProxy::new(
              self.terminal_service_id.clone(),
@@ -12328,7 +12401,7 @@ index d095d01..0b1cad5 100644
          Ok(())
      }
  }
-@@ -6652,6 +7574,7 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
+@@ -6652,6 +7597,7 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
  async fn start_ipc(
      mut rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
      tx_from_cm: mpsc::UnboundedSender<ipc::Data>,
@@ -12336,7 +12409,7 @@ index d095d01..0b1cad5 100644
  ) -> ResultType<()> {
      use hbb_common::anyhow::anyhow;
  
-@@ -6714,6 +7637,7 @@ async fn start_ipc(
+@@ -6714,6 +7660,7 @@ async fn start_ipc(
      }
  
      let mut stream = stream.ok_or(anyhow!("none stream"))?;
@@ -12344,7 +12417,7 @@ index d095d01..0b1cad5 100644
      loop {
          tokio::select! {
              res = stream.next() => {
-@@ -6798,6 +7722,7 @@ pub enum AlarmAuditType {
+@@ -6798,6 +7745,7 @@ pub enum AlarmAuditType {
      TerminalOsLoginConcurrency = 8,
      SessionScopeViolation = 9,
      IdWhitelist = 10,
@@ -12352,7 +12425,7 @@ index d095d01..0b1cad5 100644
  }
  
  pub enum FileAuditType {
-@@ -7011,18 +7936,9 @@ impl Drop for Connection<'_> {
+@@ -7011,18 +7959,9 @@ impl Drop for Connection<'_> {
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          self.release_pressed_modifiers();
  
@@ -12374,7 +12447,7 @@ index d095d01..0b1cad5 100644
      }
  }
  
-@@ -7337,6 +8253,11 @@ mod raii {
+@@ -7337,6 +8276,11 @@ mod raii {
                  .filter(|c| c.conn_type == AuthConnType::Remote)
                  .count();
              if remote_count == 0 {
@@ -12386,7 +12459,7 @@ index d095d01..0b1cad5 100644
                  #[cfg(any(target_os = "windows", target_os = "linux"))]
                  {
                      *WALLPAPER_REMOVER.lock().unwrap() = None;
-@@ -7476,7 +8397,50 @@ mod test {
+@@ -7476,7 +8420,50 @@ mod test {
  
      // The registry is process-global and the harness runs tests in parallel threads, so every
      // test that admits connections holds this first; a poisoned lock is still a lock.
@@ -12438,7 +12511,7 @@ index d095d01..0b1cad5 100644
  
      fn unauthorized_count() -> usize {
          UNAUTHORIZED_CONNS.lock().unwrap().len()
-@@ -7817,6 +8781,10 @@ mod test {
+@@ -7817,6 +8804,10 @@ mod test {
          };
          assert_ne!(scope(&first), scope(&terminal("")));
          assert_ne!(scope(&terminal("a")), scope(&terminal("b")));
@@ -12449,7 +12522,7 @@ index d095d01..0b1cad5 100644
      }
  
      #[test]
-@@ -8262,3 +9230,1925 @@ mod test {
+@@ -8262,3 +9253,2064 @@ mod test {
          assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
      }
  }
@@ -12502,6 +12575,8 @@ index d095d01..0b1cad5 100644
 +/// without a second accept or password (a dropped network, a reloaded window). A one-time
 +/// password has changed by then, so this is the only way back in that the technician has.
 +const RESUME_WINDOW: Duration = Duration::from_secs(120);
++/// How long a message on its way to a terminal's viewer may take once the session is to end.
++const LAST_MESSAGE_WAIT: Duration = Duration::from_secs(1);
 +
 +/// Tether: a technician who is gone without a goodbye (crash, network) does not keep the local mouse and keyboard
 +/// blocked until the connection times out. Their program answers the host's delay test every second.
@@ -12625,7 +12700,9 @@ index d095d01..0b1cad5 100644
 +    }
 +}
 +
-+/// Tether: an accepted remote session (by click or by password), for `is_resume_of_authed_session`.
++/// Tether: an accepted remote session (by click or by password), for `resume_of_authed_session`.
++/// One for each running connection: the caller chooses the session key, so a second one under the
++/// same key must not touch what the user switched off in the first.
 +struct ResumeTicket {
 +    secret: Vec<u8>,
 +    conn_id: i32,
@@ -12650,29 +12727,48 @@ index d095d01..0b1cad5 100644
 +    }
 +}
 +
++/// Ends a terminal's shell. `opening` uses the user's token, which goes next.
++#[cfg(not(any(target_os = "android", target_os = "ios")))]
++fn end_shell(service: &mut Option<Box<GenericService>>, opening: &mut Option<std::thread::JoinHandle<()>>, id: &str) {
++    if let Some(s) = service.take() {
++        s.join();
++        // Tether: also where the service's own loop never ran.
++        terminal_service::remove_service(id);
++    }
++    if let Some(t) = opening.take() {
++        t.join().ok();
++    }
++}
++
 +/// Returns the connection of this session that still runs: the caller closes it.
 +fn resume_register(key: SessionKey, conn_id: i32, secret: &[u8], perms: ResumePerms, admission: Admission) -> Option<i32> {
 +    let mut m = RESUME_TICKETS.lock().unwrap();
 +    // Read under the lock, or the ticket of a connection opened in between would be dropped.
 +    let alive = ALIVE_CONNS.lock().unwrap().clone();
-+    m.retain(|_, t| t.valid(alive.contains(&t.conn_id)));
++    let mut replaced = None;
++    m.retain(|(k, t)| {
++        if !t.valid(alive.contains(&t.conn_id)) || t.conn_id == conn_id {
++            return false;
++        }
++        if *k != key {
++            return true;
++        }
++        let running = t.ended.is_none();
++        let resumed = secret.len() >= 16 && same_secret(&t.secret, secret);
++        if running && resumed {
++            replaced = Some(t.conn_id);
++        }
++        // One that ended makes room for the new session under its key.
++        running && !resumed
++    });
 +    // Also without a proper secret: such a ticket admits nobody, but it keeps the permissions
-+    // (`is_file_transfer_of_session_with_files_off`).
-+    let old = m.remove(&key);
-+    let resumed = old.as_ref().is_some_and(|old| secret.len() >= 16 && same_secret(&old.secret, secret));
-+    let mut ticket = ResumeTicket { secret: secret.to_vec(), conn_id, ended: None, perms, admission };
-+    let running = old.filter(|old| old.ended.is_none() && old.conn_id != conn_id);
-+    if let Some(old) = running.as_ref().filter(|_| !resumed) {
-+        // Tether: not that session coming back, but one more under its key: what the user switched
-+        // off in the first stays off (`switched_off_in_its_session`).
-+        ticket.perms.iter_mut().zip(old.perms).for_each(|(new, old)| *new &= old);
-+    }
-+    m.insert(key, ticket);
-+    running.filter(|_| resumed).map(|old| old.conn_id)
++    // (`switched_off_in_its_session`).
++    m.push((key, ResumeTicket { secret: secret.to_vec(), conn_id, ended: None, perms, admission }));
++    replaced
 +}
 +
 +fn resume_set_perms(conn_id: i32, perms: ResumePerms) {
-+    for t in RESUME_TICKETS.lock().unwrap().values_mut() {
++    for (_, t) in RESUME_TICKETS.lock().unwrap().iter_mut() {
 +        if t.conn_id == conn_id {
 +            t.perms = perms;
 +        }
@@ -12680,7 +12776,7 @@ index d095d01..0b1cad5 100644
 +}
 +
 +fn resume_forget(conn_id: i32) {
-+    RESUME_TICKETS.lock().unwrap().retain(|_, t| t.conn_id != conn_id);
++    RESUME_TICKETS.lock().unwrap().retain(|(_, t)| t.conn_id != conn_id);
 +}
 +
 +/// Starts the `CmErr` of a connection manager that could not be started or connected to.
@@ -12742,7 +12838,7 @@ index d095d01..0b1cad5 100644
 +}
 +
 +fn resume_ended(conn_id: i32) {
-+    for t in RESUME_TICKETS.lock().unwrap().values_mut() {
++    for (_, t) in RESUME_TICKETS.lock().unwrap().iter_mut() {
 +        if t.conn_id == conn_id && t.ended.is_none() {
 +            t.ended = Some(Instant::now());
 +        }
@@ -12779,6 +12875,14 @@ index d095d01..0b1cad5 100644
 +        SessionKey { peer_id: "resume-test".to_owned(), name: "".to_owned(), session_id }
 +    }
 +
++    fn known(session_id: u64) -> bool {
++        RESUME_TICKETS.lock().unwrap().iter().any(|(k, _)| *k == key(session_id))
++    }
++
++    fn perms_of(conn_id: i32) -> Option<ResumePerms> {
++        RESUME_TICKETS.lock().unwrap().iter().find(|(_, t)| t.conn_id == conn_id).map(|(_, t)| t.perms)
++    }
++
 +    #[test]
 +    fn a_session_whose_connection_window_went_away_is_not_resumed() {
 +        let s = vec![7u8; 16];
@@ -12787,14 +12891,14 @@ index d095d01..0b1cad5 100644
 +        assert_eq!(resume_register(key(3), id, &s, [true; 8], Admission::default()), None);
 +        raii::AuthedConnID::update_or_insert_session(key(3), Some("one-time".to_owned()), None);
 +        assert!(!cm_lost(id, key(3), "expected"));
-+        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(3)));
++        assert!(known(3));
 +        // A connection manager that could not be started closed no window.
 +        assert!(cm_lost(id, key(3), &format!("{CM_NOT_REACHED}Failed to connect to connection manager")));
-+        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(3)));
++        assert!(known(3));
 +        assert!(SESSIONS.lock().unwrap().contains_key(&key(3)));
 +        assert!(cm_lost(id, key(3), "ipc reset by the peer"));
 +        resume_ended(id); // on_close
-+        assert!(!RESUME_TICKETS.lock().unwrap().contains_key(&key(3)), "the window's Close ends it like Disconnect");
++        assert!(!known(3), "the window's Close ends it like Disconnect");
 +        assert!(!SESSIONS.lock().unwrap().contains_key(&key(3)), "nor by its previous one-time password");
 +    }
 +
@@ -12808,13 +12912,37 @@ index d095d01..0b1cad5 100644
 +        let mut perms = [true; 8];
 +        (perms[0], perms[3]) = (false, false);
 +        resume_set_perms(old, perms);
-+        assert_eq!(RESUME_TICKETS.lock().unwrap().get(&key(1)).map(|t| t.perms), Some(perms));
++        assert_eq!(perms_of(old), Some(perms));
 +        // The reconnect while the old connection still runs: that one is to be closed.
 +        assert_eq!(resume_register(key(1), new, &s, perms, Admission::default()), Some(old));
-+        // Another secret on this session key is a new session, not a resume: nothing is closed,
-+        // and the ticket is now its own (the latest login that was let in owns the key).
-+        assert_eq!(resume_register(key(1), old, &[8u8; 16], perms, Admission::default()), None);
-+        resume_forget(old);
++        assert_eq!((perms_of(old), perms_of(new)), (None, Some(perms)));
++        resume_forget(new);
++    }
++
++    /// Whoever picks the same session key with another secret opens a session of its own.
++    #[test]
++    fn one_more_connection_under_a_key_leaves_the_first_ones_permissions() {
++        let (first, more) = (i32::MAX - 14, i32::MAX - 13);
++        let _alive = (raii::ConnectionID::new(first), raii::ConnectionID::new(more));
++        let open = |id, secret: u8| resume_register(key(4), id, &[secret; 16], [true; 8], Admission::default());
++        let off = [false; 8];
++        assert_eq!(open(first, 7), None);
++        // It is there when the user switches off, comes after it, and goes: on purpose or not.
++        assert_eq!(open(more, 8), None);
++        resume_set_perms(first, off);
++        assert_eq!((perms_of(first), perms_of(more)), (Some(off), Some([true; 8])));
++        resume_forget(more);
++        assert_eq!(perms_of(first), Some(off));
++        assert_eq!(open(more, 8), None);
++        resume_set_perms(more, [true; 8]);
++        resume_ended(more);
++        assert_eq!(perms_of(first), Some(off));
++        // The first one ends: a new session has the key for itself.
++        resume_ended(first);
++        assert_eq!(open(more, 9), None);
++        assert_eq!(perms_of(first), None);
++        resume_forget(more);
++        assert!(!known(4));
 +    }
 +
 +    #[test]
@@ -12823,9 +12951,9 @@ index d095d01..0b1cad5 100644
 +        let _alive = raii::ConnectionID::new(id);
 +        resume_register(key(2), id, &[7u8; 16], [true; 8], Admission::default());
 +        resume_ended(id);
-+        assert!(RESUME_TICKETS.lock().unwrap().contains_key(&key(2)), "a dropped connection resumes");
++        assert!(known(2), "a dropped connection resumes");
 +        resume_forget(id);
-+        assert!(!RESUME_TICKETS.lock().unwrap().contains_key(&key(2)));
++        assert!(!known(2));
 +    }
 +
 +    #[cfg(feature = "tauri")]
@@ -12949,6 +13077,12 @@ index d095d01..0b1cad5 100644
 +        m
 +    }
 +
++    /// What a viewer sends instead of the password.
++    fn response_to(hash: &Hash, password: &str) -> Vec<u8> {
++        let digest = |a: &[u8], b: &str| Sha256::new().chain_update(a).chain_update(b).finalize();
++        digest(&digest(password.as_bytes(), &hash.salt), &hash.challenge).to_vec()
++    }
++
 +    /// A viewer whose request waits for Accept.
 +    async fn asking(scope: Option<login_request::Union>) -> Host {
 +        asking_with(login(scope)).await
@@ -13007,9 +13141,7 @@ index d095d01..0b1cad5 100644
 +        /// current one-time password: an error, or None when it was let in.
 +        async fn answer_to(&mut self, mut m: Message) -> Option<String> {
 +            let (mut viewer, .., hash) = viewer_of(Default::default()).await;
-+            let digest = |a: &[u8], b: &str| Sha256::new().chain_update(a).chain_update(b).finalize();
-+            let h1 = digest(password::temporary_password().as_bytes(), &hash.salt);
-+            m.mut_login_request().password = digest(&h1, &hash.challenge).to_vec().into();
++            m.mut_login_request().password = response_to(&hash, &password::temporary_password()).into();
 +            viewer.send(&m).await.unwrap();
 +            let _cm = hbb_common::timeout(10_000, self.pipe.next()).await.unwrap().unwrap().unwrap();
 +            loop {
@@ -13075,16 +13207,32 @@ index d095d01..0b1cad5 100644
 +        // A changed viewer calls itself another session, or opens one more under the same name.
 +        let renamed = || with_proof(in_session(80, a_terminal(), &SECRET), &key);
 +        assert_eq!(h.answer_to(renamed()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
-+        let conn = RESUME_TICKETS.lock().unwrap().values().find(|t| t.perms[0] == false).unwrap().conn_id;
-+        let _alive = raii::ConnectionID::new(i32::MAX - 40);
-+        let session = |m: Message| SessionKey { peer_id: m.login_request().my_id.clone(), name: String::new(), session_id: 79 };
-+        let one_more = Admission { clicked: false, key: key.0 .0.to_vec() };
-+        resume_register(session(from_session()), i32::MAX - 40, &[6; 16], [true; 8], one_more);
-+        assert_eq!(h.answer_to(from_session()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
-+        assert_eq!(h.answer_to(renamed()).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS));
-+        // The first one's place again, for the switches below.
-+        let first = Admission { clicked: true, key: key.0 .0.to_vec() };
-+        resume_register(session(from_session()), conn, &SECRET, [false; 8], first);
++        // That one stays, is closed by its viewer, or ended by the user.
++        for (secret, how) in [(6, "stays"), (7, "closed by the viewer"), (8, "ended by the user")] {
++            let (mut viewer, _, _, _server, hash) = viewer_of(Default::default()).await;
++            let mut m = with_proof(in_session(79, None, &[secret; 16]), &key);
++            m.mut_login_request().password = response_to(&hash, &password::temporary_password()).into();
++            viewer.send(&m).await.unwrap();
++            let mut cm = ipc::Connection::new(hbb_common::timeout(10_000, h.pipe.next()).await.unwrap().unwrap().unwrap());
++            while !next(&mut viewer).await.login_response().has_peer_info() {}
++            match how {
++                "stays" => {}
++                "closed by the viewer" => {
++                    let (mut close, mut misc) = (Message::new(), Misc::new());
++                    misc.set_close_reason("Closed manually by the peer".to_owned());
++                    close.set_misc(misc);
++                    viewer.send(&close).await.unwrap();
++                    while let Some(Ok(_)) = viewer.next_timeout(5_000).await {}
++                }
++                _ => {
++                    cm.send(&ipc::Data::Close).await.unwrap();
++                    while let Some(Ok(_)) = viewer.next_timeout(5_000).await {}
++                }
++            }
++            for m in [from_session(), renamed()] {
++                assert_eq!(h.answer_to(m).await.as_deref(), Some(access::KEYBOARD_OFF_ASKS), "{how}");
++            }
++        }
 +        // Another technician is not meant.
 +        let other = ed25519::gen_keypair();
 +        fake::set(Mode::Off, vec![(key.0 .0, valid()), (other.0 .0, valid())]);
@@ -13101,7 +13249,7 @@ index d095d01..0b1cad5 100644
 +        let _settings = Settings::new();
 +        let mut h = asking_with(in_session(77, None, &SECRET)).await;
 +        h.accept().await;
-+        let known = || RESUME_TICKETS.lock().unwrap().keys().any(|k| k.session_id == 77);
++        let known = || RESUME_TICKETS.lock().unwrap().iter().any(|(k, _)| k.session_id == 77);
 +        assert!(known());
 +        let Host { cm, mut viewer, .. } = h;
 +        drop(cm);
@@ -13504,8 +13652,7 @@ index d095d01..0b1cad5 100644
 +        }
 +
 +        fn password(&self, password: &str) -> Vec<u8> {
-+            let digest = |a: &[u8], b: &str| Sha256::new().chain_update(a).chain_update(b).finalize();
-+            digest(&digest(password.as_bytes(), &self.hash.salt), &self.hash.challenge).to_vec()
++            response_to(&self.hash, password)
 +        }
 +
 +        async fn response(&mut self) -> LoginResponse {
@@ -13899,16 +14046,18 @@ index d095d01..0b1cad5 100644
 +    async fn a_terminal_ends_with_its_connection_right_or_switch() {
 +        let _settings = Settings::new();
 +        let key = ed25519::gen_keypair();
-+        // `stalled`: a program prints without end, and the viewer has stopped reading.
-+        for (how, stalled) in [
-+            ("the viewer goes", false),
-+            ("the right is taken", false),
-+            ("the switch goes off", false),
-+            ("End session", false),
-+            ("the right is taken", true),
-+            ("the switch goes off", true),
-+            ("End session", true),
-+            ("the window goes", true),
++        // `stalled`: a program prints without end, and the viewer has stopped reading. `slow`: it takes
++        // what was sent a moment later.
++        for (how, stalled, slow) in [
++            ("the viewer goes", false, false),
++            ("the right is taken", false, false),
++            ("the switch goes off", false, false),
++            ("End session", false, false),
++            ("the right is taken", true, false),
++            ("the switch goes off", true, false),
++            ("End session", true, false),
++            ("End session", true, true),
++            ("the window goes", true, false),
 +        ] {
 +            fake::set(Mode::Off, vec![(key.0 .0, valid())]);
 +            fake::TERMINAL.store(true, Ordering::SeqCst);
@@ -13969,12 +14118,75 @@ index d095d01..0b1cad5 100644
 +                "the window goes" => door.open.clear(),
 +                _ => door.open.last_mut().unwrap().send(&ipc::Data::Close).await.unwrap(),
 +            }
-+            if !stalled {
++            if slow {
++                sleep(0.3).await;
++            }
++            if !stalled || slow {
 +                let reason = if how == "End session" { "Closed manually by the peer" } else { access::ENDED };
 +                assert_eq!(c.ended().await.as_deref(), Some(reason), "{how}");
 +            }
 +            until("the shell ends", || terminal_service::get_service(&id).is_none()).await;
 +            assert!(start.elapsed() < Duration::from_secs(4), "{how}, stalled {stalled}: {:?}", start.elapsed());
++        }
++    }
++
++    /// The host's keep-alive does not wait behind the output: on a slow line the answer would come
++    /// after the 30 s without one that end a connection.
++    #[tokio::test]
++    async fn the_keep_alive_overtakes_a_terminals_output() {
++        let _settings = Settings::new();
++        let key = ed25519::gen_keypair();
++        fake::set(Mode::Off, vec![(key.0 .0, valid())]);
++        fake::TERMINAL.store(true, Ordering::SeqCst);
++        option(keys::OPTION_ENABLE_TERMINAL, "Y");
++        let mut door = Door::new().await;
++        let mut c = Caller::new().await;
++        let m = with_proof(login(Some(login_request::Union::Terminal(Terminal::default()))), &key);
++        assert_eq!(door.ask(&mut c, &m).await, Answer::Asked);
++        door.click().await;
++        c.response().await;
++        let action = |f: &dyn Fn(&mut TerminalAction)| {
++            let (mut m, mut action) = (Message::new(), TerminalAction::new());
++            f(&mut action);
++            m.set_terminal_action(action);
++            m
++        };
++        c.viewer.send(&action(&|a| a.set_open(OpenTerminal { terminal_id: 1, rows: 30, cols: 120, ..Default::default() }))).await.unwrap();
++        while !next(&mut c.viewer).await.terminal_response().has_opened() {}
++        let data: hbb_common::bytes::Bytes = b"$r = [Random]::new(1); $s = -join (1..4000 | % { [char]$r.Next(65, 91) }); while (1) { $s }\r".to_vec().into();
++        c.viewer.send(&action(&|a| a.set_data(TerminalData { terminal_id: 1, data: data.clone(), ..Default::default() }))).await.unwrap();
++        // For those that came by meanwhile: the host sends the next one after an answer.
++        let mut answer = Message::new();
++        answer.set_test_delay(TestDelay::new());
++        c.viewer.send(&answer).await.unwrap();
++        let from_host = |m: &Message| matches!(&m.union, Some(message::Union::TestDelay(t)) if !t.from_client);
++        for _ in 0..4 {
++            // The last one is answered, then nothing is read until the output has filled everything.
++            let m = loop {
++                let m = next(&mut c.viewer).await;
++                if from_host(&m) {
++                    break m;
++                }
++            };
++            c.viewer.send(&m).await.unwrap();
++            sleep(5.).await;
++            // Echoed behind the output that waits.
++            let mut ping = Message::new();
++            ping.set_test_delay(TestDelay { from_client: true, ..Default::default() });
++            c.viewer.send(&ping).await.unwrap();
++            let (mut pieces, mut overtook) = (0, None);
++            loop {
++                let m = next(&mut c.viewer).await;
++                match &m.union {
++                    Some(message::Union::TerminalResponse(r)) if r.has_data() => pieces += 1,
++                    Some(message::Union::TestDelay(t)) if t.from_client => break,
++                    _ if from_host(&m) => overtook = Some(pieces),
++                    _ => {}
++                }
++            }
++            let ahead = pieces - overtook.expect("the host's own");
++            assert!(ahead >= 32, "{ahead} pieces before the echo");
++            c.viewer.send(&answer).await.unwrap();
 +        }
 +    }
 +
@@ -14093,7 +14305,7 @@ index d095d01..0b1cad5 100644
 +        let _settings = Settings::new();
 +        let key = ed25519::gen_keypair();
 +        let listed = || vec![(key.0 .0, valid())];
-+        let ticket = |id: u64| RESUME_TICKETS.lock().unwrap().keys().any(|k| k.session_id == id);
++        let ticket = |id: u64| RESUME_TICKETS.lock().unwrap().iter().any(|(k, _)| k.session_id == id);
 +        let mut door = Door::new().await;
 +        fake::set(Mode::Off, listed());
 +
