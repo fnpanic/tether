@@ -181,7 +181,7 @@ mod tests {
     fn the_viewers_window_knows_the_cores_words() {
         let texts = include_str!("../../src/lib/lang.ts");
         use librustdesk::ui::access::{ENDED, KEYBOARD_OFF, KEYBOARD_OFF_ASKS, NOBODY_ON_MAC, NOBODY_SIGNED_IN, NO_TERMINAL_HERE, NO_TERMINAL_RIGHT, REFUSED};
-        let terminal = [NO_TERMINAL_RIGHT, NO_TERMINAL_HERE, KEYBOARD_OFF, KEYBOARD_OFF_ASKS, NOBODY_ON_MAC, NOBODY_SIGNED_IN, librustdesk::TERMINAL_OS_LOGIN_FAILED_MSG, librustdesk::terminal_service::INPUT_REFUSED];
+        let terminal = [NO_TERMINAL_RIGHT, NO_TERMINAL_HERE, KEYBOARD_OFF, KEYBOARD_OFF_ASKS, NOBODY_ON_MAC, NOBODY_SIGNED_IN, #[cfg(windows)] librustdesk::TERMINAL_OS_LOGIN_FAILED_MSG, librustdesk::terminal_service::INPUT_REFUSED];
         for s in [REFUSED, ENDED, librustdesk::ui::KEY_UNREADABLE].into_iter().chain(terminal) {
             assert!(texts.contains(&format!("en: \"{s}\"")), "{s}");
         }
