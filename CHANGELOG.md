@@ -101,7 +101,7 @@ With the release files in the VM (2026-12-29): real sessions 11 of 11, two Windo
 the Windows service up to the uninstallation.
 
 **Known: virus scanners.** The Windows files are not code-signed, and some scanners take `tether.exe` 1.0.0 and its setup for malware
-(2026-12-30: Kaspersky, Rising, Sophos, Symantec, Trapmine). Microsoft Defender with cloud protection removed the installed program,
+(2026-12-30: Microsoft, Kaspersky, Rising, Sophos, Symantec, Antiy-AVL, Trapmine; it changes from scan to scan). Microsoft Defender with cloud protection removed the installed program,
 its service and its shortcuts in our test VM. We found nothing in the setup that does not belong to our build and take it for a false alarm; the
 vendors have not confirmed that. No Defender alert was seen right after publishing. Update a few computers first, best not ones you can only reach through Tether.
 

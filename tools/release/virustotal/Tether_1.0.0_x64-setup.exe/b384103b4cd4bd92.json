@@ -7,7 +7,7 @@
     {
      "author": "kevoreilly",
      "description": "NSIS Integrity Check function",
-     "match_date": 1798613130,
+     "match_date": 1798635541,
      "rule_name": "NSIS",
      "ruleset_id": "00b547f930",
      "ruleset_name": "NSIS",
@@ -46,7 +46,7 @@
     "raw_md5": "13e9bf18b2bb0a7b42eb68612c5a7db0"
    },
    "first_submission_date": 1798565173,
-   "last_analysis_date": 1798612912,
+   "last_analysis_date": 1798635356,
    "last_analysis_results": {
     "ALYac": {
      "category": "undetected",
@@ -67,7 +67,7 @@
     "AVG": {
      "category": "undetected",
      "engine_name": "AVG",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "23.9.8494.0",
      "method": "blacklist",
      "result": null
@@ -89,12 +89,12 @@
      "result": null
     },
     "Antiy-AVL": {
-     "category": "undetected",
+     "category": "malicious",
      "engine_name": "Antiy-AVL",
      "engine_update": "20261230",
      "engine_version": "3.0",
      "method": "blacklist",
-     "result": null
+     "result": "Trojan/Win64.DBadur"
     },
     "Arcabit": {
      "category": "undetected",
@@ -107,7 +107,7 @@
     "Avast": {
      "category": "undetected",
      "engine_name": "Avast",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "23.9.8494.0",
      "method": "blacklist",
      "result": null
@@ -115,8 +115,8 @@
     "Avast-Mobile": {
      "category": "type-unsupported",
      "engine_name": "Avast-Mobile",
-     "engine_update": "20261229",
-     "engine_version": "261229-02",
+     "engine_update": "20261230",
+     "engine_version": "261230-00",
      "method": "blacklist",
      "result": null
     },
@@ -147,7 +147,7 @@
     "Bkav": {
      "category": "undetected",
      "engine_name": "Bkav",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "8.2.40(8338)",
      "method": "blacklist",
      "result": null
@@ -179,7 +179,7 @@
     "ClamAV": {
      "category": "undetected",
      "engine_name": "ClamAV",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.5.5.0",
      "method": "blacklist",
      "result": null
@@ -211,7 +211,7 @@
     "DeepInstinct": {
      "category": "undetected",
      "engine_name": "DeepInstinct",
-     "engine_update": "20261227",
+     "engine_update": "20261230",
      "engine_version": "5.0.0.8",
      "method": "blacklist",
      "result": null
@@ -268,7 +268,7 @@
      "category": "undetected",
      "engine_name": "GData",
      "engine_update": "20261230",
-     "engine_version": "GD:27.47247AVA:64.32384",
+     "engine_version": "GD:27.47251AVA:64.32385",
      "method": "blacklist",
      "result": null
     },
@@ -276,7 +276,7 @@
      "category": "undetected",
      "engine_name": "Google",
      "engine_update": "20261230",
-     "engine_version": "1798606864",
+     "engine_version": "1798630289",
      "method": "blacklist",
      "result": null
     },
@@ -291,7 +291,7 @@
     "Ikarus": {
      "category": "undetected",
      "engine_name": "Ikarus",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "6.5.4.0",
      "method": "blacklist",
      "result": null
@@ -308,7 +308,7 @@
      "category": "undetected",
      "engine_name": "K7AntiVirus",
      "engine_update": "20261230",
-     "engine_version": "14.116.61942",
+     "engine_version": "14.116.61945",
      "method": "blacklist",
      "result": null
     },
@@ -316,7 +316,7 @@
      "category": "undetected",
      "engine_name": "K7GW",
      "engine_update": "20261230",
-     "engine_version": "14.116.61942",
+     "engine_version": "14.116.61945",
      "method": "blacklist",
      "result": null
     },
@@ -331,7 +331,7 @@
     "Kingsoft": {
      "category": "undetected",
      "engine_name": "Kingsoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "None",
      "method": "blacklist",
      "result": null
@@ -427,7 +427,7 @@
     "Sangfor": {
      "category": "undetected",
      "engine_name": "Sangfor",
-     "engine_update": "20261228",
+     "engine_update": "20261230",
      "engine_version": "2.22.3.0",
      "method": "blacklist",
      "result": null
@@ -443,26 +443,26 @@
     "Skyhigh": {
      "category": "undetected",
      "engine_name": "Skyhigh",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "v2021.2.0+4045",
      "method": "blacklist",
      "result": null
     },
     "Sophos": {
-     "category": "undetected",
+     "category": "malicious",
      "engine_name": "Sophos",
      "engine_update": "20261230",
      "engine_version": "3.7.2.1",
      "method": "blacklist",
-     "result": null
+     "result": "Mal/Generic-S"
     },
     "Symantec": {
-     "category": "malicious",
+     "category": "undetected",
      "engine_name": "Symantec",
      "engine_update": "20261229",
      "engine_version": "1.22.0.0",
      "method": "blacklist",
-     "result": "Trojan.Gen.MBT"
+     "result": null
     },
     "SymantecMobileInsight": {
      "category": "type-unsupported",
@@ -476,7 +476,7 @@
      "category": "undetected",
      "engine_name": "TACHYON",
      "engine_update": "20261230",
-     "engine_version": "2026-12-30.01",
+     "engine_version": "2026-12-30.02",
      "method": "blacklist",
      "result": null
     },
@@ -507,7 +507,7 @@
     "TrellixENS": {
      "category": "undetected",
      "engine_name": "TrellixENS",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "6.0.6.653",
      "method": "blacklist",
      "result": null
@@ -539,7 +539,7 @@
     "VBA32": {
      "category": "undetected",
      "engine_name": "VBA32",
-     "engine_update": "20261227",
+     "engine_update": "20261230",
      "engine_version": "5.8.0",
      "method": "blacklist",
      "result": null
@@ -547,7 +547,7 @@
     "VIPRE": {
      "category": "undetected",
      "engine_name": "VIPRE",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "6.0.0.35",
      "method": "blacklist",
      "result": null
@@ -564,7 +564,7 @@
      "category": "undetected",
      "engine_name": "ViRobot",
      "engine_update": "20261230",
-     "engine_version": "2026-12-30.02",
+     "engine_version": "2026-12-30.03",
      "method": "blacklist",
      "result": null
     },
@@ -587,8 +587,8 @@
     "Xcitium": {
      "category": "undetected",
      "engine_name": "Xcitium",
-     "engine_update": "20261229",
-     "engine_version": "39214",
+     "engine_update": "20261230",
+     "engine_version": "39215",
      "method": "blacklist",
      "result": null
     },
@@ -611,8 +611,8 @@
     "ZoneAlarm": {
      "category": "undetected",
      "engine_name": "ZoneAlarm",
-     "engine_update": "20261229",
-     "engine_version": "6.29-121128079",
+     "engine_update": "20261230",
+     "engine_version": "6.29-121128095",
      "method": "blacklist",
      "result": null
     },
@@ -635,8 +635,8 @@
     "huorong": {
      "category": "undetected",
      "engine_name": "huorong",
-     "engine_update": "20261229",
-     "engine_version": "ad0b99a:ad0b99a:a1b5831:a1b5831",
+     "engine_update": "20261230",
+     "engine_version": "ad0b99a:ad0b99a:3315841:3315841",
      "method": "blacklist",
      "result": null
     }
@@ -645,13 +645,13 @@
     "confirmed-timeout": 0,
     "failure": 0,
     "harmless": 0,
-    "malicious": 3,
+    "malicious": 4,
     "suspicious": 0,
     "timeout": 0,
     "type-unsupported": 4,
-    "undetected": 67
+    "undetected": 66
    },
-   "last_modification_date": 1798613130,
+   "last_modification_date": 1798635541,
    "last_submission_date": 1798565173,
    "magic": "PE32 executable (GUI) Intel 80386, for MS Windows, Nullsoft Installer self-extracting archive",
    "magika": "PEBIN",
@@ -1076,7 +1076,7 @@
     ],
     "popular_threat_name": [
      {
-      "count": 2,
+      "count": 3,
       "value": "dbadur"
      }
     ],
@@ -1315,12 +1315,12 @@
    "size": 13527729,
    "ssdeep": "393216:M/f2QeNEI3pfxUlhi37nd7VhpZUGNSFXvFcYGnq9a:MHaSs5Ehi3jdtZWFfyJnJ",
    "tags": [
-    "calls-wmi",
+    "detect-debug-environment",
+    "obfuscated",
     "peexe",
     "overlay",
-    "macro-powershell",
-    "obfuscated",
-    "detect-debug-environment"
+    "calls-wmi",
+    "macro-powershell"
    ],
    "times_submitted": 1,
    "tlsh": "T12CD63354D6E0B296D8D71E700ED227F99FB94D78D8271BA7C2B386C9050E6024EBDE43",
