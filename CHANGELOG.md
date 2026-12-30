@@ -7,7 +7,7 @@ from 0.6.0 Tether, TetherQS and Tether Manage share one version, kept in sync in
 
 ## [Unreleased]
 
-## [1.0.0] — 2026-12-29
+## [1.0.0] — 2026-12-30
 
 Update the relays first, then Tether Manage, then the apps.
 
@@ -97,9 +97,16 @@ and the core (390, without upstream's `many_channels_echo_concurrently`, [docs/u
 `disconnect`, `connect-once`, `cm-window`, `keyboard`, `terminal`, `two-windows`, `invite-real`, `key-change`, `access`, `audit`, `keyrot` and
 `video-watchdog`. In a VM with the installed Windows service, test builds with keys of their own: update from 0.8.0, changed key, 2FA,
 who may change settings; before the last change to how settings are stored also access list, terminal, two monitors and blocked input. Speed with two monitors: [docs/performance.md](docs/performance.md#two-monitors-at-once-100).
-Not checked yet: the Mac, the release files themselves and their malware scans, the elevated helper of TetherQS, the clipboard with 0.8.0,
-the silent installation and the prompts of a signed-in administrator. The last two are missing because Microsoft Defender in the VM took
-the test setup for malware (`Bearfoos.A!ml`).
+With the release files in the VM (2026-12-29): real sessions 11 of 11, two Windows users at once 6 of 6, 60 double starts of TetherQS,
+the Windows service up to the uninstallation.
+
+**Known: virus scanners.** The Windows files are not code-signed, and some scanners take `tether.exe` 1.0.0 and its setup for malware
+(2026-12-30: Kaspersky, Rising, Sophos, Symantec, Trapmine). Microsoft Defender with cloud protection removed the installed program,
+its service and its shortcuts in our test VM. We found nothing in the setup that does not belong to our build and take it for a false alarm; the
+vendors have not confirmed that. Update a few computers first, best not ones you can only reach through Tether.
+
+Not checked, because Defender removed the program: with the release files uninstalling, the silent and the administrator's
+installation, the silent update from 0.8.0 and blocked input (passed with builds just before). Also not checked: the apps on a Mac, two physical monitors.
 
 ### Source code
 - The network settings (`netpolicy.rs`) and the fetching of signed documents (`documents.rs`) exist once for both apps.
