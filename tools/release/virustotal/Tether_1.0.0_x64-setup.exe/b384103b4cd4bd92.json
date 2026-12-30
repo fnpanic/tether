@@ -7,7 +7,7 @@
     {
      "author": "kevoreilly",
      "description": "NSIS Integrity Check function",
-     "match_date": 1798581233,
+     "match_date": 1798613130,
      "rule_name": "NSIS",
      "ruleset_id": "00b547f930",
      "ruleset_name": "NSIS",
@@ -46,12 +46,12 @@
     "raw_md5": "13e9bf18b2bb0a7b42eb68612c5a7db0"
    },
    "first_submission_date": 1798565173,
-   "last_analysis_date": 1798581043,
+   "last_analysis_date": 1798612912,
    "last_analysis_results": {
     "ALYac": {
      "category": "undetected",
      "engine_name": "ALYac",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2.0.0.10",
      "method": "blacklist",
      "result": null
@@ -83,7 +83,7 @@
     "AhnLab-V3": {
      "category": "undetected",
      "engine_name": "AhnLab-V3",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.31.0.10740",
      "method": "blacklist",
      "result": null
@@ -91,7 +91,7 @@
     "Antiy-AVL": {
      "category": "undetected",
      "engine_name": "Antiy-AVL",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.0",
      "method": "blacklist",
      "result": null
@@ -99,7 +99,7 @@
     "Arcabit": {
      "category": "undetected",
      "engine_name": "Arcabit",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2025.0.0.23",
      "method": "blacklist",
      "result": null
@@ -123,7 +123,7 @@
     "Avira": {
      "category": "undetected",
      "engine_name": "Avira",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "8.3.3.24",
      "method": "blacklist",
      "result": null
@@ -131,7 +131,7 @@
     "BitDefender": {
      "category": "undetected",
      "engine_name": "BitDefender",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.2",
      "method": "blacklist",
      "result": null
@@ -171,7 +171,7 @@
     "CTX": {
      "category": "undetected",
      "engine_name": "CTX",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2026.10.27.1",
      "method": "blacklist",
      "result": null
@@ -203,7 +203,7 @@
     "Cynet": {
      "category": "undetected",
      "engine_name": "Cynet",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "4.0.3.4",
      "method": "blacklist",
      "result": null
@@ -219,7 +219,7 @@
     "DrWeb": {
      "category": "undetected",
      "engine_name": "DrWeb",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.0.77.11251",
      "method": "blacklist",
      "result": null
@@ -227,7 +227,7 @@
     "ESET-NOD32": {
      "category": "undetected",
      "engine_name": "ESET-NOD32",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "18.2.18.0",
      "method": "blacklist",
      "result": null
@@ -243,7 +243,7 @@
     "Emsisoft": {
      "category": "undetected",
      "engine_name": "Emsisoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2024.8.0.61147",
      "method": "blacklist",
      "result": null
@@ -251,7 +251,7 @@
     "F-Secure": {
      "category": "undetected",
      "engine_name": "F-Secure",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "18.10.1547.307",
      "method": "blacklist",
      "result": null
@@ -259,7 +259,7 @@
     "Fortinet": {
      "category": "undetected",
      "engine_name": "Fortinet",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.0.48.0",
      "method": "blacklist",
      "result": null
@@ -267,23 +267,23 @@
     "GData": {
      "category": "undetected",
      "engine_name": "GData",
-     "engine_update": "20261229",
-     "engine_version": "GD:27.47243AVA:64.32382",
+     "engine_update": "20261230",
+     "engine_version": "GD:27.47247AVA:64.32384",
      "method": "blacklist",
      "result": null
     },
     "Google": {
      "category": "undetected",
      "engine_name": "Google",
-     "engine_update": "20261229",
-     "engine_version": "1798578058",
+     "engine_update": "20261230",
+     "engine_version": "1798606864",
      "method": "blacklist",
      "result": null
     },
     "Gridinsoft": {
      "category": "undetected",
      "engine_name": "Gridinsoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.266.174",
      "method": "blacklist",
      "result": null
@@ -307,23 +307,23 @@
     "K7AntiVirus": {
      "category": "undetected",
      "engine_name": "K7AntiVirus",
-     "engine_update": "20261229",
-     "engine_version": "14.116.61940",
+     "engine_update": "20261230",
+     "engine_version": "14.116.61942",
      "method": "blacklist",
      "result": null
     },
     "K7GW": {
      "category": "undetected",
      "engine_name": "K7GW",
-     "engine_update": "20261229",
-     "engine_version": "14.116.61940",
+     "engine_update": "20261230",
+     "engine_version": "14.116.61942",
      "method": "blacklist",
      "result": null
     },
     "Kaspersky": {
      "category": "malicious",
      "engine_name": "Kaspersky",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "22.0.1.28",
      "method": "blacklist",
      "result": "UDS:Trojan.Win32.DBadur.gen"
@@ -339,7 +339,7 @@
     "Lionic": {
      "category": "undetected",
      "engine_name": "Lionic",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "8.16",
      "method": "blacklist",
      "result": null
@@ -347,7 +347,7 @@
     "Malwarebytes": {
      "category": "undetected",
      "engine_name": "Malwarebytes",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.1.0.303",
      "method": "blacklist",
      "result": null
@@ -355,7 +355,7 @@
     "MaxSecure": {
      "category": "undetected",
      "engine_name": "MaxSecure",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "4.0.3.11",
      "method": "blacklist",
      "result": null
@@ -363,7 +363,7 @@
     "McAfeeD": {
      "category": "undetected",
      "engine_name": "McAfeeD",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.2.0.17082",
      "method": "blacklist",
      "result": null
@@ -371,23 +371,23 @@
     "MicroWorld-eScan": {
      "category": "undetected",
      "engine_name": "MicroWorld-eScan",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "14.0.409.0",
      "method": "blacklist",
      "result": null
     },
     "Microsoft": {
-     "category": "malicious",
+     "category": "undetected",
      "engine_name": "Microsoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.26110",
      "method": "blacklist",
-     "result": "Trojan:Win32/Wacatac.B!ml"
+     "result": null
     },
     "NANO-Antivirus": {
      "category": "undetected",
      "engine_name": "NANO-Antivirus",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.170.26895",
      "method": "blacklist",
      "result": null
@@ -395,7 +395,7 @@
     "Paloalto": {
      "category": "undetected",
      "engine_name": "Paloalto",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "0.9.0.1003",
      "method": "blacklist",
      "result": null
@@ -409,17 +409,17 @@
      "result": null
     },
     "Rising": {
-     "category": "undetected",
+     "category": "malicious",
      "engine_name": "Rising",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "25.0.0.28",
      "method": "blacklist",
-     "result": null
+     "result": "Trojan.DBadur!8.18E88 (CLOUD)"
     },
     "SUPERAntiSpyware": {
      "category": "undetected",
      "engine_name": "SUPERAntiSpyware",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "5.6.0.1032",
      "method": "blacklist",
      "result": null
@@ -451,18 +451,18 @@
     "Sophos": {
      "category": "undetected",
      "engine_name": "Sophos",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.7.2.1",
      "method": "blacklist",
      "result": null
     },
     "Symantec": {
-     "category": "undetected",
+     "category": "malicious",
      "engine_name": "Symantec",
      "engine_update": "20261229",
      "engine_version": "1.22.0.0",
      "method": "blacklist",
-     "result": null
+     "result": "Trojan.Gen.MBT"
     },
     "SymantecMobileInsight": {
      "category": "type-unsupported",
@@ -475,8 +475,8 @@
     "TACHYON": {
      "category": "undetected",
      "engine_name": "TACHYON",
-     "engine_update": "20261229",
-     "engine_version": "2026-12-29.02",
+     "engine_update": "20261230",
+     "engine_version": "2026-12-30.01",
      "method": "blacklist",
      "result": null
     },
@@ -491,7 +491,7 @@
     "Tencent": {
      "category": "undetected",
      "engine_name": "Tencent",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.0.1",
      "method": "blacklist",
      "result": null
@@ -515,7 +515,7 @@
     "TrendMicro": {
      "category": "undetected",
      "engine_name": "TrendMicro",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "24.550.0.1002",
      "method": "blacklist",
      "result": null
@@ -523,7 +523,7 @@
     "TrendMicro-HouseCall": {
      "category": "undetected",
      "engine_name": "TrendMicro-HouseCall",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "24.550.0.1002",
      "method": "blacklist",
      "result": null
@@ -531,7 +531,7 @@
     "Trustlook": {
      "category": "type-unsupported",
      "engine_name": "Trustlook",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0",
      "method": "blacklist",
      "result": null
@@ -555,7 +555,7 @@
     "Varist": {
      "category": "undetected",
      "engine_name": "Varist",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "6.6.1.3",
      "method": "blacklist",
      "result": null
@@ -563,8 +563,8 @@
     "ViRobot": {
      "category": "undetected",
      "engine_name": "ViRobot",
-     "engine_update": "20261229",
-     "engine_version": "2026-12-30.00",
+     "engine_update": "20261230",
+     "engine_version": "2026-12-30.02",
      "method": "blacklist",
      "result": null
     },
@@ -580,7 +580,7 @@
      "category": "undetected",
      "engine_name": "Webroot",
      "engine_update": "20250227",
-     "engine_version": "1.10.0.2",
+     "engine_version": "1.9.0.8",
      "method": "blacklist",
      "result": null
     },
@@ -595,7 +595,7 @@
     "Yandex": {
      "category": "undetected",
      "engine_name": "Yandex",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "5.5.2.24",
      "method": "blacklist",
      "result": null
@@ -619,7 +619,7 @@
     "Zoner": {
      "category": "undetected",
      "engine_name": "Zoner",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2.2.2.0",
      "method": "blacklist",
      "result": null
@@ -645,13 +645,13 @@
     "confirmed-timeout": 0,
     "failure": 0,
     "harmless": 0,
-    "malicious": 2,
+    "malicious": 3,
     "suspicious": 0,
     "timeout": 0,
     "type-unsupported": 4,
-    "undetected": 68
+    "undetected": 67
    },
-   "last_modification_date": 1798581233,
+   "last_modification_date": 1798613130,
    "last_submission_date": 1798565173,
    "magic": "PE32 executable (GUI) Intel 80386, for MS Windows, Nullsoft Installer self-extracting archive",
    "magika": "PEBIN",
@@ -1070,19 +1070,29 @@
    "popular_threat_classification": {
     "popular_threat_category": [
      {
-      "count": 2,
+      "count": 3,
       "value": "trojan"
      }
     ],
     "popular_threat_name": [
      {
-      "count": 1,
+      "count": 2,
       "value": "dbadur"
      }
     ],
     "suggested_threat_label": "trojan.dbadur"
    },
    "reputation": 0,
+   "sandbox_verdicts": {
+    "Zenbox": {
+     "category": "harmless",
+     "confidence": 99,
+     "malware_classification": [
+      "CLEAN"
+     ],
+     "sandbox_name": "Zenbox"
+    }
+   },
    "sha1": "c1c1cffa085d238fc98a767ec447545e871ecd02",
    "sha256": "b384103b4cd4bd92d2d0b749245a5579cebab72a8a1af540ee8eb7a6ff4f77c6",
    "sigma_analysis_results": [
@@ -1305,12 +1315,12 @@
    "size": 13527729,
    "ssdeep": "393216:M/f2QeNEI3pfxUlhi37nd7VhpZUGNSFXvFcYGnq9a:MHaSs5Ehi3jdtZWFfyJnJ",
    "tags": [
-    "obfuscated",
     "calls-wmi",
     "peexe",
     "overlay",
-    "detect-debug-environment",
-    "macro-powershell"
+    "macro-powershell",
+    "obfuscated",
+    "detect-debug-environment"
    ],
    "times_submitted": 1,
    "tlsh": "T12CD63354D6E0B296D8D71E700ED227F99FB94D78D8271BA7C2B386C9050E6024EBDE43",

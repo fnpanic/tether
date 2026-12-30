@@ -18,6 +18,27 @@
      "rule_url": "https://www.snort.org/downloads/#rule-downloads"
     },
     {
+     "alert_severity": "low",
+     "rule_category": "Misc activity",
+     "rule_id": "1:2022918",
+     "rule_msg": "ET INFO DYNAMIC_DNS Query to *.duckdns. Domain",
+     "rule_raw": "alert dns $HOME_NET any -> any any (msg:\"ET INFO DYNAMIC_DNS Query to *.duckdns. Domain\"; dns.query; content:\".duckdns.\"; nocase; classtype:misc-activity; sid:2022918; rev:4; metadata:created_at 2016_06_27, confidence Medium, signature_severity Informational, updated_at 2022_11_30, reviewed_at 2024_04_16;)",
+     "rule_source": "Proofpoint Emerging Threats Open",
+     "rule_url": "https://rules.emergingthreats.net/"
+    },
+    {
+     "alert_severity": "low",
+     "rule_category": "Potentially Bad Traffic",
+     "rule_id": "1:2042936",
+     "rule_msg": "ET INFO DYNAMIC_DNS Query to a *.duckdns .org Domain",
+     "rule_raw": "alert dns $HOME_NET any -> any any (msg:\"ET INFO DYNAMIC_DNS Query to a *.duckdns .org Domain\"; dns.query; content:\".duckdns.org\"; fast_pattern; nocase; endswith; reference:url,changeip.com; classtype:bad-unknown; sid:2042936; rev:2; metadata:attack_target Client_and_Server, created_at 2022_12_15, deployment Perimeter, performance_impact Low, confidence High, signature_severity Informational, updated_at 2023_03_02, mitre_tactic_id TA0011, mitre_tactic_name Command_And_Control, mitre_technique_id T1568, mitre_technique_name Dynamic_Resolution;)",
+     "rule_references": [
+      "https://changeip.com"
+     ],
+     "rule_source": "Proofpoint Emerging Threats Open",
+     "rule_url": "https://rules.emergingthreats.net/"
+    },
+    {
      "alert_context": [
       {
        "dest_ip": "8.8.4.4",
@@ -40,12 +61,48 @@
      ],
      "rule_source": "Proofpoint Emerging Threats Open",
      "rule_url": "https://rules.emergingthreats.net/"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "92.5.231.71",
+       "dest_port": 80
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Generic Protocol Command Decode",
+     "rule_id": "1:2260000",
+     "rule_msg": "SURICATA Applayer Mismatch protocol both directions",
+     "rule_raw": "alert ip any any -> any any (msg:\"SURICATA Applayer Mismatch protocol both directions\"; flow:established; app-layer-event:applayer_mismatch_protocol_both_directions; flowint:applayer.anomaly.count,+,1; classtype:protocol-command-decode; sid:2260000; rev:1;)",
+     "rule_source": "Suricata",
+     "rule_url": "https://www.openinfosecfoundation.org/"
+    },
+    {
+     "alert_context": [
+      {
+       "dest_ip": "92.5.231.71",
+       "dest_port": 443,
+       "ja3": [
+        "7357afc053bf4561cb363cd33eda4d44"
+       ],
+       "ja3s": [
+        "f4febc55ea12b31ae17cfb7e614afda8"
+       ]
+      }
+     ],
+     "alert_severity": "low",
+     "rule_category": "Potentially Bad Traffic",
+     "rule_id": "1:2610556",
+     "rule_msg": "TGI HUNT Dynamic DNS Domain in SNI",
+     "rule_raw": "alert tls any any -> any any (msg:\"TGI HUNT Dynamic DNS Domain in SNI\"; flow:established,to_server; tls_sni; content:\"duckdns.org\"; endswith; classtype:bad-unknown; sid:2610556;)",
+     "rule_source": "Travis Green: Threat hunting rules",
+     "rule_url": "https://raw.githubusercontent.com/travisbgreen/hunting-rules/master/hunting.rules"
     }
    ],
    "crowdsourced_ids_stats": {
     "high": 0,
     "info": 0,
-    "low": 2,
+    "low": 6,
     "medium": 0
    },
    "dmg_info": {
@@ -139,12 +196,12 @@
     "raw_md5": "280de151c5549a4990f6ddae9993b4c5"
    },
    "first_submission_date": 1798565776,
-   "last_analysis_date": 1798581347,
+   "last_analysis_date": 1798613217,
    "last_analysis_results": {
     "ALYac": {
      "category": "undetected",
      "engine_name": "ALYac",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2.0.0.10",
      "method": "blacklist",
      "result": null
@@ -160,7 +217,7 @@
     "AVG": {
      "category": "undetected",
      "engine_name": "AVG",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "23.9.8494.0",
      "method": "blacklist",
      "result": null
@@ -176,7 +233,7 @@
     "AhnLab-V3": {
      "category": "undetected",
      "engine_name": "AhnLab-V3",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.31.0.10740",
      "method": "blacklist",
      "result": null
@@ -184,7 +241,7 @@
     "Antiy-AVL": {
      "category": "undetected",
      "engine_name": "Antiy-AVL",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.0",
      "method": "blacklist",
      "result": null
@@ -192,7 +249,7 @@
     "Arcabit": {
      "category": "undetected",
      "engine_name": "Arcabit",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2025.0.0.23",
      "method": "blacklist",
      "result": null
@@ -200,7 +257,7 @@
     "Avast": {
      "category": "undetected",
      "engine_name": "Avast",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "23.9.8494.0",
      "method": "blacklist",
      "result": null
@@ -216,7 +273,7 @@
     "Avira": {
      "category": "undetected",
      "engine_name": "Avira",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "8.3.3.24",
      "method": "blacklist",
      "result": null
@@ -224,7 +281,7 @@
     "BitDefender": {
      "category": "undetected",
      "engine_name": "BitDefender",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.2",
      "method": "blacklist",
      "result": null
@@ -264,7 +321,7 @@
     "CTX": {
      "category": "undetected",
      "engine_name": "CTX",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2026.10.27.1",
      "method": "blacklist",
      "result": null
@@ -296,7 +353,7 @@
     "Cynet": {
      "category": "undetected",
      "engine_name": "Cynet",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "4.0.3.4",
      "method": "blacklist",
      "result": null
@@ -312,7 +369,7 @@
     "DrWeb": {
      "category": "undetected",
      "engine_name": "DrWeb",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.0.77.11251",
      "method": "blacklist",
      "result": null
@@ -320,7 +377,7 @@
     "ESET-NOD32": {
      "category": "undetected",
      "engine_name": "ESET-NOD32",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "18.2.18.0",
      "method": "blacklist",
      "result": null
@@ -336,7 +393,7 @@
     "Emsisoft": {
      "category": "undetected",
      "engine_name": "Emsisoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2024.8.0.61147",
      "method": "blacklist",
      "result": null
@@ -344,7 +401,7 @@
     "F-Secure": {
      "category": "undetected",
      "engine_name": "F-Secure",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "18.10.1547.307",
      "method": "blacklist",
      "result": null
@@ -352,7 +409,7 @@
     "Fortinet": {
      "category": "undetected",
      "engine_name": "Fortinet",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "7.0.48.0",
      "method": "blacklist",
      "result": null
@@ -360,23 +417,23 @@
     "GData": {
      "category": "undetected",
      "engine_name": "GData",
-     "engine_update": "20261229",
-     "engine_version": "GD:27.47243AVA:64.32382",
+     "engine_update": "20261230",
+     "engine_version": "GD:27.47247AVA:64.32384",
      "method": "blacklist",
      "result": null
     },
     "Google": {
      "category": "undetected",
      "engine_name": "Google",
-     "engine_update": "20261229",
-     "engine_version": "1798578058",
+     "engine_update": "20261230",
+     "engine_version": "1798606864",
      "method": "blacklist",
      "result": null
     },
     "Gridinsoft": {
      "category": "undetected",
      "engine_name": "Gridinsoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.266.174",
      "method": "blacklist",
      "result": null
@@ -400,23 +457,23 @@
     "K7AntiVirus": {
      "category": "undetected",
      "engine_name": "K7AntiVirus",
-     "engine_update": "20261229",
-     "engine_version": "14.116.61940",
+     "engine_update": "20261230",
+     "engine_version": "14.116.61942",
      "method": "blacklist",
      "result": null
     },
     "K7GW": {
      "category": "undetected",
      "engine_name": "K7GW",
-     "engine_update": "20261229",
-     "engine_version": "14.116.61940",
+     "engine_update": "20261230",
+     "engine_version": "14.116.61942",
      "method": "blacklist",
      "result": null
     },
     "Kaspersky": {
      "category": "undetected",
      "engine_name": "Kaspersky",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "22.0.1.28",
      "method": "blacklist",
      "result": null
@@ -432,7 +489,7 @@
     "Lionic": {
      "category": "undetected",
      "engine_name": "Lionic",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "8.16",
      "method": "blacklist",
      "result": null
@@ -440,7 +497,7 @@
     "Malwarebytes": {
      "category": "undetected",
      "engine_name": "Malwarebytes",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.1.0.303",
      "method": "blacklist",
      "result": null
@@ -448,7 +505,7 @@
     "MaxSecure": {
      "category": "undetected",
      "engine_name": "MaxSecure",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "4.0.3.11",
      "method": "blacklist",
      "result": null
@@ -456,7 +513,7 @@
     "McAfeeD": {
      "category": "undetected",
      "engine_name": "McAfeeD",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.2.0.17082",
      "method": "blacklist",
      "result": null
@@ -464,23 +521,23 @@
     "MicroWorld-eScan": {
      "category": "undetected",
      "engine_name": "MicroWorld-eScan",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "14.0.409.0",
      "method": "blacklist",
      "result": null
     },
     "Microsoft": {
-     "category": "malicious",
+     "category": "undetected",
      "engine_name": "Microsoft",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.26110",
      "method": "blacklist",
-     "result": "Trojan:Script/Wacatac.B!ml"
+     "result": null
     },
     "NANO-Antivirus": {
      "category": "undetected",
      "engine_name": "NANO-Antivirus",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.170.26895",
      "method": "blacklist",
      "result": null
@@ -488,7 +545,7 @@
     "Paloalto": {
      "category": "type-unsupported",
      "engine_name": "Paloalto",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "0.9.0.1003",
      "method": "blacklist",
      "result": null
@@ -504,7 +561,7 @@
     "Rising": {
      "category": "undetected",
      "engine_name": "Rising",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "25.0.0.28",
      "method": "blacklist",
      "result": null
@@ -512,7 +569,7 @@
     "SUPERAntiSpyware": {
      "category": "undetected",
      "engine_name": "SUPERAntiSpyware",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "5.6.0.1032",
      "method": "blacklist",
      "result": null
@@ -544,7 +601,7 @@
     "Sophos": {
      "category": "undetected",
      "engine_name": "Sophos",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "3.7.2.1",
      "method": "blacklist",
      "result": null
@@ -568,13 +625,13 @@
     "TACHYON": {
      "category": "undetected",
      "engine_name": "TACHYON",
-     "engine_update": "20261229",
-     "engine_version": "2026-12-29.02",
+     "engine_update": "20261230",
+     "engine_version": "2026-12-30.02",
      "method": "blacklist",
      "result": null
     },
     "Tamiza": {
-     "category": "undetected",
+     "category": "confirmed-timeout",
      "engine_name": "Tamiza",
      "engine_update": "20261229",
      "engine_version": "0.39.0",
@@ -584,7 +641,7 @@
     "Tencent": {
      "category": "undetected",
      "engine_name": "Tencent",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0.0.1",
      "method": "blacklist",
      "result": null
@@ -608,7 +665,7 @@
     "TrendMicro": {
      "category": "undetected",
      "engine_name": "TrendMicro",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "24.550.0.1002",
      "method": "blacklist",
      "result": null
@@ -616,7 +673,7 @@
     "TrendMicro-HouseCall": {
      "category": "undetected",
      "engine_name": "TrendMicro-HouseCall",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "24.550.0.1002",
      "method": "blacklist",
      "result": null
@@ -624,7 +681,7 @@
     "Trustlook": {
      "category": "type-unsupported",
      "engine_name": "Trustlook",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "1.0",
      "method": "blacklist",
      "result": null
@@ -648,7 +705,7 @@
     "Varist": {
      "category": "undetected",
      "engine_name": "Varist",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "6.6.1.3",
      "method": "blacklist",
      "result": null
@@ -656,8 +713,8 @@
     "ViRobot": {
      "category": "undetected",
      "engine_name": "ViRobot",
-     "engine_update": "20261229",
-     "engine_version": "2026-12-30.00",
+     "engine_update": "20261230",
+     "engine_version": "2026-12-30.02",
      "method": "blacklist",
      "result": null
     },
@@ -688,7 +745,7 @@
     "Yandex": {
      "category": "undetected",
      "engine_name": "Yandex",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "5.5.2.24",
      "method": "blacklist",
      "result": null
@@ -712,7 +769,7 @@
     "Zoner": {
      "category": "undetected",
      "engine_name": "Zoner",
-     "engine_update": "20261229",
+     "engine_update": "20261230",
      "engine_version": "2.2.2.0",
      "method": "blacklist",
      "result": null
@@ -735,16 +792,16 @@
     }
    },
    "last_analysis_stats": {
-    "confirmed-timeout": 0,
+    "confirmed-timeout": 1,
     "failure": 0,
     "harmless": 0,
-    "malicious": 1,
+    "malicious": 0,
     "suspicious": 0,
     "timeout": 0,
     "type-unsupported": 12,
     "undetected": 61
    },
-   "last_modification_date": 1798581449,
+   "last_modification_date": 1798613505,
    "last_submission_date": 1798565776,
    "magic": "DOS/MBR boot sector, extended partition table (last) (zlib compressed data)",
    "magika": "DMG",
@@ -753,15 +810,6 @@
    "names": [
     "Tether_1.0.0_universal.dmg"
    ],
-   "popular_threat_classification": {
-    "popular_threat_category": [
-     {
-      "count": 1,
-      "value": "trojan"
-     }
-    ],
-    "suggested_threat_label": "trojan."
-   },
    "reputation": 0,
    "sandbox_verdicts": {
     "Zenbox macOS": {
@@ -775,6 +823,39 @@
    },
    "sha1": "69ba9132919a9267010e25070cef62f0c8fbff15",
    "sha256": "593ccc9b08f7c26680cdc97a651519f60998fc0eb099097c5ad3094914054223",
+   "sigma_analysis_results": [
+    {
+     "match_context": [
+      {
+       "values": {
+        "CommandLine": "ioreg -rd1 -c IOPlatformExpertDevice",
+        "EventID": "1",
+        "Image": "ioreg"
+       }
+      }
+     ],
+     "rule_author": "Joseliyo Sanchez, @Joseliyo_Jstnk",
+     "rule_description": "Detects the use of \"ioreg\" which will show I/O Kit registry information.\nThis process is used for system information discovery.\nIt has been observed in-the-wild by calling this process directly or using bash and grep to look for specific strings.\n",
+     "rule_id": "8276e9cd0b9b7c3f0b1005650ba6ee31d135feb4851ec2c1fef43e0ad32f66cf",
+     "rule_level": "medium",
+     "rule_source": "Sigma Integrated Rule Set (GitHub)",
+     "rule_title": "System Information Discovery Using Ioreg"
+    }
+   ],
+   "sigma_analysis_stats": {
+    "critical": 0,
+    "high": 0,
+    "low": 0,
+    "medium": 1
+   },
+   "sigma_analysis_summary": {
+    "Sigma Integrated Rule Set (GitHub)": {
+     "critical": 0,
+     "high": 0,
+     "low": 0,
+     "medium": 1
+    }
+   },
    "signature_info": {
     "Authority": "Tether Code Signing",
     "CDHash": "b2b6864f91dcae7a884a9bb6ee6d8d2de71e4943",
@@ -806,10 +887,12 @@
    "size": 38244952,
    "ssdeep": "786432:lcqmuA9Na9xw7leAtULdK3bZWmJKcletM7Co5HuU5qBxGIoiI5n:qEjIlEK3bZfKclemW8PqBxGIjI5",
    "tags": [
+    "checks-vm",
     "self-signed",
-    "signed",
     "dmg",
-    "contains-macho"
+    "password-dialog",
+    "contains-macho",
+    "signed"
    ],
    "times_submitted": 1,
    "tlsh": "T1F387337728762EFEC530B07922E22448DFBAD8BBF9E76132085C59D043552A467A7FD0",
