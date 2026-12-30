@@ -1,27 +1,24 @@
 //! Minimal policy client for the `customer` profile (docs/api.md): fetch the signed bundle,
 //! verify it against the compiled-in admin key(s), reject older serials, cache it, resolve it and
 //! apply the core options. Every relay is asked, the highest serial wins. Heartbeat after every
-//! check. The signed server key list (docs/key-rotation.md) is fetched, cached (`server-keys.json`)
-//! and applied the same way.
+//! check. The signed server key list (docs/key-rotation.md) and the access list (`access.rs`) are
+//! fetched, cached and applied the same way (documents.rs, shared with the technician app).
 
 use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex, RwLock,
-    },
+    sync::{atomic::Ordering, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
 use hbb_common::config::{Config, LocalConfig, DEFAULT_SETTINGS, OVERWRITE_SETTINGS};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use tether_trust::{
-    envelope,
-    policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, MAX_DOC, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
-    relays, serverkeys, VerifyingKey,
+    policy::{feature, parse_servers, resolve_with, server_host, Bundle, Effective, FLOOR, PROFILE_CUSTOMER, SERVERS_LIST, DIRECT},
+    relays, VerifyingKey,
 };
 
-const ADMIN_KEYS: Option<&str> = option_env!("TETHER_ADMIN_PUB_KEY");
+pub use crate::documents::trusted_keys;
+use crate::documents::{self, apply_server_keys, New, SERVER_KEYS_SERIAL};
+
 const SERVER: Option<&str> = option_env!("TETHER_SERVER");
 
 static EFFECTIVE: RwLock<Option<Effective>> = RwLock::new(None);
@@ -183,36 +180,6 @@ fn on_port_80(url: &str) -> Option<String> {
     (!host.contains(':')).then(|| format!("https://{host}:80/{path}"))
 }
 
-pub fn trusted_keys() -> Vec<VerifyingKey> {
-    ADMIN_KEYS
-        .unwrap_or("")
-        .split(',')
-        .filter(|k| !k.trim().is_empty())
-        .filter_map(|k| tether_trust::key_from_b64(k).ok())
-        .collect()
-}
-
-fn open(raw: &[u8], keys: &[VerifyingKey]) -> Result<Bundle, String> {
-    Bundle::from_json(&envelope::open_json(raw, keys)?)
-}
-
-/// A fetched document is accepted only if valid and not older than the applied serial and the
-/// `floor` (the highest serial ever accepted). `Ok(None)`: the applied serial, nothing to do.
-fn accept(raw: &[u8], keys: &[VerifyingKey], applied: u64, floor: u64) -> Result<Option<Bundle>, String> {
-    let b = open(raw, keys)?;
-    let last = applied.max(floor);
-    if b.serial < last {
-        return Err(format!("policy serial {} is older than {last}", b.serial));
-    }
-    Ok((b.serial != applied).then_some(b))
-}
-
-/// Highest policy serial ever accepted, kept beside the cache (as the technician app does): with
-/// `policy.json` missing or replaced, an older signed policy still does not come back.
-fn serial_floor(dir: &Path) -> u64 {
-    std::fs::read_to_string(dir.join("policy-serial")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
-}
-
 /// Stable per-install id for heartbeat and group assignment.
 pub fn device_uuid() -> String {
     let u = LocalConfig::get_option("tether-uuid");
@@ -235,7 +202,9 @@ fn set(bundle: Option<&Bundle>) {
     // Servers first: apply_direct points STUN at every server.
     let servers_changed = apply_servers(&eff);
     crate::netpolicy::apply_direct(eff.get(DIRECT));
+    let group = eff.group.clone();
     *EFFECTIVE.write().unwrap() = Some(eff);
+    crate::access::load(Config::path("access.json"), trusted_keys(), PROFILE_CUSTOMER, group);
     apply_incoming();
     crate::commands::revoke_denied(&current());
     if servers_changed {
@@ -310,29 +279,15 @@ fn apply_core(eff: &Effective) {
     }
 }
 
-/// Serial of the applied server key list (heartbeat `server_keys_serial`; 0 = none).
-static SERVER_KEYS_SERIAL: AtomicU64 = AtomicU64::new(0);
-
-/// Cached server key list → the core's presented and trusted server keys (none: the compiled-in
-/// key only). Re-run on every check so expiries take effect.
-fn apply_server_keys(keys: &[VerifyingKey]) {
-    let list = serverkeys::load(&Config::path("server-keys.json"), keys);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let active = list.as_ref().map(|l| l.active(now)).unwrap_or_default();
-    SERVER_KEYS_SERIAL.store(list.map_or(0, |l| l.serial), Ordering::Relaxed);
-    let mut cur = hbb_common::config::POLICY_SERVER_KEYS.write().unwrap();
-    if *cur != active {
-        hbb_common::log::info!("server keys: {active:?}");
-        *cur = active;
-    }
-}
-
 /// A signed document of one relay. `Ok(None)`: the one with `serial` (304), or none published (404).
-fn signed_doc(client: &Http, url: &str, serial: u64, limit: usize) -> Result<Option<Vec<u8>>, String> {
+fn signed_doc(client: &Http, url: &str, serial: Option<u64>, limit: usize) -> Result<Option<Vec<u8>>, String> {
     // Shorter than other requests, as the heartbeat and the next check wait for the slowest relay;
     // long enough for each of the four routes.
     let resp = client
-        .api_within(url, Duration::from_secs(10), Duration::from_secs(40), |c, u| c.get(u).header("If-None-Match", format!("\"{serial}\"")))
+        .api_within(url, Duration::from_secs(10), Duration::from_secs(40), |c, u| match serial {
+            Some(s) => c.get(u).header("If-None-Match", format!("\"{s}\"")),
+            None => c.get(u),
+        })
         .map_err(|e| format!("offline: {e}"))?;
     match resp.status().as_u16() {
         304 | 404 => Ok(None),
@@ -343,81 +298,28 @@ fn signed_doc(client: &Http, url: &str, serial: u64, limit: usize) -> Result<Opt
 
 /// Before the core starts: last verified policy (or built-in defaults).
 pub fn load_cached() {
-    apply_server_keys(&trusted_keys());
-    let cached = std::fs::read(Config::path("policy.json"))
-        .ok()
-        .and_then(|raw| open(&raw, &trusted_keys()).ok())
-        .filter(|b| b.serial >= serial_floor(&Config::path("")));
-    set(cached.as_ref());
-}
-
-/// Stores a newer policy in `dir`. `Ok(None)`: the applied one.
-fn take(dir: &Path, raw: &[u8], keys: &[VerifyingKey], applied: u64) -> Result<Option<Bundle>, String> {
-    let Some(b) = accept(raw, keys, applied, serial_floor(dir))? else { return Ok(None) };
-    let path = dir.join("policy.json");
-    let tmp = path.with_extension("json.tmp");
-    // The floor only after the cache: a floor above the cached policy would drop that cache at
-    // the next offline start.
-    if std::fs::write(&tmp, raw).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
-        hbb_common::log::warn!("could not cache policy");
-    } else if tether_trust::write_atomic(&dir.join("policy-serial"), b.serial.to_string().as_bytes()).is_err() {
-        hbb_common::log::warn!("could not store the policy serial");
-    }
-    Ok(Some(b))
-}
-
-/// Asks every relay for the server key list and the policy: the highest serial wins, whichever relay
-/// has it. Each newer document is stored in `dir` and handed to `new` at once: a policy, or None for
-/// a key list. The relays with a usable answer about the policy, quickest first; none: an error.
-fn check(dir: &Path, client: &Http, relays: &[String], keys: &[VerifyingKey], (list_serial, mut serial): (u64, u64), mut new: impl FnMut(Option<Bundle>)) -> Result<Vec<String>, String> {
-    let (asked, mut answered, mut error) = (serial, Vec::new(), None);
-    relays::ask_all(
-        relays,
-        |base| match signed_doc(client, &format!("{base}/api/server-keys"), list_serial, 16 * 1024) {
-            // Not twice through every route to a relay that is gone.
-            Err(e) if e.starts_with("offline:") => (Err(e.clone()), Err(e)),
-            list => (list, signed_doc(client, &format!("{base}/api/policy"), asked, MAX_DOC)),
-        },
-        |base, (list, policy)| {
-            match list.and_then(|raw| raw.map_or(Ok(None), |raw| serverkeys::accept(&dir.join("server-keys.json"), &raw, keys))) {
-                Ok(Some(l)) => {
-                    hbb_common::log::info!("server key list {} of {base} applied", l.serial);
-                    new(None);
-                }
-                Ok(None) => {}
-                Err(e) => hbb_common::log::warn!("server key list of {base}: {e}"),
-            }
-            match policy.and_then(|raw| raw.map_or(Ok(None), |raw| take(dir, &raw, keys, serial))) {
-                Ok(bundle) => {
-                    answered.push(base.to_owned());
-                    if let Some(b) = bundle {
-                        hbb_common::log::info!("policy serial {} of {base} applied", b.serial);
-                        serial = b.serial;
-                        new(Some(b));
-                    }
-                    // One answer is enough to go on; a newer policy still counts when it comes.
-                    CHECKED.store(true, Ordering::Relaxed);
-                }
-                Err(e) => {
-                    hbb_common::log::warn!("policy of {base}: {e}");
-                    error.get_or_insert(e);
-                }
-            }
-        },
-    );
-    if answered.is_empty() { Err(error.unwrap_or_else(|| "no server".into())) } else { Ok(answered) }
+    let keys = trusted_keys();
+    apply_server_keys(&keys);
+    set(documents::cached(&Config::path(""), &keys).as_ref());
 }
 
 /// One check. The preferred relay stays the preferred one as long as it answers.
 fn fetch(keys: &[VerifyingKey], on_change: &impl Fn()) -> Result<(), String> {
-    let relays = base_urls();
-    let serials = (SERVER_KEYS_SERIAL.load(Ordering::Relaxed), current().serial);
-    let answered = check(&Config::path(""), &http(), &relays, keys, serials, |doc| match doc {
-        None => apply_server_keys(keys),
-        Some(b) => {
+    let (relays, client, mut answered) = (base_urls(), http(), Vec::new());
+    let serials = (Some(SERVER_KEYS_SERIAL.load(Ordering::Relaxed)), Some(current().serial), crate::access::serial());
+    let get = |base: &str, path: &str, serial: Option<u64>, limit: usize| signed_doc(&client, &format!("{base}{path}"), serial, limit);
+    documents::check(&Config::path(""), &relays, keys, serials, get, |base, doc| match doc {
+        New::ServerKeys => apply_server_keys(keys),
+        New::Policy(b) => {
             set(Some(&b));
             on_change();
         }
+        New::Answered => {
+            answered.push(base.to_owned());
+            // One answer is enough to go on; a newer policy still counts when it comes.
+            CHECKED.store(true, Ordering::Relaxed);
+        }
+        New::Access(raw) => crate::access::offer(base, &raw),
     })?;
     if !answered.contains(&relays[0]) {
         *LAST_BASE.lock().unwrap() = answered[0].clone();
@@ -441,6 +343,11 @@ fn heartbeat() -> Result<(), String> {
         body["server_keys_serial"] = serde_json::json!(keys_serial);
     }
     let plain = body.clone();
+    let report = crate::access::applied().map(|(serial, mode)| {
+        let mut b = plain.clone();
+        b["access"] = serde_json::json!({ "serial": serial, "mode": mode });
+        b
+    });
     // Update state only to relays that answered with a release generation: older ones reject
     // unknown fields (400), and then the plain heartbeat goes again.
     let new_relay = RELAY_HAS_RELEASES.load(Ordering::Relaxed);
@@ -463,6 +370,15 @@ fn heartbeat() -> Result<(), String> {
             signed.into_iter().fold(rq, |rq, (k, v)| rq.header(k, v)).body(raw.clone())
         })
     };
+    // Sessions are let in here too, so this program also sends the hosting process's report
+    // (docs/api.md). A relay before 1.0 answers 400: not sent again without `access`.
+    if let Some(r) = report {
+        match send(&r) {
+            Ok(r) if r.status().is_success() || r.status().as_u16() == 429 => {}
+            Ok(r) => hbb_common::log::info!("report of the access list: {}", r.status()),
+            Err(e) => hbb_common::log::debug!("report of the access list: {e}"),
+        }
+    }
     let mut resp = send(&body)?;
     if new_relay && resp.status().as_u16() == 400 {
         RELAY_HAS_RELEASES.store(false, Ordering::Relaxed);
@@ -521,9 +437,9 @@ pub fn spawn(on_change: impl Fn() + Send + 'static) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use tether_trust::policy::resolve;
+    use tether_trust::{envelope, policy::resolve};
 
     fn doc(serial: u64, key: &tether_trust::SigningKey, extra: &str) -> Vec<u8> {
         let payload = format!(r#"{{"serial":{serial},"issued_at":0,"profiles":{{"customer":{{{extra}}}}}}}"#);
@@ -554,54 +470,15 @@ mod tests {
         assert_eq!((on_port_80("https://relay.example:8443/x"), on_port_80(&url)), (None, None));
     }
 
-    /// Relays that serve an older policy, always answer 304, fail or are gone do not hide the newest one.
+    /// Runs `check` with the request of this app against stand-ins (documents.rs).
+    pub(crate) fn with_relays<T>(_: &[String], check: impl FnOnce(fn(&str, &str, Option<u64>, usize) -> Result<Option<Vec<u8>>, String>) -> T) -> T {
+        check(|base, path, serial, limit| signed_doc(&Http { proxy: None, https_only: false }, &format!("{base}{path}"), serial, limit))
+    }
+
+    /// Administrators created it by hand under this name.
     #[test]
-    fn the_newest_document_of_all_relays_wins() {
-        use std::io::{Read, Write};
-        let admin = tether_trust::generate_key();
-        let keys = [admin.verifying_key()];
-        let relay = |code: u16, policy: Vec<u8>, list: Vec<u8>| {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let base = format!("http://{}", l.local_addr().unwrap());
-            std::thread::spawn(move || {
-                for s in l.incoming() {
-                    let (mut s, mut head) = (s.unwrap(), Vec::new());
-                    let mut b = [0u8; 1];
-                    while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
-                        head.push(b[0]);
-                    }
-                    let body = if String::from_utf8_lossy(&head).contains("/api/server-keys") { &list } else { &policy };
-                    let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
-                    let _ = s.write_all(body);
-                }
-            });
-            base
-        };
-        let server_key = tether_trust::key_to_b64(&tether_trust::generate_key().verifying_key());
-        let list = |serial: u64| serde_json::to_vec(&envelope::sign(format!(r#"{{"serial":{serial},"issued_at":0,"keys":[{{"key":"{server_key}"}}]}}"#).as_bytes(), &admin)).unwrap();
-        // Takes the connection and gives no answer.
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let gone = format!("http://{}", l.local_addr().unwrap());
-        let asked = std::sync::Arc::new(AtomicU64::new(0));
-        let count = asked.clone();
-        std::thread::spawn(move || l.incoming().for_each(|s| drop((s, count.fetch_add(1, Ordering::Relaxed)))));
-        let (stuck, old, new) = (relay(304, vec![], vec![]), relay(200, doc(3, &admin, ""), list(1)), relay(200, doc(7, &admin, ""), list(5)));
-        let relays = [stuck.clone(), old.clone(), relay(500, vec![], vec![]), gone, new.clone()];
-        let dir = std::env::temp_dir().join(format!("tether-quick-relays-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let http = Http { proxy: None, https_only: false };
-        let mut got = Vec::new();
-        let answered = check(&dir, &http, &relays, &keys, (0, 2), |d| got.extend(d.map(|b| b.serial)));
-        let kept = serverkeys::load(&dir.join("server-keys.json"), &keys).map(|l| l.serial);
-        let only_old = check(&dir, &http, &[old], &keys, (5, 7), |_| panic!("an older one counts"));
-        let floor = serial_floor(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
-        let answered = answered.unwrap();
-        assert!(answered.contains(&stuck) && answered.contains(&new) && answered.len() <= 3, "{answered:?}");
-        assert_eq!((got.last(), kept, floor), (Some(&7), Some(5), 7));
-        assert!(only_old.unwrap_err().contains("older"));
-        assert_eq!(asked.load(Ordering::Relaxed), 1, "no second request to a relay without an answer");
+    fn firewall_rule_keeps_its_name() {
+        assert_eq!(crate::FIREWALL_RULE, "Tether QS");
     }
 
     #[test]
@@ -613,7 +490,7 @@ mod tests {
         assert!(refusal_for(true, true).unwrap().1.contains("must be updated"));
         // The core gets it with the policy.
         let k = tether_trust::generate_key();
-        let b = open(&doc(1, &k, r#""connect.incoming":{"state":"off"}"#), &[k.verifying_key()]).unwrap();
+        let b = documents::open(&doc(1, &k, r#""connect.incoming":{"state":"off"}"#), &[k.verifying_key()]).unwrap();
         set(Some(&b));
         let told = OVERWRITE_SETTINGS.read().unwrap().get("tether-refuse-incoming").cloned();
         set(None);
@@ -654,26 +531,11 @@ mod tests {
     }
 
     #[test]
-    fn accepts_newer_rejects_older_and_untrusted() {
-        let k = tether_trust::generate_key();
-        let keys = [k.verifying_key()];
-        assert!(accept(&doc(5, &k, ""), &keys, 3, 0).unwrap().is_some());
-        assert!(accept(&doc(5, &k, ""), &keys, 5, 5).unwrap().is_none());
-        assert!(accept(&doc(2, &k, ""), &keys, 5, 0).is_err());
-        let other = tether_trust::generate_key();
-        assert!(accept(&doc(9, &other, ""), &keys, 0, 0).is_err());
-        // Cache gone (nothing applied): the floor still refuses an older policy and lets the
-        // last accepted one back in.
-        assert!(accept(&doc(4, &k, ""), &keys, 0, 5).is_err());
-        assert!(accept(&doc(5, &k, ""), &keys, 0, 5).unwrap().is_some());
-    }
-
-    #[test]
     fn applies_customer_policy_without_touching_the_floor() {
         crate::security::apply_policy();
         let k = tether_trust::generate_key();
         let raw = doc(1, &k, r#""permission.clipboard":{"state":"off"},"customer.title":{"state":"locked","value":"ACME"}"#);
-        let b = open(&raw, &[k.verifying_key()]).unwrap();
+        let b = documents::open(&raw, &[k.verifying_key()]).unwrap();
         let eff = resolve(Some(&b), PROFILE_CUSTOMER, "dev", None);
         apply_core(&eff);
         assert_eq!(eff.get("customer.title"), "ACME");

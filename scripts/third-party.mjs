@@ -56,11 +56,20 @@ function crates(manifest, target, features) {
   });
 }
 
+/** The copyright notices on top of a package's program, which its licence files can lack: xterm.js
+ *  contains parts of VS Code. */
+function onTop(dir) {
+  const { module, main } = existsSync(join(dir, "package.json")) ? JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) : {};
+  const file = [module, main].filter(Boolean).map((f) => join(dir, f)).find((f) => /\.[cm]?js$/.test(f) && existsSync(f));
+  const [top] = (file && readFileSync(file, "utf8").match(/^(\s*(\/\*[^]*?\*\/|\/\/.*))+/)) ?? [""];
+  return /copyright/i.test(top) ? [top.replace(/\r\n?/g, "\n").trim()] : [];
+}
+
 export function npm(dir) {
   const lock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")).packages;
   return Object.entries(lock)
     .filter(([path, p]) => path && !p.dev && !p.devOptional && !(p.optional && !existsSync(join(dir, path))))
-    .map(([path, p]) => ({ name: `${path.split("node_modules/").pop()} ${p.version}`, license: p.license ?? "", by: "", url: "", texts: texts(join(dir, path)) }));
+    .map(([path, p]) => ({ name: `${path.split("node_modules/").pop()} ${p.version}`, license: p.license ?? "", by: "", url: "", texts: [...texts(join(dir, path)), ...onTop(join(dir, path))] }));
 }
 
 /** One triplet is enough: every platform builds the same library versions (vendor/rustdesk/vcpkg.json). */

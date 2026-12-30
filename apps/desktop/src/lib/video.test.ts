@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CODEC, decoderConfig, FPS_MAX, FPS_MIN, KEY_RETRY_MAX_MS, KEY_RETRY_MS, ExactRows, KeyRecovery, Pace, PACE_SETTLE_MS, NATIVE_MS, PKT_RGBA, STALL_FRAMES, STALL_MS, watchdog, WATCH0, VideoPipeline, watchNative, type Watch } from "./video";
+import { CODEC, decoderConfig, FPS_MAX, FPS_MIN, KEY_RETRY_MAX_MS, KEY_RETRY_MS, ExactRows, KeyRecovery, Pace, PACE_QUIET_S, PACE_SETTLE_MS, NATIVE_MS, PKT_RGBA, STALL_FRAMES, STALL_MS, watchdog, WATCH0, VideoPipeline, watchNative, type Watch } from "./video";
 
 describe("decoderConfig", () => {
   it("decodes the software codecs with the host's BT.601 limited-range matrix", () => {
@@ -108,7 +108,26 @@ describe("Pace", () => {
     expect(q.behind(45, 0)).toBe(36);
     expect(q.behind(10, PACE_SETTLE_MS - 1)).toBe(null);
     expect(q.behind(10, PACE_SETTLE_MS)).toBe(8);
-    for (let s = 3; s < 100; s++) expect(q.second(1, s * 1000)).toBe(null);
+    for (let s = 3; s < 100; s++) q.second(1, s * 1000);
+    expect(q.fps).toBe(8);
+  });
+
+  it("says when its limit stands for nothing, as another window of the session may need more", () => {
+    const p = new Pace();
+    p.behind(3, 0);
+    expect(p.behind(3, PACE_SETTLE_MS)).toBe(FPS_MIN);
+    const told = (n: number, drawn: number) => Array.from({ length: n }, (_, s) => p.second(drawn, 5000 + s * 1000));
+    expect(told(PACE_QUIET_S, 2)).toEqual([null, null, FPS_MIN]);
+    expect(p.quiet).toBe(true);
+    expect(told(100, 0).every((f) => f === null)).toBe(true);
+    // Something moves again: the limit counts from the first second or the first picture behind.
+    expect(p.second(FPS_MIN, 200_000)).toBe(FPS_MIN);
+    expect(p.quiet).toBe(false);
+    told(PACE_QUIET_S, 0);
+    expect([p.quiet, p.behind(3, 300_000), p.quiet]).toEqual([true, FPS_MIN, false]);
+    const fast = new Pace();
+    for (let s = 0; s < 10; s++) expect(fast.second(0, s * 1000)).toBe(null);
+    expect(fast.quiet).toBe(false);
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import invites from "../../src-tauri/src/invites.rs?raw";
 import unattended from "../../src-tauri/src/unattended.rs?raw";
+import { TEXTS } from "./lang";
 import { canRetry, classify, delayMs, failureText, onFailure, reconnectMinutes, type Series } from "./reconnect";
 
 const err = (text: string, retry = true) => ({ type: "error", title: "Connection Error", text, retry });
@@ -124,6 +125,17 @@ describe("reconnect", () => {
     expect(failureText(text)).toBe(text);
     expect(canRetry(m)).toBe(false);
     expect(onFailure({ attempt: 1, startedAt: 0 }, classify(m), 1000, 10).kind).toBe("give-up");
+  });
+
+  it("refused by the access list: said as it is, never retried", () => {
+    // access.rs checks that these are the core's words.
+    for (const [key, title] of [["core.access.refused", "Login Error"], ["core.access.ended", "Connection Error"]] as const) {
+      const text = TEXTS[key].en;
+      const m = { type: "error", title, text, retry: false };
+      expect(failureText(text)).toBe(text);
+      expect(canRetry(m)).toBe(false);
+      expect(onFailure({ attempt: 1, startedAt: 0 }, classify(m), 1000, 10).kind).toBe("give-up");
+    }
   });
 
   it("parses the policy value", () => {

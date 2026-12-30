@@ -1,7 +1,7 @@
 // node --test src/lib/sessions.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dedupe, duration, matches, sessions, toCsv, type AuditEvent } from "./sessions.ts";
+import { cell, dedupe, duration, matches, sessions, toCsv, type AuditEvent } from "./sessions.ts";
 
 const ev = (ts: number, action: string, extra: Partial<AuditEvent> = {}): AuditEvent => ({
   ts, action, kind: action === "send" || action === "receive" ? "file" : "conn", id: "111 222 333", uuid: "QUJD", conn_id: 7, ...extra,
@@ -49,12 +49,28 @@ test("connections: technician on every row, duration on the disconnect, newest f
   assert.equal(duration(125), "2 min 5 s");
 });
 
+test("a terminal's account is in the CSV", () => {
+  const [head, line] = toCsv(sessions([ev(1, "login", { conn_type: "terminal", account: "system" })])).split("\r\n");
+  assert.ok(head.endsWith(",relay,account") && line.endsWith(',"system"'), line);
+});
+
 test("search ignores spaces in IDs", () => {
   const r = sessions([ev(1, "login", { peer_id: "987 654 321", peer_name: "Anna" })])[0];
   assert.ok(matches(r, "111222"));
   assert.ok(matches(r, "987654321"));
   assert.ok(matches(r, "anna"));
   assert.ok(!matches(r, "bob"));
+});
+
+test("a formula inside a text is defused too, for a spreadsheet that splits at semicolons", () => {
+  // As such a spreadsheet reads a line of cells with commas: the first cell's quotes end, the others are text.
+  const german = (line: string) => line.slice(line.indexOf('",') + 1).split(/[;\r\n]/);
+  for (const bad of ["=1+1", " =1+1", "\t=1+1", "x;=1+1;y", "x; =1+1", "x\n=1+1", "x\r\n+1", "\n=1+1", "a;-1;@b", ";=1", "=1;=2"]) {
+    const [run] = german(`"a",${cell(bad)}`).filter((c, i) => i && /^\s*[=+\-@]/.test(c));
+    assert.equal(run, undefined, JSON.stringify(bad));
+    assert.ok(!/^"\s*[=+\-@]/.test(cell(bad)), JSON.stringify(bad));
+  }
+  for (const good of ["a;b", "3 - 2", "a-b; c", "x\ny", "1, -2", "k=v"]) assert.equal(cell(good), `"${good}"`);
 });
 
 test("CSV: quoted, formulas defused, one line per row", () => {

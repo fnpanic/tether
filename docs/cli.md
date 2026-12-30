@@ -55,8 +55,9 @@ Rules:
 - Without a password, the session window asks for it (or the remote side accepts by click).
 - `--file-transfer <id> [password]` (connection type as the command, RustDesk style) is also
   accepted.
-- RustDesk's `--view-camera` and `--terminal` end with exit code 2: Tether has neither, and every
-  Tether host refuses them.
+- `--terminal <id> [password]` opens a terminal instead of the screen (1.0, [advanced.md](advanced.md#terminal)). There is no
+  `tether://` link for it: a web page must not start one.
+- RustDesk's `--view-camera` ends with exit code 2: Tether has no camera view, and every Tether host refuses it.
 
 `--connect` checks the policy (`connect.outgoing`) and the update state first, then opens the
 session window in a new process. The command does not wait for the session: once the window is

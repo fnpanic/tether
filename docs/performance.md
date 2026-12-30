@@ -994,7 +994,7 @@ A WebCodecs decoder can fail without an error: it takes every frame and outputs 
 viewer then showed a frozen (or, before the first picture, black) window for the whole session;
 only a decoder **error** switched to native decoding (`onFail`).
 
-## Design (`apps/desktop/src/lib/video.ts` `watchdog`, `Session.tsx`)
+## Design (`apps/desktop/src/lib/video.ts` `watchdog`, `components/picture.tsx`)
 
 Once a second the session compares two counters of its `VideoPipeline`: pictures given to the
 decoder (`fed`; RGBA pictures from native decoding count too) and pictures drawn (`drawn`). It
@@ -1037,6 +1037,43 @@ Host: a Tether host profile on the development PC (the VM was off); viewer on an
   `video.test.ts` (5 minutes without frames after a live picture: no action).
 - A real silently failing decoder (the failure was forced); macOS WebKit.
 
+# Two monitors at once (1.0.0)
+
+The second window ([getting-started.md](getting-started.md#two-monitors)) is a second stream over the same connection, with
+its own capture and encoder on the remote computer. A still monitor sends almost nothing after its first picture.
+
+- The host has one controller for all monitors: quality and frame rate are common, and a line that is too slow for both
+  lowers both. The lower limit of about 1 Mbit/s counts per monitor, so two moving ones do not go below about 2 Mbit/s
+  (calculated from `FLOOR_KBPS` in `video_qos.rs`, not measured).
+- Each window says which frame rate it keeps up with; the host gets the lower one. After closing the second window
+  the first one's counts again.
+- A decoder that fails in one window switches the codec to native decoding for the session, in both windows.
+- Opening and closing the second window does not restart the first picture: one message names all monitors that are to
+  run (`CaptureDisplays.set`; `sub` would mean "keep only these").
+- Statistics describe the first window's picture. Only "Bitrate" can be either monitor's: the host keeps one number.
+
+Measured on 2026-12-28 with `vm-two-monitors-e2e.mjs`: the installed Windows service in the test VM, its second user signed
+in by Remote Desktop with two monitors (1280x800 and 1024x768), software encoder. Seven runs, lowest and highest value; CPU
+in percent of one core, which varies a lot from run to run.
+
+| Picture | Monitors | Pictures/s each | Median age | CPU host | CPU technician |
+|---|---|---|---|---|---|
+| Small motion | 1 | 13 to 31 | 14 to 16 ms | 1 to 9 | 62 to 136 |
+| Small motion | 2 | 14 to 20 | 16 to 95 ms | 2 to 11 | 104 to 170 |
+| Scrolling text | 1 | 20 to 32 | 23 to 48 ms | 4 to 61 | 16 to 59 |
+| Scrolling text | 2 | 16 to 29 | 28 to 50 ms | 64 to 134 | 43 to 81 |
+
+- A line of 2 Mbit/s (1.8 to 1.9 measured) with 50 ms delay, scrolling text, nine runs: with two monitors the age of the
+  pictures is below 500 ms again after 4 to 11 s, with one after 3 to 6 s. After that the median is 187 to 491 ms with two and
+  24 to 38 ms with one; waves up to about 700 ms remain. Dividing the lower limit by the number of monitors was tried and
+  left out: 237 to 573 ms, no gain.
+- About 0.7 Mbit/s is too little for two moving monitors: about 1 picture/s, 5 to 6 s old (one monitor: about 2 s).
+- Opening and closing the second window leaves a gap of 0.1 to 0.3 s in the first picture, once 0.4 s. At the first opening after
+  Tether's start it was up to 0.5 s, and the technician's decoder nearly always fell 25 pictures behind for about a second. A monitor that is plugged in or unplugged on the remote computer
+  stops the first picture for about 2 s in most runs, a changed resolution for up to 0.7 s.
+
+Not measured: two physical monitors, hardware encoders, Macs.
+
 # Slow viewers (0.7.1)
 
 A viewer that decodes more slowly than the host sends used to fall 24 frames behind, drop them, ask for a key
@@ -1053,6 +1090,6 @@ frame, and start again. Now (`Pace` in `apps/desktop/src/lib/video.ts`):
 - A viewer that manages fewer than 5 pictures a second still drops frames and asks for key frames.
 - The request is the frame rate option hosts have had all along (`session_fps`), so older hosts follow
   it too. It is not saved. With several viewers the host sends the lowest rate asked for, as before.
-- A key frame is asked for the shown display only, so the host does not restart the capture of the others.
+- A key frame is asked for one display only, so the host does not restart the capture of the others.
 
 Checked with unit tests (`video.test.ts`), not with a slow PC in a real session.

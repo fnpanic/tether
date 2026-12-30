@@ -106,7 +106,7 @@ pub fn sha256_hex(b: &[u8]) -> String {
 fn check(kind: &str, doc: &Value) -> Result<Option<u64>, String> {
     match kind {
         "policy" => {
-            let b = Bundle::from_json(&serde_json::to_vec(doc).map_err(|e| e.to_string())?)?;
+            let b: Bundle = serde_json::from_value(doc.clone()).map_err(|e| e.to_string())?;
             b.validate()?;
             Ok(Some(b.serial))
         }

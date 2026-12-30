@@ -20,6 +20,8 @@ export interface Client {
   is_terminal: boolean;
   /** Port forwarding target, "" = none. */
   port_forward: string;
+  /** Who the organisation's access list says it is; `name` is then the listed one. Only the core fills it. */
+  verified?: { name: string; org: string; in_area: boolean } | null;
   /** The user allowed recording (the core also keeps it over a reconnect). */
   recording?: boolean;
   /** The user wants TetherQS back after a restart by this technician. */

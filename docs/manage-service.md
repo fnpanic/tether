@@ -19,6 +19,7 @@ the change, signs and publishes. Have at least two key holders: every publish, a
 | | Tether Manage on the PC (default) | Service |
 | --- | --- | --- |
 | Keys, signing, publishing, stopping a rollout, key rotation, custom apps, download page, CDN, cleaning up releases | Yes | No |
+| [Who may connect to which computer](management.md#who-may-connect-to-which-computer) (1.0) | Yes | Shown only |
 | Reading, diagnostics tickets, proposals for policy, team and releases ([Proposals](management.md#proposals)) | Yes | Yes, by role |
 | People | One at a time | Several at once, at most 20 |
 | Sign-in | Passphrase, or Microsoft Entra ID | A local account: password and a code from an authenticator app. Not Entra yet |
@@ -153,7 +154,7 @@ service restarts. The page says so about two minutes before the first two, and n
 | Limit | |
 | --- | --- |
 | Sign-ins | 5 a minute for one account and 20 a minute from one address, right or wrong ones; then wait a minute. Nobody is locked out for good |
-| Reading the logs (Team activity, Sessions) | One person at a time; the page of the next one waits and says so |
+| Reading the logs (Team activity, Sessions, the monthly report) | One person at a time; the page of the next one waits and says so |
 | Deleting diagnostics tickets | 20 in ten minutes for one person |
 | Changes, exports and opened support files | 300 in an hour for one person, so that nobody pushes older days out of the log. Saved drafts do not count |
 | Waiting proposals | At most 3 of each kind (policy, team, release) for one person and 10 of each kind altogether |

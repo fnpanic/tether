@@ -181,12 +181,15 @@ from `/var/lib/tether-api/key-resets.json` (`KEY_RESETS_FILE`), within 5 seconds
 
 Switching to `enforce`:
 
-1. Update the relays, then Tether Manage, then the apps.
+1. Update the relays, then Tether Manage, then the apps, each to 0.7.2 or newer.
 2. Leave it on `count` for at least four weeks after most devices run 0.7.2. Look at the devices with
    `result=unproven`, first those with `client=old`: an app before 0.7.2 that is refused takes a new ID
    without a message. Clear up the causes: two Windows users who run Tether without unattended access
-   on one PC, unattended access that was removed, PCs that are reset to an image at every start.
-   `client=quick` can be ignored.
+   on one PC, unattended access that was removed or that another account installed after a user had Tether open
+   ([mass-deployment.md](mass-deployment.md#windows)), PCs that are reset to an image at every start.
+   `client=quick` can be ignored. The same causes stop technicians from 1.0 at computers they know, with `count` and with
+   `enforce` ([encryption.md](encryption.md#a-known-computer-with-another-key-10)). With `enforce` a changed key nearly always follows
+   an approval, so switch before most technicians have 1.0 if you can.
 3. Set `HOST_KEYS=enforce` on every relay on the same day and restart hbbs.
 
 Back: remove the line and restart hbbs. Before going back to an hbbs older than 0.7.2, allow the
@@ -211,7 +214,7 @@ An archive (`/var/backups/tether-relay/<relay>-<UTC time>.tar.gz`) holds:
 | --- | --- |
 | `/var/lib/tether`: server key, peer database | A new key: a forced [key rotation](key-rotation.md). No peers: any computer can take the ID of a host that is offline |
 | `/etc/tether`: settings, admin public key, proxy configuration, DuckDNS token | Everything to be set up again |
-| `/var/lib/tether-api`: policy, server key list, team document, device status, revoked tokens, custom apps, allowed device keys, diagnostics, session and team audit logs, release indexes (not the open invitation links: withdrawn ones must not come back) | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published |
+| `/var/lib/tether-api`: policy, server key list, team document, access list (1.0), device status, revoked tokens, custom apps, allowed device keys, diagnostics, session and team audit logs, release indexes (not the open invitation links: withdrawn ones must not come back) | Monitored devices enrol again, revoked tokens work again, no technician is admitted until the team document is published, computers that do not have the access list yet get none until it is published again |
 
 Not in it: the release files (programs) under `download/`, certificates (Caddy gets new ones),
 monitoring data, and units or firewall rules added by hand. The peer database is copied with SQLite's

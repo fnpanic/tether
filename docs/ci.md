@@ -62,6 +62,8 @@ Once SignPath has accepted the project, its signing goes between the Windows bui
 | Tether Manage as a service, whole | `scripts/test-manage-service.sh <tools> <dir>/bin/tether-manage-server <tether-api> <unit tests>`: installed as above, with two relays, five people in a browser (its head says what it needs) |
 | Monitoring installer | `scripts/test-monitoring-install.sh <tools>` (Linux, no root; installs nothing) |
 | TLS on port 80 | `scripts/test-port80.sh <caddy> [nginx]` (Linux, no root) |
+| Tether's core files | `scripts/test-core-files.sh` |
+| Release script, with stand-ins for the scanners | `node --test scripts/release-files.test.mjs`, `python -I scripts/vtscan.py --selftest` |
 | Licence notices | `node --test scripts/third-party.test.mjs`; `npm run licenses` in an app after `npm run build` |
 | Relay | `scripts/build-relay.sh <dir>`, then `scripts/test-relay.sh <dir>` (Linux) |
 | Relay against the last release | then `scripts/test-version-skew.sh <dir> <dir for the old build>` (Linux) |

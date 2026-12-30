@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useApp } from "../App";
-import { ago, api, midnight, SERVICE, type Device } from "../lib/ipc";
+import { ago, api, invoke, midnight, SERVICE, type Device } from "../lib/ipc";
+import { MODE_TEXT, reported, type AccessLoaded, type Mode } from "../lib/access";
 import { assignAll, family, gone } from "../lib/devices";
 import { paginate } from "../lib/paging";
 import { compareVersion } from "../lib/releases";
@@ -32,7 +33,11 @@ export function Devices() {
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
 
+  /** The serial of the live access list; null: none, or not known (its page is Team). */
+  const [accessSerial, setAccessSerial] = useState<number | null>(null);
+
   const load = () => {
+    invoke<AccessLoaded>("access_load", { keys: [] }).then((a) => setAccessSerial(a?.list?.serial ?? null), () => setAccessSerial(null));
     setError(null);
     setRefresh((n) => n + 1);
     api.devices().then(
@@ -58,7 +63,7 @@ export function Devices() {
     .filter((d) => !profile || d.profile === profile)
     .filter((d) => !group || (group === "-" ? !draft.assignments[d.uuid] : draft.assignments[d.uuid] === group))
     .filter((d) => !updates || (updates === "-" ? !d.update_state : d.update_state === updates))
-    .filter((d) => !text || [d.id, d.uuid, d.profile, d.version, d.os, d.ip, draft.assignments[d.uuid] ?? ""].some((v) => String(v).toLowerCase().includes(text)))
+    .filter((d) => !text || [d.id, ...(d.ids ?? []), d.uuid, d.profile, d.version, d.os, d.ip, draft.assignments[d.uuid] ?? ""].some((v) => String(v).toLowerCase().includes(text)))
     .sort((a, b) => b.last_seen - a.last_seen);
   const filtered = when !== "all" || os || version || profile || group || updates || text;
   // Back to page 1 whenever the filters change; paginate() clamps if the list shrinks otherwise.
@@ -153,6 +158,7 @@ export function Devices() {
           <>
             Showing <span className="font-semibold text-ink">{rows.length}</span> of {all.length} devices · {activeToday} active today (last seen since 00:00 local time)
             {liveSerial != null && ` · ${all.filter((d) => d.serial < liveSerial).length} not on the live policy (serial ${liveSerial}) yet`}
+            {accessSerial != null && ` · access list ${accessSerial} reported by ${reported(all, accessSerial).done} of ${all.length}, as the relays pass it on`}
             {filtered && (
               <button
                 className="ml-2 text-accent"
@@ -244,7 +250,8 @@ export function Devices() {
           return (
             <tr key={d.uuid}>
               <td>
-                <p className="whitespace-nowrap font-mono">{d.id || "–"}</p>
+                <p className={d.ids ? "font-mono" : "whitespace-nowrap font-mono"}>{(d.ids ?? [d.id]).join(" or ") || "–"}</p>
+                {d.ids && <p className="text-footnote text-warn">Relays know different keys for it: any of this row may be made up.</p>}
                 <p className="select-text break-all font-mono text-footnote text-muted">{d.uuid}</p>
               </td>
               <td>
@@ -266,6 +273,11 @@ export function Devices() {
                       <Badge tone="ok">Current</Badge>
                     ))}
                 </span>
+                {!!d.access?.serial && (
+                  <Sub>
+                    Access list {d.access.serial}: {(MODE_TEXT[d.access.mode as Mode] ?? d.access.mode).toLowerCase()}
+                  </Sub>
+                )}
               </td>
               <td>
                 <p className="whitespace-nowrap" title={new Date(d.last_seen * 1000).toLocaleString()}>

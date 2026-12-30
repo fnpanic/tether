@@ -310,17 +310,26 @@ struct Sess {
 #[derive(Default)]
 struct State {
     sessions: HashMap<String, Sess>,
-    /// Session window with the OS focus.
-    focused: Option<String>,
+    /// Session key and label of the window with the OS focus (a session can have two windows, second.rs).
+    focused: Option<(String, String)>,
     hook_installed: bool,
 }
 
 impl State {
     /// The session the system-key hook should capture for, if any.
     fn hook_target(&self) -> Option<&str> {
-        let k = self.focused.as_deref()?;
+        let (k, _) = self.focused.as_ref()?;
         let s = self.sessions.get(k)?;
         (s.system_keys && !s.paused && !s.released && cfg!(windows)).then_some(k)
+    }
+
+    /// Of two windows of one session the new one can have the focus before the old one has lost it.
+    fn focus(&mut self, key: &str, label: &str, focused: bool) {
+        if focused {
+            self.focused = Some((key.to_owned(), label.to_owned()));
+        } else if self.focused.as_ref().is_some_and(|(_, l)| l == label) {
+            self.focused = None;
+        }
     }
 
     fn sess(&mut self, key: &str, peer: &str) -> &mut Sess {
@@ -444,18 +453,15 @@ pub fn settings(key: &str, shortcuts: Option<bool>, system_keys: Option<bool>, a
 
 /// Session window focus changed. Losing it releases every key still held on the remote side:
 /// a key-up the window never sees (Alt+Tab, Win, a popup taking the focus) would otherwise stick.
-pub fn focus(key: &str, focused: bool) {
+pub fn focus(key: &str, label: &str, focused: bool) {
     let mut st = STATE.lock().unwrap();
     let mut outs = vec![];
+    st.focus(key, label, focused);
     if focused {
-        st.focused = Some(key.to_owned());
         if let Some(s) = st.sessions.get_mut(key) {
             s.released = false;
         }
     } else {
-        if st.focused.as_deref() == Some(key) {
-            st.focused = None;
-        }
         if let Some(s) = st.sessions.get_mut(key) {
             outs = s.mapper.release_all();
             s.passed.clear();
@@ -475,7 +481,7 @@ pub fn release(key: &str) {
 pub fn forget(key: &str) {
     let mut st = STATE.lock().unwrap();
     st.sessions.remove(key);
-    if st.focused.as_deref() == Some(key) {
+    if st.focused.as_ref().is_some_and(|(k, _)| k == key) {
         st.focused = None;
     }
     apply(&mut st);
@@ -579,10 +585,6 @@ fn lock_modes() -> i32 {
     (on(VK_CAPITAL) as i32) << 1 | (on(VK_NUMLOCK) as i32) << 2
 }
 
-/// `session` event the hook sends to its session window on the escape chord (Session.tsx).
-#[cfg_attr(not(windows), allow(dead_code))]
-const LOCAL_ESCAPE_EVENT: &str = "local_escape";
-
 /// What the hook does with one key while it captures (pure, see the tests).
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
@@ -634,11 +636,7 @@ fn hook(ev: rdev::Event) -> Option<rdev::Event> {
             // The chord is swallowed here, so the page never sees it: tell that session window
             // (it moves the keyboard focus to its toolbar). Not on the hook thread.
             let key = key.clone();
-            std::thread::spawn(move || {
-                if let Some(sink) = crate::sink::get() {
-                    librustdesk::ui::UiSink::session_event(&*sink, &key, LOCAL_ESCAPE_EVENT, serde_json::json!({}));
-                }
-            });
+            std::thread::spawn(move || crate::second::local_escape(&key));
             (s.mapper.release_all(), false)
         }
         HookAction::LocalAltTab => {
@@ -812,7 +810,7 @@ mod tests {
         st.sess("a", "Windows");
         st.sess("b", "Mac OS");
         assert_eq!(st.hook_target(), None); // nothing focused
-        st.focused = Some("a".into());
+        st.focus("a", "s-a", true);
         let on = |st: &State, k: &str| if cfg!(windows) { st.hook_target() == Some(k) } else { st.hook_target().is_none() };
         assert!(on(&st, "a"));
         st.sessions.get_mut("a").unwrap().paused = true; // chat field
@@ -823,10 +821,36 @@ mod tests {
         st.sessions.get_mut("a").unwrap().released = false;
         st.sessions.get_mut("a").unwrap().system_keys = false; // toolbar toggle
         assert_eq!(st.hook_target(), None);
-        st.focused = Some("b".into());
+        st.focus("b", "s-b", true);
         assert!(on(&st, "b"));
         st.sessions.remove("b"); // window closed
         assert_eq!(st.hook_target(), None);
+    }
+
+    #[test]
+    fn the_hook_follows_the_focus_between_two_windows_of_a_session() {
+        let mut st = State::default();
+        st.sess("two", "Windows");
+        let on = |st: &State| st.hook_target().is_some() == cfg!(windows);
+        st.focus("two", "s-two", true);
+        st.focus("two", "s-two-2", true);
+        st.focus("two", "s-two", false); // late
+        assert!(on(&st));
+        st.focus("two", "s-two-2", false);
+        assert_eq!(st.hook_target(), None);
+        st.focus("two", "s-two", true);
+        assert!(on(&st));
+    }
+
+    #[test]
+    fn closing_the_second_window_keeps_the_keyboard_settings() {
+        settings("two-close", None, None, Some(true), None);
+        focus("two-close", "s-two-close-2", true);
+        focus("two-close", "s-two-close", true);
+        crate::second::gone("two-close");
+        let st = STATE.lock().unwrap();
+        assert!(st.sessions["two-close"].alt_tab_remote);
+        assert_eq!(st.focused.as_ref().unwrap().1, "s-two-close");
     }
 
     #[test]

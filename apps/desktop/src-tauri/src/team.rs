@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use hbb_common::config::Config;
+use librustdesk::ui::access::TetherStaff;
 use serde_json::Value;
-use tether_trust::{reqauth, SigningKey};
+use tether_trust::{access, reqauth, SigningKey};
 
 type R<T> = Result<T, String>;
 
@@ -104,6 +105,25 @@ fn key() -> R<SigningKey> {
     key_at(&data_path("team-key"))
 }
 
+/// This app's proof for one connection to a computer that asks for it
+/// (`librustdesk::ui::access::Sign`), with the access list for a computer that is behind. Only
+/// with a list and a key; none is created here.
+pub fn prove(binding: &[u8; 32]) -> Option<TetherStaff> {
+    let raw = tether_trust::read_limited(std::fs::File::open(data_path("access.json")).ok()?, access::MAX_DOC).ok()?;
+    access::AccessList::open(&raw, &crate::policy::admin_keys()).ok()?;
+    prove_with(&read_key(&data_path("team-key")).map_err(|e| hbb_common::log::warn!("{e}")).ok()??, raw, binding)
+}
+
+fn prove_with(key: &SigningKey, list: Vec<u8>, binding: &[u8; 32]) -> Option<TetherStaff> {
+    Some(TetherStaff {
+        key: key.verifying_key().to_bytes().to_vec().into(),
+        sig: access::prove(key, binding).to_vec().into(),
+        // A larger one would not fit into a message before the login; the computer gets it from a relay.
+        access: if list.len() <= access::MAX_ATTACHED { list } else { Vec::new() }.into(),
+        ..Default::default()
+    })
+}
+
 /// A file in Tether's config folder (a test's own folder in tests).
 pub(crate) fn data_path(name: &str) -> std::path::PathBuf {
     #[cfg(test)]
@@ -115,10 +135,11 @@ pub(crate) fn data_path(name: &str) -> std::path::PathBuf {
 #[cfg(test)]
 pub(crate) static TEST_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
-/// `{key, fingerprint}`: what the technician gives the admin, and reads out to compare.
+/// `{key, fingerprint, access}`: what the technician gives the admin, and reads out to compare, and
+/// where the organisation lets this key connect to (null without an access list).
 pub fn identity() -> R<Value> {
     let k = key()?.verifying_key();
-    Ok(serde_json::json!({ "key": tether_trust::key_to_b64(&k), "fingerprint": tether_trust::team::fingerprint(&k) }))
+    Ok(serde_json::json!({ "key": tether_trust::key_to_b64(&k), "fingerprint": tether_trust::team::fingerprint(&k), "access": crate::access::area(&k) }))
 }
 
 fn now() -> u64 {
@@ -212,8 +233,8 @@ fn answer(r: reqwest::blocking::Response, limit: usize, want: &str) -> R<(u16, O
     Ok((code, etag, raw))
 }
 
-/// A signed request about invitations to one relay (`invites.rs`).
-pub(crate) fn invites_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
+/// A signed request to one relay (`invites.rs`, `note.rs`).
+pub(crate) fn relay_call(relay: &str, method: &str, path: &str, body: Option<&[u8]>, limit: usize) -> R<(u16, Vec<u8>)> {
     call_via(Some(&[relay.to_owned()]), method, path, body, &[], limit).map(|(c, _, b)| (c, b))
 }
 
@@ -231,9 +252,13 @@ fn json_ok(code: u16, raw: &[u8]) -> R<Value> {
 /// The last `GET /api/team/me` answer of this run (the session's or the roster entry's permissions).
 pub(crate) static ME: Mutex<Option<Value>> = Mutex::new(None);
 
-pub fn me() -> R<Value> {
+fn fetch_me() -> R<Value> {
     let (c, b) = call("GET", "/api/team/me", None, &[], 4096)?;
-    let r = json_ok(c, &b);
+    json_ok(c, &b)
+}
+
+pub fn me() -> R<Value> {
+    let r = fetch_me();
     *ME.lock().unwrap() = r.as_ref().ok().cloned();
     r
 }
@@ -258,6 +283,23 @@ fn learn_me_with(fetch: impl FnOnce() -> R<Value>) {
 pub fn allows(perm: &str) -> bool {
     let me = crate::oidc::me().or_else(|| ME.lock().unwrap().clone());
     me.and_then(|m| m.get(perm).and_then(Value::as_bool)).unwrap_or(true)
+}
+
+/// Whether the relay takes session notes (1.0): only when it says so, unlike [`allows`].
+/// Blocking: asks once more when no answer so far says so, as the relay's update or the signed team document can
+/// be newer than that answer. A failure changes nothing.
+pub fn ask_notes() -> bool {
+    ask_notes_with(fetch_me)
+}
+
+fn ask_notes_with(fetch: impl FnOnce() -> R<Value>) -> bool {
+    let said = || [crate::oidc::me(), ME.lock().unwrap().clone()].iter().flatten().any(|m| m["notes"] == true);
+    if !said() {
+        if let Ok(m) = fetch() {
+            *ME.lock().unwrap() = Some(m);
+        }
+    }
+    said()
 }
 
 /// `{signed_in, agent, sbom, write, audit}` for a session window.
@@ -961,6 +1003,17 @@ mod tests {
     }
 
     #[test]
+    fn a_proof_fits_its_connection_and_brings_a_small_list() {
+        let k = tether_trust::generate_key();
+        let p = prove_with(&k, vec![1; access::MAX_ATTACHED], &[5; 32]).unwrap();
+        assert_eq!(access::verify_proof(&p.key, &p.sig, &[5; 32]), Some(k.verifying_key()));
+        assert_eq!(access::verify_proof(&p.key, &p.sig, &[6; 32]), None);
+        assert_eq!(p.access.len(), access::MAX_ATTACHED);
+        let p = prove_with(&k, vec![1; access::MAX_ATTACHED + 1], &[5; 32]).unwrap();
+        assert!(p.access.is_empty() && !p.sig.is_empty(), "the proof goes without it");
+    }
+
+    #[test]
     fn permissions_read_as_the_relay_defaults_them() {
         let _g = crate::oidc::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let set = |v: Option<Value>| *ME.lock().unwrap() = v;
@@ -990,6 +1043,14 @@ mod tests {
         set(None);
         learn_me_with(|| Err("401 unknown member".into()));
         assert!(allows("agent") && ME.lock().unwrap().is_none());
+
+        // Session notes: only when the relay says so. An answer from before its update is not the last word.
+        set(Some(serde_json::json!({"name": "Anna", "agent": false})));
+        assert!(!ask_notes_with(|| Err("offline: x".into())) && !allows("agent"), "a failure forgets nothing");
+        assert!(!ask_notes_with(|| Ok(serde_json::json!({"name": "Anna"}))));
+        assert!(ask_notes_with(|| Ok(serde_json::json!({"name": "Anna", "notes": true}))));
+        assert!(ask_notes_with(|| panic!("asked again")));
+        set(None);
     }
 
     #[test]

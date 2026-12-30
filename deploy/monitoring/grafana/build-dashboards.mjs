@@ -421,7 +421,7 @@ dashboard("tether-api", "Tether · API", "tether-api requests, latency, errors, 
   ts(
     "Fetches and posts / min",
     [
-      [`sum by (endpoint) (rate(${api("tether_api_requests_total", ',endpoint=~"policy|server_keys|custom_download|diag_upload"')}[$__rate_interval])) * 60`, "{{endpoint}}"],
+      [`sum by (endpoint) (rate(${api("tether_api_requests_total", ',endpoint=~"policy|server_keys|access|custom_download|diag_upload"')}[$__rate_interval])) * 60`, "{{endpoint}}"],
       [`sum(rate(${api("tether_api_requests_total", ',endpoint=~"audit_.*"')}[$__rate_interval])) * 60`, "audit posts"],
     ],
     { w: 8 }

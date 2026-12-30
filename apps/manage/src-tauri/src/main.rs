@@ -2,6 +2,7 @@
 // The service build never calls what signs, publishes or saves to a path (service::COMMANDS): dead there.
 #![cfg_attr(feature = "service", allow(dead_code))]
 
+mod access;
 mod activity;
 mod api;
 mod cdn;
@@ -16,6 +17,7 @@ mod proxy;
 #[cfg(test)]
 mod relay_tests;
 mod release;
+mod report;
 #[cfg(any(test, feature = "service"))]
 mod service;
 mod shell;
@@ -744,10 +746,10 @@ async fn audit_all(app: State<'_, App>, since: u64, limit: u32) -> R<Value> {
     let path = format!("/api/admin/audit?since={since}&limit={limit}");
     let key = app.request_key()?;
     // The relay cuts a large answer by size and says so in this header.
-    let got = futures_util::future::join_all(servers.iter().map(|sv| api::admin_quick_flag(sv, &key, &path, "X-Audit-Truncated"))).await;
+    let got = futures_util::future::join_all(servers.iter().map(|sv| api::admin_quick_flags(sv, &key, &path, ["X-Audit-Truncated"]))).await;
     for (sv, r) in servers.iter().zip(got) {
         match r {
-            Ok((b, cut)) => {
+            Ok((b, [cut])) => {
                 answered += 1;
                 if cut {
                     truncated.push(sv.clone());
@@ -1118,7 +1120,20 @@ fn unverified_header(raw: &[u8]) -> Option<(u64, u64)> {
 }
 
 fn verified_policy(raw: &[u8], keys: &[VerifyingKey]) -> R<Bundle> {
-    envelope::open_json(raw, keys).and_then(|p| Bundle::from_json(&p))
+    envelope::open_json(raw, keys).and_then(|p| read_policy(&p))
+}
+
+const NEWER_POLICY: &str = "This policy was written by a newer Tether Manage, or it is damaged. Update Tether Manage before you change it.";
+
+/// Exact, not `Bundle::from_json`: what that leaves out, the next publish would delete for everybody.
+/// Without `validate`: a policy with a bad value must open to be repaired.
+fn read_policy(payload: &[u8]) -> R<Bundle> {
+    serde_json::from_slice(payload).map_err(|e| {
+        // Only a policy has `profiles` (as in `Bundle::from_json`). A relay can serve any document the admin key
+        // signed, such as the public server key list; that must not keep a policy from the other relays.
+        let policy = serde_json::from_slice::<Value>(payload).is_ok_and(|v| v.get("profiles").is_some());
+        if policy { format!("{NEWER_POLICY} ({e})") } else { format!("another kind of document ({e})") }
+    })
 }
 
 const NO_POLICY: &str = "No policy published";
@@ -1139,6 +1154,8 @@ async fn live_doc(server: &str, key: &[VerifyingKey]) -> LiveDoc {
                     }
                     d.note = Some(if e.contains("untrusted") {
                         "Signed by a different admin key: devices built with this app's key reject it".into()
+                    } else if e.starts_with(NEWER_POLICY) {
+                        e
                     } else {
                         format!("Not a valid policy: {e}")
                     });
@@ -1285,6 +1302,9 @@ async fn publish(app: &App, bundle: Bundle, skip: Option<Vec<String>>, reviewed:
     // The relays left out are read too: one may serve a newer policy than the one reviewed.
     let all = app.servers();
     let docs = futures_util::future::join_all(all.iter().map(|sv| live_doc(sv, &trusted))).await;
+    if let Some((sv, e)) = all.iter().zip(&docs).find_map(|(sv, d)| Some((sv, d.note.as_deref().filter(|n| n.starts_with(NEWER_POLICY))?))) {
+        return Err(format!("Not published. {sv}: {e}"));
+    }
     let live: Vec<_> = docs.iter().filter_map(|d| d.bundle.as_ref().map(|b| (b.serial, b))).collect();
     check_reviewed("policy", &live, &reviewed.iter().map(|b| (b.serial, b)).collect::<Vec<_>>())?;
     b.serial = next_serial(live.iter().map(|(s, _)| *s).chain(reviewed.iter().map(|b| b.serial)).chain(app.published("policy/published").into_keys()), "policy")?;
@@ -1550,11 +1570,10 @@ async fn policy_history(app: State<'_, App>) -> R<Vec<Value>> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 async fn policy_local(app: State<'_, App>, serial: u64) -> R<Bundle> {
     if let Some(p) = app.published("policy/published").remove(&serial) {
-        return serde_json::from_slice(&fs::read(p).map_err(err)?).map_err(err);
+        return read_policy(&fs::read(p).map_err(err)?);
     }
     let doc = app.call("GET", &format!("/api/admin/policy-history/{serial}"), Vec::new(), "application/json").await?;
-    let payload = envelope::open_json(&doc, &app.verify_keys())?;
-    Bundle::from_json(&payload)
+    verified_policy(&doc, &app.verify_keys())
 }
 
 // ---- releases ----
@@ -3403,7 +3422,7 @@ async fn custom_save(app: State<'_, App>, args: CustomArgs, skip: Option<Vec<Str
         Some(e) if !a.new_link && !e.revoked => e.token,
         _ => custom::new_token(),
     };
-    let profile = CustomProfile { id: id.clone(), name: a.name.trim().to_owned(), accent: a.accent.trim().to_owned(), welcome: a.welcome.trim().to_owned(), logo_png: a.logo_png, layer: a.layer, issued_at: now };
+    let profile = CustomProfile { id: id.clone(), name: a.name.trim().to_owned(), accent: a.accent.trim().to_owned(), welcome: a.welcome.trim().to_owned(), logo_png: a.logo_png, layer: a.layer, issued_at: now, ..Default::default() };
     let body = custom_body(&profile, &app.admin_key()?, &token, expires, &a.channel)?;
     let (servers, left) = app.chosen(&skip)?;
     let mut results = app.fan_out_to(&servers, "PUT", &format!("/api/admin/custom/{id}"), serde_json::to_vec(&body).unwrap(), "application/json").await;
@@ -3895,6 +3914,7 @@ fn main() {
             host_key_reset,
             host_keys_send,
             audit_all,
+            report::session_report,
             text_save,
             features,
             serverkeys_generate,
@@ -3945,6 +3965,10 @@ fn main() {
             team_load,
             team_check,
             team_publish,
+            access::access_load,
+            access::access_check,
+            access::access_publish,
+            access::access_key_use,
             proposals::proposal_put,
             proposals::proposals_list,
             proposals::proposal_delete,
@@ -4676,6 +4700,51 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_of_a_newer_manage_is_not_opened_nor_replaced() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let app = with_relays("policy-newer", &[&r1, &r2]);
+        let key = app.admin_key().unwrap();
+        let put = |r: &String, payload: &str, serial| {
+            let doc = serde_json::to_vec(&envelope::sign(payload.as_bytes(), &key)).unwrap();
+            async_runtime::block_on(put_policy(&app, &[r.clone()], &doc, serial, &key.verifying_key())).remove(0);
+        };
+        let served = |r: &String| async_runtime::block_on(live_doc(r, &[key.verifying_key()]));
+        // An old policy with a value that can no longer be published opens, to be repaired.
+        let old = r#"{"serial":1,"issued_at":0,"profiles":{"technician":{"update.minimum-version":{"state":"locked","value":"0.5.x"}}}}"#;
+        put(&r1, old, 1);
+        put(&r2, old, 1);
+        let draft = async_runtime::block_on(load_draft(&app, true)).unwrap().0;
+        assert!(draft.validate().is_err() && draft.profiles["technician"].len() == 1);
+        let seen = reviewed_policy(&app);
+        // One relay has a policy with a rule this version cannot read; publishing would delete the rule.
+        put(&r2, r#"{"serial":2,"issued_at":0,"profiles":{"technician":{"permission.audio":{"state":"forced"},"permission.clipboard":{"state":"off"}}}}"#, 2);
+        let d = served(&r2);
+        assert!(d.bundle.is_none() && d.serial == Some(2) && d.note.as_deref().unwrap().starts_with(NEWER_POLICY), "{:?}", d.note);
+        let e = async_runtime::block_on(publish(&app, with_minimum("0.6.1"), None, seen)).unwrap_err();
+        assert!(e.starts_with("Not published. ") && e.contains(NEWER_POLICY) && e.contains("forced"), "{e}");
+        assert_eq!((served(&r1).serial, served(&r2).serial), (Some(1), Some(2)), "nothing was published");
+        // On every relay: no draft either.
+        put(&r1, r#"{"serial":2,"issued_at":0,"profiles":{},"not_after":9}"#, 2);
+        let e = async_runtime::block_on(load_draft(&app, true)).unwrap_err();
+        assert!(e.contains("could not be read") && e.contains(NEWER_POLICY) && e.contains("not_after"), "{e}");
+    }
+
+    /// A relay that was taken over has the server key list, which the admin key signed too.
+    #[test]
+    fn another_signed_document_served_as_the_policy_does_not_stop_a_publish() {
+        let ((r1, ..), (r2, ..)) = (fake_relay(), fake_relay());
+        let app = with_relays("policy-other-doc", &[&r1, &r2]);
+        let key = app.admin_key().unwrap();
+        let list = serde_json::to_vec(&envelope::sign(br#"{"serial":9,"issued_at":0,"keys":[]}"#, &key)).unwrap();
+        async_runtime::block_on(put_policy(&app, &[r2.clone()], &list, 9, &key.verifying_key()));
+        let live = async_runtime::block_on(live_doc(&r2, &[key.verifying_key()]));
+        assert!(live.bundle.is_none() && live.note.as_deref().unwrap().starts_with("Not a valid policy: another kind of document"), "{:?}", live.note);
+        let out = async_runtime::block_on(publish(&app, with_minimum("0.6.1"), Some(vec![r2.clone()]), vec![])).unwrap();
+        assert_eq!(out["serial"], 1);
+        assert!(async_runtime::block_on(live_doc(&r1, &[key.verifying_key()])).bundle.is_some());
+    }
+
+    #[test]
     fn an_import_keeps_the_old_keys_and_names_what_the_backup_lacks() {
         let app = temp_app("import");
         let mut old = Keys::generate().unwrap();
@@ -5048,7 +5117,7 @@ mod tests {
     fn a_custom_app_cannot_set_the_health_features() {
         let key = tether_trust::generate_key();
         for id in [grants::AGENT, grants::GRANT] {
-            let p = CustomProfile { id: "x".into(), name: "X".into(), accent: String::new(), welcome: String::new(), logo_png: String::new(), layer: Layer::from([(id.to_owned(), tether_trust::policy::Rule { state: tether_trust::policy::State::On, value: Some("install".into()) })]), issued_at: 0 };
+            let p = CustomProfile { id: "x".into(), name: "X".into(), accent: String::new(), welcome: String::new(), logo_png: String::new(), layer: Layer::from([(id.to_owned(), tether_trust::policy::Rule { state: tether_trust::policy::State::On, value: Some("install".into()) })]), issued_at: 0, ..Default::default() };
             let e = custom_body(&p, &key, "t", 1, "stable").unwrap_err();
             assert!(e.starts_with(&format!("A custom app cannot set {id}: its signed profile has no serial and cannot be revoked.")), "{e}");
         }

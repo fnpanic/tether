@@ -207,24 +207,24 @@ async fn started(req: reqwest::RequestBuilder) -> Result<reqwest::Response, Stri
 /// Signed `GET` that gives up after [`QUICK`]. Asked again a few times when the relay is busy (429):
 /// it reads one audit log and one list of proposals at a time, whoever asks.
 pub async fn admin_quick(server: &str, key: &SigningKey, path: &str) -> Result<Vec<u8>, String> {
-    admin_quick_flag(server, key, path, "").await.map(|r| r.0)
+    admin_quick_flags(server, key, path, []).await.map(|r| r.0)
 }
 
-/// [`admin_quick`], and whether the answer carries the response header `flag`.
-pub async fn admin_quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
+/// [`admin_quick`], and which of the response headers `flags` the answer carries.
+pub async fn admin_quick_flags<const N: usize>(server: &str, key: &SigningKey, path: &str, flags: [&str; N]) -> Result<(Vec<u8>, [bool; N]), String> {
     for _ in 0..3 {
-        match quick_flag(server, key, path, flag).await {
+        match quick_flags(server, key, path, flags).await {
             Err(e) if e.contains("HTTP 429") => tokio::time::sleep(BUSY_WAIT).await,
             r => return r,
         }
     }
-    quick_flag(server, key, path, flag).await
+    quick_flags(server, key, path, flags).await
 }
 
-async fn quick_flag(server: &str, key: &SigningKey, path: &str, flag: &str) -> Result<(Vec<u8>, bool), String> {
+async fn quick_flags<const N: usize>(server: &str, key: &SigningKey, path: &str, flags: [&str; N]) -> Result<(Vec<u8>, [bool; N]), String> {
     let sig = sig(key, server, "GET", path, b"", now());
     let res = client(server).await.get(url(server, path)).header(reqauth::HEADER, sig).timeout(QUICK).send().await.map_err(unreachable)?;
-    let set = res.headers().contains_key(flag);
+    let set = flags.map(|f| res.headers().contains_key(f));
     Ok((read_body(res).await?, set))
 }
 

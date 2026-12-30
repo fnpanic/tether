@@ -1,6 +1,7 @@
 //! Trust primitives shared by Tether's technician app, customer module, management app and the
 //! relay API (`tether-api`). See `docs/api.md` for the wire contract.
 //!
+//! - [`access`]: signed access list (which technician may connect to which computers), the proof.
 //! - [`envelope`]: Ed25519-signed documents (policy bundles). Signed over the exact payload bytes,
 //!   so no JSON canonicalisation is needed.
 //! - [`reqauth`]: signed admin requests (management app → relay API).
@@ -14,6 +15,7 @@
 //! - [`status`]: device status enrollment token and report types (device-status agent → relay).
 //! - [`team`]: team roster (technician keys for `/api/team/*`) and key fingerprints.
 
+pub mod access;
 pub mod custom;
 pub mod envelope;
 pub mod hostkey;
@@ -48,6 +50,11 @@ pub fn key_to_b64(k: &VerifyingKey) -> String {
 /// Parse a base64 Ed25519 public key (`TETHER_ADMIN_PUB_KEY`).
 pub fn key_from_b64(s: &str) -> Result<VerifyingKey, String> {
     let raw = B64.decode(s.trim()).map_err(|e| format!("bad key encoding: {e}"))?;
+    key_from_bytes(&raw)
+}
+
+/// Parse the 32 bytes of an Ed25519 public key.
+pub fn key_from_bytes(raw: &[u8]) -> Result<VerifyingKey, String> {
     let arr: [u8; 32] = raw.try_into().map_err(|_| "key must be 32 bytes".to_owned())?;
     let key = VerifyingKey::from_bytes(&arr).map_err(|e| format!("bad key: {e}"))?;
     // A small-order key (the identity point …) has signatures that fit any message.

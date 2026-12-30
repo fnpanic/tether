@@ -5,6 +5,7 @@ import { api, emptyBundle, invoke, SERVICE, type AppState, type Bundle, type Cha
 import { incomplete } from "./lib/live";
 import { toRenew, type GrantsInfo } from "./lib/grants";
 import type { TeamDoc } from "./lib/teamdoc";
+import type { AccessDraft } from "./lib/access";
 import { access, can, pageAllowed, ROLE_TEXT, type Access, type Action, type SignIn } from "./lib/roles";
 import { Button, ErrorText, SELECTED, useToast } from "./components/ui";
 import { PolicyBar, PolicyPublish } from "./components/policy-publish";
@@ -64,6 +65,9 @@ interface Ctx {
   /** Unpublished changes to the team document: kept while another page is open (Team page). */
   teamDraft: TeamDraft | null;
   setTeamDraft: React.Dispatch<React.SetStateAction<TeamDraft | null>>;
+  /** The access list being edited (same page), and the hash of the live one it was started from; null: unchanged. */
+  accessDraft: { doc: AccessDraft; base: string } | null;
+  setAccessDraft: React.Dispatch<React.SetStateAction<Ctx["accessDraft"]>>;
   /** `teamDraft` differs from what the relays served, as far as the Team page knows. */
   teamEdited: React.RefObject<boolean>;
   /** The keys on this PC and the sign-in's Tether Manage roles. */
@@ -134,6 +138,7 @@ export function App({ signin }: { signin?: SignIn }) {
   const [invalid, setInvalid] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [teamDraft, setTeamDraft] = useState<TeamDraft | null>(null);
+  const [accessDraft, setAccessDraft] = useState<Ctx["accessDraft"]>(null);
   const teamEdited = useRef(false);
   const [reviewing, setReviewing] = useState<Proposal | null>(null);
   // A signed-in key holder unlocks the keys from here.
@@ -304,6 +309,8 @@ export function App({ signin }: { signin?: SignIn }) {
     go: setPage,
     teamDraft,
     setTeamDraft,
+    accessDraft,
+    setAccessDraft,
     teamEdited,
     access: acc,
     can: (x) => can(acc, x),

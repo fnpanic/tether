@@ -8,10 +8,14 @@
 //! timestamp), files older than the retention dropped. Younger ones are never dropped to make room:
 //! anyone can post, so a flood may cost the rest of its own day, not the history. One day takes at
 //! most half of the space that is left, one address a tenth of that.
+//!
+//! Whoever reads a period must know what it lacks: `audit.complete` beside the folder holds the first day from which
+//! on nothing was removed or left unstored by the settings (they may change), an empty
+//! `<day>.lost` marks a day on which a record was refused.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -35,6 +39,10 @@ const NONCE_TTL: u64 = 600;
 const NONCES_MAX: usize = 50_000;
 /// Addresses counted one by one per day; the ones after them share one budget.
 const SOURCES_MAX: usize = 50_000;
+/// In `audit.complete` instead of a day, sorted as text like the days: complete from the beginning, and
+/// nothing stored at present.
+const ALWAYS: &str = "0";
+const OFF: &str = "off";
 
 const CONN_TYPES: [&str; 5] = ["remote", "file_transfer", "port_forward", "view_camera", "terminal"];
 
@@ -55,6 +63,8 @@ struct Conn {
     primary_auth: Option<u8>,
     two_factor: Option<u8>,
     conn_audit_ref: Option<String>,
+    /// Whose rights a terminal has.
+    account: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +180,12 @@ pub fn parse(kind: &str, body: &[u8]) -> Result<(String, String, Map<String, Val
             if let Some(a) = c.conn_audit_ref {
                 r["ref"] = json!(plain(&a, 128));
             }
+            if let Some(a) = c.account {
+                if r["conn_type"] != "terminal" || !["user", "system"].contains(&a.as_str()) {
+                    return Err("bad account".into());
+                }
+                r["account"] = json!(a);
+            }
             (c.uuid, c.nonce, r)
         }
         "file" => {
@@ -235,6 +251,11 @@ pub struct Log {
     /// Bytes stored today per source address. shortcut: a restart forgets them.
     sources: HashMap<String, u64>,
     nonces: HashMap<String, u64>,
+    /// The first day from which on the log is complete, or ALWAYS or OFF; and what `audit.complete` says.
+    complete: String,
+    saved: String,
+    /// The last day marked as `.lost`.
+    lost: String,
 }
 
 /// Why a record was not stored.
@@ -248,21 +269,84 @@ pub enum Refused {
 }
 
 impl Log {
-    pub fn open(dir: PathBuf, retention_days: u64, max_bytes: u64) -> io::Result<Self> {
-        Ok(Log { dir, retention_days, max_bytes, day: String::new(), today: 0, others: 0, sources: HashMap::new(), nonces: HashMap::new() })
+    /// Opens `dir`, created if need be, at the time `t`.
+    pub fn open(dir: PathBuf, retention_days: u64, max_bytes: u64, t: u64) -> io::Result<Self> {
+        let new = !dir.exists();
+        crate::mkdirs(&dir, 0o700)?;
+        let saved = fs::read_to_string(dir.with_extension("complete")).unwrap_or_default();
+        let complete = match saved.as_str() {
+            _ if retention_days == 0 => OFF.into(),
+            // Off until now: the first whole day is tomorrow.
+            OFF => date(t + DAY),
+            "" if new => ALWAYS.into(),
+            // From before 1.0: nobody noted what was removed or not stored. Its oldest day is known to be there.
+            "" => files(&dir, ".jsonl").first().map_or_else(|| date(t + DAY), |f| f.0.clone()),
+            s => s.into(),
+        };
+        let mut l = Log { dir, retention_days, max_bytes, day: String::new(), today: 0, others: 0, sources: HashMap::new(), nonces: HashMap::new(), complete, saved, lost: String::new() };
+        l.save_complete();
+        Ok(l)
+    }
+
+    /// Writes `audit.complete` if it says something else; what fails is tried again at the next `prune`.
+    fn save_complete(&mut self) {
+        if self.saved == self.complete {
+            return;
+        }
+        let (tmp, file) = (self.dir.with_extension("tmp"), self.dir.with_extension("complete"));
+        let write = || {
+            let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            f.write_all(self.complete.as_bytes())?;
+            f.sync_all()?;
+            fs::rename(&tmp, &file)
+        };
+        match write() {
+            Ok(()) => self.saved = self.complete.clone(),
+            Err(e) => eprintln!("error: audit log: {}: {e}", file.display()),
+        }
+    }
+
+    /// A record of the time `t` was refused: whoever reads that day is told.
+    pub fn lost(&mut self, t: u64) {
+        let day = date(t);
+        if self.retention_days > 0 && self.lost != day && fs::write(self.dir.join(format!("{day}.lost")), b"").is_ok() {
+            self.lost = day;
+        }
+    }
+
+    /// The oldest day kept.
+    fn cutoff(&self, t: u64) -> String {
+        date(t.saturating_sub(self.retention_days.saturating_mul(DAY)))
+    }
+
+    /// Whether records since `since` may be gone: older than the retention, removed under an
+    /// earlier setting, or never stored because the log was off.
+    pub fn expired(&self, since: u64, t: u64) -> bool {
+        let day = date(since);
+        day < self.complete || day < self.cutoff(t)
     }
 
     /// Retention: whole days, never `today`.
     pub fn prune(&mut self, t: u64) {
-        let cutoff = date(t.saturating_sub(self.retention_days.saturating_mul(DAY)));
+        let cutoff = self.cutoff(t);
         let today = date(t);
         (self.today, self.others) = (0, 0);
-        for (day, n) in files(&self.dir) {
+        let days = files(&self.dir, ".jsonl");
+        // Noted before the first one goes; on a full disk only after it.
+        if self.complete < cutoff && days.iter().any(|(day, _)| *day < cutoff) {
+            self.complete = cutoff.clone();
+        }
+        self.save_complete();
+        for (day, n) in days {
             if day == today {
                 self.today = n;
             } else if day >= cutoff || fs::remove_file(self.dir.join(format!("{day}.jsonl"))).is_err() {
                 self.others += n;
             }
+        }
+        self.save_complete();
+        for (day, _) in files(&self.dir, ".lost").into_iter().take_while(|(day, _)| *day < cutoff) {
+            let _ = fs::remove_file(self.dir.join(format!("{day}.lost")));
         }
         if self.day != today {
             self.day = today;
@@ -297,8 +381,15 @@ impl Log {
             return Err(Refused::Source);
         }
         let p = self.dir.join(format!("{}.jsonl", self.day));
-        let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(p).map_err(Refused::Io)?;
-        f.write_all(&line).map_err(Refused::Io)?;
+        let write = || {
+            let mut f = OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(p)?;
+            // After a line cut by a crash the next one starts on its own.
+            if crate::teamaudit::ends_unterminated(&mut f)? {
+                f.write_all(b"\n")?;
+            }
+            crate::status::append_whole(&f, &line, |mut f, b| f.write_all(b))
+        };
+        write().map_err(Refused::Io)?;
         *used += n;
         self.today += n;
         if self.nonces.len() < NONCES_MAX {
@@ -308,12 +399,12 @@ impl Log {
     }
 }
 
-/// `(day, size)` of every log file in `dir`, oldest first.
-fn files(dir: &Path) -> Vec<(String, u64)> {
+/// `(day, size)` of every file `<day><ext>` in `dir`, oldest first.
+fn files(dir: &Path, ext: &str) -> Vec<(String, u64)> {
     let mut v: Vec<(String, u64)> = fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
-                .filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(".jsonl")?.to_owned(), e.metadata().ok()?.len())))
+                .filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(ext)?.to_owned(), e.metadata().ok()?.len())))
                 .collect()
         })
         .unwrap_or_default();
@@ -321,49 +412,89 @@ fn files(dir: &Path) -> Vec<(String, u64)> {
     v
 }
 
-/// Records in the log at `dir` with `ts >= since` (and `id` or `uuid` == `device` if given),
-/// newest first, each as its JSON line; true if older ones were left out to stay within
-/// READ_BYTES. Needs no `Log` (runs without the state lock): files are only appended to, a
-/// half-written last line does not parse and is skipped, a file pruned meanwhile is skipped.
-pub fn read(dir: &Path, since: u64, limit: usize, device: &str) -> (Vec<String>, bool) {
-    let first = date(since);
+/// What [`read`] found.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    /// Newest first by `ts`, each as its JSON line.
+    pub lines: Vec<String>,
+    /// Older ones were left out to stay within READ_BYTES.
+    pub cut: bool,
+    /// On a day asked for a record was refused, or a line or the whole file cannot be read.
+    pub lost: bool,
+}
+
+/// Records in the log at `dir` with `ts >= since` (`ts <= until` and `id` or `uuid` == `device` if given).
+/// Needs no `Log` (runs without the state lock): files are only appended to, the last line may be
+/// half-written and is skipped then, a file pruned meanwhile is skipped.
+pub fn read(dir: &Path, since: u64, until: Option<u64>, limit: usize, device: &str) -> Found {
+    let (first, last) = (date(since), until.map(date));
     // A line without the device's text cannot match: skipped unparsed. Valid while serde_json
     // writes the value unescaped (no quote, backslash or control character in it).
     let quick = !device.is_empty() && !device.chars().any(|c| c == '"' || c == '\\' || c.is_control());
+    let asked = |day: &String| *day >= first && last.as_ref().is_none_or(|l| day <= l);
+    let mut lost = files(dir, ".lost").iter().any(|(day, _)| asked(day));
     let mut out = Vec::new();
     let (mut bytes, mut cut) = (0, false);
-    for (day, _) in files(dir).into_iter().rev() {
+    for (i, (day, _)) in files(dir, ".jsonl").into_iter().rev().enumerate() {
         if day < first || out.len() >= limit || cut {
             break;
         }
-        let Ok(f) = fs::File::open(dir.join(format!("{day}.jsonl"))) else { continue };
-        // Lines are in time order: keep the last `limit` matches of the day.
-        let mut keep = VecDeque::new();
-        let mut kept = 0;
-        for line in BufReader::new(f).lines().map_while(Result::ok) {
-            if quick && !line.contains(device) {
+        if !asked(&day) {
+            continue;
+        }
+        let mut f = match fs::File::open(dir.join(format!("{day}.jsonl"))) {
+            Ok(f) => BufReader::new(f),
+            Err(e) => {
+                lost |= e.kind() != ErrorKind::NotFound;
                 continue;
             }
-            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-            if v["ts"].as_u64().unwrap_or(0) < since || (!device.is_empty() && v["id"] != device && v["uuid"] != device) {
+        };
+        // The newest `limit` matches of the day, oldest first.
+        let mut keep: VecDeque<(u64, String)> = VecDeque::new();
+        let mut kept = 0;
+        loop {
+            let mut line = Vec::new();
+            match f.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(_) => {
+                    lost = true;
+                    break;
+                }
+            }
+            let whole = line.pop_if(|b| *b == b'\n').is_some();
+            let parsed = String::from_utf8(line).ok().and_then(|l| {
+                let v = if quick && !l.contains(device) { Value::Null } else { serde_json::from_str::<Value>(&l).ok()? };
+                Some((l, v))
+            });
+            let Some((line, v)) = parsed else {
+                // The newest file's last line may be on its way.
+                lost |= whole || i > 0;
+                continue;
+            };
+            let ts = v["ts"].as_u64().unwrap_or(0);
+            if ts < since || until.is_some_and(|u| ts > u) || (!device.is_empty() && v["id"] != device && v["uuid"] != device) {
                 continue;
             }
             kept += line.len();
-            keep.push_back(line);
+            // Behind those of the same second; the lines are in time order unless the clock was set back.
+            let at = keep.iter().rposition(|(t, _)| *t <= ts).map_or(0, |i| i + 1);
+            keep.insert(at, (ts, line));
             while keep.len() > limit - out.len() || bytes + kept > READ_BYTES {
                 cut |= keep.len() <= limit - out.len();
-                kept -= keep.pop_front().map_or(0, |l| l.len());
+                kept -= keep.pop_front().map_or(0, |(_, l)| l.len());
             }
         }
         bytes += kept;
-        out.extend(keep.into_iter().rev());
+        out.extend(keep.into_iter().rev().map(|(_, l)| l));
     }
-    (out, cut)
+    Found { lines: out, cut, lost }
 }
 
-/// The response of a `read`: the JSON array of the records, `X-Audit-Truncated: 1` if it was cut.
+/// The response of a `read`: the JSON array of the records, `X-Audit-Truncated: 1` if it was cut;
+/// with `until`, `X-Audit-Lost: 1` if records of that period were lost.
 /// One read at a time relay-wide (each holds up to READ_BYTES); another waits READ_WAIT, then `429`.
-pub fn response(dir: &Path, data: &Path, since: u64, limit: usize, device: &str) -> Result<crate::Resp, crate::Resp> {
+pub fn response(dir: &Path, data: &Path, since: u64, until: Option<u64>, limit: usize, device: &str) -> Result<crate::Resp, crate::Resp> {
     static READING: AtomicUsize = AtomicUsize::new(0);
     let t = Instant::now();
     let _slot = loop {
@@ -376,14 +507,15 @@ pub fn response(dir: &Path, data: &Path, since: u64, limit: usize, device: &str)
         std::thread::sleep(Duration::from_millis(100));
     };
     crate::test_pause();
-    let (lines, cut) = read(dir, since, limit, device);
+    let Found { lines, cut, lost } = read(dir, since, until, limit, device);
     let r = crate::json_file(data, |w| {
         for (i, l) in lines.iter().enumerate() {
             w.write_all(if i == 0 { b"[" } else { b"," }).and_then(|_| w.write_all(l.as_bytes())).map_err(serde_json::Error::io)?;
         }
         w.write_all(if lines.is_empty() { b"[]" } else { b"]" }).map_err(serde_json::Error::io)
     })?;
-    Ok(if cut { r.with_header(crate::hdr("X-Audit-Truncated", "1")) } else { r })
+    let r = if cut { r.with_header(crate::hdr("X-Audit-Truncated", "1")) } else { r };
+    Ok(if lost && until.is_some() { r.with_header(crate::hdr("X-Audit-Lost", "1")) } else { r })
 }
 
 /// `application/x-www-form-urlencoded` value.
@@ -433,12 +565,35 @@ mod tests {
         assert!(parse("file", body.to_string().replace("dQ==", "a b").as_bytes()).is_err());
     }
 
+    #[test]
+    fn a_terminal_login_names_its_account() {
+        let login = |conn_type: u8, account: Value| {
+            let mut b = json!({"id": "1", "uuid": "dQ==", "conn_id": 3, "nonce": "n", "peer": ["2", "Anna"], "type": conn_type});
+            if !account.is_null() {
+                b["account"] = account;
+            }
+            parse("conn", b.to_string().as_bytes()).map(|r| r.2)
+        };
+        for a in ["user", "system"] {
+            assert_eq!(login(4, json!(a)).unwrap()["account"], a);
+        }
+        assert!(!login(4, Value::Null).unwrap().contains_key("account"), "a record without it is stored as before");
+        for bad in ["", "root", "SYSTEM"] {
+            assert!(login(4, json!(bad)).is_err(), "{bad:?}");
+        }
+        assert!(login(0, json!("user")).is_err(), "not a terminal");
+        let close = json!({"id": "1", "uuid": "dQ==", "conn_id": 3, "nonce": "n", "action": "close", "account": "user"});
+        assert!(parse("conn", close.to_string().as_bytes()).is_err(), "not a login");
+    }
+
     /// Twenty addresses that post without end cost the day they do it on, not the days before, and
     /// one address alone not even that; the next day takes records again.
     #[test]
     fn a_flood_costs_only_its_own_day() {
-        let dir = std::env::temp_dir().join(format!("tether-audit-flood-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let root = std::env::temp_dir().join(format!("tether-audit-flood-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let dir = root.join("audit");
         fs::create_dir_all(&dir).unwrap();
         let t = 1_794_009_599;
         let earlier = "genuine\n".repeat(1000);
@@ -447,7 +602,7 @@ mod tests {
         }
         fs::write(dir.join(format!("{}.jsonl", date(t - 91 * DAY))), "past the retention\n").unwrap();
         let max = 1 << 20;
-        let mut l = Log::open(dir.clone(), 90, max).unwrap();
+        let mut l = Log::open(dir.clone(), 90, max, t).unwrap();
         let Value::Object(rec) = json!({"ts": t, "info": "x".repeat(900)}) else { unreachable!() };
         let mut n = 0;
         let mut post = |l: &mut Log, from: String, t: u64| {
@@ -470,8 +625,93 @@ mod tests {
         }
         assert!(!dir.join(format!("{}.jsonl", date(t - 91 * DAY))).exists());
         post(&mut l, "device".into(), t + DAY).expect("the next day is full too");
-        assert!(files(&dir).iter().map(|(_, n)| n).sum::<u64>() <= max);
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(files(&dir, ".jsonl").iter().map(|(_, n)| n).sum::<u64>() <= max);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What was removed or never stored stays known when the settings change.
+    #[test]
+    fn a_longer_retention_does_not_make_the_removed_days_complete() {
+        let root = std::env::temp_dir().join(format!("tether-audit-complete-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let dir = root.join("audit");
+        let t = 1_794_009_599;
+        let ago = |d: u64| t - d * DAY;
+        let open = |days: u64, t: u64| {
+            let mut l = Log::open(dir.clone(), days, 1 << 20, t).unwrap();
+            l.prune(t);
+            l
+        };
+        let put = |d: u64| fs::write(dir.join(format!("{}.jsonl", date(ago(d)))), "{}\n").unwrap();
+        // A new relay lacks nothing from before it, also after a restart.
+        assert!(!open(90, t).expired(ago(80), t) && !open(90, t).expired(ago(80), t));
+        assert!(open(90, t).expired(ago(91), t), "older than the retention");
+        put(40);
+        put(20);
+        drop(open(30, t));
+        assert!(!dir.join(format!("{}.jsonl", date(ago(40)))).exists());
+        let l = open(90, t);
+        assert!(l.expired(ago(31), t) && !l.expired(ago(30), t), "40 days ago was removed with 30");
+        // Off for ten days, then on again.
+        assert!(open(0, t).expired(t, t));
+        let (on, l) = (t + 10 * DAY, open(90, t + 10 * DAY));
+        assert!(l.expired(ago(0), on) && l.expired(on, on) && !l.expired(on + DAY, on + DAY));
+        // A log from before the file: it is complete from its oldest day on, as far as anybody knows.
+        fs::remove_file(dir.with_extension("complete")).unwrap();
+        put(12);
+        let l = open(90, t);
+        assert!(l.expired(ago(13), t) && !l.expired(ago(12), t));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A record that was refused, a file or line that cannot be read: said for the days it concerns.
+    #[test]
+    fn what_was_lost_is_said() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("tether-audit-lost-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let dir = root.join("audit");
+        let t = 1_794_009_599;
+        let mut l = Log::open(dir.clone(), 90, 1 << 20, t).unwrap();
+        let mut n = 0;
+        let mut post = |l: &mut Log, t: u64| {
+            n += 1;
+            let Value::Object(r) = json!({"ts": t, "nonce": n.to_string()}) else { unreachable!() };
+            l.append(n.to_string(), "a".into(), &r, t).unwrap();
+        };
+        let file = |t: u64| dir.join(format!("{}.jsonl", date(t)));
+        let got = |since: u64, until: u64| {
+            let f = read(&dir, since, Some(until), 10, "");
+            (f.lines.len(), f.lost)
+        };
+        post(&mut l, t);
+        // Cut by a crash, or on its way: not an error in the newest file. The next one is not glued to it.
+        OpenOptions::new().append(true).open(file(t)).unwrap().write_all(b"{\"ts\":17").unwrap();
+        assert_eq!(got(t - 60, t), (1, false));
+        post(&mut l, t);
+        assert_eq!(got(t - 60, t), (2, true));
+        // Bytes that are no text do not hide the rest of the day.
+        let d = t + DAY;
+        post(&mut l, d);
+        OpenOptions::new().append(true).open(file(d)).unwrap().write_all(b"\xff\n").unwrap();
+        post(&mut l, d);
+        assert_eq!(got(d - 60, d), (2, true));
+        // A whole day that cannot be opened (a link to itself: root may read any file).
+        let d = d + DAY;
+        symlink(file(d), file(d)).unwrap();
+        post(&mut l, d + DAY);
+        assert_eq!(got(d - 60, d + DAY), (1, true));
+        assert_eq!(got(d + DAY - 60, d + DAY), (1, false), "that day is not asked for");
+        // A refused record; the note goes with its day.
+        let d = d + 2 * DAY;
+        post(&mut l, d);
+        l.lost(d);
+        assert_eq!((got(d - 60, d), got(d - DAY, d - DAY)), ((1, true), (1, false)));
+        l.prune(d + 91 * DAY);
+        assert_eq!(files(&dir, ".lost"), []);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -484,8 +724,48 @@ mod tests {
             writeln!(f, "{}", json!({"ts": t, "id": id, "uuid": "u-1"})).unwrap();
         }
         for (device, n) in [("a\"b", 1), ("a\\b", 1), ("abc", 1), ("u-1", 4), ("b", 0), ("", 4)] {
-            assert_eq!(read(&dir, 0, 10, device).0.len(), n, "{device}");
+            assert_eq!(read(&dir, 0, None, 10, device).lines.len(), n, "{device}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// As Tether Manage reads a period: the next page ends at the oldest second of the page before,
+    /// records it already has go out by nonce.
+    #[test]
+    fn pages_backwards_give_every_record_once() {
+        let dir = std::env::temp_dir().join(format!("tether-audit-pages-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let t = 1_794_009_599; // the last second of a day
+        // Three records in each of these seconds, over three days; the clock was set back once.
+        let seconds = [t - 2 * DAY, t - DAY - 5, t - DAY, t - 7, t - 1, t];
+        for i in [0, 1, 2, 4, 3, 5] {
+            let ts = seconds[i];
+            let mut f = OpenOptions::new().create(true).append(true).open(dir.join(format!("{}.jsonl", date(ts)))).unwrap();
+            for k in 0..3 {
+                writeln!(f, "{}", json!({"ts": ts, "id": "a", "nonce": format!("{i}-{k}")})).unwrap();
+            }
+        }
+        // Read from the second `since` to the second `until`, four at a time.
+        let all = |since: u64, until: u64| {
+            let (mut until, mut got) = (until, Vec::new());
+            for _ in 0..20 {
+                let page: Vec<Value> = read(&dir, since, Some(until), 4, "a").lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+                got.extend(page.iter().map(|r| r["nonce"].as_str().unwrap().to_owned()).filter(|n| !got.contains(n)).collect::<Vec<_>>());
+                if page.len() < 4 {
+                    break;
+                }
+                until = page[3]["ts"].as_u64().unwrap();
+            }
+            got.sort();
+            got
+        };
+        let want = |seconds: std::ops::Range<usize>| seconds.flat_map(|i| (0..3).map(move |k| format!("{i}-{k}"))).collect::<Vec<_>>();
+        assert_eq!(all(0, t), want(0..6));
+        // Both ends in the middle of a day, themselves included.
+        assert_eq!(all(t - DAY, t - 1), want(2..5));
+        assert_eq!(all(t - DAY + 1, t - 8), want(0..0));
+        // Without an end: as before.
+        assert_eq!(read(&dir, t - 1, None, 10, "").lines.len(), 6);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -502,14 +782,14 @@ mod tests {
                 writeln!(f, "{}", json!({"ts": day, "id": "a", "conn_id": i, "path": pad})).unwrap();
             }
         }
-        let (lines, cut) = read(&dir, 0, READ_MAX, "");
+        let Found { lines, cut, .. } = read(&dir, 0, None, READ_MAX, "");
         let size: usize = lines.iter().map(String::len).sum();
         assert!(cut && size <= READ_BYTES && size > READ_BYTES - 8000, "{cut} {size}");
         // The newest are kept, newest first: all of the last day, then the end of the day before.
         let v: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!((v[0]["ts"].as_u64(), v[0]["conn_id"].as_u64()), (Some(t), Some(999)));
         assert_eq!((v[1000]["ts"].as_u64(), v[1000]["conn_id"].as_u64()), (Some(t - DAY), Some(999)));
-        assert_eq!(read(&dir, 0, 100, ""), (lines[..100].to_vec(), false));
+        assert_eq!(read(&dir, 0, None, 100, ""), Found { lines: lines[..100].to_vec(), cut: false, lost: false });
         fs::remove_dir_all(&dir).unwrap();
     }
 

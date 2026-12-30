@@ -16,6 +16,8 @@ export interface AuditEvent {
   peer_id?: string;
   peer_name?: string;
   conn_type?: string;
+  /** A terminal's login: whose rights it has, `user` (the signed-in user) or `system`. */
+  account?: string;
   primary_auth?: string;
   path?: string;
   is_file?: boolean;
@@ -34,7 +36,7 @@ export interface Row extends AuditEvent {
 }
 
 /** Same record from several relays (or a client retry) once: by nonce, else device+conn_id+action+ts. */
-export function dedupe(events: AuditEvent[]): AuditEvent[] {
+export function dedupe<T extends Pick<AuditEvent, "nonce" | "uuid" | "conn_id" | "action" | "ts">>(events: T[]): T[] {
   const seen = new Set<string>();
   return events.filter((e) => {
     const k = e.nonce || `${e.uuid}|${e.conn_id}|${e.action}|${e.ts}`;
@@ -87,7 +89,7 @@ export function sessions(events: AuditEvent[]): Row[] {
 }
 
 const ORDER: Record<string, number> = { connect: 0, login: 1, send: 2, receive: 2, disconnect: 3 };
-const order = (e: AuditEvent) => ORDER[e.action] ?? 2;
+export const order = (e: Pick<AuditEvent, "action">) => ORDER[e.action] ?? 2;
 
 const ACTION: Record<string, string> = {
   connect: "Connected",
@@ -128,15 +130,18 @@ export function matches(r: Row, q: string): boolean {
   return [r.id, r.uuid, r.peer_id, r.peer_name, r.ip, r.src, r.path].some((v) => v && v.toLowerCase().replace(/\s+/g, "").includes(t));
 }
 
-/** Spreadsheet-safe cell: quoted, and text a spreadsheet would run as a formula is prefixed with '. */
-function cell(v: unknown): string {
-  let s = v == null ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-}
+/**
+ * Puts ' before what a spreadsheet would run as a formula: at the start, and inside the text after a
+ * semicolon or line break. Where the list separator is a semicolon (German Windows) a file with
+ * commas is one long cell to Excel, whose quotes no longer protect those.
+ */
+export const defuse = (s: string) => s.replace(/^(?=[\t\r]|[^\S\r\n]*[=+\-@])|[;\r\n](?=[^\S\r\n]*[=+\-@])/g, "$&'");
+
+/** Spreadsheet-safe cell: quoted and defused. */
+export const cell = (v: unknown) => `"${defuse(v == null ? "" : String(v)).replace(/"/g, '""')}"`;
 
 export function toCsv(rows: Row[]): string {
-  const head = ["time_utc", "host_id", "host_uuid", "technician_id", "technician_name", "technician_ip", "host_ip", "action", "connection", "path", "files", "duration_s", "relay"];
+  const head = ["time_utc", "host_id", "host_uuid", "technician_id", "technician_name", "technician_ip", "host_ip", "action", "connection", "path", "files", "duration_s", "relay", "account"];
   const lines = rows.map((r) =>
     [
       new Date(r.ts * 1000).toISOString(),
@@ -152,6 +157,7 @@ export function toCsv(rows: Row[]): string {
       r.files ? `${r.num ?? r.files.length}: ${r.files.map((f) => f[0]).join(", ")}` : r.info,
       r.duration,
       r.relay,
+      r.account,
     ]
       .map(cell)
       .join(","),

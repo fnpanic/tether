@@ -7,7 +7,7 @@ in `crates/tether-trust`; do not reimplement them.
 Base URL: `https://<relay>`. With several servers
 (compiled-in `TETHER_SERVER` list plus policy `servers.list`) clients use the first one that answers,
 the last one that answered first; every server must serve the same API and releases. The policy, the
-server key list (from 0.8.0) and the release index are asked for on **every** server, and the highest
+server key list (from 0.8.0), the access list (from 1.0) and the release index are asked for on **every** server, and the highest
 validly signed serial wins, so a server with an old document hides nothing. Caddy routes:
 - `/api/*` → `tether-api` on `127.0.0.1:21120`
 - `/download/*` → static files in `/var/lib/tether-api/download/` (served by Caddy `file_server`;
@@ -33,7 +33,8 @@ Several admin public keys may be trusted (comma-separated) to allow key rotation
 `tether_trust::envelope::Signed` JSON: `{"payload": b64(bytes), "sig": b64(sig), "key": b64(pubkey)}`.
 The payload of a policy document is the JSON of `tether_trust::policy::Bundle`; of a server key
 list, `tether_trust::serverkeys::KeyList`: `{"serial":3,"issued_at":…,"keys":[{"key":"<b64>","not_before":0,"expires":0}]}`
-(1–8 keys, at least one without `expires`; the first active key is the one clients present).
+(1–8 keys, at least one without `expires`; the first active key is the one clients present); of an
+access list, `tether_trust::access::AccessList` (made with `access::Draft::sign`).
 
 ## Public endpoints (no auth)
 
@@ -51,6 +52,20 @@ The signed server key list (`404` if none was published), served and cached like
 `server-keys.json`. Clients stop reading after 16 KiB + 1 byte (`tether_trust::read_limited`); the
 policy is read the same way with its own limit. See
 [key-rotation.md](key-rotation.md).
+
+### `GET /api/access` (1.0)
+The signed access list: which technician keys may connect to which groups of computers, and how
+strict each kind of computer is (`404` if none was published; without one nothing is checked).
+Served and cached like the policy, `ETag: "<serial>"` and `If-None-Match` → `304`, with
+`Cache-Control: no-cache`, so that no proxy holds back a removal. At most 288 KiB as served
+(`access::MAX_DOC`), which is also where clients stop reading. They store it with `access::accept`
+(signature, highest serial); a list that cannot be stored counts until the process ends. The relay takes no part in the decision: each computer judges by its own
+copy, so a relay can hold the list back but not change it. The list is public: it shows the
+organisation's name, the number of entries, group patterns and modes, which groups each entry may
+reach and whether it may open a terminal there (`"t":true` in the entry, left out when not; readers of
+the list ignore fields they do not know); keys are hashed and names encrypted, so a name can be read only by somebody who has that
+person's public key. The hash of a key is the same in every list, and the encrypted name shows the
+name's length ([SECURITY.md](../SECURITY.md#access-list-10)).
 
 ### `POST /api/heartbeat`
 Body (JSON, ≤ 2048 bytes, unknown fields rejected):
@@ -73,10 +88,27 @@ IP; an IPv6 client counts as its /64, see "Limits"). The server stores `{…, "i
 at most 50 000 devices (oldest `last_seen` evicted; ~30 MB of memory, [scaling.md](scaling.md)), entries older than 180 days dropped.
 Clients send it after each policy check.
 
+**Report of the hosting process (1.0).** The process that lets sessions in (the Windows service, the
+`--server` role, TetherQS, or the window itself where no other process hosts) sends its own heartbeat, with the access list it really applies. It has the same body
+without the update fields, plus
+```json
+"access":{"serial":7,"mode":"off|accept|required"}
+```
+Both are required; `serial` 0: no usable list; an unknown mode counts as `required`. The relay stores it
+beside the window's fields, as `access` with its own `last_seen`, and changes none of them; the
+window's heartbeat keeps it. The two processes share the uuid and the key, each has its own 60 s
+interval; a program that is both sends both, the report first. Tether and TetherQS report only once
+the computer has, or had, an access list, and to the first relay that answers. Only while no window has sent a heartbeat for the uuid does the report fill in the other
+fields too; `last_seen` is then 0 in the admin list. How long a device and its key are kept counts from
+the newer of the two. Relays before 1.0 answer `400` (unknown field) and store
+nothing: do not send it again without `access`, that would be a window's heartbeat. The relay also takes
+an unsigned report, or one with any key for a uuid it has not met: Tether Manage ignores unsigned ones and those of a
+uuid for which two relays know different keys.
+
 **Signed heartbeats (0.7.2).** The apps sign the heartbeat like a device request
 (`Tether-Sig: device-v1 …`, below) with a key made from the machine uuid, and send its public half in
 `Tether-Key` (base64). The relay keeps the first key it sees for a uuid (`key` in the device list).
-From then on a heartbeat for that uuid that is not signed with it is answered like any other and
+From then on a heartbeat (also a hosting process's report) for that uuid that is not signed with it is answered like any other and
 changes nothing, until the relay has not heard of the device for 7 days. An unsigned heartbeat for a
 uuid without a key works as before, and so does everything on a relay without `RELAY_HOST`. Each relay
 learns the key by itself. A device whose clock is more than 5 minutes off is not signed when the relay
@@ -135,6 +167,9 @@ alarm, health agent:          {"typ":30,"info":"{\"agent\":\"install\",\"result\
 `type` (conn): 0 remote, 1 file transfer, 2 port forward, 3 camera, 4 terminal. `type` (file):
 0 = the host sent files to the technician, 1 = the host received files. `primary_auth`: 1 click,
 2 one-time password, 3 permanent password, 4 switch sides. Optional `conn_audit_ref` (≤ 128).
+`account` (from 1.0, only with `type` 4 at login, optional): whose rights the terminal has, `user` (the
+signed-in user) or `system` (full rights); anything else `400`. A relay before 1.0 refuses the whole
+record.
 `typ` (alarm): 0-10 as upstream's `AlarmAuditType`; 30 = a technician installed or removed the
 health monitoring agent in a remote session (`TetherAgentRequest`, `src/tauri_ui/agent.rs`):
 `agent` is `install` or `remove`, `result` the host's answer state (`installed`, `removed-by-tether`,
@@ -176,14 +211,16 @@ Stored record (one JSON line in `audit/<YYYY-MM-DD>.jsonl`, UTC day; files `0600
 when present: `session_id` (string, u64), `ip` (technician address as the host saw it), `peer_id`,
 `peer_name`, `conn_type` (`remote`, `file_transfer`, `port_forward`, `view_camera`, `terminal`),
 `primary_auth` (`click`, `temporary_password`, `permanent_password`, `switch_sides`),
-`two_factor`, `ref`, `path`, `is_file`, `num`, `files`, `typ`, `info`.
+`two_factor`, `account`, `ref`, `path`, `is_file`, `num`, `files`, `typ`, `info`.
 
 Retention (`/etc/tether/api.env`, read at start): `AUDIT_RETENTION_DAYS` (default 90; whole UTC
 days; `0` = accept and store nothing), `AUDIT_MAX_MB` (default 1000). Days inside the
 retention are never deleted to make room, because anyone can post: one day may take half of the
 space that the other days leave (then `507`), one address (IPv6: its /64) a tenth of that (then
 `429`), so a flood costs at most the rest of its own day. Both are counted in
-`tether_api_audit_refused_total`. A log that is always full needs a larger `AUDIT_MAX_MB`
+`tether_api_audit_refused_total`, and an empty file `<YYYY-MM-DD>.lost` beside the log marks the day. The file
+`audit.complete` holds the first day from which on nothing was removed or left unstored, whatever the settings are now
+(`0`: from the beginning; `off`: nothing is stored). A log that is always full needs a larger `AUDIT_MAX_MB`
 ([scaling.md](scaling.md)). Applied at start and every minute.
 
 ## Admin endpoints (signed requests)
@@ -245,11 +282,12 @@ leaves its nonce only when it succeeds.
 
 | Method & path | Body | Result |
 | --- | --- | --- |
-| `PUT /api/admin/policy` | signed policy document (≤ 256 KiB) | `204`. The server also verifies the signature, validates the bundle strictly (`Bundle::validate`; `400` for an unknown feature, a bad value, an `update.minimum-version` that is not empty or a version, an `update.channel` that is not empty or a channel name) and requires `serial` > current (`409` otherwise). Stored atomically, previous versions kept in `policy-history/<serial>.json` (last 50). |
+| `PUT /api/admin/policy` | signed policy document (≤ 256 KiB) | `204`. The server also verifies the signature, validates the bundle strictly (`Bundle::validate`; `400` for an unknown feature, a bad value, an `update.minimum-version` that is not empty or a version, an `update.channel` that is not empty or a channel name; from 1.0 also for a rule, state or field this relay does not know, which was left out of the check before) and requires `serial` > current (`409` otherwise). Stored atomically, previous versions kept in `policy-history/<serial>.json` (last 50). |
 | `PUT /api/admin/server-keys` | signed server key list (≤ 16 KiB) | `204`. Verified against the admin keys, validated (`KeyList::validate`), `serial` > current (`409` otherwise). Stored as `server-keys.json`. |
+| `PUT /api/admin/access` | signed access list (≤ 288 KiB) | `204`. Verified against the admin keys and validated (`400` otherwise, `AccessList::open`), `serial` > current (`409` otherwise). Stored as `access.json`. From 1.0; `404` before. |
 | `GET /api/admin/policy-history` | – | `[{"serial":…, "issued_at":…}]` newest first |
 | `GET /api/admin/policy-history/<serial>` | – | the signed document exactly as published (`404` if not kept) |
-| `GET /api/admin/devices` | – | `[{uuid,id,profile,version,os,serial,server_keys_serial,ip,last_seen,key}]`; `key`: the device signs its heartbeats |
+| `GET /api/admin/devices` | – | `[{uuid,id,profile,version,os,serial,server_keys_serial,ip,last_seen,key,access}]`; `key`: the device signs its heartbeats; `access` (from 1.0, left out without a report) `{serial,mode,last_seen,signed_at}`: the [report of its hosting process](#post-apiheartbeat), signed with `key` when the row has one and otherwise something anybody could have sent. `last_seen` 0: no window so far. The window and the hosting process may use different relays: with several, take the newest `access` by its own `last_seen`, not the one of the row chosen for the rest |
 | `GET /api/admin/host-keys` | – | `{"mode":"count"\|"enforce"\|null,"admin_key":true\|false\|null,"changes":[…],"resets":[…signed envelopes]}`: what hbbs saw of devices that ask for a known ID with another key or from another machine (newest first, at most 1000, since hbbs started), and the approvals stored here. A change: `{id,device,held,result,client,same_uuid,online,ip,first,last,count}`; `device` and `held` are the device codes (SHA-256 hex over key and machine uuid) of the one that asks and the one registered. `mode` is `null` when no hbbs answers at `HBBS_PEER_URL` or it is older than 0.7.2. |
 | `POST /api/admin/host-keys` | signed envelope of `{"kind":"host-key-reset","id":"<Tether ID>","device":"<64 hex>","at":<unix>}` (≤ 4 KiB) | `204`: that device may use the ID. The newest `at` per ID counts: the same document again `204`, an older or equal one `409`; `400` when it is not signed with an admin key or malformed. Stored as `key-resets.json` (the newest 2000), which hbbs reads (`KEY_RESETS_FILE`) and verifies itself. |
 | `POST /api/admin/diag-ticket` | `{"note":"…"}` (≤ 256 chars) | `{"ticket":"K7Q2M9XD","expires":unix}` (open 24 h) |
@@ -262,9 +300,9 @@ leaves its nonce only when it succeeds.
 | `POST /api/admin/releases/prune` | JSON (≤ 64 KiB, below) | Release clean-up: the plan (`dry_run: true`) or the deletion of the listed versions (below). |
 | `GET /api/admin/releases` | – | `[{channel,path,size,modified}]`; since 0.7.2 `"held": true` on files of versions that are never served in place of a halted one: they were halted when an index last named them, or no index named them although one named an older version (a cancelled publish). From `releases-seen.json`, which every stored `releases.json` updates |
 | `PUT /api/admin/download-page` | HTML (≤ 512 KiB) | `204`, stored as `download/index.html` |
-| `GET /api/admin/audit?since=<unix>&limit=<n>&device=<id or uuid>` | – | Session audit records (above), newest first. All optional: `since` (default 0), `limit` 1–5000 (default 1000), `device` matches `id` or `uuid` exactly (URL-encoded). Unknown parameter or bad value: `400`. One answer holds at most about 8 MiB of records; when older ones were left out for that, it carries the header `X-Audit-Truncated: 1` (the Sessions page of Tether Manage then names the relay). One read at a time for the whole relay (also of `GET /api/team/audit`): another waits up to 5 s, then gets `429 busy` with `Retry-After: 2`. |
+| `GET /api/admin/audit?since=<unix>&until=<unix>&limit=<n>&device=<id or uuid>` | – | Session audit records (above), newest first. All optional: `since` (default 0), `until` (from 1.0; itself included, default: no end), `limit` 1–5000 (default 1000), `device` matches `id` or `uuid` exactly (URL-encoded). Unknown parameter or bad value: `400`. One answer holds at most about 8 MiB of records; when older ones were left out for that, it carries the header `X-Audit-Truncated: 1` (the Sessions page of Tether Manage then names the relay). An answer to a request with `until` carries `X-Audit-Expired: 1` when `since` is before the oldest day the relay keeps (`AUDIT_RETENTION_DAYS`; always with `0`), removed under an earlier setting, or from a time when the log was off: that part is gone. It carries `X-Audit-Lost: 1` when, on a day read for it, a record was refused (the log or disk full, an address over its share) or a line or file cannot be read. To read a whole period, ask again with `until` = the oldest `ts` of the answer while it has `limit` records or `X-Audit-Truncated`, and drop records seen before by their `nonce`. A relay before 1.0 answers `until` with `400`. One read at a time for the whole relay (also of `GET /api/team/audit`): another waits up to 5 s, then gets `429 busy` with `Retry-After: 2`. |
 | `GET /api/admin/team-audit?since&until&actor&device&customer&event&limit&cursor` | – | The team audit log, oldest first, with the current chain head and the chain problems found: see [Team audit log](#team-audit-log). One read at a time for the whole relay: another meanwhile gets `429 busy` with `Retry-After: 2`. |
-| `GET /api/admin/status` | – | `{version, manage_entries, disk_free, devices, policy_serial, server_keys_serial, release_generation, release_indexes: {<channel>: {serial, expires}}, uptime, last_prune: {time, files, bytes} \| null}`; `manage_entries` `true` from 0.8.0: the relay reads team documents with [Tether Manage roles of key entries](#team-technician-endpoints) (`version` need not name a release) |
+| `GET /api/admin/status` | – | `{version, manage_entries, disk_free, devices, policy_serial, server_keys_serial, access_serial, release_generation, release_indexes: {<channel>: {serial, expires}}, uptime, last_prune: {time, files, bytes} \| null}`; `manage_entries` `true` from 0.8.0: the relay reads team documents with [Tether Manage roles of key entries](#team-technician-endpoints) (`version` need not name a release); `access_serial` from 1.0: `null` without an access list, missing on a relay that does not take one |
 | `DELETE /api/admin/status/<uuid>` | – | `204`: the device's pin (with its link or claim), last report and history are removed (journal line `status: pin of <uuid> removed by an admin`). `404` for an invalid or unknown uuid. `503` while `STATUS=off` or the status store is locked. See [Device status](#device-status-health-reports). |
 | `POST /api/admin/status/revoke` | `{"id":"<token id>","exp":<the token's exp>}` | `204`, also when the id is revoked already (the later `exp` is kept). `400 exp has passed` when `exp` is not in the future (an expired token is refused anyway; nothing is stored). The relay refuses that token from then on (`401 token revoked`); devices that enrolled with it stay enrolled. Kept in `status/revoked.json` until `exp`. `400` for a bad id or body, `507 too many revoked tokens` with 10 000 kept (expired ones leave within a minute), `503` as above. |
 | `GET /api/admin/status/revoked` | – | `{"<token id>":<exp>,…}`, the revocations that have not expired. |
@@ -303,7 +341,7 @@ only as a `service` entry. What follows about a session's request holds for it t
 | `GET`, `DELETE proposals/policy`, `proposals/team` | – | – | ✓ | – | ✓ |
 | `PUT proposals/release` | – | – | – | ✓ | – |
 | `GET`, `DELETE proposals/release` | – | – | – | ✓ | ✓ |
-| everything else (`PUT policy`, `team`, `server-keys`, `download-page`, `custom/…`, `release/…`; `DELETE custom/…`, `release/…`; `POST releases/prune`, `host-keys`; `GET custom`) | – | – | – | – | – |
+| everything else (`PUT policy`, `team`, `server-keys`, `access`, `download-page`, `custom/…`, `release/…`; `DELETE custom/…`, `release/…`; `POST releases/prune`, `host-keys`; `GET custom`) | – | – | – | – | – |
 
 A session's request for a route its roles do not allow gets `403 your Tether Manage role does not
 allow this; signing and publishing need a key holder's Tether Manage with its keys unlocked` and is
@@ -457,8 +495,8 @@ trust another admin key). The relay is trusted to enforce the permissions it ser
 | `GET /api/team/config` | no signature | The `config` envelope of the signed document as published (`{"payload","sig","key"}`, payload `{"serial","oidc"}`); verify it with the admin key, not the relay. `ETag: "<serial>"`, `304` on `If-None-Match`. `404 no sign-in configured` without a document with `oidc`. |
 | `POST /api/team/session` | `{"access_token":"<JWT>","key":"<std base64 of the member key>","manage_only"?:true}` (≤ 32 KiB), signed with that key, the header naming its `kid` | Staff sign-in ([below](#staff-sign-in-sessions-postdelete-apiteamsession)): `200` the session as `me` answers it; a refusal `{"reason","message"}` |
 | `DELETE /api/team/session` | – | Sign-out: the signing key's session ends (an expired one too), `204`; a roster key without a session: `204`, nothing changes |
-| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`, and for a key entry with Tether Manage roles `"manage":[…]`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
-| `GET /api/team/devices` | – | `[{uuid,id,profile,version,os,last_seen}]` newest first, from the heartbeats (no IP, no serials) |
+| `GET /api/team/me` | – | `{"name":…, "write":bool, "audit":bool}`; with a signed document also `"sbom","agent":bool, "customers":[…], "service":bool`, from 1.0 `"notes":true` (the relay takes session notes), and for a key entry with Tether Manage roles `"manage":[…]`; signed in: `{"name","write","audit","sbom","agent","customers","service":false,"notes":true,"oid","upn","exp":<unix>,"roles":[…],"manage":[…]}` (`roles`: the token's roles the document maps; `manage`: the Tether Manage roles, left out when none) |
+| `GET /api/team/devices` | – | `[{uuid,id,profile,version,os,last_seen}]` newest first, from the heartbeats (no IP, no serials); `last_seen`: the newer of the window's and the hosting process's |
 | `GET /api/team/tags` | – | `{"rev":<u64>,"doc":<JSON or null>,"updated_by":"<name>","updated_at":<unix>}`; `rev` 0, `doc` null, `updated_by` "" and `updated_at` 0 when none was stored |
 | `PUT /api/team/tags` | a JSON object (≤ 512 KiB), header `If-Match: <rev>` (decimal, quotes tolerated) | `200 {"rev":<new>}`. Member without `write`: `403`. Missing or bad `If-Match`, body not a JSON object: `400`. `rev` is not the current one: `409` with the current `{"rev","doc","updated_by","updated_at"}`. Too large: `413`. Stored atomically as `team/tags.json` (0600) with `rev + 1`, `updated_by` = the member's roster name. The relay does not look inside the document. |
 | `GET /api/team/audit?device=<id or uuid>&since=<unix>&limit=<n>` | – | Session audit records of one device, same format as `GET /api/admin/audit`, newest first. Members with `audit` only (else `403`); a member without `*` only of devices in its scope (above). `device` required (`400` without); `since` default 0; `limit` 1–500, default 200; unknown parameter `400`. |
@@ -470,9 +508,31 @@ trust another admin key). The relay is trusted to enforce the permissions it ser
 | `POST /api/team/status/<uuid>/allow-claim` | – | `204`: clears `no_claim` on this pin; the device's next enrolment or report names its claim again (still only a claim), unless another pin of the same device key is still dismissed: then allow or remove those too. `write` only (`403`); `404` unknown uuid. Journal line. |
 | `DELETE /api/team/status/<uuid>` | – | `204`: as `DELETE /api/admin/status/<uuid>` (pin, link or claim, report, history), journal line `status: pin of <uuid> removed by team member <name>`. `write` only (`403`); `404` unknown uuid. |
 | `POST /api/team/audit-event` | `{"event", …}` (≤ 4 KiB, below) | `204`: the member's desktop reports what it did itself; written to the team audit log marked `self_reported`. Any member; 30 per minute and member key (`429`, refused ones count). `400` for an unknown event or field, a missing or bad value. |
+| `POST /api/team/session-note` (1.0) | `{"tether_id","session","reference"?,"outcome"?,"text"?,"customer"?}` (≤ 4 KiB, [below](#session-notes)) | `204`: the note a technician writes after a session is in the team audit log and synced to disk. `400` for an unknown field or a bad value, or without `reference`, `outcome` and `text`; `403` for a service entry; `429` more than 5 stored notes a minute and member key; `503` it could not be stored: ask another relay or try again. A relay before 1.0: `404`. |
 
 The roster is per relay: publish it to every relay (Tether Manage does). Tags are stored per relay
 too: a client should read and write them on one relay (the first that answers).
+
+### Session notes
+
+`POST /api/team/session-note` stores ticket number, outcome and note of one session under the name of
+the member who signed it, in the [team audit log](#team-audit-log):
+
+| Field | Rule |
+|---|---|
+| `tether_id` | the computer, 1-32 printable ASCII characters; required |
+| `session` | the session number as the session audit log has it (`session_id`): a decimal u64 as text without leading zeros, not 0; required |
+| `reference` | ticket number, 1-64 characters, one line |
+| `outcome` | `solved`, `open` or `follow-up` |
+| `text` | 1-500 characters, line breaks allowed; as UTF-8 it always fits the body limit, with every emoji written as `\uXXXX` pairs it may not (`413`) |
+| `customer` | the customer reference as typed, 1-32 `[A-Za-z0-9._-]` |
+
+`reference` and `text` may hold no invisible characters (`tether_trust::hidden_char`; `text` may have
+U+200C and U+200D) and not only spaces. The relay adds the customer it knows for that Tether ID
+(from the enrolment) as `target.customer`; the answer does not say whether it knows one. It does not
+check that the member was in that session: it cannot know. A correction is a new note; a note cannot
+be changed or deleted before the log's retention ends. Ask for notes only when `GET /api/team/me` or
+the sign-in answer says `"notes": true` (a plain roster's `me` never does).
 
 ### Staff sign-in sessions (`POST`/`DELETE /api/team/session`)
 
@@ -598,7 +658,8 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
 - `target`: the uuid as the request named it (at most 128 bytes); for an answer below `400` also
   the pin's Tether ID and customer. A refused request keeps only what it named, so the record
   confirms nothing about a device the member may not see.
-- Never in a record: report or history content, host names, software lists, summary content.
+- Never in a record: report or history content, host names, software lists, summary content. The only
+  free text about a session is the note a technician writes (`session-note`).
 - Not recorded: requests without a valid member or admin signature (no person to name; only an
   address reaching the failed-signature limit is, as `signature-limit`) or refused by a rate limit,
   and `me` and `tags`. The device lists are recorded like the summary: the heartbeat list
@@ -628,6 +689,7 @@ files `0600`), also with a plain roster. Fields, in this order (absent ones left
 | `session-audit-read` | `GET /api/team/audit`, `GET /api/admin/audit` | – (`target`: the `device` asked for; digits only: a Tether ID) |
 | `team-audit-read` | `GET /api/admin/team-audit` | the filters given |
 | `export`, `session-start`, `agent-request`, `token-used` | `POST /api/team/audit-event` (`self_reported`) | `{"what":"hosts"\|"failing"\|"sbom","rows":n}`; –; `{"action":"install"\|"remove","outcome"?}`; `{"relay":"<host>"}` (a relay answered `409 token-used` to this person's sign-in) |
+| `session-note` | `POST /api/team/session-note` (`self_reported`) | `{"session","reference"?,"outcome"?,"text"?,"customer"?}` as posted; only stored ones are recorded. `target.customer`: the reference the relay knows for the Tether ID |
 | `invite-create`, `invite-withdraw` | `POST /api/team/invites`, `DELETE /api/team/invites/<id>` | `{"invite":"<id>"}`, on creation also `minutes`. The caller's list is not recorded |
 | `invite-used`, `invite-refused` | `POST /api/invite/claim`: taken; the first other computer refused | `{"invite":"<id>","by":"<technician>"}`, no `actor`; `target.tether_id` as that computer said it (proven for `invite-used`) |
 | `dropped` | the writer | `{"since":<unix>,"queue_full":n,"log_full":n,"write_failed":n}`: records lost since `since` (the previous `dropped` record, or the writer's start) |
@@ -651,7 +713,7 @@ key entry as `actor`, refused ones too:
 
 | Event | Route | `detail` |
 |---|---|---|
-| `policy-publish`, `server-keys-publish` | `PUT /api/admin/policy`, `server-keys` | `{"serial"}` |
+| `policy-publish`, `server-keys-publish`, `access-publish` | `PUT /api/admin/policy`, `server-keys`, `access` | `{"serial"}` |
 | `host-key-reset` | `POST /api/admin/host-keys` | `{"id","device"}` (the first 16 characters of the device code) |
 | `team-publish` | `PUT /api/admin/team` | `{"serial"}`; a plain roster `{"plain_roster":true,"members":n}` |
 | `download-page-publish` | `PUT /api/admin/download-page` | `{"bytes"}` |
@@ -676,12 +738,13 @@ not be written: …`, each at most every 10 s) and a `dropped` record in the log
 that record cannot be written either, its counts go into the next one). A failed write is cut back to
 the file's length before it, so no torn line is left for a reader to report as a break; a line cut by
 a crash is ended at the next start (journal line `team-audit: <day>.jsonl ended in a cut line …`).
-Lines are synced every second; each is also written to the journal as `team-audit: <line>`, and the
+Lines are synced every second; each is also written to the journal as `team-audit: <line>` (a
+`session-note` only as `team-audit: session-note, hash <hash of the line>`, never its text), and the
 head as `team-audit: head <hash>` every 10 minutes. The journal copy is not complete under load:
 journald's rate limit (by default 10 000 messages per 30 s per service) drops lines silently; set
 `LogRateLimitIntervalSec=0` in the unit (`[Service]`) when the journal is the copy a SIEM relies on.
 
-**Fails open.** While running, the relay keeps answering when it cannot write the audit log: support
+**Fails open**, except for a `session-note`, whose answer waits for the disk. While running, the relay keeps answering when it cannot write the audit log: support
 for practices goes on, and the outage is visible as dropped counts in the log itself (the next
 `dropped` record), in the metrics and in the journal. At start it refuses to run (exits with
 `data dir: …`) when the `team-audit` folder cannot be created or written. A record is about 280 bytes (measured); 50 000 records at once raised the

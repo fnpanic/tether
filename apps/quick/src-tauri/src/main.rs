@@ -3,6 +3,8 @@
 //! no installation, no service, no tray. The host server and the connection manager both run in
 //! this one process (see app.rs).
 
+#[path = "../../../desktop/src-tauri/src/access.rs"]
+mod access;
 #[cfg(windows)]
 mod after_restart;
 mod agent;
@@ -14,12 +16,15 @@ mod custom;
 mod diag;
 #[path = "../../../desktop/src-tauri/src/diag_bundle.rs"]
 mod diag_bundle;
+#[path = "../../../desktop/src-tauri/src/documents.rs"]
+mod documents;
 #[cfg(windows)]
 mod instance;
 mod invite;
 mod lang;
 #[path = "../../../desktop/src-tauri/src/mac_menu.rs"]
 mod mac_menu;
+#[path = "../../../desktop/src-tauri/src/netpolicy.rs"]
 mod netpolicy;
 mod policy;
 #[path = "../../../desktop/src-tauri/src/proxy.rs"]
@@ -46,6 +51,10 @@ use lang::{both, Both};
 /// Config, logs and IPC names live under this name: `%APPDATA%\Tether-QS`, separate from an
 /// installed technician app.
 pub const APP_NAME: &str = "Tether-QS";
+/// Windows inbound firewall rule an administrator creates by hand to let TetherQS accept LAN
+/// connections (docs/policy.md `network.direct`); without it TetherQS stays relay-only and never
+/// prompts. Never change it.
+const FIREWALL_RULE: &str = "Tether QS";
 /// macOS config folder prefix (`~/Library/Preferences/app.tether.Tether-QS`), as in the technician app.
 #[cfg(target_os = "macos")]
 const ORG: &str = "app.tether";
@@ -100,8 +109,10 @@ fn main() -> ExitCode {
         return if custom::print_status() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     security::apply_policy();
-    netpolicy::apply();
+    netpolicy::apply(|| policy::base_url().unwrap_or_else(|| "https://example.com".into()) + "/", false);
     policy::load_cached();
+    // Who may connect here. Without it the core refuses every session.
+    librustdesk::ui::access::set_check(access::check);
     update::load_cached();
     // A technician's health agent request in a session: the elevated path (spec 11). Without a
     // handler the core answers "not-supported".

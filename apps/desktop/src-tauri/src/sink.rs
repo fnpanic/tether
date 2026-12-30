@@ -28,8 +28,8 @@ pub struct TauriSink {
     pending_passwords: Mutex<HashMap<String, String>>,
     /// New session key -> live session key whose login it reuses, consumed by `session_start`.
     pending_logins: Mutex<HashMap<String, String>>,
-    /// Session key -> when the last natively decoded (RGBA) picture was sent and not yet drawn.
-    rgba_in_flight: Mutex<HashMap<String, Instant>>,
+    /// Session key and monitor -> when the last natively decoded (RGBA) picture was sent and not yet drawn.
+    rgba_in_flight: Mutex<HashMap<(String, u8), Instant>>,
 }
 
 static SINK: OnceLock<Arc<TauriSink>> = OnceLock::new();
@@ -66,12 +66,21 @@ impl TauriSink {
 
     pub fn detach_video(&self, key: &str) {
         self.video.lock().unwrap().remove(key);
-        self.rgba_in_flight.lock().unwrap().remove(key);
+        self.rgba_in_flight.lock().unwrap().retain(|(k, _), _| k != key);
     }
 
-    /// The webview drew the last RGBA picture of this session: the next one may be sent.
-    pub fn rgba_drawn(&self, key: &str) {
-        self.rgba_in_flight.lock().unwrap().remove(key);
+    /// The webview drew the last RGBA picture of this monitor: the next one may be sent.
+    pub fn rgba_drawn(&self, key: &str, display: u8) {
+        self.rgba_in_flight.lock().unwrap().remove(&(key.to_owned(), display));
+    }
+
+    pub fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    /// A `session` event for one window.
+    pub fn tell(&self, label: &str, name: &str, payload: Value) {
+        let _ = self.app.emit_to(EventTarget::webview_window(label), "session", Evt { name, payload });
     }
 
     pub fn set_pending_password(&self, key: &str, pw: String) {
@@ -120,33 +129,32 @@ impl UiSink for TauriSink {
             }
             return;
         }
+        // Sent after a login only.
+        if name == "peer_info" {
+            crate::note::logged_in(session);
+        }
         // Own thread: it can wait for the recordings folder.
         if name == "record_status" && payload["start"] == true {
             std::thread::spawn(crate::recording::started);
         }
-        let _ = self.app.emit_to(
-            EventTarget::webview_window(session_label(session)),
-            "session",
-            Evt { name, payload },
-        );
+        for label in crate::second::windows(session, name, &payload) {
+            self.tell(&label, name, payload.clone());
+        }
     }
 
     fn video(&self, session: &str, packet: Vec<u8>) {
+        let first = self.video.lock().unwrap().get(session).cloned();
+        let Some(ch) = crate::second::channel(session, packet.get(3), first) else { return };
         // A native picture is several MB and the IPC channel has no backpressure: send it only
         // when the webview drew the previous one, else the queue (and the delay) grows without
         // bound. Encoded packets always pass: the decoder needs every one of them.
         if packet.first() == Some(&librustdesk::ui::PKT_RGBA) {
-            let mut f = self.rgba_in_flight.lock().unwrap();
-            let now = Instant::now();
-            if !admit_rgba(f.get(session).copied(), now) {
+            let monitor = (session.to_owned(), packet.get(3).copied().unwrap_or_default());
+            if !admit_rgba(&mut self.rgba_in_flight.lock().unwrap(), monitor, Instant::now()) {
                 return;
             }
-            f.insert(session.to_owned(), now);
         }
-        let ch = self.video.lock().unwrap().get(session).cloned();
-        if let Some(ch) = ch {
-            let _ = ch.send(InvokeResponseBody::Raw(packet));
-        }
+        let _ = ch.send(InvokeResponseBody::Raw(packet));
     }
 
     fn password_changed(&self) {
@@ -244,17 +252,25 @@ fn must_close(revoked: &[&str], client: &Value) -> bool {
     revoked.contains(&"file") && client["is_file_transfer"] == true
 }
 
-/// The person switched `file` off on client `id`: the file transfers to close, as for a policy
-/// lock (`must_close`). That client if it is one; for a remote session, the accepted file
-/// transfers of the same peer (its companions, which TetherQS shows under it and closes too).
-pub fn file_off_closes(clients: &[Value], id: i32) -> Vec<i32> {
+/// The person switched `name` off on client `id`: what to close, as neither checks the switch while
+/// it runs. `file`: the file transfers, `keyboard`: the terminals. That client if it is one; for a
+/// remote session, the accepted ones of the same peer (its companions, which TetherQS shows under
+/// it and closes too) or of the same listed person: the peer's id is what the viewer says.
+pub fn off_closes(clients: &[Value], id: i32, name: &str) -> Vec<i32> {
+    let kind = match name {
+        "file" => "is_file_transfer",
+        "keyboard" => "is_terminal",
+        _ => return vec![],
+    };
     let Some(c) = clients.iter().find(|c| c["id"] == id) else { return vec![] };
-    if c["is_file_transfer"] == true {
+    if c[kind] == true {
         // One still waiting is left to Accept or Dismiss.
         return if c["authorized"] == true { vec![id] } else { vec![] };
     }
-    let ft = |x: &&Value| x["is_file_transfer"] == true && x["authorized"] == true && x["peer_id"] == c["peer_id"];
-    clients.iter().filter(ft).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
+    let person = |x: &Value| c["verified"].is_object() && ["name", "org"].iter().all(|k| x["verified"][k] == c["verified"][k]);
+    let same = |x: &Value| x["peer_id"] == c["peer_id"] || person(x);
+    let companion = |x: &&Value| x[kind] == true && x["authorized"] == true && same(x);
+    clients.iter().filter(companion).filter_map(|x| x["id"].as_i64().map(|i| i as i32)).collect()
 }
 
 /// Takes from `client` what policy keeps off: in the announced state and in the core.
@@ -265,14 +281,19 @@ fn revoke_locked(client: &mut Value) {
         return;
     }
     let close = must_close(&revoked, client);
+    let clients = get().map(|s| s.cm_clients()).unwrap_or_default();
     for name in &revoked {
         hbb_common::log::info!("policy: permission {name} taken from connection {id}");
         client[*name] = Value::Bool(false);
     }
     // Not from inside the core's callback.
     std::thread::spawn(move || {
-        for name in revoked {
-            librustdesk::ui::cm::switch_permission(id, name.to_owned(), false);
+        for name in &revoked {
+            librustdesk::ui::cm::switch_permission(id, (*name).to_owned(), false);
+        }
+        // Its terminals hold no permission of their own that could be locked.
+        if revoked.contains(&"keyboard") {
+            off_closes(&clients, id, "keyboard").into_iter().for_each(librustdesk::ui::cm::close);
         }
         if close {
             librustdesk::ui::cm::close(id);
@@ -374,11 +395,28 @@ mod tests {
             json!({ "id": 4, "peer_id": "222", "authorized": true, "is_file_transfer": true }),
         ];
         // On the remote session's card: the file transfers its peer opened (a request still waiting is left to Accept or Dismiss).
-        assert_eq!(file_off_closes(&c, 1), [2]);
+        assert_eq!(off_closes(&c, 1, "file"), [2]);
         // On a file transfer's own card: that one.
-        assert_eq!(file_off_closes(&c, 4), [4]);
-        assert!(file_off_closes(&c, 3).is_empty());
-        assert!(file_off_closes(&c, 9).is_empty());
+        assert_eq!(off_closes(&c, 4, "file"), [4]);
+        assert!(off_closes(&c, 3, "file").is_empty());
+        assert!(off_closes(&c, 9, "file").is_empty());
+        assert!(off_closes(&c, 1, "keyboard").is_empty() && off_closes(&c, 1, "clipboard").is_empty());
+    }
+
+    #[test]
+    fn keyboard_off_closes_the_technicians_terminals() {
+        let c = [
+            json!({ "id": 1, "peer_id": "111", "authorized": true, "is_terminal": false, "is_file_transfer": false }),
+            json!({ "id": 2, "peer_id": "111", "authorized": true, "is_terminal": true, "is_file_transfer": false }),
+            json!({ "id": 3, "peer_id": "111", "authorized": false, "is_terminal": true, "is_file_transfer": false }),
+            json!({ "id": 4, "peer_id": "222", "authorized": true, "is_terminal": true, "is_file_transfer": false }),
+        ];
+        assert_eq!(off_closes(&c, 1, "keyboard"), [2], "not the one of another technician");
+        assert!(off_closes(&c, 1, "file").is_empty());
+        // The same person under another id, and somebody else.
+        let listed = |id: i32, terminal: bool, name: &str| json!({ "id": id, "peer_id": id.to_string(), "authorized": true, "is_terminal": terminal, "verified": { "name": name, "org": "Example IT", "in_area": true } });
+        let c = [listed(1, false, "Anna"), listed(2, true, "Anna"), listed(3, true, "Ben")];
+        assert_eq!(off_closes(&c, 1, "keyboard"), [2]);
     }
 }
 
@@ -386,8 +424,12 @@ mod tests {
 /// acknowledgement must not freeze the picture).
 const RGBA_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
-fn admit_rgba(in_flight_since: Option<Instant>, now: Instant) -> bool {
-    in_flight_since.map_or(true, |t| now.duration_since(t) >= RGBA_ACK_TIMEOUT)
+fn admit_rgba(in_flight: &mut HashMap<(String, u8), Instant>, monitor: (String, u8), now: Instant) -> bool {
+    let free = in_flight.get(&monitor).map_or(true, |t| now.duration_since(*t) >= RGBA_ACK_TIMEOUT);
+    if free {
+        in_flight.insert(monitor, now);
+    }
+    free
 }
 
 #[cfg(test)]
@@ -396,10 +438,12 @@ mod rgba_tests {
 
     #[test]
     fn native_pictures_wait_for_the_previous_one() {
-        let t = Instant::now();
-        assert!(admit_rgba(None, t));
-        assert!(!admit_rgba(Some(t), t + Duration::from_millis(200)));
-        assert!(admit_rgba(Some(t), t + RGBA_ACK_TIMEOUT));
+        let (t, mut f) = (Instant::now(), HashMap::new());
+        let mut admit = |display, at| admit_rgba(&mut f, ("k".to_owned(), display), at);
+        assert!(admit(0, t));
+        assert!(!admit(0, t + Duration::from_millis(200)));
+        assert!(admit(1, t + Duration::from_millis(200)), "the monitor in the other window does not wait for this one");
+        assert!(admit(0, t + RGBA_ACK_TIMEOUT));
     }
 }
 

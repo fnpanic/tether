@@ -33,9 +33,9 @@ a feature of this policy. Update the relay first, then publish again."
 | Status and relays | The relay list (every publish goes to all of them) with per-relay health; live policy vs draft |
 | Policy | Edit the draft, compare it with the live policy on every relay, history |
 | Devices | Every app that sent a heartbeat to any relay in the last 180 days; filters; group assignment |
-| Sessions | The session audit log the hosts reported |
+| Sessions | The session audit log the hosts reported, and the [monthly report](#monthly-report) per customer |
 | Team activity | What staff did on every relay: the team audit log, with chain checks |
-| Team | The signed team document: staff sign-in, directory roles, deny list, key entries |
+| Team | The signed team document: staff sign-in, directory roles, deny list, key entries. The signed access list: who may connect to which computer |
 | Releases | What each relay publishes vs the latest upload; sign and publish installers and `TetherQS.exe` |
 | Download page | Generate and publish the page at `https://<relay>/` |
 | Custom apps | Branded TetherQS downloads (name, logo, colour, settings) behind private, expiring links |
@@ -537,9 +537,13 @@ publishable"; a typo never silently does nothing. The EN/DE switch only changes 
 The apps are less strict: one rule never makes an app ignore the policy. An app skips a rule with
 a feature it does not know or a value it finds invalid, logs it (technician app: `policy rules not
 applied: …`; TetherQS: `policy <serial>: rules not applied: …`) and applies the rest; a rule with a
-state or field from a newer Tether Manage is skipped without a log line. An unparsable
+state or field from a newer Tether Manage is skipped and logged too (before 1.0: without a log line). An unparsable
 `update.minimum-version` or `update.channel` is such a skipped rule (the channel falls back to
 `stable`); Tether Manage and the relay refuse to publish one.
+
+A policy that a newer Tether Manage wrote with something this version cannot read is not opened, and
+nothing is published over it: "This policy was written by a newer Tether Manage, or it is damaged.
+Update Tether Manage before you change it."
 
 ### Groups and device assignment
 
@@ -736,7 +740,9 @@ screen for `monitor.json`.
 
 The list is built from heartbeats (`POST /api/heartbeat`) and read from **every** relay, merged by
 install uuid (newest `last_seen` wins), because a device heartbeats to whichever relay it uses. A
-relay that does not answer is named above the list. The technician app sends a heartbeat after each
+relay that does not answer is named above the list. A computer for which two relays know different keys shows every
+Tether ID reported for it, and a warning: anybody who knows a uuid can report it, with an own key, to a relay that has
+not met the computer. The technician app sends a heartbeat after each
 policy check from its main window process; TetherQS after each policy check. Builds without an
 admin key send none.
 
@@ -751,7 +757,7 @@ today, and devices not yet on the live policy.
 | Profile | `technician` or `customer` |
 | Version | App version |
 | OS | Operating system and build |
-| Policy | Policy serial the device applied: **Current** = the live serial, **Stale** = older |
+| Policy | Policy serial the device applied: **Current** = the live serial, **Stale** = older. From 1.0 also the [access list](#who-may-connect-to-which-computer) the computer reports, and how strict it is |
 | Last seen | Time of the last heartbeat |
 | IP | Address the server saw (behind a proxy: the proxy's public address) |
 | Group | Assignment in the draft (publish it from the top bar) |
@@ -781,6 +787,11 @@ is named, and **Send to all relays** brings it up to date. "needs the relay upda
 version before 0.7.2. "has no admin key": hbbs on that relay has no `ADMIN_PUB_KEY`, so it ignores
 approvals ([deployment.md](deployment.md#changed-device-keys-host_keys)).
 
+When the device is **Ready** again, ask for the first line of its fingerprint too (Tether: Settings › Security). From 1.0 the
+app of every technician who connected to this computer before stops once and asks for that line
+([encryption.md](encryption.md#a-known-computer-with-another-key-10)). The device shows its fingerprint about half a minute after the
+approval. The code of the device cannot replace the line.
+
 To replace a PC and keep its ID: switch the old one off, install Tether with unattended access on the
 new one, run `Tether.exe --set-id <id>` there as administrator, then allow it here.
 
@@ -808,12 +819,77 @@ shown (UTC times; cells a spreadsheet would run as a formula are prefixed with `
 | Host | Tether ID of the computer that was connected to, and its OS if it heartbeats |
 | Technician | Name and Tether ID the viewer presented (filled in on every row of the connection from its login record) |
 | IP | Technician address as the host saw it (through a relay: the relay's); hover: the address the host posted from |
-| Action | Connected (connection opened), Session started (logged in; a badge names the kind unless remote control), Files sent to / received from the technician with folder or file and count (hover: up to 10 names), Disconnected, Alarm (e.g. blocked by the IP whitelist) |
+| Action | Connected (connection opened), Session started (logged in; a badge names the kind unless remote control; **full rights**: a terminal with the rights of the system), Files sent to / received from the technician with folder or file and count (hover: up to 10 names), Disconnected, Alarm (e.g. blocked by the IP whitelist) |
 | Duration | On Disconnected: time since the connection opened |
 
 The records are posted without a device key: anyone who can reach a relay can add rows. Read
 them as a log of what hosts reported, not as proof (SECURITY.md). Retention on the relays: 90 days
 and 1000 MB (`AUDIT_RETENTION_DAYS`, `AUDIT_MAX_MB` in `/etc/tether/api.env`).
+
+### Monthly report
+
+From 1.0. **Sessions › Monthly report** lists the sessions of a month with time, computer, technician, ticket number,
+outcome, note and duration, for one customer or all, and saves them as CSV. It needs relays from 1.0. The notes come from
+the technicians' apps ([Notes after a session](#notes-after-a-session)); without them every session counts as "without a note".
+
+- **Customer** is the customer reference: the one the relay knew for the computer when the note was written, else what the
+  technician typed, else the one the relays know now. Sessions without any stand on top of the list as **No customer**.
+- **A session** is everything under one session number on one computer: reconnects and file transfers beside it are one row.
+  It belongs to the month of its first login, in the time of this PC (as a service: of the browser). Attempts that were refused are left out.
+  The report reads a week further on both sides of the month: a session is wrong only when it goes on for longer than that.
+- **Duration** is the time with at least one connection: what ran side by side counts once, breaks do not count. "at least"
+  means that the end of a connection was not reported (the computer was switched off, or the session still runs or ran for
+  more than a week after the month).
+- **Notes**: per person the newest one counts, also when it was corrected after the month; notes of several people stand
+  below each other. "no session record in this month" means that there is only the note, with its own time: the session is
+  from an earlier month and its note was corrected in this one, or the computer reported to no relay of this list. Such a
+  note is not counted as a session; check the earlier report before you bill it.
+- **The CSV** has one line per session or such note (times of this PC, notes of several people separated by `|`) and also the author of the
+  note, the customer as typed, the relay and `session_record` (`yes` or `none in this month`). It is separated by commas: an Excel that expects
+  semicolons (German Windows) shows all in one column when you double-click the file, so open it with **Data › From Text/CSV**. A `'`
+  stands before text that a spreadsheet would run as a formula. The export is recorded on the relays like the one of the log.
+
+**A red line "This report is incomplete: …"** names what is missing, and the file name then ends in `-incomplete`:
+
+| Reason | What to do |
+| --- | --- |
+| A relay did not answer, or broke off | **Refresh** when it is back |
+| "runs a version before 1.0" | Update that relay |
+| "no longer keeps session records / notes from the beginning of this period" | The month is older than the relay's retention, was removed under an earlier, shorter one, or the log was off then. A relay updated from 0.8 or older knows this only from its oldest file on. Export every month once it is over; with 90 days the last full month is there |
+| "refused session records of this period …, or cannot read some" | The log was full or the disk was (`tether_api_audit_refused_total`), or an address had used its share of a day; an empty file `<day>.lost` in the relay's `audit` folder names the day. Or a file there cannot be opened (its owner after a restore), or has a damaged line |
+| "more session records … than one report can hold", "… in one second than it can send" | At most 200 000 records per relay (three per session) and about 45 000 sessions are read; with several relays each has an equal share of the 45 000. So many mean that somebody floods the log: see the relay's metrics. One address is enough to do that within a day, as anyone may post records; it costs only the relay it posts to, whose newest records are still in the report. That relay's part of the month stays incomplete: block the address in front of the relay |
+| "more notes than one report can hold" | About 35 000 ordinary notes since the beginning of the month, each relay with an equal share, and 500 000 records of the team audit log |
+| A warning of the team audit log (records not shown, the log no longer continues) | Look at [Team activity](#team-activity), which has the buttons for it |
+
+What the report cannot know: records a computer could not deliver, and what somebody deleted from a relay's `audit` folder.
+It is a working list for billing, not proof: times and computers are what the
+customers' computers reported, without a signature. It shows how long each technician worked; in Germany the works council
+normally has a say in that.
+
+### Notes after a session
+
+From 1.0, off until you switch it on. After a session Tether opens a small window for the technician: ticket number, outcome (Solved, Still
+open, Follow-up needed), note and customer. **Save** stores the note on a relay under the technician's name; **Close without a
+note** and the X leave the session without one, which the report shows. The session itself has already ended by then: closing its window
+ends it at once, whatever happens to the note.
+
+To switch it on: update the relays, every Tether Manage and the apps, publish a [signed team document](api.md#team-technician-endpoints)
+(a plain roster is not enough), then set the policy `session.note` for technicians, for everybody or first for one group.
+Tell your technicians before: administrators read these notes, and nobody can delete one before the log's retention ends.
+Agree on it with the works council or the data protection officer where that is required.
+
+- **Customer**: shown when Tether has loaded a health list in which the computer has a customer reference. Else the technician types it, and
+  Tether suggests it again for the same computer on that PC. Letters, digits, dot, hyphen and underscore, at most 32.
+- **One question per session**: a file transfer beside it is not asked about, nor is a connection without a login.
+- **Not saved**: the window stays open with the text and the reason. Tether tries every relay before it says so. Nothing is kept on the PC.
+- **Later, or to correct**: open the computer in Advanced mode, **Load organisation log**, **Note…** at your own session. The new note
+  replaces your earlier one in the report. This needs the right to read session history; others can write only when the session ends.
+- After quitting Tether, or a crash, no window comes. A forced update waits while a note window is open. Closing the window, quitting
+  Tether from its menu and installing an update by hand do not wait: text that is not saved is gone.
+- The window does not take the keyboard while another session or note is in use; its taskbar button flashes instead. Only the **Save**
+  button saves, not Enter.
+- **Connected by IP address or host name** instead of ID: the report finds the session by its number, the computer's ID included. The relay
+  does not know the customer then, so the technician types it.
 
 ## Team activity
 
@@ -1002,8 +1078,83 @@ above both the relays' and this PC's newest. Another PC sees only the restored d
 from the one that published last, or compare the members and deny list with what they should be. A backup from before any signed document (a `roster.json`, no `team.json`) brings that
 plain roster back, and plain rosters are accepted again until the next signed document.
 
-Removing a technician here does not change who can connect to a computer: that needs new passwords
-too. All steps: [A technician leaves](technician-leaves.md).
+The bin in a technician's row removes them from the team document and the access list in one step. Where no access list
+decides, a known password still opens a computer. All steps: [A technician leaves](technician-leaves.md).
+
+### Who may connect to which computer
+
+From 1.0 a second signed document, the **access list**, says which technicians may connect to which computers. Its card
+is on the same page. Without a list nothing changes: whoever knows a password, or is accepted, gets in.
+
+The computer decides, from its own copy of the list, on every way in: through a relay, directly or in the local network.
+The technician's app proves its key for each connection ([encryption.md](encryption.md#7-what-each-side-knows-about-the-other)).
+The proof comes on top of the password or Accept and never replaces them. Only a key holder in Tether Manage on the PC can
+sign the list; the [service](manage-service.md) shows it.
+
+- **Organisation**: the name on the Accept card, "Verified: Anna Berg, Example IT".
+- **May connect to**, per key entry: **No computer**, **Everything**, or **Chosen groups**, which are the groups of the
+  policy. `acme*` means every group whose name begins with "acme", so also "acmex"; the dialog shows what it covers now.
+  A computer without a group belongs only to people with **Everything**, also a reinstalled one until you assign it.
+  Someone who only signs in with the organisation's account needs a key entry too: add one with every right off.
+- **Terminal**, a tick in the same dialog, off for everybody: the person may open a command line on the computers of their
+  area where the policy allows it (`permission.terminal`, off). The review names it as security-relevant when you give it, and
+  when the area of somebody who has it grows. The other half is [below](#allow-a-terminal).
+- **Who gets in**, for computers with Tether and with TetherQS, with an own line for groups. The first line that fits counts:
+
+| Setting | Listed, computer in their area | Everybody else |
+| --- | --- | --- |
+| **Everybody, as before** (`off`) | Password or Accept; the card says "Verified" | Password or Accept |
+| **Listed staff; others after Accept** (`accept`) | Password or Accept | Somebody at the computer has to click Accept, also with the right password. Where only passwords are allowed (`security.approve-mode` = `password`) they are refused |
+| **Only listed staff** (`required`) | Password or Accept | Refused before any password or question |
+
+For computers without a user take **Only listed staff**. Where somebody sits in front of the screen, **Listed staff;
+others after Accept** is enough, but that person can be talked into a click.
+
+**Set it up in this order:**
+
+1. Update every relay, then every copy of Tether Manage, then the technicians' apps, then the computers.
+2. Publish the list with names and areas and **Everybody, as before**. Nobody is refused; the cards show who is verified.
+3. Wait until the computers report it (the card and **Devices**), and look for people who still connect without "Verified".
+4. Make one test group stricter, then the others. When a stricter list arrives, sessions that no longer meet it end.
+
+**Before "Only listed staff" can be published** Tether Manage insists that the present list is on every relay and
+that at least two keys may connect to everything. Keep the second one on a spare PC that is locked away: if the only
+technician with such a key loses the laptop, no computer lets anybody in until a new list is published. The card says when such a key was last used at
+a relay, and warns after 90 days. Taking keys away is always possible: with fewer than two left the review warns, and with none it asks for a tick.
+
+**What it cannot do:**
+
+- Computers before 1.0 check nothing. The card says how many there are. Technicians whose app is older than 1.0 cannot prove
+  who they are, so **Only listed staff** refuses them.
+- A change arrives at the next policy check, normally within 15 minutes (`policy.fast-apply`: one minute). Relays can hold it
+  back but not forge it: a computer asks every relay, and technicians' apps bring the newest list along when they
+  connect (up to 96 KiB; the card warns above that).
+- What the computers report comes through the relays: a relay could invent it, and anybody can report a made-up
+  computer. Reports without a signature, or with another key than another relay knows, are not counted.
+- The policy bundle is limited to 256 KiB. By calculation, about 3,700 computers can be assigned to groups.
+
+**If everybody is locked out**, publish a list with **Everybody, as before**. Computers fetch it over HTTPS, nobody has to
+connect to them. A policy set on the computer itself (Group Policy) cannot change the list. If the admin key is lost
+without a second one built into the apps, no new list can be signed; people who are listed keep their access.
+
+### Allow a terminal
+
+From 1.0. Nobody can open a terminal on any computer until both are published:
+
+1. **Team > Who may connect**: publish an access list, with the tick **Terminal** for the people who need it. **Everybody, as
+   before** is enough as setting.
+2. **Policy**: switch `permission.terminal` on for a group of computers, such as `servers`. It works only where Tether runs with
+   unattended access: the Windows service, on a Mac both launchd entries. TetherQS always refuses.
+
+So "a terminal only on the servers" is one tick and one group. Everybody with the tick can then do in the background what the user signed in
+there can do; with a Windows administrator's name and password, everything. Give it to few people.
+
+- To take it away, remove the tick or switch the policy off. Open terminals end about a second after the computer has the change
+  (next policy check, normally within 15 minutes).
+- **Sessions** shows who opened a terminal, where, how long, and whether with **full rights**. Commands and output are not
+  recorded. For that, switch on PowerShell script block logging on the computers by group policy.
+- Where the signed-in user is the built-in Administrator or UAC is off, only the Windows login opens a terminal.
+- What remains possible: [SECURITY.md](../SECURITY.md#terminal-10).
 
 ## Releases
 

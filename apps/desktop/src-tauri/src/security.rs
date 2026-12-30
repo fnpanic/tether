@@ -18,8 +18,9 @@ pub(crate) const ENFORCED: &[(&str, &str)] = &[
     // No session recordings written to disk unless the user starts one explicitly.
     ("allow-auto-record-incoming", "N"),
     ("allow-auto-record-outgoing", "N"),
-    // No camera view and no remote terminal on a Tether host: the app has no consent UI for them.
+    // No camera view on a Tether host: the app has no consent UI for it.
     ("enable-camera", "N"),
+    // The one exception is made in `enforce`.
     ("enable-terminal", "N"),
     // No blank screen: on Windows it needs a driver or a library Tether does not ship, and nothing
     // here shows it to the person at the computer.
@@ -46,23 +47,38 @@ pub fn apply_policy() {
         d.insert((*k).to_owned(), (*v).to_owned());
     }
     drop(d);
-    enforce();
+    enforce(false);
     // No plain ws:// to a server (an IP endpoint would get one); loopback stays for local tests.
     hbb_common::websocket::require_tls();
 }
 
 /// Re-applies the forced settings; the admin policy (`policy.rs`) calls this last, so a policy can
-/// never weaken them.
-pub fn enforce() {
+/// never weaken them. `terminal`: what policy `permission.terminal` says.
+pub fn enforce(terminal: bool) {
     let mut o = OVERWRITE_SETTINGS.write().unwrap();
     for (k, v) in ENFORCED {
         o.insert((*k).to_owned(), (*v).to_owned());
+    }
+    if terminal && unattended_host() {
+        o.insert("enable-terminal".to_owned(), "Y".to_owned());
     }
     drop(o);
     let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
     for (k, v) in ENFORCED_LOCAL {
         l.insert((*k).to_owned(), (*v).to_owned());
     }
+}
+
+/// Only there does the core know whose account a terminal gets: the Windows service's own process (not
+/// "installed", which is also true without the service; nor a portable Tether that SYSTEM started), the
+/// LaunchAgent of a signed-in Mac user.
+fn unattended_host() -> bool {
+    #[cfg(windows)]
+    return librustdesk::platform::is_root() && librustdesk::platform::is_self_service_installed();
+    #[cfg(target_os = "macos")]
+    return librustdesk::platform::is_installed_daemon(false) && !librustdesk::platform::is_root();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
 }
 
 /// `set_option` guard: the admin policy may lock an option or forbid changing the server.

@@ -47,6 +47,7 @@ fn conn_type(conn: Option<&str>) -> R<&'static str> {
     match conn {
         None | Some("default") => Ok("default"),
         Some("file-transfer") => Ok("file-transfer"),
+        Some("terminal") => Ok("terminal"),
         Some(_) => Err("unsupported connection type".to_owned()),
     }
 }
@@ -254,6 +255,7 @@ fn session_start(
     conn: Option<String>,
     force_relay: Option<bool>,
     windows_sid: Option<u32>,
+    full_rights: Option<bool>,
     webcodecs: Vec<String>,
     video: Channel<InvokeResponseBody>,
 ) -> R<()> {
@@ -266,7 +268,10 @@ fn session_start(
         return Err("password too long".to_owned());
     }
     // The same checks as `open_session`: a window cannot start what the main window could not.
-    let conn = conn_type(conn.as_deref())?;
+    let mut conn = conn_type(conn.as_deref())?;
+    if conn == "terminal" && full_rights == Some(true) {
+        conn = core::TERMINAL_ADMIN;
+    }
     crate::policy::check_outgoing()?;
     if webcodecs.len() > 8 || webcodecs.iter().any(|f| f.len() > 8) {
         return Err("invalid codec list".to_owned());
@@ -280,6 +285,7 @@ fn session_start(
         }
         login_from = s.take_pending_login(&key);
     }
+    crate::second::first_started(&key);
     core::session_start(
         &key,
         &peer,
@@ -322,11 +328,65 @@ fn session_login(key: String, password: String, remember: bool) -> R<()> {
     with_session(&key, |s| s.login(String::new(), String::new(), password, remember))
 }
 
+/// A terminal with full rights: name and password of a Windows administrator of the other computer.
+/// They go straight into the encrypted login and are kept nowhere. `password`: the computer's own, empty
+/// if the core knows it or somebody there will click Accept.
+#[tauri::command]
+fn session_admin_login(key: String, user: String, user_password: String, password: String, remember: bool) -> R<()> {
+    if user.trim().is_empty() || user.len() > 256 || user_password.len() > 256 || password.len() > 128 {
+        return Err("name or password missing or too long".to_owned());
+    }
+    with_session(&key, |s| s.login(user, user_password, password, remember))
+}
+
+/// The one shell of a terminal connection.
+const TERMINAL_ID: i32 = 1;
+const TERMINAL_INPUT_MAX: usize = 1 << 20;
+
+/// What a window asks for: more would only cost the other side memory.
+fn terminal_size(rows: u32, cols: u32) -> R<(u32, u32)> {
+    if (1..=1000).contains(&rows) && (1..=1000).contains(&cols) { Ok((rows, cols)) } else { Err("invalid terminal size".to_owned()) }
+}
+
+#[tauri::command]
+fn session_terminal_open(key: String, rows: u32, cols: u32) -> R<()> {
+    let (rows, cols) = terminal_size(rows, cols)?;
+    with_session(&key, |s| s.open_terminal(TERMINAL_ID, rows, cols))
+}
+
+#[tauri::command]
+fn session_terminal_resize(key: String, rows: u32, cols: u32) -> R<()> {
+    let (rows, cols) = terminal_size(rows, cols)?;
+    with_session(&key, |s| s.resize_terminal(TERMINAL_ID, rows, cols))
+}
+
+/// One message whatever its length: the host takes all of it or none, never the middle of a paste.
+#[tauri::command]
+fn session_terminal_input(key: String, data: String) -> R<()> {
+    if data.len() > TERMINAL_INPUT_MAX {
+        return Err("That is too much text for one paste.".to_owned());
+    }
+    with_session(&key, |s| s.send_terminal_input(TERMINAL_ID, data))
+}
+
+/// The window wrote this much of the shell's output.
+#[tauri::command]
+fn session_terminal_written(key: String, bytes: usize) {
+    core::session_terminal_written(&key, bytes);
+}
+
 /// The answer to the host's `input-2fa`.
 #[tauri::command]
 fn session_2fa(key: String, code: String) -> R<()> {
     check_code(&code)?;
     with_session(&key, |s| s.send2fa(code, false))
+}
+
+/// What the technician typed when the computer's key has changed: true if it fits the new key, which is
+/// then the known one (`client/host_key.rs` in the core).
+#[tauri::command]
+fn session_trust_key(key: String, typed: String) -> R<bool> {
+    with_session(&key, |s| s.lc.read().unwrap().trust_host_key(&typed))?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -445,8 +505,8 @@ fn session_elevate(key: String) -> R<()> {
 }
 
 #[tauri::command]
-fn session_switch_display(key: String, display: i32) -> R<()> {
-    with_session(&key, |s| s.switch_display(display))
+fn session_switch_display(app: AppHandle, key: String, display: i32) -> R<()> {
+    crate::second::show(&app, &key, display)
 }
 
 /// The answer to `windows_sessions`: which Windows session of the host to show.
@@ -479,20 +539,30 @@ fn session_quality(key: String, quality: String) -> R<()> {
     with_session(&key, |s| {
         s.save_image_quality(quality);
         // The quality message resets the host's fps ceiling; restore FluxRT's.
-        s.set_custom_fps(fluxrt::session_fps());
+        full_fps(&key, s);
     })
+}
+
+/// The full frame rate, then again what the windows keep up with.
+fn full_fps(key: &str, s: &core::TauriSession) {
+    let (full, fps) = (fluxrt::session_fps(), crate::second::fps(key));
+    s.set_custom_fps(full);
+    if fps < full {
+        s.limit_fps(fps);
+    }
 }
 
 /// Applies FluxRT streaming parameters once the peer is connected.
 #[tauri::command]
 fn session_apply_fluxrt(key: String) -> R<()> {
-    with_session(&key, |s| s.set_custom_fps(fluxrt::session_fps()))
+    with_session(&key, |s| full_fps(&key, s))
 }
 
-/// The frame rate a slow viewer keeps up with (lib/video.ts `Pace`), for this session only.
+/// The frame rate this window keeps up with (lib/video.ts `Pace`), for this session only. `quiet`: it
+/// has little to draw, so its limit does not hold back the session's other window.
 #[tauri::command]
-fn session_fps(key: String, fps: i32) -> R<()> {
-    with_session(&key, |s| s.limit_fps(fps.min(fluxrt::session_fps())))
+fn session_fps(window: tauri::WebviewWindow, key: String, fps: i32, quiet: bool) -> R<()> {
+    with_session(&key, |s| crate::second::limit_fps(s, window.label(), &key, fps, quiet))
 }
 
 #[tauri::command]
@@ -656,9 +726,9 @@ fn health_agent_consent_answer(window: tauri::WebviewWindow, id: u64, yes: bool)
 
 /// The webview drew a natively decoded picture (see `TauriSink::video`).
 #[tauri::command]
-fn session_frame_drawn(key: String) {
+fn session_frame_drawn(key: String, display: u8) {
     if let Some(s) = sink::get() {
-        s.rgba_drawn(&key);
+        s.rgba_drawn(&key, display);
     }
 }
 
@@ -669,6 +739,10 @@ fn session_webcodecs_failed(key: String, codec: u8, display: i32) -> R<()> {
         return Err("unknown codec".to_owned());
     }
     core::session_webcodecs_failed(&key, codec, display);
+    // The codec is decoded natively for the whole session: the other window needs a key frame for that too.
+    if let (Some(d), Some(s)) = (crate::second::other(&key, display), core::session(&key)) {
+        s.refresh_video(d);
+    }
     Ok(())
 }
 
@@ -816,9 +890,9 @@ fn cm_permission(id: i32, name: String, enabled: bool) -> R<()> {
     cm::switch_permission(id, name.clone(), enabled);
     if let Some(s) = sink::get() {
         s.cm_set_field(id, &name, enabled);
-        // A running file transfer does not check the switch: Files off ends it (as in TetherQS).
-        if name == "file" && !enabled {
-            sink::file_off_closes(&s.cm_clients(), id).into_iter().for_each(cm::close);
+        // A running file transfer or terminal does not check the switch: Files or the keyboard off ends it.
+        if !enabled {
+            sink::off_closes(&s.cm_clients(), id, &name).into_iter().for_each(cm::close);
         }
     }
     Ok(())
@@ -927,7 +1001,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_reconnect,
         session_parent,
         session_login,
+        session_admin_login,
+        session_terminal_open,
+        session_terminal_resize,
+        session_terminal_input,
+        session_terminal_written,
         session_2fa,
+        session_trust_key,
         session_mouse,
         session_key,
         session_keyboard,
@@ -939,6 +1019,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         session_lock_screen,
         session_elevate,
         session_switch_display,
+        crate::second::session_second_open,
+        crate::second::session_second_start,
+        crate::second::session_second_close,
+        crate::second::session_local_escape,
         session_select_windows_session,
         session_windows_held,
         session_refresh,
@@ -1016,6 +1100,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         team_tags_get,
         team_tags_put,
         team_audit,
+        session_note,
+        note_open,
         team_status,
         team_status_host,
         team_status_sbom,
@@ -1181,6 +1267,22 @@ async fn team_tags_put(window: tauri::WebviewWindow, relay: String, rev: u64, do
 #[tauri::command]
 async fn team_audit(device: String, since: u64) -> R<Value> {
     blocking(move || team::audit(&device, since)).await?
+}
+
+/// The note window's Save: Ok when a relay has the note on its disk.
+#[tauri::command]
+async fn session_note(note: crate::note::Note) -> R<()> {
+    blocking(move || crate::note::save(&note)).await?
+}
+
+/// "Note…" at one's own login in the organisation log of a computer. Async: it opens a window.
+#[tauri::command]
+async fn note_open(app: AppHandle, window: tauri::WebviewWindow, peer: String, session: String, name: String) -> R<()> {
+    main_only(&window)?;
+    crate::policy::require(crate::note::FEATURE, "Your organisation does not allow this.")?;
+    security::check_peer_id(&peer)?;
+    let session = session.parse().ok().filter(|s| *s != 0).ok_or("invalid session number")?;
+    crate::note::open(&app, session, &peer, &name, true).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1471,11 +1573,17 @@ mod tests {
         assert!(super::main_label("s-0123").is_err());
         assert_eq!(super::conn_type(None), Ok("default"));
         assert_eq!(super::conn_type(Some("file-transfer")), Ok("file-transfer"));
-        assert!(super::conn_type(Some("terminal")).is_err());
+        assert_eq!(super::conn_type(Some("terminal")), Ok("terminal"));
+        assert!(super::conn_type(Some("terminal-admin")).is_err());
         assert!(super::conn_type(Some("port-forward")).is_err());
         assert!(super::check_chat(&"x".repeat(super::CHAT_MAX + 1)).is_err());
         assert!(super::session_login("k".into(), "p".repeat(129), false).unwrap_err().contains("too long"));
         assert!(super::session_2fa("k".into(), "12345x".into()).unwrap_err().contains("6-digit"));
+        let no_name = super::session_admin_login("k".into(), " ".into(), "p".into(), String::new(), false);
+        assert!(no_name.unwrap_err().contains("missing"));
+        assert!(super::session_terminal_open("k".into(), 0, 80).unwrap_err().contains("size"));
+        assert!(super::session_terminal_resize("k".into(), 24, 1001).unwrap_err().contains("size"));
+        assert!(super::session_terminal_input("k".into(), "x".repeat((1 << 20) + 1)).unwrap_err().contains("too much"));
         assert!(super::session_type_text("k".into(), "t".repeat(4097)).unwrap_err().contains("too long"));
         // Characters, not bytes: this one only fails for the missing session.
         assert!(!super::session_type_text("k".into(), "ä".repeat(4096)).unwrap_err().contains("too long"));

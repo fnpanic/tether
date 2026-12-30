@@ -9,7 +9,7 @@ use tauri::{
 };
 use tauri_plugin_deep_link::DeepLinkExt;
 
-use crate::{cli, commands, policy, security, sink, update};
+use crate::{cli, commands, note, policy, security, sink, update};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -237,7 +237,7 @@ pub fn run(args: Vec<String>) {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             // Keep running in the tray while the main window is closed; the local server
             // must stay up so this machine stays reachable.
-            if code.is_none() && app.get_webview_window("main").is_none() && has_tray(app) {
+            if code.is_none() && (app.get_webview_window("main").is_none() && has_tray(app) || note::holds_exit()) {
                 api.prevent_exit();
             }
         }
@@ -457,7 +457,7 @@ fn has_tray(app: &AppHandle) -> bool {
     app.tray_by_id("tray").is_some()
 }
 
-fn base<'a>(app: &'a AppHandle, label: &str, route: &str) -> tauri::Result<WebviewWindowBuilder<'a, tauri::Wry, AppHandle>> {
+pub fn base<'a>(app: &'a AppHandle, label: &str, route: &str) -> tauri::Result<WebviewWindowBuilder<'a, tauri::Wry, AppHandle>> {
     let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{route}").into()))
         .visible(false) // shown by the page after first paint, avoids a white flash
         // macOS: the first click into an inactive window clicks too (Accept needed two clicks)
@@ -684,9 +684,9 @@ pub fn open_session(app: &AppHandle, peer: &str, conn: &str) -> tauri::Result<St
 static WINDOWS: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Main process: a session runs (an outgoing session or file transfer window, or a host session
-/// the `--cm` process reported). A forced update waits for this to clear (D7).
+/// the `--cm` process reported), or a note about one is being written. A forced update waits for this to clear (D7).
 pub fn busy() -> bool {
-    !open_sessions().is_empty() || HOST_SESSION.load(Ordering::Relaxed) != 0
+    !open_sessions().is_empty() || HOST_SESSION.load(Ordering::Relaxed) != 0 || note::busy()
 }
 
 /// Open session windows as `(key, peer, conn)`, oldest first (Advanced mode's session list).
@@ -696,7 +696,11 @@ pub fn open_sessions() -> Vec<(String, String, String)> {
 
 /// Bring a session window to the front; false if it is gone.
 pub fn focus_session(app: &AppHandle, key: &str) -> bool {
-    match app.get_webview_window(&sink::session_label(key)) {
+    to_front(app, &sink::session_label(key))
+}
+
+pub fn to_front(app: &AppHandle, label: &str) -> bool {
+    match app.get_webview_window(label) {
         Some(w) => {
             let _ = w.unminimize();
             let _ = w.show();
@@ -760,20 +764,22 @@ pub fn open_session_with(app: &AppHandle, c: &cli::Connect) -> tauri::Result<Str
             return Err(e);
         }
     };
-    let k = key.clone();
+    let (k, a, conn) = (key.clone(), app.clone(), conn.clone());
     w.on_window_event(move |e| {
         if let WindowEvent::Destroyed = e {
             forget(&k);
             if let Some(s) = sink::get() {
                 s.detach_video(&k);
             }
+            crate::second::first_gone(&a, &k);
             crate::keys::forget(&k);
+            note::ended(&a, &k, &conn);
             librustdesk::ui::session_close(&k);
         } else if let WindowEvent::Focused(f) = e {
             if *f {
                 librustdesk::ui::session_focus(&k);
             }
-            crate::keys::focus(&k, *f);
+            crate::keys::focus(&k, &label, *f);
         }
     });
     Ok(key)

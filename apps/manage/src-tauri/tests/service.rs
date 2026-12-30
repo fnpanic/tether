@@ -93,6 +93,11 @@ struct Relays {
 impl Relays {
     /// `None` (nothing is tested) without `TETHER_API`, but on the build server that is a fault.
     fn start(n: usize) -> Option<Relays> {
+        Relays::start_on(n, |_| {})
+    }
+
+    /// `prepare`: puts something into a relay's data folder before it starts.
+    fn start_on(n: usize, prepare: impl Fn(&Path)) -> Option<Relays> {
         let Some(bin) = std::env::var_os("TETHER_API") else {
             assert!(std::env::var_os("CI").is_none(), "TETHER_API is not set");
             eprintln!("NOT TESTED: set TETHER_API to a tether-api program");
@@ -101,6 +106,7 @@ impl Relays {
         let admin = generate_key();
         let one = || {
             let dir = new_dir("relay");
+            prepare(&dir);
             let mut c = Command::new(&bin);
             c.args(["--data", dir.to_str().unwrap(), "--listen", "127.0.0.1:0"]).env("ADMIN_PUB_KEY", key_to_b64(&admin.verifying_key())).env("RELAY_HOST", "127.0.0.1");
             running(c, dir)
@@ -420,7 +426,7 @@ fn two_people_work_side_by_side() {
     let ticket = || ("admin", json!({"method": "POST", "path": TICKET, "body": {"note": "n"}}));
     let propose = |kind: &'static str| ("proposal_put", json!({"kind": kind, "doc": if kind == "policy" { doc[0].clone() } else { json!({"channel": "stable", "version": "1.0.0", "files": [{"name": "Tether.exe", "sha256": "a".repeat(64)}]}) }, "note": "", "base": ""}));
     for (role, may, may_not) in [
-        (Auditor, vec![("devices_all", json!({})), ("audit_all", json!({"since": 0, "limit": 10})), ("policy_history", json!({}))], vec![ticket(), propose("policy"), ("team_load", json!({}))]),
+        (Auditor, vec![("devices_all", json!({})), ("audit_all", json!({"since": 0, "limit": 10})), ("session_report", json!({"since": 0, "until": now()})), ("policy_history", json!({}))], vec![ticket(), propose("policy"), ("team_load", json!({}))]),
         (Operator, vec![ticket(), ("diag_list", json!({"archived": false}))], vec![propose("policy"), propose("release")]),
         (Publisher, vec![propose("release"), ("proposals_list", json!({"kind": "release"}))], vec![ticket(), propose("policy")]),
         (PolicyEditor, vec![propose("policy"), ("team_load", json!({}))], vec![ticket(), propose("release")]),
@@ -616,6 +622,93 @@ fn a_full_log_refuses_changes_and_not_reading() {
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Another service"));
 }
 
+/// The monthly report through the service: more records than one answer of a relay holds, and a note
+/// a technician posted; every role may read it.
+#[test]
+fn the_monthly_report_is_complete() {
+    let Some(mut relays) = Relays::start(2) else { return };
+    let (day, sessions) = ((now() / 86_400 - 1) * 86_400, 4_000);
+    let mut log = String::new();
+    for i in 0..sessions {
+        let who = [("connect", "0".to_owned(), ""), ("login", (u64::MAX - i).to_string(), r#","peer_id":"987654321","peer_name":"Anna Berger","conn_type":"remote""#), ("disconnect", (u64::MAX - i).to_string(), "")];
+        for (n, (action, session, more)) in who.into_iter().enumerate() {
+            log += &format!("{{\"ts\":{},\"kind\":\"conn\",\"action\":\"{action}\",\"id\":\"123456789\",\"uuid\":\"dXVpZC1vZi1hLWNvbXB1dGVyLTEyMzQ1Njc4OQ==\",\"conn_id\":{i},\"session_id\":\"{session}\"{more},\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-{n}\",\"src\":\"192.0.2.1\"}}\n", day + i * 86_400 / sessions + n as u64);
+        }
+    }
+    let name = String::from_utf8(Command::new("date").args(["-u", "-d", &format!("@{day}"), "+%F"]).output().unwrap().stdout).unwrap();
+    std::fs::create_dir_all(relays.all[0].dir.join("audit")).unwrap();
+    std::fs::write(relays.all[0].dir.join(format!("audit/{}.jsonl", name.trim())), log).unwrap();
+
+    let s = Service::start(&relays, &[], |_| {});
+    let mut flo = Person::enrol(&s, "flo", "192.0.2.6");
+    let tech = generate_key();
+    relays.publish(&[("Flo", &flo.key, &[ManageRole::Auditor]), ("Anna Berger", &key_to_b64(&tech.verifying_key()), &[])]);
+    let (addr, path) = (&relays.all[1].addr, "/api/team/session-note");
+    let body = json!({"tether_id": "123456789", "session": u64::MAX.to_string(), "reference": "INC-1", "text": "ä".repeat(500)}).to_string();
+    let sig = reqauth::sign_request_for_kid(&tech, &format!("http://{addr}"), "POST", path, body.as_bytes(), now());
+    let r = http(addr, "POST", path, &[("Host", "t"), (reqauth::HEADER, &sig)], body.as_bytes());
+    assert_eq!(r.status, 204, "{}", String::from_utf8_lossy(&r.body));
+
+    let f = flo.open(&s);
+    let out = f.ok("session_report", json!({"since": day, "until": now()}));
+    let read = |n: usize| out["relays"][n]["records"].as_str().unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["nonce"].to_string()).collect::<BTreeSet<_>>().len();
+    assert_eq!((read(0), read(1)), (sessions as usize * 2, 0));
+    let expected: Vec<Value> = relays.urls().iter().map(|u| json!([u, []])).collect();
+    assert_eq!(out["relays"].as_array().unwrap().iter().map(|r| json!([r["server"], r["gaps"]])).collect::<Vec<_>>(), expected);
+    let notes = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "lines": true}, "deep": true}));
+    let of = notes["relays"].as_array().unwrap();
+    let note: Value = serde_json::from_str(of[1]["records"].as_str().unwrap()).unwrap();
+    assert_eq!((&of[0]["records"], &note["actor"]["name"], &note["detail"]["session"]), (&json!(""), &json!("Anna Berger"), &json!(u64::MAX.to_string())));
+    assert!(of.iter().all(|r| r["ok"] == true && r["cut"] == false && r["more"] == false && r["warnings"] == json!([])), "{of:?}");
+    s.logged(|r| r["event"] == "session-audit-read" && r["actor"]["upn"] == "flo");
+    // A relay that no longer keeps the beginning says so.
+    let old = f.ok("session_report", json!({"since": day - 200 * 86_400, "until": now()}));
+    assert!(old["relays"].as_array().unwrap().iter().all(|r| r["gaps"].to_string().contains("no longer keeps")), "{}", old["relays"][0]["gaps"]);
+}
+
+/// Three relays with more session records and more notes than fit: each gives its newest up to its
+/// share, the answers stay below what the front takes from a worker, and the worker has the memory.
+#[test]
+fn a_full_report_fits_into_a_worker() {
+    use sha2::Digest;
+    let day = (now() / 86_400 - 1) * 86_400;
+    let (logins, notes) = (14_000u64, 4_000u64);
+    let (mut log, mut team, mut prev) = (String::new(), String::new(), "0".repeat(64));
+    for i in 0..logins {
+        let ts = day + i * 80_000 / logins;
+        let of = format!("\"id\":\"123456789\",\"uuid\":\"dXVpZC1vZi1hLWNvbXB1dGVyLTEyMzQ1Njc4OQ==\",\"conn_id\":{i},\"session_id\":\"{}\"", u64::MAX - i);
+        log += &format!("{{\"ts\":{ts},\"kind\":\"conn\",\"action\":\"login\",{of},\"peer_id\":\"987654321\",\"peer_name\":\"{}\",\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-1\"}}\n", "x".repeat(128));
+        log += &format!("{{\"ts\":{ts},\"kind\":\"conn\",\"action\":\"disconnect\",{of},\"nonce\":\"3f0c3c1e-0000-4000-8000-{i:010}-2\"}}\n");
+    }
+    for i in 0..notes {
+        let line = json!({"ts": day + i * 80_000 / notes, "event": "session-note", "actor": {"key_fingerprint": "ab", "name": "Anna"}, "target": {"tether_id": "123456789"}, "detail": {"session": i.to_string(), "text": "\u{1F600}".repeat(500)}, "result": 204, "prev": prev}).to_string();
+        prev = sha2::Sha256::digest(line.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        team += &(line + "\n");
+    }
+    let name = String::from_utf8(Command::new("date").args(["-u", "-d", &format!("@{day}"), "+%F"]).output().unwrap().stdout).unwrap();
+    let Some(mut relays) = Relays::start_on(3, |dir| {
+        for (folder, text) in [("audit", &log), ("team-audit", &team)] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join(format!("{}.jsonl", name.trim())), text).unwrap();
+        }
+    }) else { return };
+    let s = Service::start(&relays, &[], |_| {});
+    let mut flo = Person::enrol(&s, "flo", "192.0.2.6");
+    relays.publish(&[("Flo", &flo.key, &[ManageRole::Auditor])]);
+    let f = flo.open(&s);
+    let sizes = |out: &Value| out["relays"].as_array().unwrap().iter().filter_map(|r| r["records"].as_str()).filter(|r| !r.is_empty()).map(|r| json!(r).to_string().len()).collect::<Vec<_>>();
+    let share = 8 << 20;
+    let full = |sizes: Vec<usize>| assert!(sizes.len() == 3 && sizes.iter().all(|n| *n <= share + 2 && *n > share - 4096), "{sizes:?}");
+    for _ in 0..2 {
+        let out = f.ok("session_report", json!({"since": day, "until": now()}));
+        full(sizes(&out));
+        assert!(out["relays"].as_array().unwrap().iter().all(|r| r["gaps"].to_string().contains("the oldest are missing")), "{}", out["relays"][0]["gaps"]);
+        let out = f.ok("team_activity", json!({"filter": {"since": day, "event": "session-note", "lines": true}, "deep": true}));
+        full(sizes(&out));
+        assert!(out["relays"].as_array().unwrap().iter().all(|r| r["more"] == true && r["missing"] == json!([])), "{:?}", out["relays"][0]["missing"]);
+    }
+}
+
 /// One person cannot push older days out of the log, and neither can wrong passwords.
 #[test]
 fn nobody_floods_the_log() {
@@ -787,18 +880,20 @@ fn sessions_and_heads_keep_their_times() {
         assert_eq!((&r["ended"], &b.me()["why"]), (&json!(true), &r["error"]));
         (t.elapsed().as_secs(), r["error"].as_str().unwrap().to_owned())
     };
-    let begun = Instant::now();
+    // The service goes by the time of day, which a virtual machine sets forward by up to three seconds now and then.
+    let begun = now();
     let b = ben.open(&s);
     assert_eq!(b.me()["idle_s"], 6);
     let bens = s.workers();
 
     // A page that only asks, and one somebody uses.
-    let a = anna.open(&s);
-    let (after, why) = over(&a, &|| {
+    let (a, t) = (anna.open(&s), now());
+    let (_, why) = over(&a, &|| {
         call(&a, "0");
         assert_eq!(call(&b, "1").status, 200);
     });
-    assert!((5..=8).contains(&after) && why.contains("15 minutes without use"), "{after} s: {why}");
+    let after = now() - t;
+    assert!((5..=11).contains(&after) && why.contains("15 minutes without use"), "{after} s: {why}");
     let t = Instant::now();
     while s.workers() != bens {
         assert!(t.elapsed() < Duration::from_secs(5), "the worker of an ended session goes on");
@@ -818,19 +913,21 @@ fn sessions_and_heads_keep_their_times() {
         files(&relays.all[0].dir.join("team-audit"), &mut f);
         f.iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|t| t.matches("\"service-log\"").count()).sum::<usize>()
     };
-    std::thread::sleep(Duration::from_secs(2));
+    for _ in 0..4 {
+        call(&b, "1");
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let (before, t) = (heads(), Instant::now());
     while heads() == before {
         assert!(t.elapsed() < Duration::from_secs(8), "no head");
         let r = call(&b, "1");
-        assert_eq!(r.status, 200, "{:?}: {}", begun.elapsed(), String::from_utf8_lossy(&r.body));
+        assert_eq!(r.status, 200, "{} s: {}", now() - begun, String::from_utf8_lossy(&r.body));
         std::thread::sleep(Duration::from_millis(500));
     }
 
     let (_, why) = over(&b, &|| drop(call(&b, "1")));
-    let after = begun.elapsed().as_secs();
-    // The service goes by the time of day, which a virtual machine sets right now and then.
-    assert!((37..=44).contains(&after) && why.contains("at most 10 hours"), "{after} s: {why}");
+    let after = now() - begun;
+    assert!((39..=45).contains(&after) && why.contains("at most 10 hours"), "{after} s: {why}");
 
     // No relay answers: it goes on for a while, then nobody confirms the person any longer.
     relays.publish(&team(4));

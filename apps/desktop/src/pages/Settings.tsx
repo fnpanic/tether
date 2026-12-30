@@ -10,6 +10,7 @@ import { updateApi, updateLine, type UpdateStatus } from "../components/UpdateCa
 import { getThemePref, setThemePref, type ThemePref } from "../lib/theme";
 import { Button, Fingerprint, IconButton, isMac, Modal, SELECTED, Segmented, TextField, Toggle, useToast } from "../components/ui";
 import { useMode } from "../lib/mode";
+import type { Identity } from "../lib/hosts/store";
 import { setEnabled, useInvites } from "../lib/invite";
 import { passwordStrength } from "../lib/security";
 import { recordingsApi, retentionText, uploadText, type RecordingsState } from "../lib/recordings";
@@ -121,6 +122,7 @@ function Security({ status }: { status: Status | null }) {
       {!isMac && <BoolOption k="enable-block-input" f="permission.block-input" title={t("set.block")} desc={t("set.block.hint")} />}
       <InvitationLinks />
       <OwnFingerprint />
+      <OwnArea />
       <HealthAgentLine />
     </>
   );
@@ -155,6 +157,24 @@ function OwnFingerprint() {
   return (
     <Row title={t("set.fingerprint")} desc={t("set.fingerprint.hint")}>
       <div className="text-footnote">{v ? <Fingerprint v={v} /> : v === "" && <span className="text-muted">{t("set.fingerprint.none")}</span>}</div>
+    </Row>
+  );
+}
+
+/** Where the organisation's access list lets this app connect to. Nothing without such a list. */
+function OwnArea() {
+  const [v, setV] = useState<Identity | null>(null);
+  useEffect(() => {
+    invoke<Identity>("team_identity").then(setV, () => {});
+  }, []);
+  if (!v?.access) return null;
+  const { org, scope } = v.access;
+  const where = !scope ? t("set.area.unlisted", { fp: v.fingerprint }) : scope.includes("*") ? t("set.area.all") : scope.length ? t("set.area.groups", { groups: scope.join(", ") }) : t("set.area.none");
+  return (
+    <Row title={t("set.area")} desc={t("set.area.hint", { org })}>
+      <div data-testid="own-area" className={`max-w-[280px] break-words text-right text-footnote ${scope?.length ? "" : "text-warn"}`}>
+        {where}
+      </div>
     </Row>
   );
 }

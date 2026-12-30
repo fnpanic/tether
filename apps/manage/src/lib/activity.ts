@@ -1,5 +1,6 @@
 // Team activity (design 12.5): records of the relays' team audit logs as the page shows and
 // exports them. activity.test.ts.
+import { defuse } from "./sessions.ts";
 
 // Control, format (bidi overrides, zero-width) and line/paragraph separator characters, as the
 // desktop's HIDDEN (apps/desktop/src/lib/hosts/sbom.ts): text from a relay or another person could
@@ -25,10 +26,16 @@ export interface RelayState {
   error?: string;
   head?: string;
   more?: boolean;
+  /** The log begins after the first day asked for: older days were removed. */
+  cut?: boolean;
   broken?: boolean;
   /** The chain check since this PC's stored head (activity.rs): first, ok, partly, undecided, broken. */
   chain?: string;
   warnings: string[];
+  /** The warnings that can mean records missing from the period asked for. */
+  missing?: string[];
+  /** With `lines`: its records, one JSON text per line, oldest first. */
+  records?: string | null;
   /** Said without an alarm. */
   note?: string | null;
 }
@@ -43,7 +50,7 @@ export const detailText = (r: ActivityRecord) => visible(r.detail == null ? "" :
 /** A refused request (403 and the like) or a sign-in refused. */
 export const refused = (r: ActivityRecord) => (r.result != null && r.result >= 400) || r.event === "sign-in-refused" || r.event === "admin-refused";
 
-const cell = (s: string) => (/[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s);
+const cell = (s: string) => (/[",;\n\r]/.test(s) || defuse(s) !== s ? `"${defuse(s).replace(/"/g, '""')}"` : s);
 
 /** CSV of the records (one line each, header first); cells that a spreadsheet would run are quoted. */
 export function activityCsv(rs: ActivityRecord[]): string {

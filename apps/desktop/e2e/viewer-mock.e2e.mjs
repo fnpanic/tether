@@ -29,6 +29,9 @@ async function until(fn, timeout = 10000, every = 50) {
   return false;
 }
 
+/** The mock's answers to a start (the last after 900 ms) came: by the page's own clock, a busy page is late. */
+const mocked = (p) => p.evaluate(() => new Promise((r) => setTimeout(r, 1000)));
+
 /** The picture follows the monitor of each connection's peer_info; after a reconnect, the one watched before. */
 async function monitors(browser, name) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -53,7 +56,7 @@ async function monitors(browser, name) {
     return until(async () => (await calls("session_frame_drawn")).length > before, 1000);
   };
   await until(async () => (await calls("session_start")).length > 0);
-  await sleep(1000); // the mock's peer_info (600 ms) and picture (700 ms, for display 0) went by
+  await mocked(p); // the mock's peer_info (600 ms) and picture (700 ms, for display 0) went by
   check(`[${name}] first login on display 1: its picture is drawn`, await draws(1));
   check(`[${name}] first login: no monitor switch asked for`, (await calls("session_switch_display")).length === 0);
   await connect(0);
@@ -62,6 +65,205 @@ async function monitors(browser, name) {
   await connect(0, 1);
   sw = await calls("session_switch_display");
   check(`[${name}] reconnect with that monitor gone: the main one is shown`, sw.length === 1 && (await draws(0)), JSON.stringify(sw));
+  await p.close();
+}
+
+/** Another monitor in a second window: what the first window asks for and tells, and the second window by itself. */
+async function twoWindows(browser, name) {
+  const tag = (s) => `[${name}] two monitors: ${s}`;
+  const start = async (address) => {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    await p.goto(`http://localhost:${PORT}/${address}`, { timeout: 120000 });
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const clear = () => p.evaluate(() => window.__mockCalls.splice(0, window.__mockCalls.length, ...window.__mockCalls.filter((c) => /session(_second)?_start/.test(c.cmd))));
+    const emit = (event, payload) => p.evaluate(async ([event, payload]) => (await import("/src/lib/mock.ts")).emit("session", event, payload), [event, payload]);
+    return { p, calls, clear, emit };
+  };
+  const MONITORS = [{ x: 0, y: 0, width: 2560, height: 1440 }, { x: 2560, y: 0, width: 1920, height: 1080 }];
+  const asked = async (calls) => (await calls("session_switch_display")).map((c) => c.display).join();
+
+  // ---- the first window
+  let { p, calls, clear, emit } = await start("#/session/mock?peer=184392571");
+  const login = (count = 2) => emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS.slice(0, count), current_display: 0 });
+  const told = async (what) => (await calls("tell_second")).filter((c) => c.name === what).map((c) => c.payload);
+  const show = p.getByRole("button", { name: "Show display 2 in a second window" });
+  const close = p.getByRole("button", { name: "Close the second window" });
+  await until(async () => (await calls("session_frame_drawn")).length > 0);
+  await p.getByRole("button", { name: "Pin toolbar" }).click();
+  await login(1);
+  await sleep(200);
+  check(tag("no button with one monitor"), !(await show.count()));
+  await login();
+  check(tag("a button with two"), await until(() => show.isVisible(), 2000));
+  for (const id of ["1", "2"]) await emit("cursor_data", { id, hotx: 0, hoty: 0, width: 1, height: 1, png: "" });
+  await emit("cursor_id", { id: "1" });
+  await clear();
+  await show.click();
+  await until(() => close.isVisible(), 2000);
+  await sleep(200);
+  check(tag("opened: the host is asked once, with the monitor of the first window"), (await calls("session_second_open"))[0]?.display === 1 && (await asked(calls)) === "0", await asked(calls));
+  const m = (await told("main")).at(-1);
+  check(tag("the second window hears what it needs"), m?.live === true && m.name === "Design-Studio" && m.displays.length === 2 && m.display === 0 && m.viewOnly === false, JSON.stringify(m));
+  check(tag("and the pointer's shapes, the present one last"), (await told("cursor_data")).map((c) => c.id).join() === "2,1", JSON.stringify(await told("cursor_data")));
+  await clear();
+  await p.getByRole("button", { name: "Display 2: bring the second window to the front" }).click();
+  await sleep(200);
+  check(tag("its number brings it to the front and switches nothing"), (await calls("session_second_open"))[0]?.display === 1 && (await p.getByRole("button", { name: "Display 1", exact: true }).getAttribute("aria-pressed")) === "true");
+
+  await clear();
+  await emit("record_status", { start: true });
+  await sleep(100);
+  check(tag("a recording asks for a key frame of both"), (await calls("session_refresh")).map((c) => c.display).join() === "0,1", JSON.stringify(await calls("session_refresh")));
+  await emit("record_status", { start: false });
+
+  await clear();
+  await emit("msgbox", { type: "error", title: "Connection Error", text: "Timeout", retry: false });
+  check(tag("connection lost: the second window hears it"), await until(async () => (await told("main")).at(-1)?.live === false, 1000));
+  check(tag("nothing is asked for meanwhile"), (await asked(calls)) === "");
+  await login();
+  await sleep(300);
+  check(tag("reconnected: both are asked for again, once"), (await asked(calls)) === "0" && (await told("main")).at(-1)?.live === true, await asked(calls));
+
+  // Another resolution of the second monitor goes to its window only (second.rs, tested there). One monitor less:
+  await clear();
+  await emit("displays", { displays: MONITORS.slice(0, 1) });
+  check(tag("its monitor is gone: the second window closes, the first goes on"), (await until(async () => (await asked(calls)) === "0", 1000)) && (await calls("session_second_close")).length === 1 && !(await show.count()), await asked(calls));
+  await emit("displays", { displays: MONITORS });
+  await show.click();
+  await until(() => close.isVisible(), 2000);
+  await clear();
+  await close.click();
+  check(tag("closed with the button: the host is asked for one monitor"), (await until(() => show.isVisible(), 1000)) && (await until(async () => (await asked(calls)) === "0", 1000)), await asked(calls));
+  await p.close();
+
+  // ---- not before the Windows session is settled
+  ({ p, calls, clear, emit } = await start("?wts=1#/session/mock?peer=184392571"));
+  const other = p.getByRole("dialog").getByRole("button", { name: /anna/ });
+  await until(() => other.isVisible());
+  await emit("second", { display: 1 });
+  await sleep(300);
+  check(tag("not before the choice of a Windows session"), (await asked(calls)) === "");
+  await other.click();
+  await until(async () => (await asked(calls)) !== "", 2000);
+  await sleep(200);
+  const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|switch_display/.test(c)).join());
+  check(tag("but after it"), order === "session_select_windows_session,session_switch_display", order);
+  await p.close();
+
+  // ---- the first window's own monitor is unplugged
+  ({ p, calls, clear, emit } = await start("#/session/mock?peer=184392571"));
+  await until(async () => (await calls("session_frame_drawn")).length > 0);
+  await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS, current_display: 0 });
+  await p.getByRole("button", { name: "Pin toolbar" }).click();
+  await p.getByRole("button", { name: "Display 2", exact: true }).click();
+  await until(async () => (await asked(calls)) === "1", 2000);
+  await clear();
+  await emit("displays", { displays: MONITORS });
+  await emit("displays", { displays: MONITORS.slice(0, 1) });
+  await sleep(300);
+  check(tag("the first window's monitor is gone: it shows the one that is left"), (await asked(calls)) === "0", await asked(calls));
+  await p.close();
+
+  // ---- the toolbar still fits narrow windows, in the longer language
+  // Also at the widths where it gives something up. A view-only session has a label more.
+  const LAYOUTS = [["", 2], ["&view_only=1", 2], ["&view_only=1", 3], ["&view_only=1", 4]];
+  for (const [view, monitors] of LAYOUTS) {
+    ({ p, calls, emit } = await start(`#/session/mock?peer=184392571&lang=de${view}`));
+    await until(async () => (await calls("session_frame_drawn")).length > 0);
+    await p.setViewportSize({ width: 640, height: 400 });
+    await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: Array.from({ length: monitors }, () => MONITORS[1]), current_display: 0, can_block_input: true, can_terminal: true });
+    await p.getByRole("button", { name: "Bildschirm 2 in einem zweiten Fenster zeigen" }).waitFor();
+    for (const width of [640, 700, 800, 900, 980, 1060, 1140]) {
+      await p.setViewportSize({ width, height: 400 });
+      // The box stops at the window's edge, so what is in it is measured: no button outside, no label squeezed into two lines.
+      const bar = await p.getByTestId("toolbar").evaluate((el) => {
+        const all = [...el.querySelectorAll("button, span")].map((x) => x.getBoundingClientRect()).filter((r) => r.width);
+        return { left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), lines: [...el.querySelectorAll("span")].filter((x) => x.children.length === 0 && x.textContent && x.getClientRects().length && x.offsetHeight > 24).map((x) => x.textContent) };
+      });
+      check(tag(`${monitors} monitors${view ? ", view only" : ""}: the toolbar fits a window of ${width}`), bar.left >= 0 && bar.right <= width && !bar.lines.length, JSON.stringify(bar));
+    }
+    // One monitor and no terminal: nothing new in the toolbar, so nothing gives way for it.
+    await emit("peer_info", { hostname: "Design-Studio", platform: "Windows", displays: MONITORS.slice(0, 1), current_display: 0 });
+    await p.setViewportSize({ width: 900, height: 400 });
+    check(tag("one monitor: a window of 900 shows the computer's name"), await until(() => p.getByTestId("toolbar").getByText("Design-Studio").isVisible(), 2000));
+    await p.close();
+  }
+
+  // ---- the second window
+  ({ p, calls, clear, emit } = await start("?monitors=3#/session/mock/2"));
+  const canvas = p.locator("canvas");
+  const visible = () => canvas.evaluate((c) => getComputedStyle(c).opacity === "1");
+  const wait = p.getByText("No picture at the moment. The first window of this session says why.");
+  const frame = (display) =>
+    p.evaluate((display) => {
+      const buf = new ArrayBuffer(16 + 32 * 18 * 4);
+      const v = new DataView(buf);
+      v.setUint8(0, 1); // PKT_RGBA
+      v.setUint8(3, display);
+      v.setUint32(4, 32, true);
+      v.setUint32(8, 18, true);
+      window.__mockCalls.find((c) => c.cmd === "session_second_start").args.video.onmessage(buf);
+    }, display);
+  /** A click in the middle of the picture: where it goes on the remote desktop. */
+  const click = async () => {
+    await clear();
+    const b = await canvas.boundingBox();
+    await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await sleep(100);
+    const [down] = (await calls("session_mouse")).filter((c) => (c.mask & 7) === 1);
+    return down ? `${down.x},${down.y}` : "";
+  };
+  check(tag("the second window shows its picture"), (await until(visible)) && (await calls("session_start")).length === 0);
+  check(tag("drawn is said for its monitor"), (await calls("session_frame_drawn")).every((c) => c.display === 1));
+  check(tag("its title names the computer and the monitor"), await until(() => p.getByText("Design-Studio · Display 2").isVisible(), 1000));
+  let at = await click();
+  check(tag("a click lands on the second monitor"), at === "3520,540", at);
+  await p.keyboard.press("a");
+  check(tag("keys go to the session"), (await calls("session_key")).filter((c) => c.code === "KeyA").length === 2);
+  await emit("switch_display", { display: 1, x: 2560, y: 0, width: 1280, height: 720 });
+  await emit("main", { ...m, displays: [...MONITORS, { x: -1280, y: 0, width: 1280, height: 720 }], display: 0, pointer: true });
+  const fits = await until(async () => (at = await click()) === "3200,360", 3000);
+  check(tag("another resolution of that monitor: clicks still fit"), fits, at);
+  await p.keyboard.press("Control+Alt+Home");
+  check(tag("Ctrl+Alt+Home asks for the first window's toolbar"), (await calls("session_local_escape")).length === 1 && !(await calls("session_key")).some((c) => c.code === "Home"));
+  await clear();
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  check(tag("in front, it says that the keys are the host's"), (await calls("session_keyboard")).at(-1)?.pause === false);
+
+  await emit("main", { ...m, live: false });
+  check(tag("while the first window has no connection it is dark and says so"), (await until(() => wait.isVisible(), 1000)) && (await until(async () => !(await visible()), 1000)));
+  await clear();
+  await p.mouse.click(640, 400);
+  await p.keyboard.press("b");
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  check(tag("and takes no input"), !(await calls("session_mouse")).length && !(await calls("session_key")).length && (await calls("session_keyboard")).at(-1)?.pause === true);
+  await emit("main", m);
+  await sleep(200);
+  check(tag("connected again: not the old picture"), !(await visible()) && !(await wait.isVisible()));
+  await frame(0);
+  await sleep(100);
+  check(tag("nor one of another monitor"), !(await visible()));
+  await frame(1);
+  check(tag("but the next one"), await until(visible, 1000));
+
+  await emit("main", { ...m, displays: [...MONITORS, { x: -1280, y: 0, width: 1280, height: 720 }] });
+  await clear();
+  await p.getByRole("button", { name: "Display 1: shown in the first window" }).click();
+  await p.getByRole("button", { name: "Display 3", exact: true }).click();
+  check(tag("three monitors: the first window's number brings that to the front, a free one is shown here"), (await calls("session_focus_window")).length === 1 && (await calls("session_second_open"))[0]?.display === 2);
+  await frame(2);
+  const left = await until(async () => (at = await click()) === "-640,360", 3000);
+  check(tag("a monitor left of the main one: negative coordinates"), left, at);
+
+  await emit("main", { ...m, viewOnly: true });
+  await sleep(100);
+  check(tag("view only: no click"), (await click()) === "");
+  await p.setViewportSize({ width: 640, height: 400 });
+  await emit("main", { ...m, name: "A computer with quite a long name of its own", displays: [...MONITORS, ...MONITORS] });
+  await sleep(100);
+  const full = await p.getByRole("button", { name: "Full screen" }).boundingBox();
+  check(tag("its title bar fits a window of 640"), full.x + full.width <= 640 && (await p.evaluate(() => document.documentElement.scrollWidth)) <= 640, JSON.stringify(full));
   await p.close();
 }
 
@@ -74,7 +276,7 @@ async function twoFactor(browser, name) {
     const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
     const ask = (title) => p.evaluate(async (title) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "input-2fa", title, text: "", retry: false }), title);
     await until(async () => (await calls("session_start")).length > 0);
-    await sleep(1000); // the mock's own login
+    await mocked(p); // the mock's own login
     await ask("2FA Required");
     const field = p.getByLabel("Enter the 6-digit code for this device from the authenticator app");
     await until(() => field.isVisible(), 3000);
@@ -111,6 +313,48 @@ async function twoFactor(browser, name) {
     await until(async () => (await again.inputValue().catch(() => "")) === "", 1000);
     await sleep(300);
     check(`[${name}] two-factor authentication, ${conn}: an answer before the command returns is not lost`, (await again.isVisible()) && (await again.inputValue()) === "");
+    await p.close();
+  }
+}
+
+/** Another key answered under the ID of a known computer: only the line it shows itself goes on. */
+async function changedKey(browser, name) {
+  for (const conn of ["default", "file-transfer"]) {
+    const tag = (s) => `[${name}] changed key, ${conn}: ${s}`;
+    const p = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await p.addInitScript(() => (window.__mockCalls = []));
+    await p.goto(`http://localhost:${PORT}/#/session/mock?peer=184392571&conn=${conn}`, { timeout: 120000 });
+    const calls = (cmd) => p.evaluate((cmd) => window.__mockCalls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+    const box = (o) => p.evaluate(async (o) => (await import("/src/lib/mock.ts")).emit("session", "msgbox", { type: "error", retry: false, ...o }), o);
+    const stop = () => p.evaluate(async () => (await import("/src/lib/mock.ts")).emit("session", "key_changed", null));
+    await until(async () => (await calls("session_start")).length > 0);
+    await mocked(p); // the mock's own login
+    // Any computer that answers can send these words, also after it was given a password: no form for them.
+    const { title, text } = await p.evaluate(async () => {
+      const { TEXTS } = await import("/src/lib/lang.ts");
+      return { title: TEXTS["key.title"].en, text: TEXTS["key.changed"].en };
+    });
+    await box({ title, text });
+    await sleep(300);
+    check(tag("a message with the same words from the computer does not open the form"), !(await p.getByLabel("First line of the fingerprint (16 characters)").count()));
+    // The connection drops, the next attempt meets the other key: the series ends.
+    for (let i = 0; i < 3; i++) await box({ title: "Connection Error", text: "Timeout", retry: true });
+    await stop();
+    const field = p.getByLabel("First line of the fingerprint (16 characters)");
+    const go = p.getByRole("button", { name: "Check and connect" });
+    const before = (await calls("session_reconnect")).length;
+    check(tag("the window asks for the fingerprint"), await until(() => field.isVisible(), 3000));
+    await sleep(1200);
+    check(tag("a running reconnect series ends"), (await calls("session_reconnect")).length === before && (await field.isVisible()));
+    check(tag('no "Try again", no received fingerprint'), !(await p.getByRole("button", { name: /Try again|Reconnect/ }).count()) && !/([0-9a-f]{4} ){3}/.test(await p.evaluate(() => document.body.innerText)));
+    await field.fill("0f1e 2d3c 4b5a");
+    check(tag("less than a line cannot be sent"), await go.isDisabled());
+    await field.fill("0000 0000 0000 0000");
+    await field.press("Enter");
+    check(tag("a wrong line is refused"), (await until(() => p.getByText("This does not match the computer that answered.").isVisible(), 2000)) && (await calls("session_reconnect")).length === before);
+    await field.fill("0f1e 2d3c 4b5a 6978");
+    await field.press("Enter");
+    check(tag("the right line connects again"), (await until(async () => (await calls("session_reconnect")).length === before + 1, 2000)) && !(await field.isVisible()));
     await p.close();
   }
 }
@@ -200,8 +444,11 @@ async function windowsSessions(browser, name) {
       await sleep(200);
       check(tag("no monitor switch before the choice, a first picture does not answer it"), (await calls("session_switch_display")).length === 0 && (await dialog.isVisible()));
       await current.click();
-      const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|switch_display/.test(c)).slice(-2).join());
-      check(tag("the monitor switch follows the choice"), order === "session_select_windows_session,session_switch_display", order);
+      await until(async () => (await calls("session_switch_display")).length > 0, 2000);
+      await sleep(100);
+      // The host ignores everything else before the choice, and calls can overtake each other.
+      const order = await p.evaluate(() => window.__mockCalls.map((c) => c.cmd).filter((c) => /select_windows|windows_session_sent|switch_display/.test(c)).slice(-3).join());
+      check(tag("the monitor switch waits until the choice was sent"), order === "session_select_windows_session,windows_session_sent,session_switch_display", order);
 
       // Local keyboard mode stays through a reconnect.
       await p.locator("canvas").focus();
@@ -725,8 +972,10 @@ const ready = new Promise((ok) => vite.stdout.on("data", (d) => String(d).includ
 async function run(name) {
   const browser = await { chromium, webkit }[name].launch();
   await monitors(browser, name);
+  await twoWindows(browser, name);
   await windowsSessions(browser, name);
   await twoFactor(browser, name);
+  await changedKey(browser, name);
   await recordingAndTyping(browser, name);
   await sessionOptions(browser, name);
   await inputAndErrors(browser, name);
@@ -739,7 +988,7 @@ async function run(name) {
   const bar = p.getByRole("button", { name: "Disconnect" });
   const mouse = async () => p.evaluate(() => window.__mockCalls.filter((c) => c.cmd === "session_mouse").map((c) => c.args));
   const clear = () => p.evaluate(() => (window.__mockCalls.length = 0));
-  /** Where a page point lands on the remote display (same formula as Session.tsx toRemote). */
+  /** Where a page point lands on the remote display (same formula as components/picture.tsx toRemote). */
   const remote = (x, y) =>
     p.evaluate(([x, y, d]) => {
       const r = document.querySelector("canvas").getBoundingClientRect();

@@ -9,7 +9,7 @@ It runs the same RustDesk core as the technician app (`vendor/rustdesk`, Tauri b
 `src/tauri_ui`) with a different, minimal UI. It only receives sessions
 (`HARD_SETTINGS["conn-type"]="incoming"`, `disable-installation=Y`) and never connects out.
 It refuses a camera view and a remote terminal (`enable-camera` and `enable-terminal` forced to
-`N` in `security.rs`, as in the technician app).
+`N` in `security.rs`), also when a policy allows terminals and the technician has the right.
 
 ## How customers use it
 
@@ -24,7 +24,9 @@ It refuses a camera view and a remote terminal (`enable-camera` and `enable-term
    key, in the form the technician sees it under Statistics in the session toolbar.
 3. When the technician connects, an incoming-request card appears: who is connecting and which
    permissions they get (toggles; locked ones are greyed out by policy; audio is off by default).
-   The card names the ID, says that the name is chosen by the other side and is not verified, and
+   The card names the ID, says that the name is chosen by the other side and is not verified (from 1.0, for
+   somebody on the [access list](management.md#who-may-connect-to-which-computer): "Verified: name, organisation",
+   and whether this computer is outside their area), and
    says what is asked for (see and control this screen, transfer files, the camera, a command
    line, or the network through this computer). **Accept** or **Decline**; Accept is never
    pre-selected, so a key typed as the card appears accepts nothing. A request that arrives during
@@ -126,7 +128,7 @@ pipe names carry the user's SID (`\\.\pipe\Tether-QS-<SID>\query…`; `IPC_SCOPE
 `apps/quick/src-tauri/src/instance.rs`); the elevated helper runs as SYSTEM and is told the SID with
 `--ipc-scope=`.
 
-Networking is the technician app's 443-only policy (copied `netpolicy.rs`): WebSocket/TLS to the
+Networking is the technician app's 443-only policy (the same file, `netpolicy.rs`): WebSocket/TLS to the
 relay, plus the direct paths beside it (LAN, WebRTC with STUN/TURN on UDP 21116) when no proxy is
 in use and policy `network.direct` allows them ([corporate-networks.md](corporate-networks.md)); system proxy (env, WinHTTP static/PAC/WPAD; Mac: static/PAC; [sign-in](corporate-networks.md#proxies-that-want-a-sign-in)) detected and refreshed every
 minute. Policy, heartbeat, update, custom app and diagnostics requests take the technician app's routes
@@ -175,6 +177,8 @@ second user's TetherQS found the first one's pipe and closed.
   starts first keeps it and the other moves to an own ID, with the log line above. When that happens in
   the restart after an update or for admin access, a message also tells the customer the new ID. Update every
   user's copy: a TetherQS 0.7.0 or older that is running is not seen by this check.
+- Started twice at once, the second start waits until the first one has its window, so the one that stays is the one that
+  holds the ID (`tools/vm/vm-double-start.ps1` checks it).
 - One TetherQS per user: a second start in the same Windows session shows the open window. In
   another session of the same user a message says that it already runs there.
 - macOS: two users of one Mac still get the same ID, so only one of them should run TetherQS at a time.

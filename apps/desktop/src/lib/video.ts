@@ -96,6 +96,9 @@ export const PACE_SETTLE_MS = 2000;
 /** Behind again this soon after a change of rate: no hiccup, the decoder is that slow. */
 export const PACE_REPEAT_MS = 10_000;
 
+/** Seconds with little to draw, after which the limit no longer holds back the session's other window. */
+export const PACE_QUIET_S = 3;
+
 /** Slow viewer: asks the host for a frame rate the decoder keeps up with, and tries more again
  * after a while. Each method returns the rate to ask for now, or null. */
 export class Pace {
@@ -103,16 +106,21 @@ export class Pace {
   private changed = -Infinity;
   private clean = 0;
   private hold = 2; // clean seconds before the next try
+  /** The screen shows too little to say whether the limit still holds; told with the rate. */
+  quiet = false;
+  private still = 0;
   private tried = false;
 
   /** The decoder is behind and drew `drawn` pictures a second meanwhile. */
   behind(drawn: number, now: number): number | null {
-    this.clean = 0;
+    this.clean = this.still = 0;
+    const woke = this.quiet;
+    this.quiet = false;
     const repeated = now - this.changed < PACE_REPEAT_MS;
     // The first time it may be a pause of a decoder that is fast otherwise: half the rate at most.
     const fps = Math.max(FPS_MIN, Math.floor(drawn * 0.8), repeated ? 0 : Math.floor(this.fps / 2));
     // Slow enough already: the frames from before are still draining.
-    if (fps >= this.fps || now - this.changed < PACE_SETTLE_MS) return null;
+    if (fps >= this.fps || now - this.changed < PACE_SETTLE_MS) return woke ? this.fps : null;
     // The last try was too much: wait longer before the next one.
     if (this.tried && repeated) this.hold = Math.min(60, this.hold * 2);
     this.tried = false;
@@ -122,7 +130,13 @@ export class Pace {
   /** Once a second, with the pictures drawn in it. Only seconds that came near the limit show
    * that the decoder keeps up with it; a still screen shows nothing. */
   second(drawn: number, now: number): number | null {
-    if (this.fps === FPS_MAX || drawn < this.fps * 0.7 || ++this.clean < this.hold) return null;
+    if (this.fps === FPS_MAX) return null;
+    this.still = drawn < this.fps * 0.7 ? this.still + 1 : 0;
+    const quiet = this.still >= PACE_QUIET_S;
+    const turned = quiet !== this.quiet;
+    this.quiet = quiet;
+    if (turned) return this.fps;
+    if (this.still || ++this.clean < this.hold) return null;
     this.clean = 0;
     this.tried = true;
     return this.set(Math.min(FPS_MAX, Math.ceil(this.fps * 1.25)), now);

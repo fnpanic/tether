@@ -72,8 +72,21 @@ index 54ec24b..74e3997 100644
 +    ReleaseHint release_hint = 1001;
    }
  }
+diff --git a/src/compress.rs b/src/compress.rs
+index 8bdd01f..b7259b4 100644
+--- a/src/compress.rs
++++ b/src/compress.rs
+@@ -38,7 +38,7 @@ pub fn decompress(data: &[u8]) -> Vec<u8> {
+     decompress_with_limit(data, MAX_DECOMPRESSED_SIZE).unwrap_or_default()
+ }
+ 
+-fn decompress_with_limit(data: &[u8], limit: usize) -> io::Result<Vec<u8>> {
++pub fn decompress_with_limit(data: &[u8], limit: usize) -> io::Result<Vec<u8>> {
+     let decoder = zstd::Decoder::new(data)?;
+     let mut output = Vec::new();
+     decoder
 diff --git a/src/config.rs b/src/config.rs
-index 9ee5cac..bebeeed 100644
+index 3a84920..ab04c0a 100644
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -60,6 +60,24 @@ lazy_static::lazy_static! {
@@ -159,7 +172,26 @@ index 9ee5cac..bebeeed 100644
  
  pub const RENDEZVOUS_PORT: i32 = 21116;
  pub const RELAY_PORT: i32 = 21117;
-@@ -642,6 +707,56 @@ impl Config2 {
+@@ -275,6 +340,10 @@ pub struct PeerConfig {
+     pub password: Vec<u8>,
+     #[serde(default, skip_serializing_if = "String::is_empty")]
+     pub trusted_device_v2: String,
++    /// Tether: the key this computer had when it first answered, as hex. Only `known_host_key` and
++    /// `set_host_key` write it.
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub host_key: String,
+     #[serde(default, deserialize_with = "deserialize_size")]
+     pub size: Size,
+     #[serde(default, deserialize_with = "deserialize_size")]
+@@ -403,6 +472,7 @@ impl Default for PeerConfig {
+         Self {
+             password: Default::default(),
+             trusted_device_v2: Default::default(),
++            host_key: Default::default(),
+             size: Default::default(),
+             size_ft: Default::default(),
+             size_pf: Default::default(),
+@@ -664,6 +734,56 @@ impl Config2 {
      }
  }
  
@@ -216,7 +248,37 @@ index 9ee5cac..bebeeed 100644
  fn keep_encrypted_storage_if_plaintext_unchanged(plain: &str, stored: &str) -> String {
      let (stored_plain, encrypted, _) = decrypt_str_or_original(stored, PASSWORD_ENC_VERSION);
      if encrypted && stored_plain == plain {
-@@ -884,6 +999,12 @@ impl Config {
+@@ -744,7 +864,28 @@ pub fn store_path<T: serde::Serialize>(path: PathBuf, cfg: T) -> crate::ResultTy
+     }
+     #[cfg(windows)]
+     {
+-        Ok(confy::store_path(path, cfg)?)
++        // Tether: Windows refuses to replace a file that another thread or program (a second store, a
++        // reader, a virus scanner) has open at that moment (error 5), or while one has the new file open (32).
++        // confy gave up: the setting was lost and its temporary file stayed.
++        if let Some(dir) = path.parent() {
++            fs::create_dir_all(dir)?;
++        }
++        let tmp = path.with_extension(format!("{}_{:?}", std::process::id(), std::thread::current().id()));
++        let mut stored = fs::write(&tmp, toml::to_string_pretty(&cfg)?);
++        if stored.is_ok() {
++            stored = fs::rename(&tmp, &path);
++            for _ in 0..20 {
++                if !matches!(&stored, Err(e) if matches!(e.raw_os_error(), Some(5 | 32))) {
++                    break;
++                }
++                std::thread::sleep(Duration::from_millis(10));
++                stored = fs::rename(&tmp, &path);
++            }
++        }
++        if stored.is_err() {
++            fs::remove_file(&tmp).ok();
++        }
++        Ok(stored?)
+     }
+ }
+ 
+@@ -906,6 +1047,12 @@ impl Config {
          (self.id.is_empty() && self.enc_id.is_empty()) || self.key_pair.0.is_empty()
      }
  
@@ -229,7 +291,7 @@ index 9ee5cac..bebeeed 100644
      /// Get the user's home directory for configuration purposes.
      ///
      /// # Security Note
-@@ -984,9 +1105,12 @@ impl Config {
+@@ -1006,9 +1153,12 @@ impl Config {
              // \\ServerName\pipe\PipeName
              // where ServerName is either the name of a remote computer or a period, to specify the local computer.
              // https://docs.microsoft.com/en-us/windows/win32/ipc/pipe-names
@@ -243,7 +305,7 @@ index 9ee5cac..bebeeed 100644
                  postfix
              )
          }
-@@ -1093,7 +1217,7 @@ impl Config {
+@@ -1115,7 +1265,7 @@ impl Config {
                  return ss;
              }
          }
@@ -252,7 +314,7 @@ index 9ee5cac..bebeeed 100644
      }
  
      pub fn reset_online() {
-@@ -1194,12 +1318,8 @@ impl Config {
+@@ -1216,12 +1366,8 @@ impl Config {
  
          #[cfg(not(any(target_os = "android", target_os = "ios")))]
          {
@@ -266,7 +328,7 @@ index 9ee5cac..bebeeed 100644
                  log::info!("Generated id {}", id);
                  Some(id.to_string())
              } else {
-@@ -1208,6 +1328,90 @@ impl Config {
+@@ -1230,6 +1376,90 @@ impl Config {
          }
      }
  
@@ -357,7 +419,7 @@ index 9ee5cac..bebeeed 100644
      pub fn get_auto_password(length: usize) -> String {
          Self::get_auto_password_with_chars(length, CHARS)
      }
-@@ -1738,10 +1942,10 @@ impl Config {
+@@ -1774,10 +2004,10 @@ impl Config {
          *lock = cfg;
          lock.store();
          // Drop CONFIG lock before acquiring KEY_PAIR lock to avoid potential deadlock.
@@ -370,7 +432,7 @@ index 9ee5cac..bebeeed 100644
          Self::invalidate_key_pair_cache_if_changed(&new_key_pair);
          true
      }
-@@ -1751,7 +1955,7 @@ impl Config {
+@@ -1787,7 +2017,7 @@ impl Config {
      /// If we use Some with an empty key_pair, get_key_pair() would always return
      /// the empty key_pair from cache without regenerating.
      /// By clearing the cache, get_key_pair() will reload and regenerate if needed.
@@ -379,7 +441,7 @@ index 9ee5cac..bebeeed 100644
      fn invalidate_key_pair_cache_if_changed(new_key_pair: &KeyPair) {
          let mut key_pair_cache = KEY_PAIR.lock().unwrap();
          if let Some(cached) = key_pair_cache.as_ref() {
-@@ -1762,6 +1966,26 @@ impl Config {
+@@ -1798,6 +2028,26 @@ impl Config {
          }
      }
  
@@ -406,10 +468,107 @@ index 9ee5cac..bebeeed 100644
      fn with_extension(path: PathBuf) -> PathBuf {
          let ext = path.extension();
          if let Some(ext) = ext {
-@@ -3039,6 +3263,63 @@ impl Status {
+@@ -1866,8 +2116,8 @@ impl PeerConfig {
+         }
+         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+         // A stale settings snapshot must not overwrite a newly issued credential.
+-        config.trusted_device_v2 = match try_load_path_for_store::<Self>(Self::path(id)) {
+-            Ok(stored) => stored.trusted_device_v2,
++        (config.trusted_device_v2, config.host_key) = match try_load_path_for_store::<Self>(Self::path(id)) {
++            Ok(stored) => (stored.trusted_device_v2, stored.host_key),
+             Err(err) => {
+                 crate::throttled_log!(
+                     CONFIG_STORE_LOG_INTERVAL,
+@@ -1903,11 +2153,44 @@ impl PeerConfig {
+         store_path(Self::path(id), config)
+     }
+ 
++    /// Tether: the key a computer is known by; an unknown one is known by `key` from now on. A damaged file
++    /// counts as unknown, as for `store`. An error: the file is there and cannot be read now.
++    pub fn known_host_key(id: &str, key: &str) -> crate::ResultType<String> {
++        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
++        let mut config: Self = try_load_path_for_store(Self::path(id))?;
++        if config.host_key.is_empty() && !key.is_empty() {
++            config.host_key = key.to_owned();
++            if let Err(err) = store_path(Self::path(id), &config) {
++                log::error!("Failed to store the key of '{id}': {err}");
++            }
++        }
++        Ok(config.host_key)
++    }
++
++    /// Tether: the new key of a known computer.
++    pub fn set_host_key(id: &str, key: &str) -> crate::ResultType<()> {
++        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
++        let mut config: Self = try_load_path(Self::path(id))?;
++        config.host_key = key.to_owned();
++        store_path(Self::path(id), config)
++    }
++
+     pub fn remove(id: &str) {
+         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+         fs::remove_file(Self::path(id)).ok();
+     }
+ 
++    /// Tether: deletes the file of a computer nobody ever logged in to, but not one that holds a key or
++    /// cannot be read now.
++    fn remove_unused(path: &PathBuf) {
++        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
++        if try_load_path::<Self>(path.clone())
++            .is_ok_and(|c| c.info.platform.is_empty() && c.host_key.is_empty())
++        {
++            fs::remove_file(path).ok();
++        }
++    }
++
+     fn path(id: &str) -> PathBuf {
+         //If the id contains invalid chars, encode it
+         let forbidden_paths = Regex::new(r".*[<>:/\\|\?\*].*");
+@@ -2065,7 +2348,7 @@ impl PeerConfig {
+             .map(|(id, t, p)| {
+                 let c = PeerConfig::load(&id);
+                 if c.info.platform.is_empty() {
+-                    fs::remove_file(p).ok();
++                    Self::remove_unused(p);
+                 }
+                 (id.clone(), t.clone(), c)
+             })
+@@ -3090,6 +3373,95 @@ impl Status {
  mod tests {
      use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
  
++    // Tether: a file that another program has open for a moment is stored all the same.
++    #[test]
++    #[cfg(windows)]
++    fn tether_a_store_waits_for_other_users_of_the_file() {
++        use std::os::windows::fs::OpenOptionsExt;
++        let dir = std::env::temp_dir().join(format!("tether-store-{}", std::process::id()));
++        let file = dir.join("t.toml");
++        let store = |nat_type| store_path(file.clone(), Config2 { nat_type, ..Default::default() });
++        store(1).unwrap();
++        // The file itself, and the new one that takes its place: Windows gives them different errors (5 and 32).
++        let tmp = file.with_extension(format!("{}_{:?}", std::process::id(), std::thread::current().id()));
++        let open = |f| fs::OpenOptions::new().read(true).share_mode(3).open(f).unwrap();
++        let waited = [(2, &file), (3, &tmp)].map(|(nat_type, f)| {
++            fs::write(&tmp, "").unwrap();
++            let held = open(f);
++            let release = std::thread::spawn(move || {
++                std::thread::sleep(Duration::from_millis(50));
++                drop(held);
++            });
++            let stored = store(nat_type).is_ok();
++            release.join().unwrap();
++            stored && load_path::<Config2>(file.clone()).nat_type == nat_type
++        });
++        // For good in use: an error, and no temporary file stays.
++        let held = open(&file);
++        let refused = store(4).is_err();
++        drop(held);
++        let files = fs::read_dir(&dir).unwrap().count();
++        fs::remove_dir_all(&dir).ok();
++        assert_eq!((waited, refused, files), ([true, true], true, 1));
++    }
++
 +    // Tether: TetherQS's id (salted) differs from the technician app's (plain) on the same machine.
 +    #[test]
 +    fn tether_salted_auto_id() {
@@ -470,7 +629,7 @@ index 9ee5cac..bebeeed 100644
      static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
  
      struct ConfigStateTestGuard {
-@@ -3283,6 +3564,35 @@ mod tests {
+@@ -3334,6 +3706,35 @@ mod tests {
          });
      }
  
@@ -506,7 +665,7 @@ index 9ee5cac..bebeeed 100644
      #[test]
      fn test_store_keeps_existing_enc_id_when_id_is_unchanged() {
          let mut cfg = Config::default();
-@@ -3689,6 +3999,64 @@ mod tests {
+@@ -3756,6 +4157,64 @@ mod tests {
          );
      }
  
@@ -570,7 +729,7 @@ index 9ee5cac..bebeeed 100644
 +
      #[test]
      fn test_peer_config_deserialize() {
-         let default_peer_config = toml::from_str::<PeerConfig>("").unwrap();
+         let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
 diff --git a/src/lib.rs b/src/lib.rs
 index 5039545..d1a797f 100644
 --- a/src/lib.rs
@@ -1177,10 +1336,16 @@ index f33f914..1703bbd 100644
      // session's final close (here via `Stream`'s Drop) is issued. Both land on the serialized
      // closer thread, so the first runs to completion and the second is a benign no-op — the pc
 diff --git a/src/websocket.rs b/src/websocket.rs
-index 3a98a84..44c8de4 100644
+index 02f0b12..f38bb6f 100644
 --- a/src/websocket.rs
 +++ b/src/websocket.rs
-@@ -19,7 +19,10 @@ use std::{
+@@ -1,4 +1,5 @@
+ use crate::{
++    bail,
+     config::{
+         keys::{OPTION_RELAY_SERVER, OPTION_WEBSOCKET_PORT},
+         use_ws, Config, Socks5Server, EXE_RENDEZVOUS_SERVER, PROD_RENDEZVOUS_SERVER, RELAY_PORT,
+@@ -18,7 +19,10 @@ use std::{
      io::{self, Error, ErrorKind},
      net::SocketAddr,
      pin::Pin,
@@ -1192,7 +1357,7 @@ index 3a98a84..44c8de4 100644
      task::{Context, Poll},
      time::Duration,
  };
-@@ -30,7 +33,7 @@ use tokio::{
+@@ -29,7 +33,7 @@ use tokio::{
  };
  use tokio_native_tls::native_tls::TlsConnector;
  use tokio_tungstenite::{
@@ -1201,7 +1366,7 @@ index 3a98a84..44c8de4 100644
      tungstenite::protocol::Message as WsMessage, Connector, MaybeTlsStream, WebSocketStream,
  };
  use tungstenite::client::IntoClientRequest;
-@@ -75,17 +78,74 @@ impl AsyncWrite for FlushBeforeRead {
+@@ -74,17 +78,74 @@ impl AsyncWrite for FlushBeforeRead {
      }
  }
  
@@ -1278,7 +1443,7 @@ index 3a98a84..44c8de4 100644
  }
  
  impl WsFramedStream {
-@@ -123,7 +183,7 @@ impl WsFramedStream {
+@@ -122,7 +183,7 @@ impl WsFramedStream {
          local_addr: Option<SocketAddr>,
          proxy_conf: Option<&Socks5Server>,
          ms_timeout: u64,
@@ -1287,7 +1452,7 @@ index 3a98a84..44c8de4 100644
          let tls_type = get_cached_tls_type(url);
          let is_tls_type_cached = tls_type.is_some();
          let tls_type = tls_type.unwrap_or(TlsType::Rustls);
-@@ -141,6 +201,40 @@ impl WsFramedStream {
+@@ -140,6 +201,40 @@ impl WsFramedStream {
          .await
      }
  
@@ -1328,7 +1493,7 @@ index 3a98a84..44c8de4 100644
      #[async_recursion]
      async fn try_connect(
          url: &str,
-@@ -151,29 +245,28 @@ impl WsFramedStream {
+@@ -150,29 +245,28 @@ impl WsFramedStream {
          is_tls_type_cached: bool,
          danger_accept_invalid_cert: Option<bool>,
          original_danger_accept_invalid_certs: Option<bool>,
@@ -1373,7 +1538,7 @@ index 3a98a84..44c8de4 100644
              timeout(Duration::from_millis(ms_timeout), async {
                  let stream = crate::tcp::FramedStream::connect(
                      target.as_str(),
-@@ -193,7 +286,7 @@ impl WsFramedStream {
+@@ -192,7 +286,7 @@ impl WsFramedStream {
                      stream = DynTcpStream(Box::new(FlushBeforeRead(stream)));
                  }
                  Ok::<_, anyhow::Error>(
@@ -1382,7 +1547,7 @@ index 3a98a84..44c8de4 100644
                          .await
                          .map(|(stream, _)| (stream, addr)),
                  )
-@@ -201,11 +294,14 @@ impl WsFramedStream {
+@@ -200,11 +294,14 @@ impl WsFramedStream {
              .await??
              .map(Either::Right)
          } else {
@@ -1402,7 +1567,7 @@ index 3a98a84..44c8de4 100644
              .await?
              .map(|(stream, _)| Either::Left(stream))
          };
-@@ -216,10 +312,10 @@ impl WsFramedStream {
+@@ -215,10 +312,10 @@ impl WsFramedStream {
                      Either::Left(stream) => {
                          // MaybeTlsStream::get_ref() handles Plain, NativeTls and Rustls,
                          // returning the underlying TcpStream for local_addr().
@@ -1416,7 +1581,7 @@ index 3a98a84..44c8de4 100644
                  }
              }
              Err(e) => match (tls_type, is_tls_type_cached, danger_accept_invalid_cert) {
-@@ -241,7 +337,8 @@ impl WsFramedStream {
+@@ -240,7 +337,8 @@ impl WsFramedStream {
                      )
                      .await
                  }
@@ -1426,7 +1591,7 @@ index 3a98a84..44c8de4 100644
                      log::warn!(
                          "WebSocket connection with rustls-tls failed, try native-tls: {}, {:?}",
                          url,
-@@ -303,15 +400,18 @@ impl WsFramedStream {
+@@ -304,15 +402,18 @@ impl WsFramedStream {
          local_addr: Option<SocketAddr>,
          ms_timeout: u64,
      ) -> ResultType<Self> {
@@ -1447,7 +1612,7 @@ index 3a98a84..44c8de4 100644
          };
  
          Ok(ws)
-@@ -397,9 +497,27 @@ impl WsFramedStream {
+@@ -398,9 +499,27 @@ impl WsFramedStream {
          Ok(())
      }
  
@@ -1475,7 +1640,7 @@ index 3a98a84..44c8de4 100644
              let msg = match msg {
                  Ok(msg) => msg,
                  Err(e) => {
-@@ -452,6 +570,45 @@ impl WsFramedStream {
+@@ -453,6 +572,45 @@ impl WsFramedStream {
      }
  }
  
@@ -1521,7 +1686,7 @@ index 3a98a84..44c8de4 100644
  pub fn is_ws_endpoint(endpoint: &str) -> bool {
      endpoint.starts_with("ws://") || endpoint.starts_with("wss://")
  }
-@@ -494,7 +651,9 @@ pub fn check_ws(endpoint: &str) -> String {
+@@ -495,7 +653,9 @@ pub fn check_ws(endpoint: &str) -> String {
          .map(|(_, p)| p)
          .unwrap_or(RELAY_PORT);
  
@@ -1532,7 +1697,7 @@ index 3a98a84..44c8de4 100644
          // rendezvous
          (false, endpoint_port + 2)
      } else if endpoint_port == rendezvous_port - 1 {
-@@ -533,6 +692,144 @@ pub fn check_ws(endpoint: &str) -> String {
+@@ -534,6 +694,144 @@ pub fn check_ws(endpoint: &str) -> String {
      format!("{}://{}", protocol, address)
  }
  
@@ -1677,7 +1842,7 @@ index 3a98a84..44c8de4 100644
  /// Port of the reverse proxy serving `/ws/id` and `/ws/relay` on this client's own servers, for
  /// when it cannot listen on the scheme's default port. Any other host, such as a peer's server or
  /// a relay on another machine, keeps the default port. IP endpoints never get here.
-@@ -583,15 +880,21 @@ mod tests {
+@@ -584,15 +882,21 @@ mod tests {
      use tungstenite::protocol::Role;
  
      async fn ws_from_tcp(stream: TcpStream, addr: SocketAddr) -> WsFramedStream {
@@ -1702,7 +1867,7 @@ index 3a98a84..44c8de4 100644
          }
      }
  
-@@ -622,6 +925,47 @@ mod tests {
+@@ -623,6 +927,47 @@ mod tests {
          server.await.unwrap();
      }
  
@@ -1750,7 +1915,7 @@ index 3a98a84..44c8de4 100644
      #[test]
      fn test_check_ws() {
          let options = Config::get_options();
-@@ -902,3 +1246,45 @@ mod tests {
+@@ -903,3 +1248,45 @@ mod tests {
          }
      }
  }

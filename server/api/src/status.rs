@@ -74,6 +74,18 @@ fn summary_cache_bytes() -> u64 {
     SUMMARY_CACHE_BYTES
 }
 
+/// Tests only ([`crate::TEST_HOOKS`]): a summary build waits after a chunk while the file `TETHER_TEST_SUMMARY_HOLD`
+/// is there, at most 15 s, so what other requests get meanwhile does not depend on the machine's load.
+fn summary_hold() {
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if let Some(hold) = std::env::var_os("TETHER_TEST_SUMMARY_HOLD") {
+        let end = std::time::Instant::now() + Duration::from_secs(15);
+        while Path::new(&hold).exists() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// One scope's cached summary, in `status/<file>`: `summary.json` for the default scope (every
 /// customer, software lists: every member of a plain roster), else `summary-<16 hex>.json`.
 struct Summary {
@@ -1578,6 +1590,7 @@ fn build_summary(app: &Mutex<App>, tmp: &Path, t: u64, scope: &Permissions) -> i
         Some((u.clone(), p.and_then(|p| p.tether_id.clone()), p.and_then(|p| p.claimed_id.clone()), p.and_then(|p| p.linked_at), p.is_some_and(|p| p.no_claim), p.is_some_and(|p| p.linked_proof), p.and_then(|p| p.customer.clone()), s.last_seen, s.next, s.entry.clone()?, sbom))
     };
     chunks(app, dev_map, copy, |buf| {
+        summary_hold();
         // The head is built by the relay from fixed-size fields (`sbom`: a number and 16 hex
         // digits) and is outside the entry's 2 KiB cap, which bounds only the device-supplied part.
         for (u, tid, claimed, linked_at, no_claim, linked_proof, customer, last_seen, next, entry, sbom) in buf.drain(..) {
@@ -2401,6 +2414,11 @@ impl App {
         }
         self.summary_outdated();
         Ok(log)
+    }
+
+    /// The customer of the machine whose verified Tether ID this is.
+    pub(crate) fn customer_of(&self, tether_id: &str) -> Option<String> {
+        self.status.keys.get(self.status.by_tether.get(tether_id)?)?.customer.clone()
     }
 
     /// `GET /api/team/audit` of a member that does not see every customer: the Tether ID whose

@@ -29,7 +29,8 @@ function keyHolder(ask) {
 /** An authenticator app: a code not used before, once the service takes it. */
 async function code(who) {
   const step = () => Math.floor(Date.now() / 30_000);
-  who.step = Math.max(who.step + 1, step() - 1);
+  // The previous period's code saves waiting, but not within the last 10 s: it could be too old on arrival.
+  who.step = Math.max(who.step + 1, Math.floor((Date.now() + 10_000) / 30_000) - 1);
   while (who.step > step() + 1) await sleep(200);
   const bits = [...who.secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
   const raw = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
@@ -129,6 +130,11 @@ async function main() {
   }));
   console.log(`memory, 5 people who opened every page: ${memory()}`);
   check("every page of every role opens", !w.problems.length, w.problems.slice(0, 5).join(" | "));
+
+  await go(ben.page, "Sessions");
+  await ben.page.getByRole("radio", { name: "Monthly report" }).click();
+  const report = ben.page.getByTestId("report-summary");
+  check("the monthly report is read from both relays, and nothing is missing", (await until(async () => (await report.innerText()).startsWith("0 sessions"))) && !(await ben.page.getByRole("alert").count()), `${await report.innerText()} ${await ben.page.getByRole("alert").allInnerTexts()}`);
 
   // ---- Separate drafts, a proposal, a colleague who builds on it.
   await go(anna.page, "Policy");

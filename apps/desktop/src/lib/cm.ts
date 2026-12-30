@@ -12,6 +12,10 @@ export interface CmClient {
   is_file_transfer: boolean;
   is_view_camera?: boolean;
   is_terminal?: boolean;
+  /** A terminal that runs as SYSTEM, not under the account of this computer's user. */
+  terminal_full_rights?: boolean;
+  /** Who the organisation's access list says it is; `name` is then the listed one. Only the core fills it. */
+  verified?: { name: string; org: string; in_area: boolean } | null;
   /** Target of a port forward ("host:port"), empty otherwise. */
   port_forward?: string;
 }
@@ -53,17 +57,18 @@ export function cmShow<C extends CmClient>(s: CmState<C>, id: number): CmState<C
   return { ...s, active: id, attention: s.attention.filter((x) => x !== id) };
 }
 
-/** The request in one sentence: who (the ID is the fact, the name is their claim) and what for. */
+/** The request in one sentence: who (the ID is the fact, a name that is not verified is their claim) and what for. */
 export function requestText(c: CmClient, id: string): string {
   const what = c.is_file_transfer
     ? t("cm.ask.files")
     : c.is_view_camera
       ? t("cm.ask.camera")
       : c.is_terminal
-        ? t("cm.ask.terminal")
+        ? t(c.terminal_full_rights ? "cm.ask.terminal.full" : "cm.ask.terminal")
         : c.port_forward
           ? t("cm.ask.network", { target: c.port_forward })
           : t("cm.ask.screen");
+  if (c.verified) return t("cm.ask.verified", { who: t("cm.verified", c.verified), id, what }) + (c.verified.in_area ? "" : ` ${t("cm.verified.area")}`);
   return c.name ? t("cm.ask", { name: c.name, id, what }) : t("cm.ask.noname", { id, what });
 }
 

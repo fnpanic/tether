@@ -68,6 +68,8 @@ async function run(name) {
   await invite.click();
   const dlg = p.getByRole("dialog", { name: "Invite customer" });
   await dlg.getByRole("textbox").fill("Anna");
+  await dlg.getByRole("radio", { name: "4 hours", exact: true }).click();
+  check(tag("choosing how long it is valid creates nothing yet"), !(await calls()).includes("invites_create"));
   await dlg.getByRole("button", { name: "Create link" }).click();
   check(tag("the link is shown and copied"), (await until(() => dlg.getByText("https://relay.example.com/q/i#K7Q2-M9XD-4HPB").isVisible())) && (await p.evaluate(() => window.__clip)).endsWith("/q/i#K7Q2-M9XD-4HPB"));
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/invite-open-${name}.png` });

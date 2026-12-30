@@ -41,6 +41,7 @@ fn main() {
             policy::Rule { state: policy::State::Locked, value: Some("click".into()) },
         )]),
         issued_at: 1,
+        ..Default::default()
     };
     p.validate().expect("valid profile");
     let doc = serde_json::to_vec(&envelope::sign(&serde_json::to_vec(&p).unwrap(), &key)).unwrap();

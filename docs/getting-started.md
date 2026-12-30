@@ -169,6 +169,24 @@ request on its screen.
 If it stays offline: **Settings → Diagnostics → Test connection**, then
 [troubleshooting.md](troubleshooting.md).
 
+### Two monitors
+
+A remote computer with several monitors shows one in the session window; the numbers in the toolbar switch. The
+button after them shows another monitor in a **second window**, on another monitor of your own if you have one. Both
+are live and take mouse and keyboard, and both belong to the one session: one password, one Accept, one entry in the
+log. The customer is not told separately, as with switching.
+
+- Closing the second window ends only its picture. Closing the first one ends the session and both windows. File transfer and
+  terminal windows opened from it stay.
+- Toolbar, chat, recording and questions stay in the first window. While that has no connection, the second is dark.
+- With three or more monitors the second window has the numbers too. More than two at once are not possible.
+- Keys go to whatever has the focus on the remote computer, whichever of the two windows is in front.
+- After a lost connection both come back. If a monitor is unplugged, the second window closes; when
+  it was the first window's, that one shows the first monitor that is left.
+- Only the technician needs Tether 1.0; the remote computer only a RustDesk core from 1.2.4 on, which every Tether has.
+  Two moving pictures need about twice the bandwidth, see
+  [performance.md](performance.md#two-monitors-at-once-100).
+
 Tether is in German when the system's language is German, and in English otherwise. **Settings →
 Appearance → Language** sets one of the two for this user (System, Deutsch, English): the main
 window changes at once, session windows that are already open keep their language. Logs, the command

@@ -121,7 +121,7 @@ and policy.
 | Forced | Release `forced`, or a required update with policy `update.force = Y` | "Tether will update", countdown of `update.restart-seconds`, then install and restart. **While a session runs**: "Will update after this session"; the countdown starts when it ends (decision D7) | Blocked only if also required |
 
 A running session is never ended by an update decision: blocking applies to new sessions, and a
-forced install waits until no session (incoming or outgoing, file transfer included) is open.
+forced install waits until no session (incoming or outgoing, file transfer included) and no window for a session note is open.
 
 ### Blocking is enforced in the backend
 
@@ -290,26 +290,24 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
 
 1. **One version for everything** (from 0.6.0): Tether and TetherQS (Windows and macOS) and
    Tether Manage (Windows only) carry the same number, and every release bumps and builds all of
-   them, also when only one app or platform changed. Set it in `apps/{desktop,quick,manage}`:
-   `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the app's own entry in
-   `src-tauri/Cargo.lock`. Tether Manage is not in the release index (it is not published to
-   devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and keep
-   `tether-manage.exe` as `dist/manage/Tether Manage <version>.exe`. The desktop build on
-   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); local builds do not check.
-   Before publishing, check that `dist/` holds every file of the new version (Windows setup,
-   TetherQS exe, Mac dmg, `.app.tar.gz`, TetherQS zip); "Publish the latest builds" takes the
-   highest version per app and platform it finds.
+   them, also when only one app or platform changed. `node scripts/release-files.mjs version <version>`
+   sets it in all 14 places in `apps/`. Tether Manage is not in the release index (it is not published to
+   devices): build it with the same four variables (`npx tauri build` in `apps/manage`) and name
+   `tether-manage.exe` `Tether Manage <version>.exe`. The desktop build on
+   GitHub stops when the versions differ ([ci.md](ci.md#a-release-build)); so does `release.sh` (step 3).
 2. Commit and push first, and build from that clean commit (`git status --short` shows nothing):
    the source link in the apps names the commit. Build with the four release variables (`TETHER_SERVER`, `TETHER_PUB_KEY`,
    `TETHER_ADMIN_PUB_KEY`, `TETHER_UPDATER_PUB_KEY`), see [deployment.md](deployment.md):
    technician `npx tauri build --bundles nsis` → `Tether_<version>_x64-setup.exe`; TetherQS
-   `npx tauri build` → `TetherQS.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
-   `dist/macos/` ([macos.md](macos.md)). Or let GitHub build all of it from one commit
+   `npx tauri build` → `TetherQS.exe`, to be named `TetherQS-<version>.exe`. macOS: `bash scripts/build-macos.sh` on a Mac →
+   `dist/macos/` there ([macos.md](macos.md)). Or let GitHub build all of it from one commit
    ([below](#building-a-release-on-github)).
 3. Windows: sign both files with `scripts/sign-windows.ps1` ([code-signing.md](code-signing.md#signing-a-release-built-on-the-pc)),
-   then copy them to `dist/windows` and `dist/quick`. Custom TetherQS apps keep this signature.
-4. Test the build on one machine (install, connect, `tether --version`).
-5. Tether Manage → unlock → **Releases**. Quickest: **Publish the latest builds** (Standard
+   then put all six files into one folder outside `dist/` and run `bash scripts/release.sh <folder>`. It scans them and
+   copies them to `dist/` only when all passed. A file is flagged: do not build again, run it again later with the same files
+   ([release-checks.md](release-checks.md#malware-scanners)). Custom TetherQS apps keep the signature.
+4. Test the files from `dist/` on one machine (install, connect, `tether --version`).
+5. Tether Manage, pointed at `dist/` ("Publish the latest builds" takes the highest version per app and platform it finds) → unlock → **Releases**. Quickest: **Publish the latest builds** (Standard
    rollout). One file at a time, or with Mandatory / Minimum version / Forced / a rollout preset /
    Security release: **Sign and publish a new release**. Upload order: files to every relay (and
    the CDN), then the signed `releases.json` to every relay, then each relay's `latest.json` (for
@@ -318,7 +316,8 @@ token). Tests of the Worker script: `npm test` in `server/cloudflare/worker`.
    API dashboard's Releases row (generation, hints, index fetches, update states, downloads by
    version).
 7. Republish the **Download page** so its links point to the new files.
-8. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and take the tests skipped
+8. The next day, scan the files in `dist/` once more ([release-checks.md](release-checks.md#a-flagged-file-scan-the-same-file-again)).
+9. Raise `OLD_TAG` in `scripts/test-version-skew.sh` to the new tag and take the tests skipped
    for the last release off its list (`admin_auth` stays): from then on the checks run new code against this release ([ci.md](ci.md)).
 
 Do not publish a version lower than the one already in a channel: clients only install newer
@@ -350,9 +349,8 @@ as repository secrets. What it does and does not do: [ci.md](ci.md#a-release-bui
    build signed with a certificate, delete the downloaded folder `macos` and take the Mac files from the Mac
    that holds the certificate, built from the same commit. Otherwise those Macs lose their permissions. (The
    unattended update, not active on Macs yet, would refuse the file: [macos.md](macos.md#builds-from-github).)
-4. Copy the folders that are left (`windows`, `quick`, `manage`, `relay`, and `macos` if you kept it) into `dist/`, then
-   go on with step 3 of the list above (signing). Signing changes a Windows file, so its sum matches only
-   before that.
+4. Go on with step 3 of the list above: sign, then `release.sh <folder>` with this folder. Signing changes a Windows file, so
+   its sum matches only before that. The relay's and the service's download are not scanned: copy them to `dist/` by hand.
 
 Do not compare with a build made on a PC: two builds of the same commit are not the same byte for byte.
 
@@ -482,8 +480,11 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
    [service](manage-service.md#updating), if you run one.
 3. **The apps**, with a staged rollout.
 4. **Last, what only new versions understand:** the first signed team document, the first key entry with Tether
-   Manage roles (0.8.0), policy features of the new version, stricter relay settings (`TETHER_SIG_V1=off`,
-   `HOST_KEYS=enforce`).
+   Manage roles (0.8.0), policy features of the new version, the [access list](management.md#who-may-connect-to-which-computer) (1.0) and later
+   its stricter settings, stricter relay settings (`TETHER_SIG_V1=off`).
+
+`HOST_KEYS=enforce` waits for apps from 0.7.2, not for the newest: if yours have that version for four weeks, switch before
+the technicians get 1.0 ([why and how](deployment.md#changed-device-keys-host_keys)). Otherwise it comes last, too.
 
 | Together | What happens |
 | --- | --- |
@@ -499,7 +500,14 @@ Relays, Tether Manage and the apps may run different versions for a while. This 
 | Relay before 0.8.0, team document with [Tether Manage roles of a key entry](management.md#tether-manage-roles-of-a-key-entry) | It refuses the document, and a proposal of one, with 400 (``unknown field `manage` ``) and keeps the one it has |
 | Tether Manage before 0.8.0, such a document live | On every relay: its Team page does not open and cannot publish the team document; everything else works. **While one relay still serves the old document** it opens that one and can publish it over the new one: update every copy first, and publish until every relay has the new one |
 | [Tether Manage as a service](manage-service.md) (0.8.0), relay before 0.8.0 | Local accounts cannot get a role, because that relay refuses the document (above) |
-| Apps (Tether, TetherQS) of any version, such a document live | No difference: they read only the sign-in settings, which are signed apart |
+| Relay before 1.0, access list | It does not know the list (404) and cannot store it; computers get it from the other relays. They do not send their report to it again after its 400 |
+| Computer before 1.0, access list live | It checks nothing: a known password still opens it |
+| Technician's app before 1.0, computer with an access list | "Everybody, as before": works. "Listed staff; others after Accept": the technician waits for Accept, also with the right password. "Only listed staff": refused with a text |
+| **Tether Manage before 1.0, access list live** | It does not know the list. **Remove** on its Team page takes a technician only out of the team: computers still let the person in, and a terminal right stays. Remove people with 1.0 only (**Remove technician**); after a removal with an older one, take the person out under **Team > Who may connect** too |
+| Relay before 1.0, policy with `permission.terminal` or `session.note` | It refuses the whole policy with 400 (`unknown feature`) and keeps the one it has; computers take the newest one from the other relays |
+| Tether Manage before 1.0, such a policy live | It refuses a draft that has one of the two. A draft from before publishes, **and takes their rules out again**, after a warning that the draft is older than what is live: update every copy first |
+| Tether or TetherQS before 1.0, such a policy live | The two are left out and logged, the rest applies |
+| Apps (Tether, TetherQS) of any version, team document with roles of a key entry | No difference: they read only the sign-in settings, which are signed apart |
 | Relays of different versions | Devices keep the newest policy they saw. Sign-in is refused while one relay offers it and another does not |
 | Relay of 0.7.2 or newer, app before 0.7.2 | Works with `HOST_KEYS=count`. With `enforce` a refused older app takes a new ID ([deployment.md](deployment.md#changed-device-keys-host_keys)) |
 
@@ -509,6 +517,10 @@ document and the nonces in [deployment.md](deployment.md#update-the-agent-throug
 version older than 0.8.0 publish a team document without Tether Manage roles of key entries: with such a document stored,
 the older relay admits no technician and offers no sign-in until a team document it can read is published. The same holds
 for a relay backup restored into an older version.
+
+Back from 1.0 to 0.8.0: a relay keeps serving the policy it has stored, but no longer serves the access list, and takes no
+session notes and no policy with `permission.terminal` or `session.note`. The other relays and the technicians' apps
+still bring computers the list. Computers with Tether or TetherQS before 1.0 check no list and never open a terminal.
 
 The relay is tested against the last release in both directions with every change
 (`scripts/test-version-skew.sh`); the other rows come from the code and the tests of the single features.

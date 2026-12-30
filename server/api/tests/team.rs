@@ -53,10 +53,14 @@ impl Reply {
 }
 
 fn start(admin_key: &SigningKey) -> Srv {
+    spawn_in(new_dir(), &key_to_b64(&admin_key.verifying_key()))
+}
+
+fn new_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tether-api-team-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    spawn_in(dir, &key_to_b64(&admin_key.verifying_key()))
+    dir
 }
 
 fn spawn_in(dir: PathBuf, admin_env: &str) -> Srv {
@@ -355,8 +359,8 @@ fn a_signed_document_replaces_the_plain_roster_for_good() {
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(s.dir.join("team/team.json")).unwrap().permissions().mode() & 0o777, 0o600);
     // `me` names every permission once a document is in force.
-    assert_eq!(s.get(&anna, "/api/team/me").json(), json!({"name": "Anna", "write": true, "audit": false, "sbom": true, "agent": true, "customers": ["*"], "service": false}));
-    assert_eq!(s.get(&ben, "/api/team/me").json(), json!({"name": "Ben", "write": false, "audit": false, "sbom": false, "agent": true, "customers": ["47*"], "service": false}));
+    assert_eq!(s.get(&anna, "/api/team/me").json(), json!({"name": "Anna", "write": true, "audit": false, "sbom": true, "agent": true, "customers": ["*"], "service": false, "notes": true}));
+    assert_eq!(s.get(&ben, "/api/team/me").json(), json!({"name": "Ben", "write": false, "audit": false, "sbom": false, "agent": true, "customers": ["47*"], "service": false, "notes": true}));
 
     // The serial must rise; another key's document is not trusted (the request itself is the admin's).
     for serial in [1, 2] {
@@ -395,6 +399,70 @@ fn a_signed_document_replaces_the_plain_roster_for_good() {
     assert_eq!(s.roster(&new, &[("Anna", &anna, true, true)]).status, 409);
     assert_eq!(s.publish(&new, &team_doc(&new, 5, json!([entry("Anna", &anna, json!({}))]), json!({}))).status, 204);
     assert_eq!(s.get(&anna, "/api/team/me").status, 200);
+}
+
+/// A note after a session: stored with who wrote it, the relay's own customer reference beside the
+/// typed one; the answer says neither. Answered only when it is on the disk.
+#[test]
+fn a_session_note_is_stored_under_its_authors_name() {
+    let admin = generate_key();
+    let (anna, ben, svc) = (generate_key(), generate_key(), generate_key());
+    let dir = new_dir();
+    std::fs::create_dir_all(dir.join("status")).unwrap();
+    // 123456789 is that computer's verified ID, 555 only what another one says of itself.
+    let pin = |uuid: &str, ids: Value, customer: &str| {
+        let mut p = json!({"op": "set", "uuid": uuid, "key": key_to_b64(&generate_key().verifying_key()), "label": "t", "enrolled": now(), "customer": customer});
+        p.as_object_mut().unwrap().extend(ids.as_object().unwrap().clone());
+        p.to_string() + "\n"
+    };
+    std::fs::write(dir.join("status/keys.jsonl"), pin("dev-0001", json!({"tether_id": "123456789"}), "4711") + &pin("dev-0002", json!({"tether_id": null, "claimed_id": "555"}), "0815")).unwrap();
+    let s = spawn_in(dir, &key_to_b64(&admin.verifying_key()));
+    let members = json!([entry("Anna", &anna, json!({"customers": ["0815"]})), entry("Ben", &ben, json!({})), entry("Bridge", &svc, json!({"service": true}))]);
+    assert_eq!(s.publish(&admin, &team_doc(&admin, 1, members, json!({}))).status, 204);
+    let post = |s: &Srv, k: &SigningKey, body: &Value| s.signed(k, "POST", "/api/team/session-note", &[], body.to_string().as_bytes());
+
+    let note = json!({"tether_id": "123456789", "session": "17212879163948211", "reference": "INC-4711", "outcome": "solved", "text": "Printer\nworks", "customer": "9999"});
+    assert_eq!(s.req("POST", "/api/team/session-note", &[], note.to_string().as_bytes()).status, 401);
+    assert_eq!(post(&s, &svc, &note).status, 403, "a service entry");
+    for (f, v) in [("session", json!("0")), ("text", json!("a\u{202e}b")), ("text", json!("x".repeat(501))), ("actor", json!("Ben"))] {
+        let mut bad = note.clone();
+        bad[f] = v;
+        assert_eq!(post(&s, &anna, &bad).status, 400, "{f}");
+    }
+    assert_eq!(post(&s, &anna, &json!({"tether_id": "123456789", "session": "7"})).status, 400, "nothing noted");
+    let r = post(&s, &anna, &note);
+    assert_eq!((r.status, r.body.len()), (204, 0), "{}", r.text());
+    // A computer whose customer the relay does not know, and the longest text.
+    let long = "\u{1f600}".repeat(500);
+    let r = post(&s, &anna, &json!({"tether_id": "555", "session": "7", "text": long, "customer": "9999"}));
+    assert_eq!((r.status, r.body.len()), (204, 0), "{}", r.text());
+
+    let read = |s: &Srv| s.get(&admin, "/api/admin/team-audit?event=session-note").json();
+    let v = read(&s);
+    let r = &v["records"][0];
+    assert_eq!(r["actor"], json!({"key_fingerprint": kid(&anna), "name": "Anna"}));
+    assert_eq!(r["target"], json!({"tether_id": "123456789", "customer": "4711"}));
+    assert_eq!(r["detail"], json!({"session": "17212879163948211", "reference": "INC-4711", "outcome": "solved", "text": "Printer\nworks", "customer": "9999"}));
+    assert_eq!((&r["result"], &r["self_reported"]), (&json!(204), &json!(true)));
+    let r = &v["records"][1];
+    assert_eq!((&r["target"], &r["detail"]["customer"], &r["detail"]["text"]), (&json!({"tether_id": "555"}), &json!("9999"), &json!(long)));
+    assert_eq!((v["records"].as_array().unwrap().len(), &v["problems"]), (2, &json!([])), "nothing refused is in the log");
+
+    // Five a minute and key, the refused ones above not counted.
+    for i in 3..=5 {
+        assert_eq!(post(&s, &anna, &note).status, 204, "{i}");
+    }
+    assert_eq!(post(&s, &anna, &note).status, 429);
+    assert_eq!(post(&s, &ben, &note).status, 204, "per key");
+
+    // A log that cannot be written: said so, not swallowed.
+    let s = restart(s, &key_to_b64(&admin.verifying_key()));
+    std::fs::rename(s.dir.join("team-audit"), s.dir.join("away")).unwrap();
+    let r = post(&s, &ben, &note);
+    assert_eq!(r.status, 503, "{}", r.text());
+    std::fs::rename(s.dir.join("away"), s.dir.join("team-audit")).unwrap();
+    assert_eq!(post(&s, &ben, &note).status, 204);
+    assert_eq!(read(&s)["records"].as_array().unwrap().len(), 7);
 }
 
 #[test]

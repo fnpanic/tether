@@ -1,5 +1,6 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+mod access;
 mod admin_settings;
 mod agent;
 mod agent_elevated;
@@ -8,6 +9,7 @@ mod cli;
 mod commands;
 mod diag;
 mod diag_bundle;
+mod documents;
 mod fluxrt;
 mod hosts;
 #[cfg(test)]
@@ -17,10 +19,12 @@ mod keys;
 mod lang;
 mod mac_menu;
 mod netpolicy;
+mod note;
 mod oidc;
 mod policy;
 mod proxy;
 mod recording;
+mod second;
 mod security;
 mod sink;
 mod team;
@@ -33,6 +37,8 @@ use librustdesk::core_main::{core_main, CoreMainAction};
 
 /// `Tether`, or `Tether-<i>` for an instance build (`TETHER_INSTANCE`, build.rs).
 pub const APP_NAME: &str = env!("TETHER_APP_NAME");
+/// Windows firewall rule the installer creates for the direct listener (hooks.nsh).
+const FIREWALL_RULE: &str = APP_NAME;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const ORG: &str = "app.tether";
 /// Set in the main window's process, inherited by the `--cm` process its server starts (app.rs).
@@ -93,10 +99,18 @@ fn main() -> ExitCode {
     }
 
     security::apply_policy();
-    netpolicy::apply();
+    let relay = || {
+        let host = policy::primary_host();
+        format!("https://{}/", if host.is_empty() { "example.com" } else { host })
+    };
+    netpolicy::apply(relay, librustdesk::platform::is_root());
     fluxrt::apply_defaults();
     // Cached admin policy (no network) in every role; it never weakens the settings above.
     policy::init();
+    // Who may connect here, and who this app is elsewhere. Without the first the core refuses
+    // every session.
+    librustdesk::ui::access::set_check(access::check);
+    librustdesk::ui::access::set_sign(team::prove);
     diag::apply_verbose_env();
     // A technician's health agent request in a session, wherever this process hosts one. Without a
     // handler the core answers "not-supported".

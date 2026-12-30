@@ -1,11 +1,11 @@
 // Right-hand panel for the host under the cursor: actions, name, tags, notes, facts, history.
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, Trash2 } from "lucide-react";
+import { ArrowRight, Copy, Eye, FolderSync, History, Pin, PinOff, SquareTerminal, Trash2 } from "lucide-react";
 import { Button, copyText, IconButton, PlatformIcon } from "../ui";
-import { formatId, invoke } from "../../lib/ipc";
+import { api, formatId, invoke } from "../../lib/ipc";
 import { label, type Host, type StatusSummary, type Store } from "../../lib/hosts/model";
 import { actions, useHosts, useReadOnly } from "../../lib/hosts/store";
-import { errorText } from "../../lib/policy";
+import { errorText, isOn, usePolicy } from "../../lib/policy";
 import { lang, locale, t } from "../../lib/lang";
 import { ago, OnlineDot, osName, TagChip, TagInput } from "./bits";
 import { HealthSection, useStatusHost } from "./Health";
@@ -16,6 +16,7 @@ interface AuditRow {
   peer_id?: string;
   peer_name?: string;
   conn_type?: string;
+  session_id?: string;
   ip?: string;
 }
 /** `missing`: the relays whose records could not be read. */
@@ -31,6 +32,7 @@ export function Detail({
   meta,
   known,
   canConnect,
+  mayTerminal,
   onConnect,
   onToast,
   onRemove,
@@ -41,7 +43,9 @@ export function Detail({
   meta: Store["tags"];
   known: string[];
   canConnect: boolean;
-  onConnect: (id: string, kind: "default" | "file-transfer" | "view-only") => void;
+  /** The access list gives this app the right to terminals. */
+  mayTerminal: boolean;
+  onConnect: (id: string, kind: "default" | "file-transfer" | "view-only" | "terminal") => void;
   onToast: (m: string) => void;
   onRemove: (ids: string[]) => void;
   /** A host row's name by its ID (the host an agent claims to be). */
@@ -55,6 +59,9 @@ export function Detail({
   const [name, setName] = useState(h.name);
   const [notes, setNotes] = useState(h.notes);
   const [audit, setAudit] = useState<AuditLog | string | null>(null);
+  // This app's own ID, once the log is there: one can add a note to one's own sessions.
+  const [ownId, setOwnId] = useState("");
+  const mayNote = isOn(usePolicy(), "session.note", false) && me?.notes === true;
   const ro = useReadOnly();
   const report = useStatusHost(h);
   // Mounted per host (key = id). What was typed and is not saved yet: saved on blur, and on unmount,
@@ -70,6 +77,7 @@ export function Detail({
 
   const loadAudit = () => {
     setAudit(t("loading"));
+    api.status().then((s) => setOwnId(s.id), () => {});
     invoke<AuditLog>("team_audit", { device: h.id, since: Math.floor(Date.now() / 1000) - 90 * 86400 })
       .then(setAudit)
       .catch((e) => setAudit(errorText(e)));
@@ -128,6 +136,11 @@ export function Detail({
             <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "view-only")} aria-label={t("viewonly")} title={t("detail.view.keys")}>
               <Eye size={16} />
             </Button>
+            {mayTerminal && (
+              <Button variant="secondary" size="md" className="!px-3" disabled={!canConnect} onClick={() => onConnect(h.id, "terminal")} aria-label={t("term.title")} title={t("detail.terminal")}>
+                <SquareTerminal size={16} />
+              </Button>
+            )}
           </div>
           <div className="mt-2 text-footnote text-muted">{t("detail.keys")}</div>
         </>
@@ -252,7 +265,14 @@ export function Detail({
                   <span className="truncate text-ink-80" title={r.ip}>
                     {r.action === "login" ? `${r.peer_name || r.peer_id || t("detail.log.someone")} · ${CONN[r.conn_type ?? ""] ?? t("detail.log.session")}` : r.action === "disconnect" ? t("detail.log.disconnect") : r.action}
                   </span>
-                  <span className="shrink-0 text-muted">{ago(r.ts)}</span>
+                  <span className="shrink-0 text-muted">
+                    {mayNote && r.action === "login" && r.peer_id === ownId && Number(r.session_id) > 0 && (
+                      <button aria-label={`${t("note.write")} ${ago(r.ts)}`} className="mr-2 text-accent underline-offset-2 hover:underline" onClick={() => invoke("note_open", { peer: h.id, session: r.session_id, name: label(h) }).catch((e) => onToast(errorText(e)))}>
+                        {t("note.write")}
+                      </button>
+                    )}
+                    {ago(r.ts)}
+                  </span>
                 </li>
               ))}
             </ul>

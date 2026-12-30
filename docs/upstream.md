@@ -1,76 +1,104 @@
 # Upstream RustDesk: pin, updates and the pull request review
 
 Tether links the RustDesk core as a library. `scripts/bootstrap.sh` fetches it at a pinned tag
-(checked against a pinned commit) into `vendor/rustdesk` and applies `patches/rustdesk.patch` and
-`patches/hbb_common.patch`. This page records what the pin is, how to move it, and which upstream
+(checked against a pinned commit) into `vendor/rustdesk`, applies `patches/rustdesk.patch` and
+`patches/hbb_common.patch`, and copies Tether's own files from `patches/rustdesk/`. This page records what the pin is, how to move it, and which upstream
 pull requests were looked at and why they were taken or left out.
 
 ## Current pin
 
 | | Tag | Commit | Since |
 | --- | --- | --- | --- |
-| rustdesk | 1.5.3 | `95cca3f661f635b3cc85c04935fe8d96d8f432ef` | 2026-11-11 (before: 1.5.1, `23e5bb47`) |
-| hbb_common (submodule) | – | `fae47e024dd83cef6aaecde0aa7d11731df11649` | unchanged between 1.5.1 and 1.5.3 |
+| rustdesk | 1.5.5 | `c8fcee54fa301850cbe22190e0c2dc38ba4f67bf` | 2026-12-27 (before: 1.5.3, `95cca3f6`) |
+| hbb_common (submodule) | – | `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae` | 2026-12-27 (before: `fae47e02`) |
 | rustdesk-server | 1.1.16 | `73523b31cfd25d77dee862e6fc9f5e1fb5e485ef` | unchanged |
 
-On top of 1.5.3 the patch carries three upstream changes that are not in the tag:
-
-| Upstream PR | State on 2026-11-11 | What it is |
-| --- | --- | --- |
-| 16954 | merged after the tag | `default-net` 0.14 → patched 0.22 (`rustdesk-org/netdev`, branch `rustdesk-0.22`) |
-| 16240 | open, by the maintainer | file sizes declared in the Windows clipboard file list |
-| 16974 | open, by the maintainer | `sodium_init()` at the start of `global_init` (`src/common.rs` part only) |
-
-and, from 0.7.2, three merged ones about TetherQS's admin helper on Windows (the *portable service*):
+On top of 1.5.5 the patch carries two upstream changes that are not in the tag, both about TetherQS's admin
+helper on Windows (the *portable service*):
 
 | Upstream PR | Commit | First release with it | What it is |
 | --- | --- | --- | --- |
-| 17455 | `95d37867` | 1.5.5 | the helper checks who serves the pipe before it sends its token |
 | 17516 | `aeb98a2b` | after 1.5.5 | a named mapping instead of a shared-memory file in ProgramData |
 | 17534 | `471555e8` | after 1.5.5 | an integrity label on that mapping |
 
-They were ported by hand with three differences: Tether's `--ipc-scope` argument stays, the helper is
-started from the original program and no folder's access list is changed for the login with another
-account (`StartPara::Logon`), and the check of the program that started the helper also accepts the
-same file under another path.
+They were ported by hand. Drop each of them from the patch when a later pin contains it. These differences to
+upstream's helper stay: Tether's `--ipc-scope` argument; the helper is started from the original program
+and no folder's access list is changed for the login with another account (`StartPara::Logon`); the check of
+the program that started the helper also accepts the same file under another path (`src/ipc/portable.rs`).
 
-Drop each of them from the patch when a later pin contains it. The pin stayed at 1.5.3 for 0.7.2:
-no release contains the last two, and a full move would have mixed a large re-test with changes to
-the local security boundary.
+1.5.5 contains what the patch carried before: 16954 (`default-net`), 16240 (sizes in the clipboard's file list),
+17455 (the helper checks who serves the pipe) and 16974 (`sodium_init`; Tether's stricter form stays:
+`global_init` fails when libsodium does).
 
 `scripts/check-upstream.sh` lists newer releases and the last month's commits; the workflow `scheduled`
 runs it on the first of every month and fails while a newer release exists ([ci.md](ci.md)).
+
+## Working on the core
+
+| In Git | Holds | In `vendor/` |
+| --- | --- | --- |
+| `patches/<name>.patch` | changes to files upstream has | applied |
+| `patches/<name>/` | files Tether adds, as normal source | copied to the same path |
+
+`<name>` is `rustdesk`, `hbb_common`, `rustdesk-server` or `rustdesk-server-hbb_common`.
+
+- **Edit in `vendor/`**, then run `scripts/make-patches.sh`. It finds new files under `src`, `libs` and
+  `protos` by itself; a stray one shows up in `git status`. Both scripts stop instead of overwriting an
+  edit the other side lacks.
+- **New core code goes into a file of its own;** the upstream file gets only the call. New files merge as
+  normal source. Existing code is not moved.
+- Never merge the `.patch` files by hand when two branches changed the core: merge in `vendor/`.
+- `scripts/test-core-files.sh` tests both scripts with small made-up repositories.
 
 ## Moving the pin
 
 Do it in a separate worktree with its own `vendor/`, so a running build or uncommitted vendor work
 in the main checkout is not disturbed.
 
-1. Clone the new tag into `vendor/rustdesk` (as `bootstrap.sh` does) and fetch the old pinned
-   commit into the same clone (`git fetch --depth 1 origin <old commit>`).
-2. Check out the old commit, apply `patches/rustdesk.patch`, commit it locally, check out the new
-   tag and `git cherry-pick -n` that commit. Git merges three-way; resolve the conflicts. From
-   1.5.1 to 1.5.3 there were three, all "keep both sides": `Cargo.toml` (a new profile section
-   beside our `[patch]`), `src/port_forward.rs` (new return type of `connect_and_login`, our
-   refusal of the raw tunnel inside), `src/server.rs` (a new test module beside ours).
-3. If the `hbb_common` submodule moved, do the same there with `patches/hbb_common.patch`.
-4. `cargo check` in `apps/desktop/src-tauri` and `apps/quick/src-tauri`: this shows what the new
-   core changed under our glue code (`src/tauri_ui`, the apps) and updates both `Cargo.lock`
-   files. 1.5.3 needed one change: `LoginConfigHandler::initialize` takes a login method
-   (upstream's "request approval"); Tether passes `""`, the password login.
-5. Compare upstream's `[patch.crates-io]` and git dependencies in `vendor/rustdesk/Cargo.toml`
-   with the apps' `Cargo.toml` (patches only apply at the workspace root).
-6. `git reset` in `vendor/rustdesk` (the cherry-pick leaves everything staged, and
-   `make-patches.sh` diffs the working tree against the index), then `scripts/make-patches.sh`.
-   Set tag and commit in `scripts/bootstrap.sh`.
-7. Tests: `cargo test` in `apps/desktop/src-tauri`, the local end-to-end tests
-   (`apps/desktop/e2e`: `disconnect-e2e`, `connect-once-e2e`, `cm-window-e2e`, `keyboard-e2e`),
-   and after a change in `src/platform/windows*` or `src/ipc*` the service checks of
-   [unattended.md](unattended.md) (install as service, uninstall, update over an installed
-   version).
-8. After the merge every checkout has to recreate `vendor/rustdesk`: `bootstrap.sh` refuses a
-   tree at the old commit. Move the old directory away first; changes that are not in `patches/`
-   are lost with it.
+1. **Nothing unsaved.** A fresh worktree has no `vendor/`: run `scripts/bootstrap.sh` there first, still with the
+   old pin. `scripts/make-patches.sh` in the old `vendor/` leaves `git status` clean. A `vendor/` of
+   an older commit is compared with the patches of that commit, then moved away; `scripts/bootstrap.sh` makes a
+   new one.
+2. **Our state as a commit**, in `vendor/rustdesk/libs/hbb_common` (`git add -A src protos Cargo.toml build.rs`)
+   and in `vendor/rustdesk` (`git add -A src libs Cargo.toml Cargo.lock build.rs`), then `git commit`, local only.
+   `git add` adds nothing at all when one of the paths does not exist, and it skips what upstream's `.gitignore`
+   hides: compare `git status --ignored`. Leave `core.autocrlf` alone: with another value than `bootstrap.sh` had,
+   whole files of hbb_common conflict (it has no `.gitattributes`).
+3. **The new tag**: `git fetch --depth 1 origin tag <tag>` and the submodule's commit
+   (`git ls-tree <tag> libs/hbb_common`), check both out.
+4. **`git cherry-pick -n <our commit>`** in both. Git merges three-way. See "Resolve" below. The
+   conflict in the submodule `libs/hbb_common` itself needs nothing: `git reset -q` in step 8 clears it.
+5. **Compare Tether's changed lines before and after**, file by file: `git diff <old tag> <our commit> -- <file>`
+   against `git diff <new tag> -- <file>`, only the lines with + and -. Each line that is missing must be
+   upstream's own now. hbb_common has no tags: use the two submodule commits.
+   This does not show where upstream changed the code *around* Tether's lines. So for each file Tether changes, also
+   read upstream's own change around Tether's places (`git diff <old tag> <new tag> -- <file>`), and search all of
+   Tether's files, also those only Tether has (`patches/<name>/`), for what upstream's new fields, constants and
+   functions concern. See "No conflict, but wrong" below.
+6. **`Cargo.lock` of the core**: take upstream's, `cargo metadata` adds ours.
+7. **Both apps' `Cargo.lock`**: `cargo update -p <name>` for each Git dependency that upstream's lock moved, with
+   `--precise <commit>` when the branch is further on than upstream's lock (1.5.5: `nokhwa`), and
+   `cargo update -p <name> --precise <version>` for each registry package that it moved (1.5.5: `rustls`,
+   `webpki-roots@1.0.11`). Where the lock has a package twice, name the version (`tao@0.25.0`). cargo may change
+   other packages' picks inside a version range at the same time (1.5.5: `windows-sys`, `windows-core`, `libloading`):
+   put those `dependencies` lines back by hand; `cargo metadata --locked` then says whether the file still fits.
+   `[patch.crates-io]` of `vendor/rustdesk/Cargo.toml` and of the apps must agree (patches only apply at the
+   workspace root).
+8. **The pin**: `cargo check --locked --tests` in both apps, then tag and commit in `scripts/bootstrap.sh`,
+   `git reset -q` in both trees, `scripts/make-patches.sh`. The version also stands in "Current pin" above and twice in
+   `docs/site/architecture.html`. After every later fix in `vendor/`, run `scripts/make-patches.sh` again.
+9. **vcpkg**: compare `vcpkg.json` (`baseline`) and `res/vcpkg` of both tags with the commit in
+   `scripts/build-macos.sh` and `.github/workflows/desktop.yml`.
+10. **Options**: each option that is new in `libs/base/src/config/keys.rs`: is it on by itself, and does
+    it belong in `FLOOR` (`crates/tether-trust/src/policy.rs`)?
+11. **Tests**: `cargo test` in both apps, the core's own tests, `node scripts/dep-audit.mjs`, the local end-to-end
+    tests (`disconnect-e2e`, `connect-once-e2e`, `cm-window-e2e`, `keyboard-e2e`, `access-e2e`, `key-change-e2e`,
+    `keyrot-e2e`), a session with the last release in both directions, a Mac build, and the service checks of
+    [unattended.md](unattended.md) in the VM.
+    Upstream's test `many_channels_echo_concurrently` hangs now and then (1 of 40 runs, 2026-12-29); leave it out with
+    `-- --skip many_channels_echo_concurrently`. It tests TCP tunnels, which Tether always refuses.
+12. After the merge every checkout has to recreate `vendor/rustdesk`: `bootstrap.sh` refuses a tree at the old
+    commit. Move the old directory away first; changes that are not in `patches/` are lost with it.
 
 A trap in the VM checks: while the app's main window runs with a WebView2 debugging port
 (`vm-svc-setup.ps1` starts it that way), the connection window of an incoming session cannot
@@ -79,7 +107,34 @@ ends with "The remote side ended the session". Stop that window (`vm-svc-cli.ps1
 before connecting. And `vm-svc-setup.ps1` recreates the "Test CDP tech" firewall rule for the old
 subnet: run `vm-perf-exec.ps1 -Script fwsubnet.ps1` after it.
 
-What was run for 1.5.3 is listed in the CHANGELOG entry "Upstream RustDesk 1.5.3".
+What was run for a pin is listed in its CHANGELOG entry ("Upstream RustDesk 1.5.5").
+
+### Resolve
+
+**Upstream has our file now** (`bootstrap.sh`: "is part of upstream now", or both sides added the same
+path): take upstream's file and put back only the differences this page lists for it. From then on it is a
+change in the patch, no longer a file of ours. 1.5.5 brought `src/ipc/portable.rs`; the first release after
+it will bring `src/server/portable_service/mapping.rs`.
+
+**Both changed the same place**: upstream's form, with Tether's check in it. When both do the same check, one of
+them goes. From 1.5.3 to 1.5.5 this was:
+
+| File | What stays |
+| --- | --- |
+| `src/ipc.rs` | upstream's check of the caller (Unix) first, then the gate `handle(…, privileged)`; upstream's `remove_preserved_keys` and our `gate::redact_options` in the answer; our `store_options`, which ends in upstream's `cache_ipc_options` instead of `Config::set_options` (or the window's own configuration loses the record that restores the display), and only for what the host answered |
+| `src/server/connection.rs` | upstream's split into `start` and `_start` (the transport drains after the session's cleanup), with our `access_binding`; `own_meta` keeps `is_kcp`, which upstream put into the `ConnectionMeta` that Tether empties (a server must not grant permissions): without it the last message of a session over KCP can get lost; our `subscribable()`, which includes "authorized" |
+| `src/server/portable_service.rs` | ours everywhere: the named mapping |
+| `src/common.rs`, `libs/base/src/config/keys.rs` | the stricter `init_sodium`; both sides' options |
+
+**No conflict, but wrong**: only reading upstream's own change (step 5) shows these. (A missing import, `bail` in
+hbb_common's `websocket.rs`, shows at the `cargo check` of step 8.)
+
+- Upstream waits for the last message of a connection to arrive. Tether's own last messages have to take part: they
+  go out with `send_before_close` or `send_close_reason_no_retry` instead of `send` (`NO_WINDOWS_SESSION_SWITCH`), and
+  a session that the access list ends sets `manual_disconnect`, without which TCP and WebSocket do not wait.
+- Upstream keeps some options against every caller (`IPC_PRESERVED_KEYS`: the record that restores
+  the display after privacy mode) and leaves them out of the answer. Tether's gate saw that as a change by the
+  user and refused harmless settings. `gate::merge_options` puts the computer's own value back first.
 
 ## Review of upstream pull requests (2026-11-11)
 
@@ -112,7 +167,7 @@ received copy may contain and unpack to. Not taken from it: the change in `wf_cl
 
 Side effects of the pin worth knowing:
 
-- **Windows pipes and versions.** A 1.5.3 client refuses a main or service pipe with the old
+- **Windows pipes and versions.** A client from 1.5.3 on refuses a main or service pipe with the old
   access list, so a new app does not talk to a service of an older version that is still
   running. The installer stops the service before it replaces files, so this only shows when
   an old and a new `tether.exe` are run side by side by hand.

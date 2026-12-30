@@ -4,7 +4,9 @@ import "./styles.css";
 import { applyTheme } from "./lib/theme";
 import { Home } from "./pages/Home";
 import { Session } from "./pages/Session";
+import { SecondView } from "./pages/SecondView";
 import { ConnectionManager } from "./pages/ConnectionManager";
+import { Note } from "./pages/Note";
 import { inTauri, invoke } from "./lib/ipc";
 import { lang, t } from "./lib/lang";
 import { useMode } from "./lib/mode";
@@ -21,6 +23,9 @@ const lazyHosts = (
     <Hosts />
   </Suspense>
 );
+
+// So is the terminal emulator: only its own windows need it.
+const Terminal = React.lazy(() => import("./pages/Terminal").then((m) => ({ default: m.Terminal })));
 
 /** The main window's home view: Simple (Home) or Advanced (Hosts), docs/advanced.md. */
 function Main() {
@@ -63,11 +68,20 @@ function route() {
   const hash = window.location.hash.replace(/^#/, "") || "/";
   const [path, query = ""] = hash.split("?");
   const params = new URLSearchParams(query);
+  if (path.startsWith("/session/") && params.get("conn") === "terminal") {
+    return (
+      <Suspense fallback={<div className="h-full bg-canvas" />}>
+        <Terminal sessionKey={path.slice("/session/".length)} peer={params.get("peer") ?? ""} />
+      </Suspense>
+    );
+  }
+  if (path.startsWith("/session/") && path.endsWith("/2")) return <SecondView sessionKey={path.slice("/session/".length, -2)} />;
   if (path.startsWith("/session/")) {
     return <Session sessionKey={path.slice("/session/".length)} peer={params.get("peer") ?? ""} conn={params.get("conn") ?? "default"} viewOnly={params.get("view_only") === "1"} />;
   }
   if (path === "/hosts") return lazyHosts;
   if (path === "/cm") return <ConnectionManager />;
+  if (path === "/note") return <Note params={params} />;
   return <Main />;
 }
 
@@ -123,6 +137,8 @@ if (inTauri) {
     // The CM window may already be minimized by a session that started before the first paint.
     if (await w.isMinimized()) return;
     await fitScreen(w).catch(() => {});
+    // On screen already, without the focus: somebody types in another window (note.rs).
+    if (/^#\/note\?.*&quiet=1/.test(location.hash)) return;
     await w.show();
     await w.setFocus();
   };

@@ -10,9 +10,11 @@ const FEATURES: Feature[] = [
   f("permission.control", "permissions", "Allow mouse and keyboard control", "bool", "Y"),
   f("permission.clipboard", "permissions", "Allow clipboard sync", "bool", "Y"),
   f("permission.file-transfer", "permissions", "Allow file transfer", "bool", "Y"),
+  f("permission.terminal", "permissions", "Let technicians with the terminal right open a command line (Windows with the service, Mac with unattended access)", "bool", "N", ["technician"]),
   f("security.approve-mode", "security", "How incoming sessions are approved", "choice", "both", undefined, ["both", "click", "password"]),
   f("security.unattended", "security", "Allow unattended access (background service)", "bool", "Y", ["technician"]),
   f("security.user-settings", "security", "Standard users may change the password and security settings (PCs with one user; not through a group alone)", "bool", "N", ["technician"]),
+  f("session.note", "connections", "Ask for a note, ticket number and outcome after each session", "bool", "N", ["technician"]),
   f("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "number", "10"),
   f("servers.list", "connections", "Additional relay servers (host names or wss:// URLs, comma-separated)", "text", ""),
   f("video.quality", "video", "Default image quality", "choice", "balanced", ["technician"], ["best", "balanced", "low"]),
@@ -79,6 +81,12 @@ const hostKeys: HostKeyRelay[] = mockQuery.has("hostkeys")
     ]
   : [R1, R2].map((server) => ({ server, error: "Not found on the server. (HTTP 404: no details)", old: true, mode: null, admin_key: null, changes: [], resets: [] }));
 
+// The access list (access_load; `?access=ahead`: a computer reports a newer one, `=partial`: one relay's devices are missing, two know different keys for a computer, `=lost`: no relay has it any more, this PC's copy goes back, `=slow`: reading it again takes 4 s): `?access` a live one with a key no entry has, computers of 1.0 that
+// report it, and a second relay older than 1.0; without it there is none.
+const withAccess = mockQuery.has("access");
+let accessList: any = null;
+if (withAccess) devices.slice(0, 4).forEach((d, i) => Object.assign(d, { version: "1.0.0", access: i < 3 ? { serial: !i && mockQuery.get("access") === "ahead" ? 9 : i < 2 ? 2 : 1, mode: i ? "off" : "accept", last_seen: d.last_seen } : null }));
+
 // Session audit log (audit_all): one remote session with an upload, one file-transfer session
 // still open, both relays logged the first connect (deduplicated by nonce), an IP whitelist alarm.
 const conn = (ts: number, action: string, id: string, conn_id: number, extra: Record<string, unknown> = {}) => ({
@@ -93,8 +101,40 @@ const audit = [
   conn(now - 900, "connect", "611 093 448", 1, { ip: "84.12.9.40", src: "77.20.1.5" }),
   conn(now - 897, "login", "611 093 448", 1, { peer_id: "120 554 902", peer_name: "Ben Kraus", conn_type: "file_transfer", primary_auth: "permanent_password", src: "77.20.1.5" }),
   { ...conn(now - 600, "send", "611 093 448", 1, { src: "77.20.1.5" }), kind: "file", peer_id: "120 554 902", peer_name: "Ben Kraus", ip: "84.12.9.40", path: "/Users/empfang/Documents/Rechnung-2026-10.pdf", is_file: true, num: 1, files: [["", 182_000]] },
+  conn(now - 86400, "connect", "305 662 950", 5, { ip: "84.12.9.20" }),
+  conn(now - 86398, "login", "305 662 950", 5, { peer_id: "482 019 337", peer_name: "Anna Berger", conn_type: "terminal", account: "system", primary_auth: "permanent_password" }),
+  conn(now - 86100, "disconnect", "305 662 950", 5),
   { ts: now - 86400 * 2, kind: "alarm", action: "alarm", id: "305 662 950", uuid: "dXVpZC0zMDU2NjI5NTA=", conn_id: 0, typ: 0, info: '{"ip":"203.0.113.9"}', src: "91.4.77.9", relay: R1, nonce: "alarm-1" },
 ].sort((x, y) => y.ts - x.ts);
+
+// The monthly report (session_report, and team_activity for the event session-note): five sessions
+// from the second day of the month, one with a reconnect and a file transfer, one without a note, two of
+// one customer; and a note whose session no computer reported.
+const reported = (since: number) => {
+  const t = since + 86_400 * 8;
+  const at = (ts: number, action: string, id: string, conn_id: number, session_id: string) => ({
+    ts, action, id, uuid: `dXVpZC0${id}=`, conn_id, session_id, nonce: `${session_id}-${conn_id}-${action}`, ...(action === "login" && { peer_id: "482019337", peer_name: "Anna Berger" }),
+  });
+  const [one, two, three, four] = ["17212879163948211", "9007199254740993", "9007199254740995", "12"];
+  const recs = [
+    at(t, "login", "305662901", 3, one), at(t + 600, "login", "305662901", 4, one), at(t + 900, "disconnect", "305662901", 4, one), at(t + 1800, "disconnect", "305662901", 3, one),
+    at(t + 1900, "login", "305662901", 5, one), at(t + 2500, "disconnect", "305662901", 5, one),
+    at(t + 90_000, "login", "611093448", 1, two), at(t + 90_720, "disconnect", "611093448", 1, two),
+    at(t + 180_000, "login", "305662901", 9, three), at(t + 180_300, "disconnect", "305662901", 9, three),
+    at(t + 190_000, "login", "120554902", 2, four),
+  ];
+  const note = (ts: number, tether_id: string, session: string, detail: Record<string, unknown>, customer?: string, name = "Anna Berger") => ({
+    ts, event: "session-note", actor: { key_fingerprint: name.length + "a2b3c4d5e6f7a8b", name }, target: { tether_id, customer }, detail: { session, ...detail }, result: 204, self_reported: true, relay: R1,
+  });
+  const notes = [
+    note(t + 2600, "305662901", one, { reference: "INC-4711", outcome: "solved", text: "Printer driver installed.\nTest page is fine." }, "4711"),
+    note(t + 90_800, "611093448", two, { reference: "INC-4720", outcome: "follow-up", text: "New screen needed.", customer: "4712" }),
+    note(t + 91_000, "611093448", two, { outcome: "open", text: "Screen ordered." }, undefined, "Ben Kraus"),
+    note(t + 190_900, "120554902", four, { reference: "=INC-4731" }),
+    note(t + 200_000, "771204118", "77", { text: "Help on the phone.", customer: "4713" }),
+  ];
+  return { recs, notes };
+};
 
 // `?silent` in the browser preview: the first relay does not answer (publish sheets, clean-up).
 const silent = typeof location !== "undefined" && new URLSearchParams(location.search).has("silent");
@@ -194,7 +234,7 @@ function diff(from: Bundle | null, to: Bundle) {
   return out;
 }
 
-const status = (sv: string) => ({ version: "0.4.0", manage_entries: sv === R2, disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400 });
+const status = (sv: string) => ({ version: "0.4.0", manage_entries: sv === R2, disk_free: sv === R1 ? 18_400_000_000 : 1_600_000_000, devices: sv === R1 ? 5 : 2, policy_serial: relaySerial[sv] ?? 0, uptime: sv === R1 ? 1_296_000 : 7_400, ...(withAccess && sv === R1 && { access_serial: accessList?.serial ?? null }) });
 const ok = (server: string, detail: unknown = null) => ({ server, ok: true, detail });
 
 const logo = (() => {
@@ -220,6 +260,9 @@ let customSynced = false;
 
 // Team roster entries (the first team document below is made from them).
 const TEAM_A = { name: "Anna Berger", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", write: true, audit: true };
+/** Of the entry nobody in the team has: known once a team document lists it again. */
+const TEAM_GONE = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=";
+let accessRead = 0;
 const TEAM_B = { name: "Ben Kraus", key: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=", write: false, audit: false };
 
 // Server key rotation: relay 2 still serves the previous list.
@@ -239,6 +282,12 @@ const signedIn = (role: string) => ({ ...signin, busy: false, signed_in: true, n
 // The signed team document (team_load / team_publish); relay 2 still has the plain roster.
 let teamDoc: any = { serial: 0, oidc: null, roles: {}, deny: [], oidc_only: false, members: [TEAM_A, TEAM_B].map((m) => ({ ...m, sbom: true, agent: true, customers: ["*"], service: false })) };
 let teamSigned = false;
+if (withAccess)
+  accessList = {
+    serial: 2, issued_at: now - 86400, org: "Example IT",
+    rules: [{ profile: "technician", groups: ["front-desk"], mode: "accept" }, { profile: "technician", groups: ["*"], mode: "off" }, { profile: "customer", groups: ["*"], mode: "off" }],
+    staff: [{ k: "0a1b2c3d4e5f6071", key: TEAM_A.key, name: TEAM_A.name, scope: ["*"], terminal: false }, { k: "1b2c3d4e5f607182", key: TEAM_B.key, name: TEAM_B.name, scope: ["front-desk", "acme*"], terminal: false }, { k: "2c3d4e5f60718293", key: null, name: null, scope: ["*"], terminal: true }],
+  };
 // Proposals per kind; one policy proposal by another editor.
 let proposals: Record<string, any[]> = {
   policy: [{ kind: "policy", author: { key_fingerprint: "9f3a12b0c4d177e2", name: "Paul Planner", oid: "o-7", upn: "paul@example.com" }, created: now - 5400, note: "Clipboard back on for the front desk", serial: 4, doc: { ...JSON.parse(JSON.stringify(liveBundle)), profiles: { ...liveBundle.profiles, technician: { ...liveBundle.profiles.technician, "permission.clipboard": { state: "on" } } } }, ids: { [R1]: "0123456789abcdef", [R2]: "fedcba9876543210" }, relays: [R1, R2], base: stale ? "older" : policyHash(), stale: stale ? [R1, R2] : [] }],
@@ -256,7 +305,7 @@ const activity = [
 const templates: Record<string, string> = {};
 
 export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, cmd === "access_load" && accessRead++ && mockQuery.get("access") === "slow" ? 4000 : 120));
   const out: Record<string, () => unknown> = {
     state: () => ({
       exists: true, unlocked,
@@ -285,7 +334,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     team_check: () => (a.doc.oidc_only && !a.doc.oidc ? (() => { throw new Error("oidc_only needs the oidc part (people sign in with it)"); })() : null),
     team_activity: () => ({
       records: activity.filter((r) => (!a.filter?.actor || r.actor?.name.includes(a.filter.actor)) && (!a.filter?.event || r.event === a.filter.event)),
-      relays: servers.map((s) => ({ server: s, ok: true, head: "ab".repeat(32), more: false, broken: s === R2 && new URLSearchParams(location.search).has("rewritten"), chain: s === R2 && new URLSearchParams(location.search).has("rewritten") ? "broken" : "ok", warnings: s === R2 && new URLSearchParams(location.search).has("rewritten") ? [`${s}: the log no longer continues from the point this PC last read (5d41402abc4b…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.`] : [] })),
+      relays: servers.map((s, i) => ({ server: s, ok: true, records: a.filter?.lines ? (i ? "" : reported(a.filter.since).notes.map((n) => JSON.stringify(n)).join("\n")) : null, head: "ab".repeat(32), more: false, broken: s === R2 && new URLSearchParams(location.search).has("rewritten"), chain: s === R2 && new URLSearchParams(location.search).has("rewritten") ? "broken" : "ok", warnings: s === R2 && new URLSearchParams(location.search).has("rewritten") ? [`${s}: the log no longer continues from the point this PC last read (5d41402abc4b…): records were removed or rewritten since. Compare with a copy kept elsewhere (the relay's journal), then accept the new state.`] : [] })),
     }),
     team_activity_accept: () => null,
     audit_export: () => null,
@@ -306,7 +355,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
     settings_set: () => (servers = String(a.settings.server).split(",").map((s: string) => s.trim()).filter(Boolean)),
     admin: () => (a.path === "/api/admin/status" ? status(R1) : admin[a.path] ?? null),
     relays_check: () => servers.map((s) => (silent && s === R1 ? { server: s, ok: false, error: NO_ANSWER, detail: null } : ok(s, status(s)))),
-    devices_all: () => ({ devices, failed: [] }),
+    devices_all: () => (mockQuery.get("access") === "partial" ? { devices: devices.map((d, i) => (i === 3 ? { ...d, access: null, ids: ["305 662 901", "999 000 111"] } : d)), failed: [`${R2}: timed out`] } : { devices, failed: [] }),
     host_keys_all: () => JSON.parse(JSON.stringify(hostKeys)),
     host_key_reset: () => {
       if (!unlocked) throw new Error("Unlock the keys first.");
@@ -318,6 +367,7 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       return hostKeys.map((r) => ok(r.server, null));
     },
     audit_all: () => ({ events: audit.filter((e) => e.ts >= a.since), failed: [], truncated: [] }),
+    session_report: () => ({ relays: servers.map((server, i) => ({ server, gaps: [], records: i ? "" : reported(a.since).recs.map((r) => JSON.stringify(r)).join("\n") })), customers: { "305662901": "4711" } }),
     text_save: () => null,
     // `?agentbuild=1`: a build that manages the health monitoring agent (TETHER_HEALTH_AGENT=1).
     features: () => FEATURES.filter((x) => x.area !== "health" || new URLSearchParams(location.search).get("agentbuild") === "1"),
@@ -488,6 +538,25 @@ export async function mockInvoke<T>(cmd: string, a: any = {}): Promise<T> {
       teamSigned = true;
       return { serial: teamDoc.serial, relays: servers.map((s) => ok(s)) };
     },
+    access_load: () => {
+      const lost = mockQuery.get("access") === "lost" && accessList.serial === 2;
+      return {
+        list: accessList && { ...accessList, staff: accessList.staff.map((s: any) => (s.key || !a.keys.includes(TEAM_GONE) ? s : { ...s, key: TEAM_GONE, name: "Xaver Old" })) },
+        base: `access-${accessList?.serial ?? 0}`,
+        reviewed: accessList && !lost ? [[accessList.serial, `access-${accessList.serial}`]] : [],
+        differ: lost ? [R1, R2] : withAccess && accessList?.serial === 2 ? [R2] : [],
+        split: [], failed: [], rolled_back: lost ? "The relays serve no access list but this PC published access list serial 2." : null, previous_key: false, newer: null,
+      };
+    },
+    access_check: () => {
+      const strict = (rules: any[]) => ["required", "accept"].find((m) => rules.some((r) => r.mode === m)) ?? "off";
+      return { size: 900, attached: 96 << 10, raised: strict(a.draft.rules) === strict(a.rules) ? "off" : strict(a.draft.rules) };
+    },
+    access_publish: () => {
+      accessList = { ...a.draft, serial: (accessList?.serial ?? 0) + 1, issued_at: now, staff: a.draft.staff.map((s: any, i: number) => ({ ...s, k: `${i}a1b2c3d4e5f6071`.slice(0, 16) })) };
+      return { serial: accessList.serial, relays: servers.map((s) => (withAccess && s === R2 ? { server: s, ok: false, error: "Not found on the server. (HTTP 404: no details)", detail: null } : ok(s))) };
+    },
+    access_key_use: () => ({ used: Object.fromEntries(a.keys.map((k: string) => [k, k === TEAM_B.key ? now - 86400 : null])), failed: [] }),
     diag_list: () => {
       const all = admin["/api/admin/diag"] as { state: string }[];
       // The first ticket was uploaded on two relays (each takes one upload per code).

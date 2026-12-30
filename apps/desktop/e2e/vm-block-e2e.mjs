@@ -6,6 +6,7 @@
 // Env: TECH_EXE, NEW_SETUP (Tether_x.y.z_x64-setup.exe). Technician on an invisible desktop.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 process.env.TETHER_LANG ??= "en"; // the texts looked for here
@@ -66,6 +67,8 @@ async function session(id, use, n = 0) {
 }
 
 let mine = false;
+// The computer is installed anew in each run: with a new key the known one of the last run would stop the technician.
+for (const n of ["", 1]) rmSync(join(process.env.APPDATA, `Tether-block-tech${n}`, "config/peers"), { recursive: true, force: true });
 try {
   if (host("state").version) throw new Error("Tether is already installed in the VM; uninstall it first");
   mine = true;
@@ -113,6 +116,12 @@ try {
       input("the technician's program hangs", false);
     } finally {
       freeze(pid, false);
+    }
+    // On a slow PC it hung for longer than the host waits (30 s): the session is a new one then, its menu closed.
+    await sleep(3000);
+    if (!(await line.isVisible())) {
+      await v.evaluate(() => document.querySelector('[aria-label="Show toolbar"]')?.click());
+      await v.getByRole("button", { name: "Session options" }).click();
     }
     record("it goes on: shown as not blocked", await shows(false));
     await until("blocked once more", async () => (await line.click(), await shows(true)), 60000, 3000);

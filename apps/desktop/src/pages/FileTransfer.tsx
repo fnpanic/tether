@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ArrowLeft, ArrowUpFromLine, CheckCircle2, File, Folder, FolderPlus, FolderSymlink, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatId, invoke, subscribe, videoChannel } from "../lib/ipc";
 import { Button, IconButton, Logo, Modal, TextField, TitleBar } from "../components/ui";
-import { decimal, t } from "../lib/lang";
+import { decimal, fromCore, t, TEXTS } from "../lib/lang";
 import { CodeForm } from "../components/CodeForm";
+import { KeyForm } from "../components/KeyForm";
 import { WindowsSessions } from "../components/WindowsSessions";
 import { errorText } from "../lib/policy";
 import { classify, failureText, onFailure, reconnectMinutes, type Series } from "../lib/reconnect";
@@ -57,6 +58,7 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<null | { wrong: boolean; why: string | null }>(null);
   const [code, setCode] = useState<null | { wrong: boolean }>(null);
+  const [keyChanged, setKeyChanged] = useState(false);
   // A password typed in this window (only then is a rejection "wrong"), and the delayed screen.
   const typed = useRef(false);
   const pwTimer = useRef(0);
@@ -175,7 +177,13 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     // Nobody answered: no reconnecting only to ask again.
     const step = onFailure(series.current, asking.current ? "fatal" : classify(p), Date.now(), limit);
     asking.current = false;
-    if (step.kind === "give-up") return down(everConnected.current ? `${LOST} ${failureText(p.text)}` : failureText(p.text));
+    if (step.kind === "give-up") {
+      down(everConnected.current ? `${LOST} ${failureText(p.text)}` : failureText(p.text));
+      // Refused by the access list: with what the administrator needs to list this app (as in Session.tsx).
+      if (p.text === TEXTS["core.access.refused"].en)
+        invoke<{ fingerprint: string }>("team_identity").then(({ fingerprint: v }) => setLinkText((x) => (x.endsWith(fromCore(p.text)) ? `${x} ${t("team.fingerprint")}: ${v}` : x)), () => {});
+      return;
+    }
     if (!series.current) {
       joinTried.current = false;
       if (!gate.held) back.current = remoteShown.current;
@@ -285,6 +293,12 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
           else override(p, yes);
           break;
         }
+        case "key_changed":
+          series.current = null;
+          clearTimeout(retryTimer.current);
+          clearTimeout(pwTimer.current);
+          setKeyChanged(true);
+          break;
         case "msgbox":
           if (p.type === "input-password" || p.type === "re-input-password") {
             const why = passwordWhy(p.text, everConnected.current) ?? (p.type === "re-input-password" && !typed.current ? t("login.why.session") : null);
@@ -401,6 +415,21 @@ export function FileTransfer({ sessionKey: key, peer }: { sessionKey: string; pe
     return (
       <Shell title={formatId(peer)}>
         <CodeForm sessionKey={key} wrong={code.wrong} onSent={() => asking.current === code /* else the answer is already here */ && ((asking.current = false), setCode(null))} className="m-auto w-[340px]" />
+      </Shell>
+    );
+  }
+
+  if (keyChanged) {
+    const again = () => {
+      setKeyChanged(false);
+      setLink(everConnected.current ? "lost" : "connecting");
+      invoke("session_reconnect", { key, forceRelay: false }).catch((e) => down(errorText(e)));
+    };
+    return (
+      <Shell title={formatId(peer)}>
+        <div className="flex min-h-0 flex-1 overflow-y-auto p-6">
+          <KeyForm sessionKey={key} onTrusted={again} className="m-auto w-[380px] max-w-full" />
+        </div>
       </Shell>
     );
   }

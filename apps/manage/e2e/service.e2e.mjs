@@ -95,6 +95,19 @@ async function run(name) {
     await ctx.close();
   }
 
+  // ---- The access list is shown here and changed on the key holder's PC only.
+  svc.answer = async (cmd) => (cmd === "access_load" ? [200, { ...(await mockInvoke(cmd)), list: { serial: 7, issued_at: 0, org: "Example IT", rules: [{ profile: "technician", groups: ["*"], mode: "accept" }], staff: [{ k: "0a1b2c3d4e5f6071", key: (await mockInvoke("team_load")).doc.members[0].key, name: "Anna Berger", scope: ["front-desk"], terminal: true }] } }] : null);
+  ctx = await context();
+  p = await enter(ctx, "karl");
+  await go(p, "Team");
+  const rights = p.getByRole("row").filter({ hasText: "Anna Berger" }).filter({ hasText: "front-desk" });
+  check(tag("access rights are shown"), (await seen(rights)) && (await p.getByText(/^Access list serial 7,/).isVisible()));
+  check(tag("the terminal right too"), await rights.getByText("Terminal, where the policy allows it").isVisible());
+  const who = p.getByRole("combobox", { name: /who gets in$/ });
+  check(tag("and cannot be changed"), (await who.count()) === 2 && (await who.first().isDisabled()) && !(await p.getByRole("button", { name: /may connect to|Set up an access list/ }).count()));
+  svc.answer = () => null;
+  await ctx.close();
+
   // ---- The session ends under an unsent draft.
   ctx = await context();
   p = await enter(ctx, "erika");
@@ -213,6 +226,8 @@ async function run(name) {
   await button(q, "Propose…").click();
   check(tag("proposing says that another one waits"), await seen(sheet(q).getByText(/already waiting, from .*Paul Planner/)));
   if (SHOTS) await q.screenshot({ path: `${SHOTS}/propose-${name}.png` });
+  // "Checking what is live…" is wider than "Propose": a click while it changes misses Cancel.
+  await until(() => button(sheet(q), "Propose").isEnabled());
   await button(sheet(q), "Cancel").click();
   check(tag("somebody else's proposal has no Remove"), !(await button(row, "Remove").count()));
 
@@ -330,6 +345,7 @@ async function run(name) {
   check(tag("Team activity as CSV"), file === "tether-team-activity.csv" && data.toString().includes("This service,Erika Editor"), file);
   await go(p, "Sessions");
   await until(() => button(p, "Export CSV").isEnabled());
+  check(tag("a terminal with full rights is named in Sessions"), (await p.getByText("full rights", { exact: true }).count()) === 1 && (await p.getByTestId("session-row").filter({ hasText: /Session started\s*terminal\s*full rights/ }).count()) === 1);
   [file, data] = await saveAs(button(p, "Export CSV"));
   check(tag("Sessions as CSV"), /^tether-sessions-.*\.csv$/.test(file) && data.length > 100, file);
   check(tag("exports are recorded"), await until(() => svc.log.filter((r) => r.path === "/api/cmd/audit_export" && r.status === 200).length === 2));
@@ -344,6 +360,41 @@ async function run(name) {
   asked.length = 0;
   await button(p, "Sign out").click();
   check(tag("with nothing unsent a sign-out does not ask"), (await seen(p.getByRole("heading", { name: "Sign in to Tether Manage" }))) && !asked.length, asked.join());
+  await ctx.close();
+
+  // ---- The monthly report, as Auditor: the numbers, one customer, the file, and what is missing.
+  ctx = await context();
+  p = await enter(ctx, "anna");
+  await go(p, "Sessions");
+  await p.getByRole("radio", { name: "Monthly report" }).click();
+  const sum = p.getByTestId("report-summary");
+  const rowsShown = p.getByTestId("report-row");
+  check(tag("the monthly report: its sessions, time and missing notes"), await until(async () => (await sum.innerText()) === "4 sessions, at least 57 min 0 s in total, 1 without a note; 1 note without a session record in this month"), await sum.innerText());
+  const [row1] = await rowsShown.allInnerTexts();
+  const cells = await rowsShown.nth(1).getByRole("cell").allInnerTexts();
+  check(tag("notes of two people: each ticket and outcome with its author"), cells[3].replace(/\s+/g, " ") === "INC-4720 Anna Berger" && cells[4].replace(/\s+/g, " ") === "Follow-up needed Anna Berger Still open Ben Kraus", cells.join(" | "));
+  check(tag("a reconnect and a file transfer are one session"), /40 min 0 s/.test(row1) && /INC-4711/.test(row1) && /Solved/.test(row1) && /Test page is fine/.test(row1), row1);
+  check(tag("nothing missing: no red line"), !(await p.getByRole("alert").count()));
+  const choice = p.getByRole("combobox", { name: "Customer" });
+  check(tag("sessions without a customer stand on top, with their number"), (await choice.locator("option").allInnerTexts()).join() === "All customers (5),No customer (1),4711 (2),4712 (1),4713 (1)", (await choice.locator("option").allInnerTexts()).join());
+  await choice.selectOption("4711");
+  check(tag("one customer"), (await until(async () => (await rowsShown.count()) === 2)) && (await sum.innerText()).startsWith("2 sessions, 45 min 0 s in total, 1 "), await sum.innerText());
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/report-${name}.png`, fullPage: true });
+  [file, data] = await download(p, button(p, "Export CSV"), readFileSync);
+  const csv = data.toString();
+  check(tag("its CSV has what the page shows"), /^tether-report-\d{4}-\d\d-4711\.csv$/.test(file) && csv.startsWith("\uFEFFstart_local,") && csv.split("\r\n").length === 4 && csv.includes('"INC-4711","Solved","Printer driver installed.\nTest page is fine.","2400"'), `${file} ${csv}`);
+  svc.answer = async (cmd, a) => {
+    if (cmd !== "session_report") return null;
+    const r = await mockInvoke(cmd, a);
+    r.relays[1].gaps = ["runs a version before 1.0, which cannot be read month by month. Update it."];
+    return [200, r];
+  };
+  await button(p, "Refresh").click();
+  check(tag("a relay that is too old: a red line names it"), await seen(p.getByRole("alert").getByText(/^This report is incomplete: .+ runs a version before 1\.0/)));
+  [file] = await download(p, button(p, "Export CSV"), readFileSync);
+  check(tag("and the file name says incomplete"), /-4711-incomplete\.csv$/.test(file), file);
+  svc.answer = () => null;
+  check(tag("the report's exports are recorded"), await until(() => svc.log.filter((r) => r.path === "/api/cmd/audit_export" && r.who === "anna" && r.args.what === "sessions" && r.status === 200).length === 2));
   await ctx.close();
 
   ctx = await context();

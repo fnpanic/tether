@@ -184,7 +184,7 @@ footer{margin-top:80px;padding-top:24px;border-top:1px solid var(--hairline);fon
 <main>
 <p class="eyebrow">Tether 0.6.3 · architecture</p>
 <h1 id="overview">How Tether works</h1>
-<p class="lead">Tether is a self-hosted remote desktop for Windows and macOS with Linux relays. It is built on a lightly patched RustDesk core (1.5.3) inside Tauri 2 apps. All a client needs is TLS WebSockets on port 443 to its relays; without a proxy in the way, direct LAN, P2P and UDP-relay paths are raced beside them. Every session is end-to-end encrypted. Policies, release indexes, server key lists and branded customer apps are signed on the administrator's PC, so a compromised relay can push neither settings nor code, and cannot read sessions by watching the traffic. A relay node also holds the server key that vouches for device keys: with it, whoever controls the ID server could impersonate a host (<code>docs/encryption.md</code>).</p>
+<p class="lead">Tether is a self-hosted remote desktop for Windows and macOS with Linux relays. It is built on a lightly patched RustDesk core (1.5.5) inside Tauri 2 apps. All a client needs is TLS WebSockets on port 443 to its relays; without a proxy in the way, direct LAN, P2P and UDP-relay paths are raced beside them. Every session is end-to-end encrypted. Policies, release indexes, server key lists and branded customer apps are signed on the administrator's PC, so a compromised relay can push neither settings nor code, and cannot read sessions by watching the traffic. A relay node also holds the server key that vouches for device keys: with it, whoever controls the ID server could impersonate a host (<code>docs/encryption.md</code>).</p>
 
 <div class="stats">
   <div class="stat"><b>443 only</b><span>All a client needs: TCP 443 out (port 80 where the relay offers it), no listening ports. Without a proxy, LAN, P2P and UDP relay paths race beside it.</span></div>
@@ -275,9 +275,11 @@ apps/quick/              TetherQS (portable, Tauri bundling off on Windows)
 apps/manage/             Tether Manage
 crates/tether-trust/     envelope, policy, reqauth, version, release, serverkeys, team, custom (shared types and crypto)
 crates/webrtc-sctp/      the WebRTC stack's SCTP with faster loss detection (patched into apps and core)
-patches/                 rustdesk.patch, hbb_common.patch, rustdesk-server.patch, rustdesk-server-hbb_common.patch
+patches/                 rustdesk.patch, hbb_common.patch, rustdesk-server.patch, rustdesk-server-hbb_common.patch;
+                         rustdesk/, rustdesk-server/ (the files Tether adds, as source)
 scripts/                 bootstrap.sh, build-macos.sh, build-relay.sh, test-relay.sh, make-patches.sh,
-                         sign-windows.ps1, deploy-relay-update.sh, release-checks.sh
+                         sign-windows.ps1, deploy-relay-update.sh, release.sh (the way into dist/),
+                         release-checks.sh
 server/                  Dockerfile(.static), docker-compose.yml, systemd units, caddy/, nginx/, install.sh,
                          rotate-key.sh, api/, patched/turn, cloudflare/ (download CDN worker)
 deploy/                  helm/tether-relay (Helm chart), kind/ (test cluster and harness), monitoring/
@@ -285,7 +287,7 @@ tools/                   bench/ (meters, corporate proxy, network audit), macbui
                          turn-bench/, load/, vm/
 docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <h3 id="repo-core">Patched RustDesk core</h3>
-<p><code>scripts/bootstrap.sh</code> fetches RustDesk 1.5.3, <code>hbb_common</code> and <code>rustdesk-server</code> 1.1.16 into <code>vendor/</code> at pinned tags, checks the pinned commits and applies <code>patches/*.patch</code> (pin, taken upstream changes and the review of upstream pull requests: <code>docs/upstream.md</code>). Tether's changes sit behind the <code>tauri</code> cargo feature: the Tauri bridge <code>src/tauri_ui</code> (video passthrough, connection manager events), no insecure fallback, recording consent, 443-only networking and route racing in <code>hbb_common::websocket</code>, LAN-only WebRTC behind a proxy, codec choice on low-memory hosts, exact still pictures, macOS input and launchd fixes, and the <code>fluxrt</code> log lines. The relay patch adds WebSocket host registration, health endpoints, drain, least-loaded and backup relay choice, WebRTC signalling, STUN and TURN. <code>scripts/make-patches.sh</code> regenerates the patches.</p>
+<p><code>scripts/bootstrap.sh</code> fetches RustDesk 1.5.5, <code>hbb_common</code> and <code>rustdesk-server</code> 1.1.16 into <code>vendor/</code> at pinned tags, checks the pinned commits and applies <code>patches/*.patch</code> and copies the files Tether adds from <code>patches/&lt;name&gt;/</code> (pin, taken upstream changes and the review of upstream pull requests: <code>docs/upstream.md</code>). Tether's changes sit behind the <code>tauri</code> cargo feature: the Tauri bridge <code>src/tauri_ui</code> (video passthrough, connection manager events), no insecure fallback, recording consent, 443-only networking and route racing in <code>hbb_common::websocket</code>, LAN-only WebRTC behind a proxy, codec choice on low-memory hosts, exact still pictures, macOS input and launchd fixes, and the <code>fluxrt</code> log lines. The relay patch adds WebSocket host registration, health endpoints, drain, least-loaded and backup relay choice, WebRTC signalling, STUN and TURN. <code>scripts/make-patches.sh</code> regenerates the patches.</p>
 <h3 id="repo-build">Build</h3>
 <div class="tw"><table>
 <thead><tr><th>Target</th><th>How</th></tr></thead>
@@ -560,7 +562,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <h3 id="sec-floor">Security floor and hardening</h3>
 <p><code>tether_trust::policy::FLOOR</code> lists core options no policy can set; the apps force them on top of any policy: <code>allow-insecure-tls-fallback</code>, <code>allow-remote-config-modification</code>, <code>enable-check-update</code>, <code>allow-auto-update</code>, <code>direct-server</code>, <code>enable-remote-printer</code>, <code>allow-auto-record-incoming/outgoing</code>, <code>stop-service</code>, <code>enable-camera</code>, <code>enable-terminal</code>, <code>allow-websocket</code>, <code>disable-udp</code>, <code>enable-lan-discovery</code>, <code>api-server</code>, <code>enable-webrtc</code>, <code>enable-udp-punch</code>, <code>enable-ipv6-punch</code>, <code>custom-rendezvous-server</code>, <code>relay-server</code>, <code>key</code>.</p>
 <ul>
-  <li>A connected peer can never change this machine's settings; no third-party update checks; no virtual printer; no camera view or remote terminal; nothing written to disk without an explicit action. File transfer refuses Tether's own configuration and installation folders, and Tether's own windows ignore remote input (<code>own_ui_guard</code>; Mouse Keys and the On-Screen Keyboard still get through, W18).</li>
+  <li>A connected peer can never change this machine's settings; no third-party update checks; no virtual printer; no camera view; a remote terminal only with a signed right of the technician and a signed policy for the computer, both off by default (1.0; never in TetherQS); nothing written to disk without an explicit action. File transfer refuses Tether's own configuration and installation folders, and Tether's own windows ignore remote input (<code>own_ui_guard</code>; Mouse Keys and the On-Screen Keyboard still get through, W18).</li>
   <li>Tauri shell: strict CSP (<code>default-src 'self'</code>), no shell, filesystem or HTTP plugins; the updater, dialog, deep-link and single-instance plugins are used from Rust only and no plugin command is exposed to the webview (<code>capabilities/default.json</code>); DevTools not compiled into release builds. Commands that change this machine's security posture (permanent password, 2FA, options, installing the service, saving the hosts store and team tags) answer the main window only. Validated IPC input: peer IDs <code>[A-Za-z0-9_.@:-]{1,64}</code>, session keys 32 hex characters, options from an allow-list, bounded lengths, connection types as an enum.</li>
   <li>Locked settings are refused in the backend (<code>locked:&lt;feature&gt;</code> errors), not only greyed out in the UI.</li>
 </ul>
@@ -576,7 +578,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 
 <!-- ============================ POLICY ============================ -->
 <h2 id="policy">Policy model</h2>
-<p>A policy is one signed <code>tether_trust::policy::Bundle</code>: a serial, one layer per profile (<code>technician</code>, <code>customer</code>), named groups with overrides and device assignments by install uuid. 47 features in areas permissions, security, connections, video, recording, updates, policy, interface, diagnostics and customer (full table: <code>docs/policy.md</code>, generated from <code>FEATURES</code>).</p>
+<p>A policy is one signed <code>tether_trust::policy::Bundle</code>: a serial, one layer per profile (<code>technician</code>, <code>customer</code>), named groups with overrides and device assignments by install uuid. The features, in areas permissions, security, connections, video, recording, updates, policy, interface, diagnostics and customer, are listed in <code>docs/policy.md</code> (generated from <code>FEATURES</code>).</p>
 <figure>
   <div class="fig wide">
   <svg class="d" viewBox="0 0 900 400" role="img" aria-labelledby="c5t">
@@ -784,6 +786,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <tbody>
 <tr><td><code>GET /api/policy</code></td><td>public</td><td>Signed policy, <code>ETag: "&lt;serial&gt;"</code>, <code>304</code> when unchanged</td></tr>
 <tr><td><code>GET /api/server-keys</code></td><td>public</td><td>Admin-signed server key list, <code>ETag</code> / <code>304</code></td></tr>
+<tr><td><code>GET /api/access</code></td><td>public</td><td>Admin-signed access list (1.0): which technician keys may connect to which groups; <code>ETag</code> / <code>304</code>. The computers check it, not the relay</td></tr>
 <tr><td><code>POST /api/heartbeat</code></td><td>public</td><td>Device report; 1 per uuid per 60 s; 30 per IP per minute for uuids the relay does not know yet; ≤ 50 000 devices, 180 days. Answers <code>{"releases": G}</code> (release generation)</td></tr>
 <tr><td><code>POST /api/audit/conn|file|alarm</code></td><td>public</td><td>Session audit records from hosts (≤ 8 KiB, rate-limited, unauthenticated)</td></tr>
 <tr><td><code>POST /api/diag/&lt;ticket&gt;</code></td><td>ticket</td><td>Diagnostics zip ≤ 2 MiB</td></tr>
@@ -793,6 +796,7 @@ docs/                    specs and runbooks (this site: docs/site/)</code></pre>
 <tr><td><code>PUT /api/admin/policy</code></td><td>signed</td><td>Publish (≤ 256 KiB, validated strictly, serial must increase); history of 50</td></tr>
 <tr><td><code>GET /api/admin/policy-history[/&lt;serial&gt;]</code></td><td>signed</td><td>List / fetch published documents</td></tr>
 <tr><td><code>PUT /api/admin/server-keys</code></td><td>signed</td><td>Server key list (≤ 16 KiB, serial must increase)</td></tr>
+<tr><td><code>PUT /api/admin/access</code></td><td>signed</td><td>Access list (≤ 288 KiB, serial must increase)</td></tr>
 <tr><td><code>GET /api/admin/devices</code></td><td>signed</td><td>Device list</td></tr>
 <tr><td><code>GET /api/admin/audit</code></td><td>signed</td><td>Session audit records, newest first, ≤ about 8 MiB per answer</td></tr>
 <tr><td><code>POST /api/admin/diag-ticket</code>, <code>GET /api/admin/diag[/&lt;t&gt;]</code>, <code>POST …/diag/&lt;t&gt;/close</code>, <code>DELETE …/diag/&lt;t&gt;</code></td><td>signed</td><td>Tickets (optional fixed ID for multi-relay), archive, delete</td></tr>

@@ -347,6 +347,8 @@ pub struct Team {
     token_fail_hits: HashMap<String, (u64, u32)>,
     /// `POST /api/team/audit-event` per member key.
     posted_hits: HashMap<String, (u64, u32)>,
+    /// `POST /api/team/session-note` per member key.
+    note_hits: HashMap<String, (u64, u32)>,
     /// Summary and device-list reads, one record per actor and hour (also the admin's, main.rs);
     /// device reads beyond `READS_PER_HOUR`.
     pub(crate) reads: teamaudit::Folded,
@@ -558,6 +560,7 @@ impl Team {
         self.fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.token_fail_hits.retain(|_, (start, _)| t < *start + 60);
         self.posted_hits.retain(|_, (start, _)| t < *start + 60);
+        self.note_hits.retain(|_, (start, _)| t < *start + 60);
         self.read_hits.retain(|_, (start, _)| t < *start + 3600);
         self.limit_noted.retain(|_, at| t < *at + 60);
         // Kept while it carries records left out (one per person in the tenant at most).
@@ -765,6 +768,20 @@ impl App {
                     self.audit_pending = Some(Rec { self_reported: true, ..Rec::new(event, Some(actor), Some(ip), target, detail) });
                     Ok(empty(204))
                 }
+                // Answered when it is on the disk: a person typed it and would not know it is lost.
+                ("POST", teamaudit::NOTE) => {
+                    if service {
+                        return Err(text(403, "not for service entries"));
+                    }
+                    let (mut target, detail) = teamaudit::note(body).map_err(|e| text(400, &e))?;
+                    if !rate_ok(&mut self.team.note_hits, key, t, teamaudit::NOTES_PER_MIN) {
+                        return Err(text(429, "too many notes in a minute"));
+                    }
+                    target.customer = target.tether_id.as_deref().and_then(|i| self.customer_of(i));
+                    let rec = Rec { result: Some(204), self_reported: true, ..Rec::new(teamaudit::NOTE, Some(actor), Some(ip), target, detail) };
+                    let log = self.team_audit.clone();
+                    self.defer(move |_| if log.record(rec) { Ok(empty(204)) } else { Err(text(503, "the note could not be stored")) })
+                }
                 (_, r) if r == "invites" || r.starts_with("invites/") => {
                     if service {
                         return Err(text(403, "not for service entries"));
@@ -792,7 +809,7 @@ impl App {
                 // The plain roster's answer stays as it was; with a signed document every permission.
                 ("GET", "me") if self.team.doc.is_none() => Ok(json(&serde_json::json!({"name": name, "write": m.write, "audit": m.audit}))),
                 ("GET", "me") => {
-                    let mut v = serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service});
+                    let mut v = serde_json::json!({"name": name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": service, "notes": true});
                     if !manage.is_empty() {
                         v["manage"] = serde_json::json!(manage);
                     }
@@ -800,8 +817,8 @@ impl App {
                 }
                 ("GET", "devices") => {
                     let mut v: Vec<_> = self.devices.values().collect();
-                    v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
-                    let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.last_seen });
+                    v.sort_by_key(|d| std::cmp::Reverse(d.heard()));
+                    let out = v.iter().map(|d| MemberDevice { uuid: &d.uuid, id: &d.id, profile: &d.profile, version: &d.version, os: &d.os, last_seen: d.heard() });
                     crate::json_file(&self.data, |w| serde::Serializer::collect_seq(&mut serde_json::Serializer::new(w), out))
                 }
                 ("GET", "tags") => Ok(json(&self.team.tags)),
@@ -1122,7 +1139,7 @@ impl App {
                 None => return Ok(json(&serde_json::json!([]))),
             }
         }
-        self.audit_answer(since, limit, device)
+        self.audit_answer(since, None, limit, device)
     }
 }
 
@@ -1139,7 +1156,7 @@ fn route_limit(method: &str, rest: &str) -> Option<u64> {
         ("DELETE", r) if r.starts_with("invites/") => Some(LIMIT_SMALL),
         ("GET", r) if r.starts_with("status/") => Some(LIMIT_SMALL),
         ("POST", r) if r.starts_with("status/") && (r.ends_with("/link") || r.ends_with("/allow-claim")) => Some(LIMIT_SMALL),
-        ("POST", "audit-event") => Some(LIMIT_SMALL),
+        ("POST", "audit-event" | teamaudit::NOTE) => Some(LIMIT_SMALL),
         ("POST", "session") => Some(LIMIT_SESSION),
         ("DELETE", "session") => Some(LIMIT_SMALL),
         ("DELETE", r) if r.starts_with("status/") => Some(LIMIT_SMALL),
@@ -1239,10 +1256,10 @@ fn no_permissions() -> Permissions {
 }
 
 /// A session as `POST /api/team/session` and `GET /api/team/me` answer it; `manage`: its Tether
-/// Manage roles (none: the field is left out, as before).
+/// Manage roles (none: the field is left out, as before); `notes`: this relay takes session notes.
 fn session_answer(s: &Session, si: &SignIn) -> Value {
     let m = s.permissions(&si.roles).unwrap_or_else(no_permissions);
-    let mut v = serde_json::json!({"name": s.name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": false, "oid": s.oid, "upn": s.upn, "exp": s.exp, "roles": s.roles});
+    let mut v = serde_json::json!({"name": s.name, "write": m.write, "audit": m.audit, "sbom": m.sbom, "agent": m.agent, "customers": m.customers, "service": false, "notes": true, "oid": s.oid, "upn": s.upn, "exp": s.exp, "roles": s.roles});
     let manage = s.manage(&si.roles);
     if !manage.is_empty() {
         v["manage"] = serde_json::json!(manage);

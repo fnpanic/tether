@@ -1,4 +1,4 @@
-// End-to-end: the viewer's video watchdog (lib/video.ts `watchdog`, Session.tsx).
+// End-to-end: the viewer's video watchdog (lib/video.ts `watchdog`, components/picture.tsx).
 // Host: a Tether host profile on this PC (debug build, TETHER_DEV_PASSWORD), or TetherQS in the VM
 // (HOST=vm: ID/password over its devtools, as vm-elevpol-e2e.mjs). Viewer: the debug build, own
 // profile, devtools on 9253. Everything on an invisible desktop (hidden-run.ps1).

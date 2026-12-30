@@ -62,6 +62,8 @@ its use* is usually the customer or their mail program.
 
 A session opened from an invitation is tied to the key of the computer that used it, also when it
 reconnects. If another computer answers under that ID, Tether ends the session and says so; there is no **Try again** then.
+It does not let a changed key in: a computer you know that answers with another key stops the window as always
+([encryption.md](encryption.md#a-known-computer-with-another-key-10)), because the invitation's key comes from the relay.
 
 If the customer has TetherQS open and nothing happens: they close it and start the downloaded file
 again, enter the code under **I have an invitation code**, or read out ID and password.

@@ -1293,6 +1293,7 @@ name = "tether-trust"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "chacha20poly1305",
  "ed25519-dalek",
  "minisign-verify",
  "rand_core 0.6.4",

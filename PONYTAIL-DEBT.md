@@ -5,7 +5,8 @@ when to revisit it (upgrade). This ledger collects them so a deferral does not q
 permanent. Generated 2026-11-10 with
 `git grep -nE '(#|//|/[*]) ?(shortcut|ponytail):'` for the tracked files and the same pattern in
 `vendor/rustdesk/src` and `vendor/rustdesk-server/src`; core and relay paths are in `vendor/`,
-which is generated from `patches/*.patch`. That pattern does not match NSIS comments (`;`): the
+which is generated from `patches/`. Tether's own core files are normal source in `patches/<name>/`
+since 1.0, so `git grep` finds them; only the changed upstream files still need `vendor/`. That pattern does not match NSIS comments (`;`): the
 marker in `hooks.nsh` was found with a plain search for `shortcut:`.
 
 Reviewed 2026-11-07 (branch `debt`): of the 11 markers, 5 were fixed, 2 removed (no longer a
@@ -23,7 +24,7 @@ the list did not have (`update-e2e.mjs:307`, `crates/tether-trust/src/custom.rs:
 - `apps/desktop/src-tauri/src/policy.rs:410`: machine policy on macOS read via `defaults`, no plist
   crate. ceiling: one string key (`PolicyJson`, the only one read). upgrade: when a second managed
   key or a non-string value is read. KEPT.
-- `vendor/rustdesk-server/src/rendezvous_server.rs:1916` (patches/rustdesk-server.patch:4118): relay
+- `vendor/rustdesk-server/src/rendezvous_server.rs:1916` (patches/rustdesk-server.patch): relay
   choice by load. ceiling: load is sampled every 3 s, so a burst inside one interval goes to the same
   relay. Moot today: one primary relay, the others are backups, and hbbs always picks the primary.
   upgrade: once two or more primaries run (docs/scaling.md's 8-node plan) and a burst can reach a

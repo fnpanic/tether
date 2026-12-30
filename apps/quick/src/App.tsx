@@ -455,6 +455,18 @@ function Perms({ c, s, onError, also = [] }: { c: Client; s: State; onError: (m:
   );
 }
 
+function Verified({ c }: { c: Client }) {
+  if (!c.verified) return null;
+  return (
+    <div data-testid="qs-verified" className="mt-1 text-footnote">
+      <div className="flex items-start gap-1.5 text-ok">
+        <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+        <span className="min-w-0 break-words">{t("verified", c.verified)}</span>
+      </div>
+    </div>
+  );
+}
+
 function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) => void }) {
   const what = c.is_file_transfer
     ? t("ask.files")
@@ -475,12 +487,14 @@ function Request({ c, s, onError }: { c: Client; s: State; onError: (m: string) 
             {c.name || t("name.unknown")}
           </div>
           <div className="font-mono text-footnote text-muted">ID {formatId(c.peer_id)}</div>
+          <Verified c={c} />
         </div>
       </div>
       <div data-testid="qs-request-text" role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-hairline bg-parchment px-3 py-2.5 text-caption">
         <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" />
         <span>
-          <b className="font-semibold">{c.name || t("name.someone")}</b> {t("ask", { id: formatId(c.peer_id), what })}
+          <b className="font-semibold">{c.verified ? t("verified", c.verified) : c.name || t("name.someone")}</b> {t(c.verified ? "ask.verified" : "ask", { id: formatId(c.peer_id), what })}
+          {c.verified && !c.verified.in_area && <b className="font-semibold"> {t("verified.area")}</b>}
         </span>
       </div>
       <p className="mt-2 text-footnote text-muted">
@@ -554,6 +568,7 @@ function InSession({ c, files, agent, s, since, onError, msgs, onSend, stacked }
           <div className="text-footnote text-muted">
             <span data-testid="qs-session-id" className="font-mono">ID {formatId(c.peer_id)}</span> · {t("session.connected")} · {elapsed}
           </div>
+          <Verified c={c} />
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">

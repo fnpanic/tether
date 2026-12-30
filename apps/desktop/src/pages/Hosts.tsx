@@ -25,6 +25,7 @@ import {
   Video,
   Wand2,
   X,
+  SquareTerminal,
 } from "lucide-react";
 import { Button, copyText, IconButton, Logo, Modal, SELECTED, TitleBar, useToast } from "../components/ui";
 import { api, formatId, invoke, type Status } from "../lib/ipc";
@@ -43,7 +44,7 @@ import { healthAlerts, type Sent } from "../lib/hosts/notify";
 import { applyRules } from "../lib/hosts/rules";
 import { parse, search } from "../lib/hosts/query";
 import { asOf, chipLines, faultsHint, lookupFor, NEGATED_NOTE, negatedSoftware, runnable, searcher, softwareTerms, termsKey, type SwState } from "../lib/hosts/software";
-import { actions, flush, removeText, useHosts, useReadOnly } from "../lib/hosts/store";
+import { actions, flush, removeText, useHosts, useMayTerminal, useReadOnly } from "../lib/hosts/store";
 import { PERM_TEXT, usePerms } from "../lib/signin";
 import { HostTable, rowId, smartOrder, sortHosts, type Sort } from "../components/hosts/HostTable";
 import { Detail } from "../components/hosts/Detail";
@@ -52,7 +53,7 @@ import { AddHost, BulkTags, Export, Help, Import, Rules, SaveSearch, Sessions, T
 import { Kbd, TagDot } from "../components/hosts/bits";
 
 type Dlg = null | "tags" | "rules" | "export" | "import" | "team" | "add" | "save" | "sessions" | "help" | "colors" | "remove";
-type Kind = "default" | "file-transfer" | "view-only";
+type Kind = "default" | "file-transfer" | "view-only" | "terminal";
 
 const perf = (globalThis as { __hostsPerf?: { last: number; samples: number[] } }).__hostsPerf ?? { last: 0, samples: [] };
 (globalThis as { __hostsPerf?: typeof perf }).__hostsPerf = perf;
@@ -212,11 +213,12 @@ export function Hosts() {
   // Tags, pin and Remove: agent-only rows (`m:<uuid>`) are not hosts of the list.
   const targets = (sel.length ? sel : cur ? [cur] : []).filter((id) => !id.startsWith("m:"));
 
+  const mayTerminal = useMayTerminal(cur);
   const connect = useCallback(
     (id: string, kind: Kind) => {
       if (id.startsWith("m:")) return toast.show(t("hosts.noremote"));
       if (!canConnect) return toast.show(t("hosts.noconnect"));
-      invoke<string>("open_session", { peer: id, conn: kind === "file-transfer" ? "file-transfer" : "default", viewOnly: kind === "view-only" }).then(
+      invoke<string>("open_session", { peer: id, conn: kind === "view-only" ? "default" : kind, viewOnly: kind === "view-only" }).then(
         () => actions.logSession(id, kind),
         (e) => toast.show(errorText(e)),
       );
@@ -386,6 +388,7 @@ export function Hosts() {
     { id: "tags", title: targets.length > 1 ? t("hosts.tags.edit.n", { n: num(targets.length) }) : t("hosts.tags.edit"), keys: "T", icon: <Tag size={14} />, run: () => (targets.length > 1 ? setDlg("tags") : document.getElementById("detail-tag")?.focus()) },
     { id: "pin", title: t("hosts.pin.toggle"), keys: "P", icon: <Pin size={14} />, run: () => targets.length && actions.setPinned(targets, !byId.get(targets[0])?.pinned) },
     { id: "files", title: t("hosts.cmd.files"), keys: "⇧ Enter", icon: <FolderSync size={14} />, run: () => cur && connect(cur, "file-transfer") },
+    ...(mayTerminal ? [{ id: "terminal", title: t("hosts.cmd.terminal"), icon: <SquareTerminal size={14} />, run: () => cur && connect(cur, "terminal") }] : []),
     { id: "view", title: t("hosts.cmd.view"), keys: "Alt Enter", icon: <Eye size={14} />, run: () => cur && connect(cur, "view-only") },
     { id: "sessions", title: t("sessions"), hint: t("sessions.hint"), icon: <Monitor size={14} />, run: () => setDlg("sessions") },
     { id: "save", title: t("hosts.search.save"), hint: q, icon: <Star size={14} />, run: () => (ro ? toast.show(t("hosts.searches.managed") + ".") : q.trim() && setDlg("save")) },
@@ -689,7 +692,7 @@ export function Hosts() {
           </footer>
         </main>
 
-        {curHost && <Detail key={curHost.id} h={curHost} meta={st.store.tags} known={known} canConnect={canConnect} onConnect={connect} onToast={toast.show} onRemove={() => setDlg("remove")} nameOf={nameOf} holderOf={holderOf} />}
+        {curHost && <Detail key={curHost.id} h={curHost} meta={st.store.tags} known={known} canConnect={canConnect} mayTerminal={mayTerminal} onConnect={connect} onToast={toast.show} onRemove={() => setDlg("remove")} nameOf={nameOf} holderOf={holderOf} />}
       </div>
 
       {palette && <Palette hosts={hosts} commands={commands} onClose={() => setPalette(false)} onHost={connect} />}

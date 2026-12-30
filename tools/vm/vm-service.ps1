@@ -25,14 +25,15 @@ try {
   # From inside: turning it off from here loses what was just written.
   function Stop-Bench { if ((Get-VM $vm).State -ne 'Off') { Stop-VM $vm -Force; while ((Get-VM $vm).State -ne 'Off') { Start-Sleep 2 } } }
   function Start-Bench {
-    if ((Get-VM $vm).State -eq 'Off') { Start-VM $vm }
     for ($i = 0; $i -lt 90; $i++) {
+      # Again and again: a PC short of memory refuses it for a while.
+      if ((Get-VM $vm).State -eq 'Off') { try { Start-VM $vm -ErrorAction Stop } catch { $why = $_.Exception.Message } }
       Start-Sleep 3
       $ip = (Get-VMNetworkAdapter -VMName $vm).IPAddresses | Where-Object { $_ -match '^\d+\.' } | Select-Object -First 1
       # The shell of whoever signs in automatically.
       if ($ip -and (Invoke-Command -VMName $vm -Credential $cred -ErrorAction SilentlyContinue { [bool](Get-Process explorer -ErrorAction SilentlyContinue) })) { return $ip }
     }
-    throw 'nobody signed in within the time'
+    throw "nobody signed in within the time $why"
   }
   function Invoke-AsUser($who, $with, $text) {
     Invoke-Command -VMName $vm -Credential $cred -ArgumentList $who, $with, $text {
@@ -102,7 +103,8 @@ try {
       if ((Test-Path $File) -and $r -notcontains 'nothing to undo') {
         $a = [IO.File]::ReadAllText($File) | ConvertFrom-Json
         $b = Invoke-Command -VMName $vm -Credential $cred -FilePath $undo -ArgumentList 'state' -ErrorAction Stop | ConvertFrom-Json
-        if ($now -and (Test-Path "$File.customer")) { $a.credentials += @((Get-Content "$File.customer") -match 'Target:'); $b.credentials += @($now -split '\r?\n' -match 'Target:') }
+        # Windows' own token for this sign-in ("Saved for this logon only") comes and goes; no restart keeps it.
+        if ($now -and (Test-Path "$File.customer")) { $a.credentials += @((Get-Content "$File.customer") -match 'Target:' -notmatch 'SSO_POP_Device'); $b.credentials += @($now -split '\r?\n' -match 'Target:' -notmatch 'SSO_POP_Device') }
         $d = @(foreach ($p in $a.PSObject.Properties.Name) {
             Compare-Object @($a.$p | ForEach-Object { "$_".Trim() }) @($b.$p | ForEach-Object { "$_".Trim() }) | Sort-Object InputObject | ForEach-Object { "$(if ($_.SideIndicator -eq '<=') { 'before' } else { 'now   ' }) ${p}: $($_.InputObject)" }
           })

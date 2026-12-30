@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useApp, type Proposal } from "../App";
-import { host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type RelayResult } from "../lib/ipc";
+import { api, host, inTauri, invoke, SERVICE, SIGN_ON_PC, when, type Device } from "../lib/ipc";
 import { fingerprint, keyProblem, nameProblem, parseKey } from "../lib/team";
 import { visible } from "../lib/activity";
+import { accessChanges, comparedWith, draftOf, keysForAll, publishAll, toPublish, type AccessDraft, type AccessLoaded, type Mode, type Part } from "../lib/access";
 import { emptyOidc, grantText, hasManageEntries, lockedOut, manageText, sameDoc, standardRoles, teamChanges, withManage, type DocMember, type Grants, type Oidc, type TeamChange, type TeamDoc } from "../lib/teamdoc";
 import { isMe, ROLES, ROLE_TEXT, type Role } from "../lib/roles";
 import { PublishSheet, useLiveChanged } from "../components/publish";
+import { AccessCard, FewKeys, RemoveTechnician, StricterReview } from "../components/access";
 import { Proposals, ProposeSheet, removeProposal, StaleTick, useProposals } from "../components/proposals";
 import { Badge, Button, Card, ErrorText, IconButton, Label, Modal, PageHeader, Select, Table, TextArea, TextField, Toggle } from "../components/ui";
 
@@ -205,10 +207,19 @@ export function Team() {
   const { state, can, toast } = useApp();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // In the app's state: unpublished changes are still here after a visit to another page.
-  const { teamDraft, setTeamDraft, teamEdited } = useApp();
+  const { teamDraft, setTeamDraft, accessDraft, setAccessDraft, teamEdited } = useApp();
   const draft = teamDraft?.doc ?? null;
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [access, setAccess] = useState<AccessLoaded | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [accessProblem, setAccessProblem] = useState<string | null>(null);
+  /** access_check of the list below. */
+  const [checked, setChecked] = useState<{ size: number; attached: number; raised: Mode } | null>(null);
+  const [devices, setDevices] = useState<Device[] | null>(null);
+  /** Relays whose devices are not in it. */
+  const [missing, setMissing] = useState<string[]>([]);
+  const [removing, setRemoving] = useState<DocMember | null>(null);
   const [adding, setAdding] = useState(false);
   const [rolesOf, setRolesOf] = useState<number | null>(null);
   const [newRole, setNewRole] = useState("");
@@ -219,15 +230,24 @@ export function Team() {
   const fps = useFingerprints([loaded?.doc, ...(loaded?.split.map((s) => s.doc) ?? []), draft].flatMap((d) => d?.members.map((m) => m.key) ?? []));
   const fp = (key: string) => fps[key] ?? "…";
 
-  const load = (discard = false) => {
+  const load = (discard = false, discardAccess = discard) => {
     setError(null);
+    api.devices().then((r) => (setDevices(r.devices), setMissing(r.failed)), () => (setDevices(null), setMissing([])));
     return invoke<Loaded>("team_load").then(
-      (l) => {
+      async (l) => {
         setLoaded(l);
         // A draft without changes follows the relays: another publish must not show as undone by it.
         setTeamDraft((d) => (discard || !d || (loaded && sameDoc(loaded.doc, d.doc)) || sameDoc(l.doc, d.doc) ? { doc: l.doc, base: l.base } : d));
+        // The list has only hashes of the keys: whose they are is found with the documents' keys.
+        const keys = [l.doc, ...l.split.map((s) => s.doc), draft].flatMap((d) => d?.members.map((m) => m.key) ?? []);
+        const a = await invoke<AccessLoaded>("access_load", { keys: [...new Set(keys)] }).catch((e) => void setAccessError(e.message));
+        setAccess(a ?? null);
+        // Together with the new list, or the page would show the old one until then. What was changed meanwhile stays.
+        if (discardAccess) setAccessDraft((d) => (d === accessDraft ? null : d));
+        if (a) setAccessError(null);
+        return { l, a };
       },
-      (e) => setError(e.message),
+      (e) => void setError(e.message),
     );
   };
   // Another server list: the kept draft belongs to the old one.
@@ -253,8 +273,10 @@ export function Team() {
     if (waiting) setTeamDraft((d) => (d?.proposed && !waiting.some((p) => !p.unreadable && sameDoc(p.doc, d.proposed!)) ? { ...d, proposed: undefined } : d));
   }, [proposals.list]);
   const reloadAll = async () => {
-    if (dirty && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
+    if ((dirty || accessDraft) && inTauri && !(await ask("Load the team document from the relays? Your unpublished changes are discarded.", { title: "Reload", kind: "warning" }))) return;
     setReviewing(null);
+    // At once: an edit made while the relays are read must not start from what was just discarded.
+    setAccessDraft(null);
     load(true);
   };
   const edit = (f: (d: TeamDoc) => TeamDoc) => setTeamDraft((t) => t && { ...t, doc: f(t.doc) });
@@ -267,6 +289,36 @@ export function Team() {
   const mustTick = all.some((c) => c.confirm);
   const mustCompare = all.some((c) => c.newKey);
   const reviewed = loaded ? [loaded.doc, ...loaded.split.map((s) => s.doc)] : [];
+  // The access list: with the members and names of the draft above, so who leaves the team leaves the list too.
+  const accessDoc = accessDraft?.doc ?? (access?.list ? draftOf(access.list) : null);
+  const inAccess = !!(access && accessDoc && draft && !SERVICE);
+  const teamKeys = reviewed.flatMap((d) => d.members.map((m) => m.key));
+  const accessNow: TeamChange[] = inAccess
+    ? [
+        ...(!access.list ? [{ text: "First access list. Computers from 1.0 show who is verified; how strict they are is listed here", risk: true, confirm: false }] : []),
+        ...(access.rolled_back ? [{ text: "This PC's last published access list goes back to the relays, which serve an older one or none", risk: true, confirm: false }] : []),
+        ...(access.previous_key ? [{ text: "Signed with a previous admin key until now: every entry is listed, as anyone who has that key could have changed them", risk: true, confirm: false }] : []),
+        ...accessChanges(comparedWith(access), accessDoc, draft.members, fp, teamKeys),
+      ]
+    : [];
+  const accessSplit = inAccess ? access.split.map((s) => ({ server: s.server, serial: s.list.serial, changes: accessChanges(s.list, accessDoc, draft.members, fp, teamKeys) })) : [];
+  const accessDirty = accessNow.length > 0 || !!(inAccess && access.differ.length);
+  const accessStale = !!(access && accessDraft && accessNow.length && accessDraft.base !== access.base);
+  const mustCompareAccess = [accessNow, ...accessSplit.map((s) => s.changes)].flat().some((c) => c.newKey);
+  const accessReview = useLiveChanged("access list", access?.list?.serial, JSON.stringify(access?.reviewed ?? []));
+  const signed = inAccess ? JSON.stringify({ draft: toPublish(accessDoc, draft.members), rules: access.list?.rules ?? [] }) : "";
+  useEffect(() => {
+    let current = true;
+    const done = (problem: string | null, c: typeof checked = null) => current && (setAccessProblem(problem), setChecked(c));
+    if (!signed || !can("sign")) done(null);
+    else invoke<NonNullable<typeof checked>>("access_check", JSON.parse(signed)).then((c) => done(null, c), (e) => done(e.message));
+    return () => void (current = false);
+  }, [signed]);
+  const sendTeam = dirty || !!loaded?.differ.length;
+  const [strictOk, setStrictOk] = useState(false);
+  // Nobody with everything is left while computers accept only listed staff.
+  const left = inAccess ? keysForAll(toPublish(accessDoc, draft.members)) : null;
+  const [nobodyOk, setNobodyOk] = useState(false);
   const { notice, accept } = useLiveChanged("team document", (loaded?.rolled_back ? loaded.split[0]?.doc : loaded?.doc)?.serial, JSON.stringify(reviewed));
   const [ticked, setTicked] = useState(false);
   const [compared, setCompared] = useState(false);
@@ -277,7 +329,28 @@ export function Team() {
   const needs080 = !!(loaded && draft && hasManageEntries(draft) && !hasManageEntries(loaded.doc));
   const [ok080, setOk080] = useState(false);
   // A tick covers only the changes it was set for.
-  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false)), [loaded]);
+  useEffect(() => (setTicked(false), setCompared(false), setStaleOk(false), setOk080(false), setStrictOk(false), setNobodyOk(false)), [JSON.stringify([loaded, access])]);
+  useEffect(() => (setStrictOk(false), setNobodyOk(false)), [signed]);
+  const teamPart = (doc: TeamDoc, skip: string[], reviewed: TeamDoc[]): Part => ({ name: "Team document", send: () => invoke("team_publish", { doc, skip, reviewed }) });
+  const accessPart = (doc: AccessDraft, members: DocMember[], skip: string[], nobody: boolean): Part => ({ name: "Access list", send: () => invoke("access_publish", { draft: toPublish(doc, members), skip, reviewed: access!.reviewed, nobody }) });
+  // In one step only from documents that need no review of their own; else through the draft.
+  const oneStep = can("sign") && !SERVICE && loaded?.signed && !loaded.rolled_back && !loaded.previous_key && !loaded.split.length && access && !access.rolled_back && !access.previous_key && !access.newer && !access.split.length && (access.list || !access.failed.length);
+  const dropMember = (key: string) => edit((d) => ({ ...d, members: d.members.filter((m) => m.key !== key) }));
+  /** What is live without these keys: nothing else of the draft goes out with it. */
+  const removeNow = async (keys: string[], skip: string[], nobody: boolean) => {
+    const [was, wasAccess] = [loaded!, access!];
+    const stay = (m: DocMember) => !keys.includes(m.key);
+    const doc = { ...was.doc, members: was.doc.members.filter(stay) };
+    const { rows } = await publishAll(state.servers, [...(wasAccess.list ? [accessPart(draftOf(wasAccess.list), doc.members, skip, nobody)] : []), teamPart(doc, skip, reviewed)]).catch(async (e) => {
+      await load();
+      throw e;
+    });
+    // The draft goes on from what is live now, without them.
+    const now = await load();
+    setTeamDraft((d) => d && { ...d, doc: { ...d.doc, members: d.doc.members.filter(stay) }, base: now && d.base === was.base ? now.l.base : d.base });
+    setAccessDraft((d) => d && { doc: { ...d.doc, staff: Object.fromEntries(Object.entries(d.doc.staff).filter(([k]) => !keys.includes(k))) }, base: now?.a && d.base === wasAccess.base ? now.a.base : d.base });
+    return rows;
+  };
   const out = draft ? lockedOut(draft) : [];
   const editable = can("sign") || can("propose-team");
 
@@ -288,7 +361,7 @@ export function Team() {
           <RefreshCw size={16} />
         </IconButton>
         {can("sign") ? (
-          <Button variant="primary" disabled={(!dirty && !loaded?.differ.length) || !!problem} onClick={() => (accept(), setSheet("publish"), load())} title={problem ?? undefined}>
+          <Button variant="primary" disabled={(!dirty && !loaded?.differ.length && !accessDirty) || !!problem || !!accessProblem || (!access && !accessError)} onClick={() => (accept(), accessReview.accept(), setSheet("publish"), load())} title={problem ?? accessProblem ?? undefined}>
             Sign and publish…
           </Button>
         ) : can("propose-team") ? (
@@ -472,7 +545,7 @@ export function Team() {
                     <Toggle label={`${m.name} is a service`} checked={m.service} onChange={(v) => setMember(i, { service: v })} />
                   </td>
                   <td className="text-right">
-                    <IconButton label={`Remove ${m.name}`} onClick={() => edit((d) => ({ ...d, members: d.members.filter((_, j) => j !== i) }))}>
+                    <IconButton label={`Remove ${m.name}`} onClick={() => (oneStep && loaded.doc.members.some((x) => x.key === m.key) ? (load(), setRemoving(m)) : dropMember(m.key))}>
                       <Trash2 size={16} />
                     </IconButton>
                   </td>
@@ -481,6 +554,24 @@ export function Team() {
             </Table>
           </Card>
         </fieldset>
+      )}
+      {draft && (
+        <div className="mt-6">
+          <AccessCard loaded={access} draft={accessDoc} members={draft.members} fp={fp} devices={devices} missing={missing} error={accessError} problem={accessProblem} size={checked} onChange={(doc) => setAccessDraft((d) => ({ doc, base: d?.base ?? access!.base }))} />
+        </div>
+      )}
+      {removing && loaded && (
+        <RemoveTechnician
+          member={removing}
+          members={loaded.doc.members}
+          list={access?.list ?? null}
+          fp={fp}
+          devices={devices}
+          missing={missing}
+          run={removeNow}
+          draftOnly={() => (dropMember(removing.key), setRemoving(null))}
+          onClose={() => setRemoving(null)}
+        />
       )}
       {rolesOf !== null && draft?.members[rolesOf] && (
         <EditManageRoles
@@ -502,24 +593,26 @@ export function Team() {
           }}
         />
       )}
-      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={load} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={() => (setTeamDraft((t) => t && { ...t, proposed: t.doc }), proposals.load())} />}
+      {sheet === "propose" && teamDraft && <ProposeSheet kind="team" doc={teamDraft.doc} base={teamDraft.base} stale={stale} check={async () => void (await load())} unread={error ?? (loaded?.failed.join("; ") || null)} changes={changes.map((c) => (c.risk ? "Security: " : "") + c.text.replace(/`/g, ""))} onClose={() => setSheet(null)} onDone={() => (setTeamDraft((t) => t && { ...t, proposed: t.doc }), proposals.load())} />}
       {!SERVICE && sheet === "publish" && loaded && draft && (
         <PublishSheet
-          title="Sign and publish the team document"
+          title={accessDirty ? (sendTeam ? "Sign and publish the team document and the access list" : "Sign and publish the access list") : "Sign and publish the team document"}
           action="Sign and publish"
-          blocked={(mustTick && !ticked) || (mustCompare && !compared) || (stale && !staleOk) || (needs080 && !ok080) || !!notice}
-          relayWarning={(r) => (hasManageEntries(draft) && !r.detail?.manage_entries ? "This relay is older than 0.8.0 and refuses this document: update it first." : null)}
+          blocked={(mustTick && !ticked) || ((mustCompare || mustCompareAccess) && !compared) || ((stale || accessStale) && !staleOk) || (needs080 && !ok080) || (accessDirty && (!checked || (checked.raised === "required" && !strictOk) || (left === 0 && !nobodyOk))) || !!notice || !!accessReview.notice}
+          relayWarning={(r) => (hasManageEntries(draft) && !r.detail?.manage_entries ? "This relay is older than 0.8.0 and refuses this document: update it first." : accessDirty && r.detail && !("access_serial" in r.detail) ? "This relay is older than 1.0 and cannot store an access list: update it first." : null)}
           run={async (skip) => {
-            const r = await invoke<{ serial: number; relays: RelayResult[] }>("team_publish", { doc: draft, skip, reviewed }).catch(async (e) => {
+            const r = await publishAll(state.servers, [...(accessDirty ? [accessPart(accessDoc!, draft.members, skip, nobodyOk)] : []), ...(sendTeam ? [teamPart(draft, skip, reviewed)] : [])]).catch(async (e) => {
               await load();
               throw e;
             });
-            if (r.relays.some((x) => x.ok) && reviewing) {
+            const took = r.took.includes("Team document");
+            if (took && reviewing) {
               removeProposal(reviewing).then(proposals.load, (e) => toast(`Published, but its proposal is still in the list. ${e.message}`));
               setReviewing(null);
             }
-            load(true);
-            return r.relays;
+            // What no relay took stays in the draft.
+            load(took, r.took.includes("Access list"));
+            return r.rows;
           }}
           onClose={() => {
             setSheet(null);
@@ -527,16 +620,43 @@ export function Team() {
             setCompared(false);
             setStaleOk(false);
             setOk080(false);
+            setStrictOk(false);
+            setNobodyOk(false);
           }}
           warning={
             <>
               {reviewing && <p className="text-caption">Proposed by {reviewing.author.name}{reviewing.note ? `: “${reviewing.note}”` : ""}.</p>}
               {out.length > 0 && <p className="text-caption text-warn">Sign-in only: {out.join(", ")} lose team access.</p>}
+              {accessDirty && <p className="text-caption text-muted">Computers take the access list from any relay, and the newest one counts. One technician's app can bring it along too.</p>}
               <p className="text-caption text-muted">Each relay only knows the document it was given: a relay that does not get this one keeps the old entries and roles.</p>
             </>
           }
         >
           {notice}
+          {accessReview.notice}
+          {accessDirty && (
+            <section aria-label="Access list" className="mb-4">
+              <h3 className="mb-1 text-caption font-semibold">Access list</h3>
+              <TeamChangeList changes={accessNow} />
+              {!accessNow.length && <p className="text-caption">No change: it goes to every relay again.</p>}
+              {accessSplit.map((s) => (
+                <div key={s.server} className="mt-3">
+                  <p className="mb-1 text-caption text-warn">{host(s.server)} serves another access list (serial {s.serial}). Publishing replaces it. Compared with that one:</p>
+                  <TeamChangeList changes={s.changes} />
+                </div>
+              ))}
+              {checked && <StricterReview raised={checked.raised} draft={accessDoc!} members={draft.members} devices={devices} missing={missing} checked={strictOk} onChange={setStrictOk} />}
+              <FewKeys left={left}>
+                {left === 0 && (
+                  <label className="mt-2 flex items-start gap-2 font-semibold">
+                    <input type="checkbox" className="mt-0.5" checked={nobodyOk} onChange={(e) => setNobodyOk(e.target.checked)} />
+                    I want that no key may connect to everything.
+                  </label>
+                )}
+              </FewKeys>
+              {sendTeam && <h3 className="mb-1 mt-4 text-caption font-semibold">Team document</h3>}
+            </section>
+          )}
           <TeamChangeList changes={changes} />
           {older.map((s) => (
             <p key={s} className="text-caption">{host(s)}: its different roster is replaced by this one</p>
@@ -547,14 +667,14 @@ export function Team() {
               <TeamChangeList changes={s.changes} />
             </div>
           ))}
-          {stale && <StaleTick what={reviewing ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
+          {(stale || accessStale) && <StaleTick what={reviewing && stale ? "proposal" : "draft"} checked={staleOk} onChange={setStaleOk} />}
           {needs080 && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={ok080} onChange={(e) => setOk080(e.target.checked)} />
               This is the first document with Tether Manage roles for a key entry. Every relay and every copy of Tether Manage runs 0.8.0 or newer: older ones refuse the document.
             </label>
           )}
-          {mustCompare && (
+          {(mustCompare || mustCompareAccess) && (
             <label className="mt-3 flex items-start gap-2 text-caption font-semibold text-warn">
               <input type="checkbox" className="mt-0.5" checked={compared} onChange={(e) => setCompared(e.target.checked)} />
               I compared the fingerprint with the person, for every added or replaced key above: by phone or in person, not through the way the key came.

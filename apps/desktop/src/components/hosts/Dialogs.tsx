@@ -6,7 +6,7 @@ import { formatId, inTauri, invoke } from "../../lib/ipc";
 import { label, newId, normTag, TAG_COLORS, tagColor, type Host, type Store, type TagColor } from "../../lib/hosts/model";
 import { exportCsv, exportFaultsCsv, exportJson, mergeImport, parseImport, type Imported } from "../../lib/hosts/io";
 import { parse, search } from "../../lib/hosts/query";
-import { actions, teamSync, useHosts, useReadOnly } from "../../lib/hosts/store";
+import { actions, teamSync, useHosts, useReadOnly, type Identity } from "../../lib/hosts/store";
 import { count, fromCore, num, t } from "../../lib/lang";
 import { errorText } from "../../lib/policy";
 import { signInView, type SignIn } from "../../lib/signin";
@@ -348,7 +348,7 @@ export function Team({ onClose, onToast }: { onClose: () => void; onToast: (m: s
   const cfg = useHosts((s) => s.store.team);
   const org = useHosts((s) => s.org.length);
   useEffect(() => {
-    if (!team.identity) invoke<{ key: string; fingerprint: string }>("team_identity").then((identity) => useHosts.setState({ team: { ...useHosts.getState().team, identity } }), () => {});
+    if (!team.identity) invoke<Identity>("team_identity").then((identity) => useHosts.setState({ team: { ...useHosts.getState().team, identity } }), () => {});
   }, [team.identity]);
   // Whether the relays offer sign-in (also with team sync off: signing in is how a person joins).
   useEffect(() => {

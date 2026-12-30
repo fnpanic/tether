@@ -21,7 +21,7 @@ Everything else is installed by the script under `.tools/` in the repository (no
 | Rust (rustup) + targets `aarch64-apple-darwin`, `x86_64-apple-darwin` | both halves of the universal binary |
 | NASM 2.16.03, built from source | x86_64 assembly in aom/libvpx/ffmpeg; Homebrew's NASM 3.x does not work (same as RustDesk's CI) |
 | vcpkg at the commit pinned in `vendor/rustdesk/vcpkg.json` (`.tools/vcpkg`, or your `VCPKG_ROOT`) | static libvpx, libyuv, opus, aom, libjpeg-turbo, ffmpeg for `arm64-osx` and `x64-osx`, with deployment target 11.0 |
-| `scripts/bootstrap.sh` | pinned RustDesk sources in `vendor/` with `patches/*.patch` |
+| `scripts/bootstrap.sh` | pinned RustDesk sources in `vendor/` with Tether's changes from `patches/` |
 
 ## Build
 
@@ -365,7 +365,7 @@ a GUI start needs Open Anyway at the unlocked Mac.
 
 ## Publish with Tether Manage
 
-1. Copy `dist/macos/` to the PC with Tether Manage (keep the `.dmg` next to the `.app.tar.gz`).
+1. Copy `dist/macos/` to the PC with Tether Manage, into the folder for [`release.sh`](release-checks.md#malware-scanners) (keep the `.dmg` next to the `.app.tar.gz`).
 2. Tether Manage → unlock → **Releases**:
    - **Choose…** `Tether_<v>_universal.app.tar.gz`: App, Platform (macOS) and Version are filled in.
      Tether Manage signs it and uploads it, its `.sig`, the `.dmg` (+ `.sig`) and last

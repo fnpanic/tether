@@ -61,6 +61,9 @@ pub struct Bundle {
     /// Device uuid (heartbeat `uuid`) → group name.
     #[serde(default)]
     pub assignments: BTreeMap<String, String>,
+    /// What [`Bundle::from_json`] left out, for the log ([`Effective::rejected`]).
+    #[serde(skip)]
+    pub unread: Vec<String>,
 }
 
 /// Largest signed policy: the relays (`LIMIT_POLICY`) and TetherQS take no more.
@@ -126,6 +129,9 @@ pub const FEATURES: &[Feature] = &[
     // No option any more; Tether Manage shows it only in a layer that already sets it.
     b!("permission.tunnel", "permissions", "Allow TCP tunnels (only Tether before 0.8.0)", "TCP-Tunnel erlauben (nur Tether vor 0.8.0)", "N", None, BOTH),
     b!("permission.block-input", "permissions", "Let technicians block the mouse and keyboard of this PC (Windows, installed)", "Techniker dürfen Maus und Tastatur dieses PCs sperren (Windows, installiert)", "N", Some("enable-block-input"), TECH),
+    // No option: it opens a terminal only together with the person's right in the access list, and
+    // only the app may write `enable-terminal` (FLOOR).
+    b!("permission.terminal", "permissions", "Let technicians with the terminal right open a command line (Windows with the service, Mac with unattended access)", "Techniker mit dem Terminal-Recht dürfen eine Befehlszeile öffnen (Windows mit Dienst, Mac mit unbeaufsichtigtem Zugriff)", "N", None, TECH),
     // Access to this device.
     c!("security.approve-mode", "security", "How incoming sessions are approved", "Wie eingehende Sitzungen freigegeben werden", "both", &["both", "click", "password"], "click", Some("approve-mode"), BOTH),
     c!("security.verification-method", "security", "Accepted passwords", "Akzeptierte Passwörter", "both", &["both", "use-temporary-password", "use-permanent-password"], "use-temporary-password", Some("verification-method"), BOTH),
@@ -139,6 +145,7 @@ pub const FEATURES: &[Feature] = &[
     b!("connect.incoming", "connections", "Allow incoming sessions", "Eingehende Sitzungen erlauben", "Y", None, BOTH),
     b!("connect.invitations", "connections", "Invitation links (optional extra beside ID and password)", "Einladungslinks (Zusatz neben ID und Passwort)", "N", None, BOTH),
     b!("connect.chat", "connections", "Chat in sessions", "Chat in Sitzungen", "Y", None, BOTH),
+    b!("session.note", "connections", "Ask for a note, ticket number and outcome after each session", "Nach jeder Sitzung nach Notiz, Ticketnummer und Ergebnis fragen", "N", None, TECH),
     t!("connect.reconnect-minutes", "connections", "Keep reconnecting after a connection loss (minutes)", "Nach Verbindungsverlust erneut verbinden (Minuten)", Kind::Number, "10", BOTH),
     b!("settings.server", "connections", "Allow changing the relay server", "Relay-Server ändern erlauben", "N", None, TECH),
     t!("servers.list", "connections", "Additional relay servers (host names or wss:// URLs, comma-separated)", "Weitere Relay-Server (Hostnamen oder wss://-URLs, kommagetrennt)", Kind::Text, "", BOTH),
@@ -334,11 +341,36 @@ fn check_layer(layer: &Layer, ctx: &str) -> Result<(), String> {
 }
 
 /// Takes out of a layer (JSON) the rules this build cannot read (a state or field of a newer
-/// Tether Manage), so that they do not make the whole document unreadable.
-pub(crate) fn drop_unreadable_rules(layer: &mut serde_json::Value) {
+/// Tether Manage), so that they do not make the whole document unreadable. Names them.
+pub(crate) fn drop_unreadable_rules(layer: &mut serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
     if let Some(rules) = layer.as_object_mut() {
-        rules.retain(|_, r| Rule::deserialize(&*r).is_ok());
+        rules.retain(|id, r| Rule::deserialize(&*r).map_err(|e| out.push(format!("rule {id:?} left out: {e}"))).is_ok());
     }
+    out
+}
+
+/// The machine policy (GPO/MDM): the rules that can be read, and what was left out, for the log.
+pub fn layer_from_json(raw: &str) -> Result<(Layer, Vec<String>), String> {
+    let mut v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let left_out = drop_unreadable_rules(&mut v);
+    Ok((serde_json::from_value(v).map_err(|e| e.to_string())?, left_out))
+}
+
+/// Takes the fields that `known` does not have out of an object. Names them.
+fn drop_unknown_fields(v: &mut serde_json::Value, known: impl Serialize) -> Vec<String> {
+    let known = serde_json::to_value(known).unwrap_or_default();
+    let mut out = Vec::new();
+    if let Some(fields) = v.as_object_mut() {
+        fields.retain(|name, _| {
+            let keep = known.get(name).is_some();
+            if !keep {
+                out.push(format!("this version does not know the field {name:?}"));
+            }
+            keep
+        });
+    }
+    out
 }
 
 impl Bundle {
@@ -382,15 +414,28 @@ impl Bundle {
 
     /// Open a published bundle (the apps). Unlike [`Bundle::validate`], one rule this build does
     /// not know or finds invalid (a newer feature, a value an older Tether Manage let through)
-    /// does not make the bundle invalid: [`resolve`] skips that rule and names it in `rejected`.
-    /// An app must not ignore a whole policy, with its lock-downs, for one such rule.
+    /// does not make the bundle invalid: [`resolve`] skips that rule and names it in `rejected`,
+    /// as it does with an unknown field of the bundle or a group.
+    /// An app must not ignore a whole policy, with its lock-downs, for one such rule or field.
     pub fn from_json(payload: &[u8]) -> Result<Self, String> {
         let mut v: serde_json::Value = serde_json::from_slice(payload).map_err(|e| format!("invalid policy: {e}"))?;
-        let groups = v.get_mut("groups").and_then(|g| g.as_object_mut()).into_iter().flat_map(|g| g.values_mut()).filter_map(|g| g.get_mut("overrides"));
-        groups.for_each(drop_unreadable_rules);
-        v.get_mut("profiles").and_then(|p| p.as_object_mut()).into_iter().flat_map(|p| p.values_mut()).for_each(drop_unreadable_rules);
-        let b: Bundle = serde_json::from_value(v).map_err(|e| format!("invalid policy: {e}"))?;
+        let mut unread = drop_unknown_fields(&mut v, Bundle::default());
+        // Every published policy has `profiles`, no other document the admin key signs does. Without this
+        // a relay could serve a server key list or access list as an empty policy with that serial.
+        if !unread.is_empty() && v.get("profiles").is_none() {
+            return Err(format!("invalid policy: another kind of document ({})", unread.join("; ")));
+        }
+        for (p, layer) in v.get_mut("profiles").and_then(|p| p.as_object_mut()).into_iter().flatten() {
+            unread.extend(drop_unreadable_rules(layer).into_iter().map(|e| format!("profile {p}: {e}")));
+        }
+        for (name, g) in v.get_mut("groups").and_then(|g| g.as_object_mut()).into_iter().flatten() {
+            let mut left_out = drop_unknown_fields(g, Group { profile: String::new(), overrides: Layer::new() });
+            left_out.extend(g.get_mut("overrides").map(drop_unreadable_rules).unwrap_or_default());
+            unread.extend(left_out.into_iter().map(|e| format!("group {name}: {e}")));
+        }
+        let mut b: Bundle = serde_json::from_value(v).map_err(|e| format!("invalid policy: {e}"))?;
         b.check(false)?;
+        b.unread = unread;
         Ok(b)
     }
 
@@ -413,8 +458,8 @@ pub struct Effective {
     pub hidden: BTreeSet<String>,
     /// Which layers contributed: "defaults", "custom-app", "profile", "group:<name>", "machine".
     pub sources: Vec<String>,
-    /// Rules that were not applied (unknown feature, bad value), as `<source>: <reason>`, for the
-    /// log; the other rules of their layer are applied.
+    /// Rules that were not applied (unknown feature, bad value), as `<source>: <reason>`, and what
+    /// [`Bundle::from_json`] left out, for the log; the other rules of their layer are applied.
     pub rejected: Vec<String>,
     /// Features whose value a rule gave, also one equal to the default (TetherQS translates only
     /// its built-in texts).
@@ -516,6 +561,7 @@ pub fn resolve_with(bundle: Option<&Bundle>, profile: &str, device: &str, custom
     }
     if let Some(b) = bundle {
         eff.serial = b.serial;
+        eff.rejected.extend_from_slice(&b.unread);
         if let Some(layer) = b.profiles.get(profile) {
             apply(&mut eff, layer, "profile".into());
         }
@@ -625,6 +671,24 @@ mod tests {
         }
     }
 
+    /// `permission.terminal` alone opens nothing: no policy reaches the core's option.
+    #[test]
+    fn the_terminal_and_the_note_are_off_and_for_technicians_only() {
+        let ids = ["permission.terminal", "session.note"];
+        let on: Layer = ids.iter().map(|id| (id.to_string(), rule(State::Locked, None))).collect();
+        let mut b = Bundle::default();
+        b.profiles.insert(PROFILE_TECHNICIAN.into(), on.clone());
+        b.profiles.insert(PROFILE_CUSTOMER.into(), on);
+        b.validate().unwrap();
+        let (off, tech, qs) = (resolve(None, PROFILE_TECHNICIAN, "d", None), resolve(Some(&b), PROFILE_TECHNICIAN, "d", None), resolve(Some(&b), PROFILE_CUSTOMER, "d", None));
+        for id in ids {
+            assert_eq!((off.get(id), tech.get(id), qs.get(id)), ("N", "Y", ""), "{id}");
+        }
+        for e in [tech, qs] {
+            assert!(!e.core_overrides().iter().chain(&e.core_defaults()).any(|(k, _)| FLOOR.contains(k)));
+        }
+    }
+
     #[test]
     fn layers_merge_lock_and_hide() {
         let mut b = Bundle { serial: 7, ..Default::default() };
@@ -683,8 +747,18 @@ mod tests {
         }
         let bad_group = br#"{"serial":1,"issued_at":0,"assignments":{"d":"nope"}}"#;
         assert!(Bundle::from_json(bad_group).is_err());
-        let unknown_field = br#"{"serial":1,"issued_at":0,"extra":1}"#;
-        assert!(Bundle::from_json(unknown_field).is_err());
+        // Only what is unknown is left out: a wrong type, a missing field and broken JSON are not.
+        for bad in [
+            &br#"{"serial":1,"issued_at":0,"groups":{"g":5}}"#[..],
+            br#"{"serial":1,"issued_at":0,"groups":{"g":{"profile":"technician","overrides":7}}}"#,
+            br#"{"serial":1,"issued_at":0,"profiles":[]}"#,
+            br#"{"serial":"1","issued_at":0}"#,
+            br#"{"issued_at":0,"extra":1}"#,
+            br#"{"serial":1,"issued_at":0"#,
+            br#"[]"#,
+        ] {
+            assert!(Bundle::from_json(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
         let ok = br#"{"serial":1,"issued_at":0,"profiles":{"customer":{"customer.title":{"state":"locked","value":"ACME Support"}}}}"#;
         assert!(Bundle::from_json(ok).is_ok());
     }
@@ -728,8 +802,49 @@ mod tests {
         let e = resolve(Some(&b), PROFILE_TECHNICIAN, "d", None);
         assert!(e.is_locked("permission.clipboard") && e.is_locked("permission.control"));
         assert!(!e.is_locked("permission.audio") && !e.is_locked("permission.restart") && !e.on("permission.tunnel"));
+        // Each of the three is named for the log.
+        let named = |start: &str| e.rejected.iter().any(|r| r.starts_with(start));
+        assert!(named("profile technician: rule \"permission.audio\" left out: unknown variant `forced`"), "{:?}", e.rejected);
+        assert!(named("profile technician: rule \"permission.tunnel\" left out: ") && named("group g: rule \"permission.restart\" left out: "), "{:?}", e.rejected);
+        assert_eq!(e.rejected.len(), 3);
         // Authoring (serde, as Tether Manage and the relay read a bundle) stays strict.
         assert!(serde_json::from_slice::<Bundle>(newer).is_err());
+    }
+
+    #[test]
+    fn unknown_fields_of_a_newer_manage_are_left_out() {
+        let newer = br#"{"serial":6,"issued_at":0,"not_after":9,"profiles":{"technician":{"permission.clipboard":{"state":"off"}}},"groups":{"g":{"profile":"technician","colour":"red","overrides":{"permission.control":{"state":"off"}}}},"assignments":{"d":"g"}}"#;
+        let b = Bundle::from_json(newer).expect("the rest of the policy still applies");
+        let e = resolve(Some(&b), PROFILE_TECHNICIAN, "d", None);
+        assert_eq!((e.serial, e.group.as_deref()), (6, Some("g")));
+        assert!(e.is_locked("permission.clipboard") && e.is_locked("permission.control"));
+        assert_eq!(e.rejected, ["this version does not know the field \"not_after\"", "group g: this version does not know the field \"colour\""]);
+        // Never written, and authoring stays strict.
+        assert!(!serde_json::to_string(&b).unwrap().contains("unread"));
+        assert!(serde_json::from_slice::<Bundle>(newer).is_err());
+        // Another document of the admin key, with a serial of its own, is no empty policy.
+        for other in [
+            r#"{"serial":9,"issued_at":0,"keys":[{"key":"x"}]}"#,
+            r#"{"kind":"tether-access","serial":9,"issued_at":0,"org":"o","salt":"","scopes":[],"staff":[],"rules":[]}"#,
+            r#"{"serial":9,"issued_at":0,"groups":{},"assignments":{},"other":1}"#,
+        ] {
+            assert!(Bundle::from_json(other.as_bytes()).unwrap_err().contains("another kind of document"), "{other}");
+        }
+        assert!(serde_json::to_string(&Bundle::default()).unwrap().contains(r#""profiles":"#), "what tells a policy from them is always written");
+        // Every field of today is known.
+        assert!(Bundle::from_json(&serde_json::to_vec(&b).unwrap()).unwrap().unread.is_empty());
+    }
+
+    #[test]
+    fn one_wrong_state_does_not_drop_the_machine_policy() {
+        let (m, left_out) = layer_from_json(r#"{"permission.clipboard":{"state":"off"},"connect.outgoing":{"state":"of"},"permission.audio":{"state":"on","until":9},"connect.chat":"off"}"#).unwrap();
+        let e = resolve(None, PROFILE_TECHNICIAN, "d", Some(&m));
+        assert!(e.is_locked("permission.clipboard") && !e.is_locked("connect.outgoing"));
+        assert_eq!((m.len(), left_out.len()), (1, 3), "{left_out:?}");
+        assert!(left_out.iter().any(|l| l.starts_with("rule \"connect.outgoing\" left out: unknown variant `of`")), "{left_out:?}");
+        for bad in ["", "{", "[]", "5", r#"{"permission.clipboard":{"state":"off"}"#] {
+            assert!(layer_from_json(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

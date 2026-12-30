@@ -38,6 +38,7 @@ pub const COMMANDS: &[(&str, Logged, &str)] = &[
     ("relays_check", No, ""),
     ("devices_all", Folded, "device-list"),
     ("audit_all", Folded, "session-audit-read"),
+    ("session_report", Folded, "session-audit-read"),
     ("policy_draft", No, ""),
     ("policy_save_draft", Draft, "draft-saved"),
     ("policy_check", No, ""),
@@ -51,6 +52,7 @@ pub const COMMANDS: &[(&str, Logged, &str)] = &[
     ("releases_overview", No, ""),
     ("team_load", Folded, "team-read"),
     ("team_check", No, ""),
+    ("access_load", No, ""),
     ("proposal_put", Change, "proposal-put"),
     ("proposals_list", Folded, "proposal-list"),
     ("proposal_delete", Change, "proposal-delete"),
@@ -405,6 +407,9 @@ mod tests {
         "custom_sync",
         "custom_delete",
         "team_publish",
+        "access_check",
+        "access_publish",
+        "access_key_use",
         "diag_save",
     ];
 

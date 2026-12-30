@@ -1,6 +1,6 @@
-# Close the windows of a process on this desktop, or tell them that Windows signs out.
-#   win-msg.ps1 -Id <pid> -What close|signout      (start it with hidden-run.ps1 for a hidden desktop)
-param([Parameter(Mandatory)][int]$Id, [Parameter(Mandatory)][ValidateSet('close', 'signout')][string]$What)
+# Close the windows of a process on this desktop, tell them that Windows signs out, or choose Quit in its tray menu.
+#   win-msg.ps1 -Id <pid> -What close|signout|quit      (start it with hidden-run.ps1 for a hidden desktop)
+param([Parameter(Mandatory)][int]$Id, [Parameter(Mandatory)][ValidateSet('close', 'signout', 'quit')][string]$What)
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,21 @@ public static class WinMsg {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr w, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr w, uint m, IntPtr a, IntPtr b, uint flags, uint ms, out IntPtr r);
+  static List<IntPtr> Of(uint id, string cls) {
+    var all = new List<IntPtr>();
+    EnumWindows((w, l) => {
+      uint p; GetWindowThreadProcessId(w, out p);
+      var c = new System.Text.StringBuilder(64);
+      GetClassName(w, c, 64);
+      if (p == id && c.ToString() == cls) all.Add(w);
+      return true;
+    }, IntPtr.Zero);
+    return all;
+  }
+  // The menu numbers its entries from 1000 on: the menu, Open (which only shows the main window), Quit.
+  public static void Quit(uint id) {
+    foreach (var w in Of(id, "tray_icon_app")) for (int i = 1000; i < 1003; i++) PostMessage(w, 0x111, new IntPtr(i), IntPtr.Zero);
+  }
   public static void Go(uint id, bool signout) {
     var all = new List<IntPtr>();
     EnumWindows((w, l) => { uint p; GetWindowThreadProcessId(w, out p); if (p == id) all.Add(w); return true; }, IntPtr.Zero);
@@ -32,4 +47,4 @@ public static class WinMsg {
   }
 }
 '@
-[WinMsg]::Go($Id, $What -eq 'signout')
+if ($What -eq 'quit') { [WinMsg]::Quit($Id) } else { [WinMsg]::Go($Id, $What -eq 'signout') }

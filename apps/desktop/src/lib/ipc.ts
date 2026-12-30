@@ -1,5 +1,5 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
-import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emitTo, listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { t } from "./lang";
 import { mock } from "./mock";
 
@@ -31,6 +31,12 @@ export async function listen(event: "session" | "cm" | "password", cb: (e: Evt) 
   const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
   const label = getCurrentWebviewWindow().label;
   return tauriListen<Evt>(event, (e) => cb(e.payload), { target: { kind: "WebviewWindow", label } });
+}
+
+/** A `session` event from the first window of a session to its second one (label as in second.rs). */
+export function tellSecond(key: string, name: string, payload: unknown) {
+  const sent = inTauri ? emitTo({ kind: "WebviewWindow", label: `s-${key}-2` }, "session", { name, payload }) : mock.invoke("tell_second", { name, payload });
+  sent.catch(() => {});
 }
 
 /** `listen` for effects: `off` is synchronous and also works before the listener is registered
