@@ -8,7 +8,7 @@
 #    (relay-harness) on the new relay, and new peers on the released relay.
 # The released version is built from its tag on the first run; <old-build-dir> can be kept (CI caches it).
 set -euo pipefail
-OLD_TAG=v0.8.0 # raise it with each release (docs/updates.md)
+OLD_TAG=v1.0.0 # raise it with each release (docs/updates.md)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# = 2 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
@@ -20,7 +20,6 @@ API=server/api/target/$T/release/tether-api
 # Changed on purpose since the release, so these tests hold for their own version only.
 SKIP=(
   admin_auth # the version tether-api reports: differs with every release, keep it here
-  a_signed_document_replaces_the_plain_roster_for_good # GET /api/team/me says "notes" from 1.0
   # Need the small TETHER_TEST_* limits, which only builds with the feature test-hooks read; scripts/test-relay.sh runs them.
   a_flood_of_reads_is_folded_in_the_team_audit_log
   a_flood_of_refused_writes_is_folded_in_the_team_audit_log

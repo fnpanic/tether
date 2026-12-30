@@ -103,7 +103,7 @@ the Windows service up to the uninstallation.
 **Known: virus scanners.** The Windows files are not code-signed, and some scanners take `tether.exe` 1.0.0 and its setup for malware
 (2026-12-30: Kaspersky, Rising, Sophos, Symantec, Trapmine). Microsoft Defender with cloud protection removed the installed program,
 its service and its shortcuts in our test VM. We found nothing in the setup that does not belong to our build and take it for a false alarm; the
-vendors have not confirmed that. Update a few computers first, best not ones you can only reach through Tether.
+vendors have not confirmed that. No Defender alert was seen right after publishing. Update a few computers first, best not ones you can only reach through Tether.
 
 Not checked, because Defender removed the program: with the release files uninstalling, the silent and the administrator's
 installation, the silent update from 0.8.0 and blocked input (passed with builds just before). Also not checked: the apps on a Mac, two physical monitors.
