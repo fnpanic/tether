@@ -90,3 +90,4 @@
 | 2026-12-29 22:55 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | FLAGGED | 1 malicious, 0 suspicious, 61 undetected | Microsoft: Trojan:Script/Wacatac.B!ml |
 | 2026-12-30 07:41 | Tether_1.0.0_x64-setup.exe | `b384103b4cd4bd92` | FLAGGED | 3 malicious, 0 suspicious, 67 undetected | Kaspersky: UDS:Trojan.Win32.DBadur.gen; Rising: Trojan.DBadur!8.18E88 (CLOUD); Symantec: Trojan.Gen.MBT |
 | 2026-12-30 07:46 | Tether_1.0.0_universal.dmg | `593ccc9b08f7c266` | CLEAN | 0 malicious, 0 suspicious, 61 undetected | - |
+| 2026-12-30 08:13 | tether.exe | `31423b3c107a0f76` | FLAGGED | 4 malicious, 0 suspicious, 66 undetected | Kaspersky: UDS:Trojan.Win64.DBadur.gen; Rising: Trojan.DBadur!8.18E88 (CLOUD); Sophos: Generic Reputation PUA (PUA); Trapmine: malicious.moderate.ml.score |
